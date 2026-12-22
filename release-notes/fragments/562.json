@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "id": "562",
+  "section": "Changed",
+  "area": "Library",
+  "surface": "app",
+  "platforms": [
+    "all"
+  ],
+  "summary": "If a catalog can’t open, recovery options now stay above the error details, and you can see how many photos a backup holds before restoring it."
+}

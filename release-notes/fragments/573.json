@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "id": "573",
+  "section": "Fixed",
+  "area": "Library",
+  "surface": "app",
+  "platforms": [
+    "all"
+  ],
+  "summary": "Delete from Disk now keeps a photo file if its contents have changed since you imported it, including when another photo has taken its filename."
+}

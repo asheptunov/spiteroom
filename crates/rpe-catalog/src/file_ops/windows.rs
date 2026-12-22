@@ -185,7 +185,7 @@ fn volume_of(file: &File) -> (u64, bool) {
 }
 
 /// `MOVEFILE_WRITE_THROUGH` already waited for the rename to reach the disk.
-pub(super) fn sync_parent(_path: &Path) {}
+pub(crate) fn sync_parent(_path: &Path) {}
 
 pub(super) fn is_unsupported(error: &io::Error) -> bool {
     // ERROR_INVALID_FUNCTION, ERROR_NOT_SUPPORTED, ERROR_CALL_NOT_IMPLEMENTED

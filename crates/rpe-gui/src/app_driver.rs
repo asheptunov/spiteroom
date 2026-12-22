@@ -18,6 +18,7 @@ impl RpeApp {
             || self.develop.process_prompt.is_some()
             || crate::transfer::open(&ctx)
             || screen
+            || self.overlays.asking_about_originals()
             || gallery && self.overlays.delete_prompt.is_some();
         let blocked = crate::input_owner::blocks_shortcuts(self, &ctx);
         if blocked {
@@ -58,12 +59,7 @@ impl RpeApp {
         }
         self.maybe_start_auto_check(&ctx);
 
-        if let Some(path) = self.session.catalog.path() {
-            ctx.send_viewport_cmd(egui::ViewportCommand::Title(format!(
-                "{} — Spiteroom",
-                path.file_stem().unwrap_or_default().to_string_lossy()
-            )));
-        }
+        crate::repaint::sync_title(self, &ctx);
         if !gallery {
             self.top_bar(ui);
             crate::ui_preview_choice::toast(self, &ctx);
@@ -95,7 +91,10 @@ impl RpeApp {
         self.diagnostics_overlay_ui(&ctx);
         self.manage_tags_overlay_ui(&ctx);
         self.delete_overlay_ui(&ctx);
+        crate::ui_originals::bursts(self, &ctx);
+        crate::ui_originals::relink_choice(self, &ctx);
         crate::transfer::dialog(&ctx);
+        crate::ui_rename::show(self, &ctx);
         crate::ui_process::dialog(self, &ctx);
         self.hide_folder_overlay_ui(&ctx);
         self.debug_overlay_ui(&ctx);
@@ -104,25 +103,7 @@ impl RpeApp {
         if let Err(e) = catalog_flow::save_library(self) {
             self.status = format!("Library state could not be saved: {e}");
         }
-        self.pump_import();
-        if let Some(outcome) = self.export_flow.exporter.poll() {
-            self.status = outcome.summary();
-        }
-        self.pump_update_check();
-        self.pump_update_install(&ctx);
-        self.pump_subject_select();
-        if gallery {
-            cull_toast::finish_frame(self, &ctx);
-        }
-        crate::input_owner::finish_frame(self, &ctx);
-        if self.export_flow.exporter.is_busy()
-            || self.import_flow.importer.is_busy()
-            || self.update_flow.checker.is_busy()
-            || self.update_flow.installer.is_busy()
-            || self.subject.is_busy()
-        {
-            ctx.request_repaint();
-        }
+        crate::repaint::pump(self, &ctx, gallery);
     }
 
     /// Dispatch keyboard shortcuts. `InputContext::App` actions (e.g. the

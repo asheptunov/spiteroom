@@ -12,7 +12,7 @@ pub(crate) fn import_status(report: &rpe_catalog::ImportReport, cancelled: bool)
     let stopped = if cancelled { "import stopped — " } else { "" };
     let rolls = if report.rolls_detected > 0 {
         format!(
-            ", {} roll(s) → {} frame(s)",
+            ", {} roll(s) to {} frame(s)",
             report.rolls_detected, report.roll_frames_imported
         )
     } else {
@@ -33,8 +33,30 @@ pub(crate) fn import_status(report: &rpe_catalog::ImportReport, cancelled: bool)
     } else {
         String::new()
     };
+    let whole = if report.not_extracted.is_empty() {
+        String::new()
+    } else {
+        let n = report.not_extracted.len();
+        format!(", imported {n} roll(s) without separate DNGs")
+    };
+    let not_started = if report.not_started > 0 {
+        format!(", {} not started", report.not_started)
+    } else {
+        String::new()
+    };
+    let left = match report.left_behind.as_slice() {
+        [] => String::new(),
+        [(path, reason), more @ ..] => {
+            let more = match more.len() {
+                0 => String::new(),
+                n => format!(" (and {n} more)"),
+            };
+            let path = path.display();
+            format!(", could not remove the unused file {path}: {reason}{more}")
+        }
+    };
     format!(
-        "{stopped}imported {}, skipped {} dup(s), {} failed{rolls}{copied}{extracted}{restored}",
+        "{stopped}imported {}, skipped {} dup(s), {} failed{rolls}{copied}{extracted}{whole}{restored}{not_started}{left}",
         report.imported_count(),
         report.skipped_duplicates,
         report.failed.len()

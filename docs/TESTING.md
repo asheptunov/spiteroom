@@ -149,6 +149,61 @@ release targets are macOS/Windows. Until then, `scripts/ci-local.sh` on a Mac is
 the way to catch macOS-only failures (e.g. a `clippy` lint in a
 `#[cfg(target_os = "macos")]` branch the Linux runner never compiles).
 
+## Stress and endurance runs
+
+The standard suite proves the bounds with counts and controlled completions:
+`thumbs_stress_tests.rs` and `develop_preview_stress_tests.rs` in `rpe-gui`.
+The harness below runs the real app and is never part of CI. Run it on an
+otherwise idle machine; other builds distort every number it records.
+
+```
+# 1. A fixed 10,000-photo catalog (hard links to fixtures; a few minutes).
+cargo run --release -p rpe-catalog --example stress_catalog -- <dir> samples
+
+# 2. The app with the scripted workload compiled in. Release builds never
+#    enable this feature.
+cargo build --release -p rpe-gui --features stress-harness
+
+# 3. Drive it and judge the result.
+python scripts/stress/run.py --catalog <dir> --binary target/release/rpe-gui --mode smoke
+```
+
+| Mode | Duration | Cycles |
+| --- | --- | --- |
+| `smoke` | 2 minutes | 2. Proves the harness works; too short to judge growth. |
+| `15min` | 15 minutes | 5 |
+| `soak` | 8 hours | 16, each 20 active and 10 idle minutes |
+
+Each cycle holds Right in Library, wheels far across the grid, alternates two
+edited RAWs, paints mask strokes, browses during an import and then idles.
+`--ui classic|v2` picks the interface. `--gpu low|high` picks the integrated or
+discrete adapter for `v2`; classic uses OpenGL, so choose its adapter in the
+operating system's graphics settings. The adapter actually used is recorded.
+
+Results are `samples.csv`, `app.log` and `verdict.txt`. The run fails on a
+crash, a hang, queues or CPU that stay busy while idle, a phase that was never
+sampled, a window that barely painted (keep the screen unlocked and the window
+visible), or memory that grows across cycles. Growth needs at least four cycles
+to judge, so `smoke` does not check it. `input_p95_ms` is the time from synthetic
+input to the next frame starting, and `first_thumb_ms` from a wheel jump to the
+next newly decoded thumbnail. On macOS the GPU columns describe the whole
+device. Compare a run with a recorded one from the same machine by hand.
+
+A locked session does not paint normally. `run.py` then reports
+`not measured: screen locked` and exits with 2: at the start it launches
+nothing, and if the screen locks during a run the frame rate, latency and
+first-thumbnail figures are dropped while crashes, hangs, idle work and memory
+growth are still judged.
+
+`denoise_memory.py` measures commit and GPU memory before, during and five
+minutes after an AI Denoise preview, then with an export queued. A person does
+the steps it prints (about 15 minutes, quiet and unlocked machine):
+
+```
+cargo build --release -p rpe-gui
+python scripts/stress/denoise_memory.py --catalog <dir> --binary target/release/rpe-gui --models <model-dir>
+```
+
 ## Planned
 
 - `trycmd` CLI transcript suite (the readable regression surface) — #17.

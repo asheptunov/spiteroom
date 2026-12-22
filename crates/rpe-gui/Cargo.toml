@@ -14,6 +14,10 @@ path = "src/lib.rs"
 name = "rpe-gui"
 path = "src/main.rs"
 
+[features]
+# Test-only scripted workload for scripts/stress/run.py. Never enabled for releases.
+stress-harness = []
+
 [dependencies]
 rpe-core.workspace = true
 rpe-icc = { workspace = true, features = ["system-display"] }

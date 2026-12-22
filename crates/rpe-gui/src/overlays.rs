@@ -73,7 +73,36 @@ pub struct Overlays {
     pub delete_prompt: Option<DeletePrompt>,
     /// A pending "Remove folder from catalog" confirmation.
     pub hide_folder_prompt: Option<HideFolderPrompt>,
+    /// Extracted bursts whose originals may be removed, awaiting an answer.
+    pub bursts: crate::originals_flow::BurstCleanup,
+    /// A running Delete from Disk.
+    pub deletion: crate::originals_flow::DiskDeletion,
+    /// A running Copy to folder.
+    pub copy: crate::copy_flow::FolderCopy,
+    /// Missing photos found in several places, each awaiting a choice.
+    pub relink_choices: Vec<(AssetId, Vec<std::path::PathBuf>)>,
+    /// Where Delete from Disk and burst cleanup send files.
+    pub trash: crate::originals_flow::TrashSink,
     /// Whether the About window is open. Carries no state of its own -- it
     /// renders the bundled artwork plus the build's version.
     pub about: bool,
+    /// Renaming photos on disk: its dialogs and the running job.
+    pub rename: crate::rename_flow::RenameFlow,
+}
+
+impl Overlays {
+    /// Whether files are on their way to the Trash.
+    pub fn moving_originals(&self) -> bool {
+        self.bursts.is_busy() || self.deletion.is_busy()
+    }
+
+    /// Whether a question about original files is waiting for an answer.
+    pub fn asking_about_originals(&self) -> bool {
+        self.bursts.is_open() || !self.relink_choices.is_empty() || self.rename.is_open()
+    }
+
+    /// Whether original files are being copied or renamed.
+    pub fn using_originals(&self) -> bool {
+        self.copy.is_busy() || self.rename.is_busy()
+    }
 }

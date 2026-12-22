@@ -1,4 +1,5 @@
 //! Cached rendering and proxy/full delivery for the Develop worker.
+use super::recovery::newest;
 use super::*;
 use crate::denoise_preview::{render_settings, DenoiseCache};
 
@@ -110,10 +111,7 @@ pub(super) fn worker_loop_cached(
                 Err(mpsc::RecvTimeoutError::Disconnected) => break,
             },
         };
-        // Coalesce: skip ahead to the most recent queued request.
-        while let Ok(newer) = rx.try_recv() {
-            req = newer;
-        }
+        req = newest(req, &rx);
 
         // One verified snapshot feeds proxy, full resolution and both overlays.
         // Re-check the store on the next edit, even with a cached RAW head.

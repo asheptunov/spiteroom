@@ -7,7 +7,9 @@ pub(crate) mod albums;
 #[path = "v2_library_history.rs"]
 mod history;
 use history::record_collection;
-pub(crate) use history::{capture, gallery_action, gallery_actions, record, record_edits, Edit};
+pub(crate) use history::{
+    capture, clear_redo, gallery_action, gallery_actions, record, record_edits, record_rename, Edit,
+};
 #[path = "v2_library_filter.rs"]
 pub(crate) mod filter;
 #[path = "v2_library_review.rs"]

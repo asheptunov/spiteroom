@@ -16,6 +16,7 @@ pub(crate) fn drop_files(app: &mut RpeApp, ctx: &Context) {
     if ctx.memory(|m| m.top_modal_layer().is_some())
         || app.overlays.settings.is_some()
         || app.overlays.delete_prompt.is_some()
+        || app.overlays.asking_about_originals()
         || app.export_flow.dialog.is_some()
         || app.overlays.manage_tags.is_some()
         || app.support_flow.diagnostics_dialog.is_some()

@@ -4,16 +4,34 @@ use egui::{vec2, Color32, Context, Id, RichText, Stroke, Ui};
 
 const RED: Color32 = Color32::from_rgb(255, 119, 118);
 
+/// A dialog that warns, in red. Returns whether it was dismissed.
 pub(crate) fn surface(ctx: &Context, title: &str, body: impl FnOnce(&mut Ui)) -> bool {
+    let fill = if v2::light(ctx) {
+        Color32::from_rgb(255, 235, 237)
+    } else {
+        Color32::from_rgba_unmultiplied(51, 30, 34, 250)
+    };
+    panel(ctx, title, fill, RED, body)
+}
+
+/// The same dialog for a question where nothing can be lost.
+pub(crate) fn choice(ctx: &Context, title: &str, body: impl FnOnce(&mut Ui)) -> bool {
+    let accent = ctx.global_style().visuals.text_color();
+    panel(ctx, title, v2::glass_color(ctx, 250), accent, body)
+}
+
+fn panel(
+    ctx: &Context,
+    title: &str,
+    fill: Color32,
+    accent: Color32,
+    body: impl FnOnce(&mut Ui),
+) -> bool {
     let frame = egui::Frame::window(&ctx.global_style())
         .inner_margin(20)
         .corner_radius(22)
-        .fill(if v2::light(ctx) {
-            Color32::from_rgb(255, 235, 237)
-        } else {
-            Color32::from_rgba_unmultiplied(51, 30, 34, 250)
-        })
-        .stroke(Stroke::new(1.5, RED));
+        .fill(fill)
+        .stroke(Stroke::new(1.5, accent));
     let key = Id::new(("dialog width", title));
     let width = ctx
         .data(|d| d.get_temp::<f32>(key))
@@ -30,7 +48,7 @@ pub(crate) fn surface(ctx: &Context, title: &str, body: impl FnOnce(&mut Ui)) ->
             let available = ctx.content_rect().shrink(34.).size().max(vec2(180., 140.));
             ui.set_width(available.x.min(width));
             ui.horizontal(|ui| {
-                ui.label(RichText::new(title).heading().strong().color(RED));
+                ui.label(RichText::new(title).heading().strong().color(accent));
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     close = v2::icon(ui, "Close dialog", "close").clicked();
                 });
@@ -50,7 +68,7 @@ pub(crate) fn surface(ctx: &Context, title: &str, body: impl FnOnce(&mut Ui)) ->
                         grip.right_top() + vec2(0., offset),
                         grip.left_bottom() + vec2(offset, 0.),
                     ],
-                    Stroke::new(1., RED),
+                    Stroke::new(1., accent),
                 );
             }
             if r.dragged() {
@@ -69,6 +87,11 @@ pub(crate) fn surface(ctx: &Context, title: &str, body: impl FnOnce(&mut Ui)) ->
     close || modal.should_close()
 }
 
+/// What each delete choice does, and what can be recovered afterwards.
+pub(crate) const DELETE_HELP: &str = "Both options remove the selected photos and their edits from this catalog. You can’t undo the removal in Spiteroom.\n\n\
+    Select “Remove from Catalog” to keep the original files in place.\n\
+    Select “Delete from Disk” to also move the originals to the Trash or Recycle Bin. You can restore the files until the Trash or Recycle Bin is emptied, which can happen automatically. You can’t restore the edits. \
+    Files that other frames use and files on unavailable drives are skipped. On Windows, files that the Recycle Bin can’t hold are also skipped, such as those on network drives and memory cards.";
 pub(crate) fn cancel(ui: &mut Ui) -> bool {
     ui.button("Cancel").clicked()
 }
@@ -80,17 +103,12 @@ pub(crate) fn delete(ctx: &Context, n: usize) -> Option<DeleteChoice> {
         if n == 1 { "" } else { "s" }
     );
     let close = surface(ctx, &title, |ui| {
-        egui::ScrollArea::vertical().max_height((ctx.content_rect().height()-230.).max(68.)).auto_shrink([false,true]).show(ui,|ui|{
-        ui.label(
-            RichText::new(
-                "Both options remove the selected photos and their edits from this catalog. You can’t undo this in Spiteroom.",
-            )
-            .strong(),
-        );
-        ui.add_space(5.);
-        ui.label("Remove from Catalog keeps the original files in place.");
-        ui.label("Delete from Disk moves the originals to the Trash or Recycle Bin. It skips unavailable drives and keeps shared files until the last frame is removed.");
-        });
+        egui::ScrollArea::vertical()
+            .max_height((ctx.content_rect().height() - 230.).max(68.))
+            .auto_shrink([false, true])
+            .show(ui, |ui| {
+                ui.label(DELETE_HELP);
+            });
         ui.add_space(14.);
         ui.horizontal_wrapped(|ui| {
             if cancel(ui) {
@@ -99,17 +117,7 @@ pub(crate) fn delete(ctx: &Context, n: usize) -> Option<DeleteChoice> {
             if ui.button("Remove from Catalog").clicked() {
                 choice = Some(DeleteChoice::CatalogOnly);
             }
-            let destructive = egui::Button::new(
-                RichText::new("Delete from Disk")
-                    .color(if v2::light(ctx) {
-                        Color32::from_rgb(151, 20, 30)
-                    } else {
-                        RED
-                    })
-                    .strong(),
-            )
-            .stroke(Stroke::new(1., RED));
-            if ui.add(destructive).clicked() {
+            if crate::ui_originals::destructive(ui, "Delete from Disk") {
                 choice = Some(DeleteChoice::Disk);
             }
         });

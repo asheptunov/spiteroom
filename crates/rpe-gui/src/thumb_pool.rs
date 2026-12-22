@@ -22,6 +22,12 @@ use crate::thumbs::ThumbKey;
 /// must not crowd out import probing or the develop render worker.
 pub(crate) const MAX_DECODE_THREADS: usize = 4;
 
+/// Tallest thumbnail kept. Width alone does not bound a very tall source.
+const THUMB_MAX_HEIGHT: u64 = 1024;
+
+/// What a worker runs for each request.
+pub(crate) type Resolve = Arc<dyn Fn(&Path, u32) -> Option<PreviewImage> + Send + Sync>;
+
 /// A decode handed to a worker.
 pub(crate) struct Request {
     pub(crate) key: ThumbKey,
@@ -44,18 +50,28 @@ pub(crate) struct Pool {
 impl Pool {
     /// Spawn the decode threads and return the handles to talk to them.
     pub(crate) fn spawn(ctx: &Context, cache: ThumbCache) -> Self {
+        let resolve = Arc::new(move |path: &Path, frame| {
+            resolve(path, frame, &cache, |path| {
+                crate::textures::decode_thumb(path, frame)
+            })
+        });
+        Self::spawn_with(ctx, decode_threads(), resolve)
+    }
+
+    /// [`Self::spawn`] with the work injected, so tests control completions.
+    pub(crate) fn spawn_with(ctx: &Context, threads: usize, resolve: Resolve) -> Self {
         let (req_tx, req_rx) = std::sync::mpsc::channel::<Request>();
         let (resp_tx, resp_rx) = std::sync::mpsc::channel::<Response>();
         // One receiver shared by every worker: the first thread free takes the
         // next request, which is the load balancing we want without a
         // per-worker queue to keep even.
         let req_rx = Arc::new(Mutex::new(req_rx));
-        for _ in 0..decode_threads() {
+        for _ in 0..threads {
             let req_rx = req_rx.clone();
             let resp_tx = resp_tx.clone();
             let ctx = ctx.clone();
-            let cache = cache.clone();
-            std::thread::spawn(move || worker_loop(&req_rx, &resp_tx, &ctx, &cache));
+            let resolve = resolve.clone();
+            std::thread::spawn(move || worker_loop(&req_rx, &resp_tx, &ctx, &resolve));
         }
         Self {
             tx: req_tx,
@@ -80,6 +96,12 @@ impl Pool {
     pub(crate) fn try_recv(&self) -> Option<(ThumbKey, Option<PreviewImage>)> {
         self.rx.try_recv().ok().map(|r| (r.key, r.image))
     }
+
+    /// Block for the next decode. `None` once every worker has exited.
+    #[cfg(test)]
+    pub(crate) fn recv(&self) -> Option<(ThumbKey, Option<PreviewImage>)> {
+        self.rx.recv().ok().map(|r| (r.key, r.image))
+    }
 }
 
 /// Size of the decode pool: a quarter of the machine's parallelism, at least 2
@@ -97,7 +119,7 @@ fn worker_loop(
     rx: &Arc<Mutex<Receiver<Request>>>,
     tx: &Sender<Response>,
     ctx: &Context,
-    cache: &ThumbCache,
+    resolve: &Resolve,
 ) {
     loop {
         // Scope the lock to the receive: holding it across the decode would
@@ -111,10 +133,14 @@ fn worker_loop(
                 Err(_) => break, // UI gone
             }
         };
-        let frame = req.key.frame();
-        let image = resolve(req.key.path(), frame, cache, |path| {
-            crate::textures::decode_thumb(path, frame)
-        });
+        // A panic must still answer, or the key keeps its in-flight slot and
+        // the pool loses a thread.
+        let (path, frame) = (req.key.path(), req.key.frame());
+        let image = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| resolve(path, frame)))
+            .unwrap_or_else(|_| {
+                crate::logging::log_line(format!("thumbnail decode panicked: {}", path.display()));
+                None
+            });
         if tx
             .send(Response {
                 key: req.key,
@@ -159,7 +185,7 @@ pub(crate) fn resolve(
         Cached::NoPreview => return None,
         Cached::Miss => {}
     }
-    let thumb = decode(path).map(|img| downscale(&img, THUMB_MAX_WIDTH));
+    let thumb = decode(path).map(|img| downscale(&img, thumb_width(img.width, img.height)));
     if let Some(stamp) = stamp.filter(|s| cache.stamp(path, frame).as_ref() == Some(s)) {
         match &thumb {
             Some(thumb) => cache.put(&stamp, thumb),
@@ -167,6 +193,13 @@ pub(crate) fn resolve(
         }
     }
     thumb
+}
+
+/// Width to store a thumbnail at: at most [`THUMB_MAX_WIDTH`], narrower when
+/// that is what keeps the height within [`THUMB_MAX_HEIGHT`].
+fn thumb_width(width: u32, height: u32) -> u32 {
+    let by_height = u64::from(width) * THUMB_MAX_HEIGHT / u64::from(height.max(1));
+    u64::from(THUMB_MAX_WIDTH).min(by_height).max(1) as u32
 }
 
 /// Trim the thumbnail cache to its size cap on a background thread.
@@ -187,6 +220,14 @@ pub fn spawn_startup_trim() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_tall_source_cannot_make_an_oversized_thumbnail() {
+        assert_eq!(thumb_width(6000, 4000), THUMB_MAX_WIDTH);
+        assert_eq!(thumb_width(4000, 6000), THUMB_MAX_WIDTH);
+        let width = thumb_width(1000, 40_000);
+        assert!(40_000 * u64::from(width) / 1000 <= THUMB_MAX_HEIGHT);
+    }
 
     #[test]
     fn decode_threads_stay_within_the_intended_band() {

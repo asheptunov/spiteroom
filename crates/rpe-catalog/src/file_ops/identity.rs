@@ -165,6 +165,16 @@ impl FileIdentity {
         }
     }
 
+    /// Whether a lasting file id proves this is the same file, even if it was
+    /// edited in place. `false` proves nothing.
+    pub fn is_same_object(&self, current: &Self) -> bool {
+        self.volume == current.volume
+            && self.id_stable
+            && current.id_stable
+            && self.file_id.is_some()
+            && self.file_id == current.file_id
+    }
+
     /// Check whether `path` still holds this file.
     ///
     /// Treat an error like [`IdentityMatch::Uncertain`]: something is there, but
@@ -206,6 +216,13 @@ impl FileIdentity {
             Ok(_) => Err(error),
         }
     }
+}
+
+/// Whether both paths lead to one file at this moment, for example because the
+/// filesystem ignores case or Unicode form. Hard links to one file also match.
+pub fn same_file(a: &Path, b: &Path) -> io::Result<bool> {
+    let (a, b) = (FileIdentity::read(a)?, FileIdentity::read(b)?);
+    Ok(a.volume == b.volume && a.file_id.is_some() && a.file_id == b.file_id)
 }
 
 impl From<Snapshot> for FileIdentity {

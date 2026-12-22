@@ -46,7 +46,12 @@ fn insert_at(cat: &Catalog, path: &Path, hash: &str) -> AssetId {
 
 /// Catalogue one frame of a (possibly multi-frame) file.
 fn insert_frame_at(cat: &Catalog, path: &Path, hash: &str, frame_index: u32) -> AssetId {
-    let na = NewAsset {
+    cat.insert_asset(&new_asset(path, hash, frame_index))
+        .unwrap()
+}
+
+fn new_asset(path: &Path, hash: &str, frame_index: u32) -> NewAsset {
+    NewAsset {
         path: path.to_path_buf(),
         filename: path.file_name().unwrap().to_string_lossy().into_owned(),
         content_hash: hash.to_string(),
@@ -57,8 +62,7 @@ fn insert_frame_at(cat: &Catalog, path: &Path, hash: &str, frame_index: u32) -> 
         frame_index,
         import_id: None,
         roll_origin: None,
-    };
-    cat.insert_asset(&na).unwrap()
+    }
 }
 
 /// Write bytes to a file and return their SHA-256 hex (matching import's hash).
@@ -78,7 +82,10 @@ fn rescan_flags_missing_then_recovers() {
     let present = insert_at(&cat, &here, &here_hash);
 
     let gone = dir.path().join("gone.arw");
-    let absent = insert_at(&cat, &gone, "hash-gone");
+    let mut asset = new_asset(&gone, &format!("{:x}", Sha256::digest(b"back")), 0);
+    asset.file_size = 4;
+    asset.metadata.captured_at = None;
+    let absent = cat.insert_asset(&asset).unwrap();
 
     // First rescan: the absent file is newly missing; the present one unchanged.
     let r = rescan(&cat).unwrap();
@@ -369,7 +376,7 @@ fn folder_relink_without_fan_out_stays_in_scope() {
 
     assert_eq!(report.relinked, vec![(a, new_a)]);
     assert!(report.still_missing.is_empty());
-    assert_eq!(report.not_searched, 0);
+    assert_eq!(report.not_searched, 1, "the sibling was left out");
     assert!(
         cat.get(b).unwrap().unwrap().missing,
         "sibling was not touched"

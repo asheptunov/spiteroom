@@ -7,4 +7,5 @@ run_or_fail quick-test bash scripts/test_reap_lanes.sh
 run_or_fail quick-test bash scripts/test_check_hooks.sh
 run_or_fail quick-test bash scripts/test_make_macos_bundle.sh
 run_or_fail quick-test bash scripts/test_cpu_semaphore.sh
-run_or_fail quick-test cargo test --workspace
+# One failure must not hide the results of the crates tested after it.
+run_or_fail quick-test cargo test --workspace --no-fail-fast

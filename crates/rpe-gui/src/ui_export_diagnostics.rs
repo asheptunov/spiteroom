@@ -11,6 +11,7 @@ impl RpeApp {
     /// tunable options plus Export/Cancel. New export options are added here.
     pub(crate) fn export_overlay(&mut self, ctx: &egui::Context) {
         let busy = self.export_flow.exporter.is_busy();
+        let renaming = self.overlays.rename.is_busy();
         // What the "Images" row shows: the single filename, or "N images".
         // Resolved *before* the dialog is borrowed, because it reads
         // `self.assets` — computing it first is what lets the dialog be
@@ -85,7 +86,10 @@ impl RpeApp {
                 ui.separator();
                 ui.horizontal(|ui| {
                     if ui
-                        .add_enabled(!busy && dialog.output.ready(), egui::Button::new("Export…"))
+                        .add_enabled(
+                            !busy && !renaming && dialog.output.ready(),
+                            egui::Button::new("Export…"),
+                        )
                         .on_hover_text("Choose a destination and render the full-resolution file")
                         .clicked()
                     {
@@ -99,6 +103,9 @@ impl RpeApp {
                         ui.label("exporting…");
                     }
                 });
+                if renaming {
+                    ui.label(rename_flow::BUSY);
+                }
             });
 
         // The dialog borrow ends here; `start_export` needs all of `self`.

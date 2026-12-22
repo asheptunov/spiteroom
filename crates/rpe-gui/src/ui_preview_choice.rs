@@ -92,7 +92,7 @@ pub(crate) fn toast(app: &mut RpeApp, ctx: &Context) {
  egui::Frame::popup(ui.style()).inner_margin(16).show(ui,|ui|{
  ui.set_width((ctx.content_rect().width()-80.).clamp(180.,370.));
  ui.strong(PREVIEW);
- ui.label("The new interface will become the default in a future release. You can switch back in Settings → Interface.");
+ ui.label("The new interface will become the default in a future release. You can switch back in Settings > Interface.");
  ui.add_space(6.);
  ui.horizontal_wrapped(|ui|{
  if ui.button("Try it now").clicked(){switch(app,ctx);}

@@ -6,6 +6,10 @@
 
 use super::*;
 
+#[path = "ui_history_menu.rs"]
+mod history;
+use history::history_menu;
+
 impl RpeApp {
     pub(crate) fn top_bar(&mut self, ui: &mut egui::Ui) {
         egui::Panel::top("top_bar").show_inside(ui, |ui| {
@@ -27,7 +31,9 @@ impl RpeApp {
 
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     self.tasks_strip(ui);
-                    ui.label(&self.status);
+                    // A long message must not run over the module switcher.
+                    ui.add(egui::Label::new(&self.status).truncate())
+                        .on_hover_text(&self.status);
                 });
             });
         });
@@ -100,7 +106,7 @@ impl RpeApp {
         egui::CentralPanel::default().show_inside(ui, |ui| {
             if self.assets.is_empty() {
                 ui.centered_and_justified(|ui| {
-                    ui.label("Catalog is empty - choose File → Import… to add photos.");
+                    ui.label("Catalog is empty - choose File > Import… to add photos.");
                 });
                 return;
             }
@@ -141,7 +147,7 @@ impl RpeApp {
                 for (key, ids) in &sections {
                     let collapsed = self.browse.is_collapsed(key);
                     if self.browse.grouping().0.is_some() {
-                        let caret = if collapsed { "▶" } else { "▼" };
+                        let caret = if collapsed { "⏵" } else { "⏷" };
                         if ui
                             .add(
                                 egui::Label::new(
@@ -341,48 +347,31 @@ impl RpeApp {
                 cancelable: false,
             });
         }
-        if tasks::tasks_ui(ui, &active) == import_task && import_task.is_some() {
-            self.import_flow.importer.cancel();
+        let copy = &self.overlays.copy;
+        let copy_task = copy.is_busy().then_some(active.len());
+        if copy_task.is_some() {
+            active.push(TaskStatus {
+                label: copy.label().into(),
+                progress: copy.progress(),
+                cancelable: !copy.is_cancelling(),
+            });
         }
-    }
-}
-
-/// Undo and Redo for the current workspace: develop edits, or library changes.
-fn history_menu(app: &mut RpeApp, ui: &mut egui::Ui) {
-    let edit = app.session.module() == Module::Develop;
-    let gallery = v2_library::gallery_actions(app);
-    if ui
-        .add_enabled(
-            if edit {
-                !app.develop.history.undo.is_empty()
-            } else {
-                gallery[0]
-            },
-            egui::Button::new("Undo"),
-        )
-        .clicked()
-    {
-        if edit {
-            app.undo();
-        } else {
-            v2_library::gallery_action(app, v2_glass::Side::Undo);
+        let mut rename_task = None;
+        let now = ui.input(|i| i.time);
+        if let Some(progress) = self.overlays.rename.progress(now) {
+            rename_task = Some(active.len());
+            let (label, count) = crate::rename_flow::task(progress);
+            active.push(TaskStatus {
+                label: label.into(),
+                progress: count,
+                cancelable: progress.1 > 1,
+            });
         }
-    }
-    if ui
-        .add_enabled(
-            if edit {
-                !app.develop.history.redo.is_empty()
-            } else {
-                gallery[1]
-            },
-            egui::Button::new("Redo"),
-        )
-        .clicked()
-    {
-        if edit {
-            app.redo();
-        } else {
-            v2_library::gallery_action(app, v2_glass::Side::Redo);
+        match tasks::tasks_ui(ui, &active) {
+            task @ Some(_) if task == import_task => self.import_flow.importer.cancel(),
+            task @ Some(_) if task == copy_task => self.overlays.copy.cancel(),
+            task @ Some(_) if task == rename_task => self.overlays.rename.cancel(),
+            _ => {}
         }
     }
 }

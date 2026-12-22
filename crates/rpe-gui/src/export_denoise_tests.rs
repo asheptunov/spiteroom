@@ -36,10 +36,14 @@ fn expected(job: &ExportJob, plate: Option<AiPlate>) -> Vec<u8> {
     export::encode(&out.image, JPEG).unwrap()
 }
 
+/// Only a hang should reach this. A worker that dies ends the wait at once, and
+/// one real inference can take minutes while other builds use the machine.
+const HANG: Duration = Duration::from_secs(1800);
+
 fn wait(exporter: &mut Exporter) -> ExportOutcome {
     let rx = exporter.in_flight.as_ref().unwrap();
     loop {
-        if let ExportMsg::Finished(result) = rx.recv_timeout(Duration::from_secs(120)).unwrap() {
+        if let ExportMsg::Finished(result) = rx.recv_timeout(HANG).unwrap() {
             return result;
         }
     }

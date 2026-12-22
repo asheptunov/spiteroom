@@ -24,6 +24,7 @@ SemVer with `vX.Y.Z` Git tags.
 - Develop: With the V2 Camera profile, turn on Smooth Vibrance for gentler color boosts across the photo or inside a mask.
 - Develop: Turn on Preserve hue to keep an imported camera profile’s hues when applying Camera tone.
 - Library: Choose Try Spiteroom 2.0 from the File menu to rate photos and adjust them in the same view.
+- Library: Use Rename photo in a photo’s right-click menu to rename the file with its matching XMP sidecar, and undo it from the Library.
 
 ### Changed
 
@@ -50,6 +51,7 @@ SemVer with `vX.Y.Z` Git tags.
 - Library: Spiteroom 2.0 uses larger text and controls across the library, editing panels and menus.
 - Library: In Spiteroom 2.0, double-click photos and collections to open them, compare two selections, and check brightness with the waveform.
 - Library: Spiteroom 2.0 remembers your theme and interface size when you reopen the app.
+- Library: If a catalog can’t open, recovery options now stay above the error details, and you can see how many photos a backup holds before restoring it.
 
 ### Fixed
 
@@ -67,9 +69,14 @@ SemVer with `vX.Y.Z` Git tags.
 - Develop: On X-Trans photos newly upgraded to V2, Color noise reduction leaves less green tint in lifted shadows beside bright edges.
 - Develop: You can raise AI Amount after setting it to zero, where manual noise reduction takes over.
 - Export: JPEG exports now include AI Denoise when it’s enabled for a photo.
+- Import: Importing burst frames as separate DNGs now keeps the original RAW file unless you choose to move it to the Trash/Recycle Bin.
 - Library: Spiteroom no longer crashes when you open a photo with an unusually large preview.
 - Library: Keyboard shortcuts no longer change the photo behind an open dialog, and Undo in Classic UI's Library now reverses tag changes.
 - Library: Thumbnails now show your edits, every frame in a burst file opens and exports correctly, and exports no longer overwrite files without asking.
+- Library: Delete from Disk now keeps a photo file if its contents have changed since you imported it, including when another photo has taken its filename.
+- Library: In Classic UI, folder arrows, mask order buttons and the badge on edited photos no longer appear as empty boxes.
+- Library: Large catalogs now open much sooner on the first launch each day, when Spiteroom backs them up.
+- Performance: Spiteroom no longer redraws continuously while idle, and damaged photos that crash preview loading no longer stop other thumbnails from appearing.
 
 ## 0.5.0 - 2026-12-05
 

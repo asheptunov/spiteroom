@@ -84,7 +84,7 @@ impl RpeApp {
                                 .settings
                                 .collapsed_folders
                                 .contains(&path);
-                            let glyph = if collapsed { "▸" } else { "▾" };
+                            let glyph = if collapsed { "⏵" } else { "⏷" };
                             let hint = if collapsed { "Expand" } else { "Collapse" };
                             let toggled = if crate::v2::enabled(ui.ctx()) {
                                 let response = ui.add_sized(
@@ -202,18 +202,28 @@ impl RpeApp {
     pub(crate) fn thumb_context_menu(&mut self, ui: &mut egui::Ui, id: AssetId) {
         v2::menu(ui);
         let targets = self.context_menu_targets(id);
+        if targets.len() == 1 && ui.button("Rename photo…").clicked() {
+            ui.close();
+            crate::rename_flow::begin(self, ui.ctx(), id);
+        }
         if v2::enabled(ui.ctx()) {
             if self.session.module() == Module::Library && self.session.is_selected(id) {
                 crate::v2_library::compare_button(self, ui);
             }
-            if targets.len() == 1 && ui.button("Rename photo…").clicked() {
-                crate::v2::rename::start(self, ui.ctx(), id);
-                ui.close();
-            }
             crate::transfer::menu(self, ui, id);
             crate::v2_library::albums::menu(self, ui, &targets);
         }
-        if ui.button("Copy to folder...").clicked() {
+        let copy = egui::Button::new("Copy to folder...");
+        let renaming = self.overlays.rename.is_busy();
+        if ui
+            .add_enabled(!self.overlays.copy.is_busy() && !renaming, copy)
+            .on_disabled_hover_text(if renaming {
+                "Wait for the current rename to finish"
+            } else {
+                "Wait for the current copy to finish"
+            })
+            .clicked()
+        {
             ui.close();
             if let Some(dir) = platform::pick_folder() {
                 self.copy_assets_to_folder(&targets, &dir);
@@ -340,7 +350,7 @@ impl RpeApp {
                         ui.label(stars(rating));
                         ui.label(flag_glyph(flag));
                         if is_edited {
-                            ui.label("✎");
+                            ui.label("✏");
                         }
                         // Develop versions (#276) never appear as separate
                         // grid items — this compact count is the only trace

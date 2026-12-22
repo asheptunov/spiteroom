@@ -36,6 +36,8 @@ use rpe_catalog::{Asset, AssetId};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
+use rpe_core::PreviewImage;
+
 use crate::textures::rgba_to_texture;
 use crate::thumb_cache::ThumbCache;
 use crate::thumb_pool::Pool;
@@ -56,43 +58,17 @@ const QUEUE_DEPTH: usize = 256;
 /// past.
 const STALE_FRAMES: u64 = 2;
 
-/// What a thumbnail is wanted for. Both the catalogued surfaces (keyed by
-/// asset id) and the import dialog (keyed by path, since there is no id before
-/// import) go through one queue and one cache.
-#[derive(Clone, PartialEq, Eq, Hash, Debug)]
-pub(crate) enum ThumbKey {
-    /// A catalogued asset. The path is part of the key so a relinked or
-    /// replaced file never shows the previous file's thumbnail.
-    Asset(AssetId, PathBuf),
-    /// A later frame of a roll file. The first frame is [`Self::Asset`].
-    Frame(AssetId, PathBuf, u32),
-    /// A file not (yet) in the catalog — the import dialog's grid.
-    Path(PathBuf),
-}
+/// Uploaded textures kept once they leave the screen.
+const TEXTURE_CAP: usize = 384;
 
-impl ThumbKey {
-    pub(crate) fn asset(asset: &Asset) -> Self {
-        match asset.frame_index {
-            0 => Self::Asset(asset.id, asset.path.clone()),
-            frame => Self::Frame(asset.id, asset.path.clone(), frame),
-        }
-    }
+/// Hard limit, reached only when more than [`TEXTURE_CAP`] cells are on screen
+/// at once (small thumbnails on a large display). Evicting a visible texture
+/// would decode it again next frame, for as long as the grid stayed open.
+const LIVE_CAP: usize = 1024;
 
-    /// The file to decode. Every variant carries one.
-    pub(crate) fn path(&self) -> &Path {
-        match self {
-            Self::Asset(_, path) | Self::Frame(_, path, _) | Self::Path(path) => path,
-        }
-    }
-
-    /// The frame of [`Self::path`] to decode.
-    pub(crate) fn frame(&self) -> u32 {
-        match self {
-            Self::Frame(_, _, frame) => *frame,
-            Self::Asset(..) | Self::Path(_) => 0,
-        }
-    }
-}
+#[path = "thumb_key.rs"]
+mod key;
+pub(crate) use key::ThumbKey;
 
 /// Thumbnail textures, the decode pool feeding them, and the disk cache under
 /// it. Created lazily: the worker threads start on first use, so a headless
@@ -114,6 +90,8 @@ pub struct ThumbStore {
     /// Keys wanted but not yet dispatched, newest last, with the frame each was
     /// last requested on. Drained newest-first.
     pending: Vec<(ThumbKey, u64)>,
+    /// A key was queued since the last [`Self::take_undispatched`].
+    queued: bool,
     /// Monotonic frame counter driving [`STALE_FRAMES`].
     frame: u64,
     /// Disk cache, overridable in tests. `None` until first use, then either
@@ -168,11 +146,20 @@ impl ThumbStore {
             return;
         }
         self.pending.push((key, self.frame));
+        self.queued = true;
         if self.pending.len() > QUEUE_DEPTH {
             // Over depth: the oldest request is the one least likely to still
             // be on screen.
             self.pending.remove(0);
         }
+    }
+
+    /// Whether newly queued keys have no decode in flight to bring the frame
+    /// that dispatches them. Asked at the end of a frame.
+    pub(crate) fn take_undispatched(&mut self) -> bool {
+        // With the grid at its cap nothing more will be dispatched, and asking
+        // again every frame would never stop.
+        std::mem::take(&mut self.queued) && self.in_flight.is_empty() && self.room() > 0
     }
 
     /// Absorb finished decodes and dispatch newly-wanted ones. Call once per
@@ -196,53 +183,79 @@ impl ThumbStore {
 
     /// Upload at most [`UPLOAD_BUDGET`] finished decodes as textures.
     fn drain_finished(&mut self, ctx: &Context) {
-        let Some(pool) = &self.pool else {
-            return;
-        };
         for _ in 0..UPLOAD_BUDGET {
-            let Some((key, image)) = pool.try_recv() else {
+            let Some((key, image)) = self.pool.as_ref().and_then(Pool::try_recv) else {
                 break;
             };
-            self.in_flight.remove(&key);
-            if self.outdated.remove(&key) {
-                continue;
+            self.absorb(ctx, key, image);
+        }
+    }
+
+    /// Upload one finished decode and release its slot.
+    fn absorb(&mut self, ctx: &Context, key: ThumbKey, image: Option<PreviewImage>) {
+        self.in_flight.remove(&key);
+        if self.outdated.remove(&key) {
+            return;
+        }
+        let handle = image.as_ref().map(|img| {
+            rgba_to_texture(
+                ctx,
+                &format!("thumb-{}", key.path().display()),
+                [img.width as usize, img.height as usize],
+                &img.rgba,
+            )
+        });
+        if let (Some(tex), Some(img)) = (&handle, image.as_ref()) {
+            self.samples.insert(
+                tex.id(),
+                crate::v2_glass::tiny(img.width as usize, img.height as usize, &img.rgba),
+            );
+        }
+        #[cfg(feature = "stress-harness")]
+        if handle.is_some() {
+            ctx.data_mut(|d| *d.get_temp_mut_or_default::<u64>(decoded_id()) += 1);
+        }
+        self.recent.insert(key.clone(), self.frame);
+        self.textures.insert(key, handle);
+        self.evict();
+    }
+
+    /// Drop the least recently wanted textures, sparing those on screen.
+    fn evict(&mut self) {
+        while self.textures.len() > TEXTURE_CAP {
+            let Some((old, wanted)) = self.recent.iter().min_by_key(|(_, frame)| **frame) else {
+                break;
+            };
+            let on_screen = self.frame.wrapping_sub(*wanted) <= STALE_FRAMES;
+            if on_screen && self.textures.len() <= LIVE_CAP {
+                break;
             }
-            let handle = image.as_ref().map(|img| {
-                rgba_to_texture(
-                    ctx,
-                    &format!("thumb-{}", key.path().display()),
-                    [img.width as usize, img.height as usize],
-                    &img.rgba,
-                )
-            });
-            if let (Some(tex), Some(img)) = (&handle, image.as_ref()) {
-                self.samples.insert(
-                    tex.id(),
-                    crate::v2_glass::tiny(img.width as usize, img.height as usize, &img.rgba),
-                );
-            }
-            self.recent.insert(key.clone(), self.frame);
-            self.textures.insert(key, handle);
-            while self.textures.len() > 384 {
-                let Some(old) = self
-                    .recent
-                    .iter()
-                    .min_by_key(|(_, frame)| **frame)
-                    .map(|(k, _)| k.clone())
-                else {
-                    break;
-                };
-                self.recent.remove(&old);
-                if let Some(Some(t)) = self.textures.remove(&old) {
-                    self.samples.remove(&t.id());
-                }
+            let old = old.clone();
+            self.recent.remove(&old);
+            if let Some(Some(t)) = self.textures.remove(&old) {
+                self.samples.remove(&t.id());
             }
         }
+    }
+
+    /// How many more decodes fit beside the textures on screen.
+    fn room(&self) -> usize {
+        if self.textures.len() + self.in_flight.len() < LIVE_CAP {
+            return usize::MAX;
+        }
+        let frame = self.frame;
+        let on_screen = self.recent.values();
+        let on_screen = on_screen.filter(|f| frame.wrapping_sub(**f) <= STALE_FRAMES);
+        LIVE_CAP.saturating_sub(on_screen.count())
     }
 
     /// Send wanted keys to the pool, newest first, dropping any that went
     /// [`STALE_FRAMES`] frames without being re-requested.
     fn dispatch(&mut self) {
+        let room = self.room();
+        if room == 0 {
+            self.pending.clear(); // a full screen of textures: show placeholders
+        }
         let Some(pool) = &self.pool else {
             return;
         };
@@ -255,7 +268,7 @@ impl ThumbStore {
         // Newest last, so popping from the back is newest-first.
         // Retain the backlog here where it can be reprioritized each frame.
         self.pending.sort_by_key(|p| p.1);
-        while self.in_flight.len() < crate::thumb_pool::decode_threads() {
+        while self.in_flight.len() < crate::thumb_pool::decode_threads().min(room) {
             let Some((key, _)) = self.pending.pop() else {
                 break;
             };
@@ -361,6 +374,18 @@ impl ThumbStore {
     }
 }
 
+#[cfg(feature = "stress-harness")]
+#[path = "thumbs_counters.rs"]
+mod counters;
+#[cfg(feature = "stress-harness")]
+pub(crate) use counters::decoded;
+#[cfg(feature = "stress-harness")]
+use counters::decoded_id;
+
 #[cfg(test)]
 #[path = "thumbs_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "thumbs_stress_tests.rs"]
+mod stress;

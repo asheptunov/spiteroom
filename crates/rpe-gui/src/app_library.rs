@@ -153,11 +153,37 @@ impl RpeApp {
         let relinked = report.relinked.len();
         let still_missing = report.still_missing.len();
         let candidates = report.candidates_hashed;
+        let in_use = report.already_used.len();
+        let ambiguous = report.ambiguous.len();
+        self.overlays.relink_choices = report.ambiguous;
         self.reload_assets();
         let filter = self.browse.library_filter().cloned();
         self.set_library_filter(filter);
         self.status = format!(
             "relinked {relinked}, {still_missing} still missing ({candidates} candidate(s) checked)"
         );
+        if ambiguous > 0 {
+            self.status += &format!(", {ambiguous} found in more than one place");
+        }
+        if in_use > 0 {
+            self.status += &format!(", {in_use} matched a file another photo uses");
+        }
+    }
+
+    /// Use `file` for every waiting photo that was at `old`: the frames of a
+    /// burst share one file, so they move together.
+    pub(crate) fn resolve_relink(&mut self, old: &Path, file: &Path) {
+        let waiting = std::mem::take(&mut self.overlays.relink_choices);
+        let (matching, rest): (Vec<_>, Vec<_>) = waiting
+            .into_iter()
+            .partition(|(id, _)| self.asset(*id).is_some_and(|a| a.path == old));
+        for (id, _) in matching {
+            self.run_relink(RelinkOptions {
+                target: RelinkTarget::Asset(id),
+                search: RelinkSearch::File(file.to_path_buf()),
+                fan_out: false,
+            });
+        }
+        self.overlays.relink_choices = rest;
     }
 }

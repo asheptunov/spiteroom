@@ -34,8 +34,8 @@ pub enum RenameError {
 ///
 /// The operating system makes the existence check and the rename one operation,
 /// so a file that another application creates at the last moment survives. A
-/// change of case only (`img.arw` to `IMG.ARW`) succeeds on filesystems that
-/// ignore case. Files are never copied between volumes, and a symbolic link is
+/// change of case or Unicode form only (`img.arw` to `IMG.ARW`) succeeds on
+/// filesystems that treat both spellings as one name. Files are never copied between volumes, and a symbolic link is
 /// renamed rather than followed.
 pub fn rename_noreplace(src: &Path, dst: &Path) -> Result<(), RenameError> {
     if src == dst {
@@ -56,7 +56,7 @@ pub fn rename_noreplace(src: &Path, dst: &Path) -> Result<(), RenameError> {
         #[cfg(unix)]
         Err(error)
             if error.kind() == io::ErrorKind::AlreadyExists
-                && is_case_alias(src, dst).unwrap_or(false) =>
+                && is_alias(src, dst).unwrap_or(false) =>
         {
             // Both names resolve to the one directory entry, so there is no
             // other file for a plain rename to replace.
@@ -101,23 +101,23 @@ fn differs_only_in_case(src: &Path, dst: &Path) -> bool {
 
 /// Uppercase, like the filesystems, so every form of a letter such as Greek
 /// sigma compares equal.
-fn folded(name: &OsStr) -> String {
+pub(crate) fn folded(name: &OsStr) -> String {
     name.to_string_lossy()
         .chars()
         .flat_map(char::to_uppercase)
         .collect()
 }
 
-/// Whether `dst` exists only because the filesystem ignores case and it is
-/// `src` spelled differently. A hard link shares the file but has a directory
+/// Whether `dst` exists only because the filesystem ignores case or Unicode form
+/// and it is `src` spelled differently. A hard link shares the file but has a directory
 /// entry of its own, so it must count as a collision.
 #[cfg(unix)]
-fn is_case_alias(src: &Path, dst: &Path) -> io::Result<bool> {
+fn is_alias(src: &Path, dst: &Path) -> io::Result<bool> {
     use std::os::unix::fs::MetadataExt;
     let (Some(parent), Some(name)) = (src.parent(), src.file_name()) else {
         return Ok(false);
     };
-    if !differs_only_in_case(src, dst) {
+    if dst.parent() != Some(parent) {
         return Ok(false);
     }
     let (a, b) = (
@@ -125,6 +125,13 @@ fn is_case_alias(src: &Path, dst: &Path) -> io::Result<bool> {
         std::fs::symlink_metadata(dst)?,
     );
     if (a.dev(), a.ino()) != (b.dev(), b.ino()) {
+        return Ok(false);
+    }
+    // A file with one link has one directory entry, so both names must be it.
+    if a.nlink() == 1 {
+        return Ok(true);
+    }
+    if !differs_only_in_case(src, dst) {
         return Ok(false);
     }
     let parent = if parent.as_os_str().is_empty() {

@@ -29,11 +29,14 @@ mod catalog_flow;
 mod catalog_lifecycle;
 mod catalog_upgrade;
 mod recovery_screen;
+mod rename_flow;
 use recovery_screen::{restore_and_reopen, RecoveryOutcome, RecoveryScreen};
+mod app_shell;
 #[cfg(test)]
 mod catalog_tests;
 mod clip_overlay;
 mod color_wheel;
+mod copy_flow;
 mod crop;
 mod crop_rotate;
 mod cull_toast;
@@ -64,13 +67,17 @@ mod logging;
 mod mask_geometry;
 mod mask_types;
 mod module_switcher;
+mod originals_flow;
 mod overlays;
 mod panic_recovery;
 mod panic_worker;
 mod platform;
 mod preview_state;
+mod repaint;
 mod settings;
 mod snapshot;
+#[cfg(feature = "stress-harness")]
+mod stress_harness;
 mod subject_select;
 mod tag_input;
 mod tasks;
@@ -99,10 +106,12 @@ mod ui_mask_interact;
 mod ui_masking_component;
 mod ui_masking_list;
 mod ui_move_mask;
+mod ui_originals;
 mod ui_preview;
 mod ui_preview_choice;
 mod ui_process;
 mod ui_progress;
+mod ui_rename;
 mod ui_screen;
 mod ui_settings_overlay;
 mod ui_thumbs;
@@ -219,7 +228,7 @@ pub fn run() -> eframe::Result<()> {
             }
             RpeAppState::Open(Box::new(app))
         }
-        Err(error) => RpeAppState::Recovery(RecoveryScreen::new(catalog_path, error)),
+        Err(error) => RpeAppState::Recovery(Box::new(RecoveryScreen::new(catalog_path, error))),
     };
 
     let gallery = std::env::args().any(|a| a == "--v2")
@@ -267,33 +276,7 @@ fn configure_egui(ctx: &egui::Context) {
 /// At startup, show recovery over an empty workspace until a catalog opens.
 enum RpeAppState {
     Open(Box<RpeApp>),
-    Recovery(RecoveryScreen),
-}
-
-impl eframe::App for RpeAppState {
-    fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
-        match self {
-            RpeAppState::Open(app) => {
-                app.ui(ui, frame);
-                #[cfg(any(windows, target_os = "macos"))]
-                app.preview_state.screen.check_window(ui.ctx(), frame);
-            }
-            RpeAppState::Recovery(screen) => match screen.ui(ui) {
-                RecoveryOutcome::None => {}
-                RecoveryOutcome::Recovered(catalog) => {
-                    *self =
-                        RpeAppState::Open(Box::new(RpeApp::new(catalog).enable_panic_recovery()));
-                    if let RpeAppState::Open(app) = self {
-                        catalog_lifecycle::remember(app);
-                    }
-                }
-                // Same shutdown path as the OS close button / quit shortcut,
-                // rather than a raw process exit from inside a paint callback.
-                RecoveryOutcome::Quit => ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close),
-            },
-        }
-        catalog_lifecycle::process_request(self);
-    }
+    Recovery(Box<RecoveryScreen>),
 }
 
 fn ensure_catalog_parent(path: &Path) -> std::io::Result<()> {
@@ -373,6 +356,9 @@ mod smoke_sort_group;
 #[cfg(test)]
 #[path = "diagnostics_ui_tests.rs"]
 mod diagnostics_ui_tests;
+#[cfg(test)]
+#[path = "glyph_tests.rs"]
+mod glyph_tests;
 
 #[cfg(test)]
 #[path = "panic_recovery_ui_tests.rs"]

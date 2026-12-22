@@ -17,7 +17,12 @@ use std::sync::Arc;
 use std::thread;
 
 use egui::Context;
-use rpe_catalog::{AssetId, Catalog, ImportId, ImportReport, ProbePlan, ProbedFile};
+use rpe_catalog::{AssetId, Catalog, ImportId, ImportReport, LeftBehind, ProbePlan, ProbedFile};
+
+/// Most probed files folded into the catalog per frame. Each is a catalog write
+/// on the UI thread, so an unbounded drain stalls browsing while probes keep
+/// arriving.
+const MAX_PER_PUMP: usize = 64;
 
 /// The result of a finished import, surfaced once via [`Importer::pump`].
 pub enum ImportOutcome {
@@ -27,8 +32,9 @@ pub enum ImportOutcome {
         report: ImportReport,
         cancelled: bool,
     },
-    /// A catalog write failed; the import was abandoned mid-way.
-    Failed(String),
+    /// A catalog write failed and the import was abandoned; `report` covers
+    /// what had already landed. Files copied but not catalogued are removed.
+    Failed { error: String, report: ImportReport },
 }
 
 /// What one [`Importer::pump`] call did this frame.
@@ -62,6 +68,11 @@ struct Job {
     /// The import event this run recorded, if any (see
     /// [`rpe_catalog::Catalog::begin_import`]).
     import_id: Option<ImportId>,
+    /// Files the run wrote and could not take back.
+    left_behind: LeftBehind,
+    /// A catalog write failed. The worker is winding down, and its results are
+    /// dropped so that their files are removed before the outcome is reported.
+    failed: Option<String>,
 }
 
 impl Importer {
@@ -118,6 +129,8 @@ impl Importer {
                 ..ImportReport::default()
             },
             import_id,
+            left_behind: plan.left_behind(),
+            failed: None,
         });
         let ctx = ctx.clone();
         thread::spawn(move || {
@@ -125,7 +138,9 @@ impl Importer {
                 let _ = tx.send(file);
                 ctx.request_repaint(); // wake the UI to fold this file in
             });
-            // tx drops here; pump() sees Disconnected and finishes the import.
+            // tx drops last; pump() sees Disconnected and finishes the import. By
+            // then the plan has let go of files that nothing uses.
+            drop(plan);
             drop(tx);
             ctx.request_repaint();
         });
@@ -139,8 +154,10 @@ impl Importer {
         let Some(job) = self.in_flight.as_mut() else {
             return pump;
         };
-        loop {
+        // A backlog carries over: the app repaints while an import is busy.
+        for _ in 0..MAX_PER_PUMP {
             match job.rx.try_recv() {
+                Ok(_) if job.failed.is_some() => {}
                 Ok(file) => {
                     job.done += 1;
                     let before = job.report.imported.len();
@@ -148,9 +165,8 @@ impl Importer {
                         rpe_catalog::insert_probed(catalog, file, job.import_id, &mut job.report)
                     {
                         job.cancel.store(true, Ordering::Relaxed);
-                        self.in_flight = None;
-                        pump.finished = Some(ImportOutcome::Failed(e.to_string()));
-                        return pump;
+                        job.failed = Some(e.to_string());
+                        continue;
                     }
                     let new = &job.report.imported[before..];
                     pump.catalog_changed |= !new.is_empty();
@@ -158,15 +174,22 @@ impl Importer {
                 }
                 Err(TryRecvError::Empty) => return pump, // worker still probing
                 Err(TryRecvError::Disconnected) => {
-                    let job = self.in_flight.take().expect("job is in flight");
-                    pump.finished = Some(ImportOutcome::Done {
-                        report: job.report,
-                        cancelled: job.cancel.load(Ordering::Relaxed),
+                    let mut job = self.in_flight.take().expect("job is in flight");
+                    job.report.not_started = job.total - job.done;
+                    job.report.left_behind = job.left_behind.take();
+                    let report = job.report;
+                    pump.finished = Some(match job.failed {
+                        Some(error) => ImportOutcome::Failed { error, report },
+                        None => ImportOutcome::Done {
+                            report,
+                            cancelled: job.cancel.load(Ordering::Relaxed),
+                        },
                     });
                     return pump;
                 }
             }
         }
+        pump
     }
 }
 
@@ -198,6 +221,8 @@ pub fn hand_driven_with_import(
                 ..ImportReport::default()
             },
             import_id,
+            left_behind: LeftBehind::default(),
+            failed: None,
         }),
     };
     (importer, tx, cancel)
@@ -206,6 +231,24 @@ pub fn hand_driven_with_import(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_backlog_of_probes_is_folded_in_over_several_frames() {
+        let dir = tempfile::tempdir().unwrap();
+        let catalog = Catalog::open_in_memory().unwrap();
+        let total = 2 * MAX_PER_PUMP + 1;
+        let (mut importer, tx, _) = hand_driven(total);
+        for n in 0..total {
+            tx.send(probed_garbage(dir.path(), &format!("{n}.arw")))
+                .unwrap();
+        }
+        drop(tx);
+        for folded in [MAX_PER_PUMP, 2 * MAX_PER_PUMP] {
+            assert!(importer.pump(&catalog).finished.is_none());
+            assert_eq!(importer.progress(), Some((folded, total)));
+        }
+        assert!(importer.pump(&catalog).finished.is_some());
+    }
 
     /// Probe one real (garbage) file synchronously into a `ProbedFile`.
     fn probed_garbage(dir: &std::path::Path, name: &str) -> ProbedFile {

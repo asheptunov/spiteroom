@@ -344,7 +344,7 @@ fn folder_tree_triangle_collapses_descendants_and_persists() {
 
     // Clicking the collapse triangle hides the descendant and records the
     // collapse (keyed by the parent's own path) — without filtering.
-    harness.get_by_label("▾").click();
+    harness.get_by_label("⏷").click();
     harness.run();
     assert!(
         harness
@@ -373,7 +373,7 @@ fn folder_tree_triangle_collapses_descendants_and_persists() {
         .contains(&PathBuf::from("/photos")));
 
     // Expanding restores the descendant.
-    harness.get_by_label("▸").click();
+    harness.get_by_label("⏵").click();
     harness.run();
     assert!(harness
         .state()

@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "id": "564",
+  "section": "Added",
+  "area": "Library",
+  "surface": "app",
+  "platforms": [
+    "all"
+  ],
+  "summary": "Use Rename photo in a photo’s right-click menu to rename the file with its matching XMP sidecar, and undo it from the Library."
+}

@@ -22,7 +22,7 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
+use std::sync::mpsc::{self, Receiver, Sender, SyncSender, TryRecvError};
 use std::sync::Arc;
 use std::thread;
 use std::time::Instant;
@@ -133,9 +133,13 @@ impl Response {
     }
 }
 
+/// Requests waiting for a busy worker. Past this, the newest edit is sent on a
+/// later frame, so holding a key cannot grow the queue.
+const REQUEST_DEPTH: usize = 8;
+
 /// The background render worker's UI-side handles.
 struct Worker {
-    tx: Sender<Request>,
+    tx: SyncSender<Request>,
     rx: Receiver<Response>,
 }
 
@@ -295,7 +299,7 @@ impl LivePreview {
             };
             let reuse = req.reuse_base.is_some();
             if let Some(w) = &self.worker {
-                if w.tx.send(req).is_ok() {
+                if w.tx.try_send(req).is_ok() {
                     self.cancel = Some(cancel);
                     self.requested = Some(desired);
                     self.in_flight = true;
@@ -517,7 +521,7 @@ impl LivePreview {
         if self.worker.is_some() {
             return;
         }
-        let (req_tx, req_rx) = mpsc::channel::<Request>();
+        let (req_tx, req_rx) = mpsc::sync_channel::<Request>(REQUEST_DEPTH);
         let (resp_tx, resp_rx) = mpsc::channel::<Response>();
         let ctx = ctx.clone();
         let gate = self.status.ai_gate.clone();
@@ -545,6 +549,8 @@ pub(crate) fn set_denoise_gate(
 
 #[path = "develop_preview_native.rs"]
 pub(crate) mod native;
+#[path = "develop_preview_recovery.rs"]
+mod recovery;
 #[path = "develop_preview_screen.rs"]
 mod screen;
 #[path = "develop_preview_worker.rs"]
@@ -565,3 +571,7 @@ mod fidelity_tests;
 #[cfg(test)]
 #[path = "develop_preview_denoise_tests.rs"]
 mod denoise_tests;
+
+#[cfg(test)]
+#[path = "develop_preview_stress_tests.rs"]
+mod stress_tests;

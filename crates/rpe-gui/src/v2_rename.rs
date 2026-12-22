@@ -5,7 +5,6 @@ struct Draft {
     src: std::path::PathBuf,
     text: String,
     focus: bool,
-    error: String,
 }
 fn key() -> Id {
     Id::new("rename source photo")
@@ -22,7 +21,6 @@ pub(crate) fn start(app: &RpeApp, ctx: &egui::Context, id: AssetId) {
             .to_string_lossy()
             .into_owned(),
         focus: true,
-        error: String::new(),
     };
     ctx.data_mut(|d| d.insert_temp(key(), draft));
     ctx.request_repaint();
@@ -34,11 +32,20 @@ pub(crate) fn open(ctx: &egui::Context) -> bool {
     ctx.data(|d| d.get_temp::<Draft>(key()).is_some())
 }
 
+/// Below this width the floating lens buttons cover the header field.
+const HEADER_FIELD_MIN_WIDTH: f32 = 900.;
+
+/// The filename field in the workspace header. The dialog takes over where the
+/// field does not fit, and when a name needs an explanation.
 pub(super) fn editor(app: &mut RpeApp, ui: &mut Ui) -> bool {
     let Some(mut draft) = ui.data_mut(|d| d.remove_temp::<Draft>(key())) else {
         return false;
     };
     if app.asset(draft.asset).is_none_or(|a| a.path != draft.src) {
+        return false;
+    }
+    if ui.ctx().content_rect().width() < HEADER_FIELD_MIN_WIDTH {
+        app.overlays.rename.explain(&draft.src, draft.text, None);
         return false;
     }
     let mut out = egui::TextEdit::singleline(&mut draft.text)
@@ -69,21 +76,13 @@ pub(super) fn editor(app: &mut RpeApp, ui: &mut Ui) -> bool {
         return true;
     }
     if save {
-        match rpe_catalog::rename::photo(&app.session.catalog, &draft.src, &draft.text) {
-            Ok(_) => {
-                app.reload_assets();
-                return true;
-            }
-            Err(e) => {
-                app.reload_assets();
-                app.status = e.clone();
-                draft.error = e;
-                draft.focus = true;
-            }
+        let result = crate::rename_flow::submit(app, &draft.src, &draft.text, Default::default());
+        if let Err(problem) = result {
+            app.overlays
+                .rename
+                .explain(&draft.src, draft.text, Some(problem));
         }
-    }
-    if !draft.error.is_empty() {
-        r.response.on_hover_text(&draft.error);
+        return true;
     }
     ui.data_mut(|d| d.insert_temp(key(), draft));
     true

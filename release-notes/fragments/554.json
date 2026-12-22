@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "id": "554",
+  "section": "Fixed",
+  "area": "Import",
+  "surface": "app",
+  "platforms": [
+    "all"
+  ],
+  "summary": "Importing burst frames as separate DNGs now keeps the original RAW file unless you choose to move it to the Trash/Recycle Bin."
+}

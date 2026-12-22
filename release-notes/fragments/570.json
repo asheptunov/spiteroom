@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "id": "570",
+  "section": "Fixed",
+  "area": "Performance",
+  "surface": "app",
+  "platforms": [
+    "all"
+  ],
+  "summary": "Spiteroom no longer redraws continuously while idle, and damaged photos that crash preview loading no longer stop other thumbnails from appearing."
+}

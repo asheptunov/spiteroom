@@ -1,3 +1,5 @@
+use std::path::PathBuf;
+
 use crate::integrity::IntegrityReport;
 
 /// Errors from the catalog layer.
@@ -70,6 +72,16 @@ pub enum CatalogError {
     #[error("catalog integrity check failed: {0:?}")]
     IntegrityFailed(IntegrityReport),
 
+    /// An import failed, and some files it wrote could not be removed again.
+    #[error(
+        "{cause}. The import could not remove these unused files: {}",
+        left_files(files)
+    )]
+    ImportLeftFiles {
+        cause: Box<CatalogError>,
+        files: Vec<(PathBuf, String)>,
+    },
+
     #[error("tag name cannot be empty")]
     EmptyTagName,
 
@@ -77,4 +89,26 @@ pub enum CatalogError {
     TagNotFound(String),
 }
 
+fn left_files(files: &[(PathBuf, String)]) -> String {
+    let line = |(path, reason): &(PathBuf, String)| format!("{} ({reason})", path.display());
+    files.iter().map(line).collect::<Vec<_>>().join(", ")
+}
+
 pub type Result<T> = std::result::Result<T, CatalogError>;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_failed_import_names_the_files_it_left() {
+        let files = ["a.dng", "b.dng"].map(|f| (PathBuf::from(f), "locked".to_string()));
+        let error = CatalogError::ImportLeftFiles {
+            cause: Box::new(CatalogError::EmptyTagName),
+            files: files.into(),
+        };
+        let text = error.to_string();
+        assert!(text.starts_with("tag name cannot be empty. "));
+        assert!(text.ends_with("a.dng (locked), b.dng (locked)"), "{text}");
+    }
+}

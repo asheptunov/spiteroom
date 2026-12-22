@@ -105,6 +105,7 @@ pub(crate) fn process_request(state: &mut RpeAppState) {
                         next.status =
                             "Catalog upgraded; its previous database was backed up.".into();
                     }
+                    rename_flow::recovered(&mut next, report.renames);
                     remember(&mut next);
                     if next.catalog_flow.saved_library.is_empty() {
                         next.settings_flow.settings.collapsed_folders.clear();
@@ -134,10 +135,10 @@ pub(crate) fn process_request(state: &mut RpeAppState) {
             };
             // Drop the entire app, including its SQLite connection and worker receivers,
             // before replacing any files (required by Windows file locking).
-            *state = RpeAppState::Recovery(RecoveryScreen::new(
+            *state = RpeAppState::Recovery(Box::new(RecoveryScreen::new(
                 path.clone(),
                 "Restoring catalog".into(),
-            ));
+            )));
             match restore_and_reopen(&path, &backup.path) {
                 Ok(catalog) => {
                     let mut next = RpeApp::new_with_settings_path(catalog, settings_path)
@@ -147,6 +148,7 @@ pub(crate) fn process_request(state: &mut RpeAppState) {
                         "Catalog restored. Previous contents preserved at {}",
                         safety.path.display()
                     );
+                    rename_flow::check(&mut next);
                     remember(&mut next);
                     *state = RpeAppState::Open(Box::new(next));
                 }
@@ -162,13 +164,13 @@ pub(crate) fn process_request(state: &mut RpeAppState) {
                         *state = RpeAppState::Open(Box::new(next));
                     }
                     Err(rollback) => {
-                        *state = RpeAppState::Recovery(RecoveryScreen::new(
+                        *state = RpeAppState::Recovery(Box::new(RecoveryScreen::new(
                             path,
                             format!(
                                 "{e}; recovery failed: {rollback}. Preserved database: {}",
                                 safety.path.display()
                             ),
-                        ))
+                        )))
                     }
                 },
             }

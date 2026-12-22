@@ -150,7 +150,13 @@ pub(crate) fn perform_backup_with(
         let mut dst_conn = Connection::open(&partial)?;
         prepare(&dst_conn)?;
         let backup = Backup::new(conn, &mut dst_conn)?;
-        backup.run_to_completion(100, Duration::from_millis(50), None)?;
+        // Copy everything in one step. Pausing between small steps held up the
+        // launch of a large catalog for a minute (#576), and gains nothing: in
+        // WAL mode, which catalogs use wherever the file system supports it,
+        // the copy does not block writers, and a write between two steps would
+        // restart it. The pause only applies while another connection holds a
+        // lock.
+        backup.run_to_completion(i32::MAX, Duration::from_millis(50), None)?;
         Ok(())
     })()
     .and_then(|()| Ok(std::fs::rename(&partial, &dest)?));
@@ -251,6 +257,29 @@ pub(crate) fn prune_backup_list(backups: Vec<BackupInfo>) -> Result<Vec<BackupIn
         removed.push(info.clone());
     }
     Ok(removed)
+}
+
+/// Remove unfinished backups of this catalog that a killed process left. One
+/// from the last day is kept, because another process may still be writing it.
+/// Best-effort: a file that cannot be removed is tried again next time.
+pub(crate) fn remove_abandoned(catalog_path: &Path) {
+    let Ok(entries) = std::fs::read_dir(backups_dir(catalog_path)) else {
+        return;
+    };
+    let stem = stem_or(catalog_path, "catalog");
+    for path in entries.flatten().map(|entry| entry.path()) {
+        let extension = path.extension().and_then(|e| e.to_str());
+        if !matches!(extension, Some("partial" | "partial-journal")) {
+            continue;
+        }
+        let finished = path.with_extension("rpedb");
+        let owner = finished.file_stem().and_then(|s| s.to_str());
+        let owner = owner.and_then(|s| s.rsplitn(4, '-').nth(3));
+        let abandoned = parse_backup_file(&finished).is_some_and(|b| b.age_seconds() >= 86_400);
+        if owner == Some(stem) && abandoned {
+            let _ = std::fs::remove_file(&path);
+        }
+    }
 }
 
 /// Restore `catalog_path` from `backup_path`. The catalog must NOT be open

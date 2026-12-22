@@ -187,14 +187,14 @@ impl RpeApp {
                 // Reorder controls: ▲ moves a mask earlier (painted under), ▼
                 // later (painted on top). Disabled at the ends.
                 if ui
-                    .add_enabled(i > 0, egui::Button::new("▲").small())
+                    .add_enabled(i > 0, egui::Button::new("⏶").small())
                     .on_hover_text("Move up (apply earlier / under)")
                     .clicked()
                 {
                     *mask_action = Some(MaskAction::Move(i, i - 1));
                 }
                 if ui
-                    .add_enabled(i + 1 < count, egui::Button::new("▼").small())
+                    .add_enabled(i + 1 < count, egui::Button::new("⏷").small())
                     .on_hover_text("Move down (apply later / on top)")
                     .clicked()
                 {
@@ -237,21 +237,9 @@ impl RpeApp {
                             .on_hover_text(ai.tooltip())
                             .clicked()
                         {
-                            self.subject_error = None;
-                            self.subject.start(
-                                ui.ctx(),
-                                (path.clone(), self.asset(*id).map_or(0, |a| a.frame_index)),
-                                self.session.catalog.path(),
-                                self.develop.working().clone(),
-                                subject_select::SubjectTarget {
-                                    asset: *id,
-                                    kind: subject_select::SubjectTargetKind::NewMask,
-                                    // A new mask's single component is the base; op is ignored.
-                                    op: CombineOp::Add,
-                                    ai,
-                                    anchor: self.develop.working().crop.unwrap_or_default(),
-                                },
-                            );
+                            let kind = subject_select::SubjectTargetKind::NewMask;
+                            let photo = (*id, path.clone());
+                            self.start_subject(ui.ctx(), photo, kind, CombineOp::Add, ai);
                             ui.close();
                         }
                     }
