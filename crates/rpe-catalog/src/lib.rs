@@ -6,6 +6,7 @@
 //! state). A [`Session`] models the headless interface stages a view binds to.
 
 pub mod backup;
+pub mod backup_summary;
 pub mod collections;
 pub mod compatibility;
 mod copy_out;
@@ -31,6 +32,7 @@ pub mod trash;
 pub mod volume;
 
 pub use backup::{list_backups, prune_backups, restore_backup, BackupInfo, BackupReason};
+pub use backup_summary::{summarize_backup, BackupSummary};
 pub use copy_out::{copy_files, CopyReport, Source};
 pub use deletion::{delete_from_disk, DeletionReport};
 pub use error::{CatalogError, Result};

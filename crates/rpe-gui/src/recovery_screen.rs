@@ -3,6 +3,18 @@ use super::*;
 
 use crate::catalog_upgrade::{dialog, TITLE};
 
+#[path = "recovery_list.rs"]
+mod list;
+#[path = "recovery_restore.rs"]
+mod restore;
+use list::Summaries;
+use restore::{details, follow, Failure};
+pub(crate) use restore::{open_copy, restore_and_reopen};
+
+#[cfg(test)]
+#[path = "recovery_screen_tests.rs"]
+mod tests;
+
 #[derive(Clone, Copy, PartialEq)]
 enum Page {
     Workspace,
@@ -13,11 +25,12 @@ enum Page {
 /// Keep the workspace empty until a catalog opens successfully.
 pub(crate) struct RecoveryScreen {
     page: Page,
-    create_error: Option<String>,
+    create_error: Option<Failure>,
     catalog_path: PathBuf,
     pub(crate) error: String,
     pub(crate) backups: Vec<BackupInfo>,
-    restore_error: Option<String>,
+    restore_error: Option<Failure>,
+    summaries: Summaries,
     confirm: Option<BackupInfo>,
     pub(crate) upgrade: Option<Box<crate::catalog_upgrade::Notice>>,
 }
@@ -33,7 +46,10 @@ impl RecoveryScreen {
         let catalog_path = catalog_flow::absolute(&catalog_path).unwrap_or(catalog_path);
         let (backups, restore_error) = match rpe_catalog::list_backups(&catalog_path) {
             Ok(backups) => (backups, None),
-            Err(error) => (Vec::new(), Some(format!("Couldn't list backups: {error}"))),
+            Err(error) => {
+                let failure = Failure::new("Couldn’t list backups.", error.to_string());
+                (Vec::new(), Some(failure))
+            }
         };
         Self {
             page: Page::Notice,
@@ -43,6 +59,7 @@ impl RecoveryScreen {
             error,
             backups,
             restore_error,
+            summaries: Summaries::default(),
             confirm: None,
         }
     }
@@ -70,7 +87,7 @@ impl RecoveryScreen {
                     if ui.button("Open catalog…").clicked() {
                         outcome = self.pick(false);
                     }
-                    if ui.button("New catalog…").clicked() {
+                    if follow(ui.button("New catalog…")).clicked() {
                         outcome = self.pick(true);
                     }
                     if ui.button("Recovery options").clicked() {
@@ -85,37 +102,53 @@ impl RecoveryScreen {
         match self.page {
             Page::Workspace => {}
             Page::Notice => {
-                if dialog(&ctx, TITLE, |ui| {
-                    if let Some(notice) = &mut self.upgrade {
-                        notice.show(ui, true);
-                    } else {
-                        ui.label(&self.error);
-                        if ui.button("Retry").clicked() {
-                            let path = self.catalog_path.clone();
-                            outcome = self.open(path, false);
-                        }
-                    }
-                    if let Some(e) = &self.create_error {
-                        ui.colored_label(ui.visuals().error_fg_color, e);
-                    }
-                    ui.horizontal_wrapped(|ui| {
-                        if ui.button("Open another catalog…").clicked() {
-                            outcome = self.pick(false);
-                        }
-                        if ui.button("New catalog…").clicked() {
-                            outcome = self.pick(true);
-                        }
-                        if (!self.backups.is_empty() || self.restore_error.is_some())
-                            && ui.button("Backups").clicked()
-                        {
-                            self.page = Page::Backups;
-                        }
-                    });
-                }) {
+                if dialog(&ctx, TITLE, |ui| outcome = self.notice(ui)) {
                     self.page = Page::Workspace;
                 }
             }
             Page::Backups => outcome = self.backup_dialog(&ctx),
+        }
+        outcome
+    }
+
+    /// The explanation and every action come before the error text, so a long
+    /// error never pushes them out of a small window.
+    fn notice(&mut self, ui: &mut egui::Ui) -> RecoveryOutcome {
+        let mut outcome = RecoveryOutcome::None;
+        let upgrading = self.upgrade.is_some();
+        if let Some(notice) = &mut self.upgrade {
+            notice.show(ui, true);
+        }
+        if let Some(failure) = &self.create_error {
+            ui.colored_label(ui.visuals().error_fg_color, failure.summary);
+        } else if !upgrading {
+            ui.label(if self.backups.is_empty() {
+                "Spiteroom couldn’t open this catalog."
+            } else {
+                "Spiteroom couldn’t open this catalog. Try again or restore a backup."
+            });
+        }
+        ui.horizontal_wrapped(|ui| {
+            if !upgrading && follow(ui.button("Retry")).clicked() {
+                let path = self.catalog_path.clone();
+                outcome = self.open(path, false);
+            }
+            if follow(ui.button("Open another catalog…")).clicked() {
+                outcome = self.pick(false);
+            }
+            if follow(ui.button("New catalog…")).clicked() {
+                outcome = self.pick(true);
+            }
+            if (!self.backups.is_empty() || self.restore_error.is_some())
+                && follow(ui.button("Backups")).clicked()
+            {
+                self.page = Page::Backups;
+            }
+        });
+        match &self.create_error {
+            Some(failure) => details(ui, &failure.detail),
+            None if !upgrading => details(ui, &self.error),
+            None => {}
         }
         outcome
     }
@@ -137,7 +170,8 @@ impl RecoveryScreen {
             Ok((cat, _)) => RecoveryOutcome::Recovered(cat),
             Err(error) => {
                 if create {
-                    self.create_error = Some(error);
+                    let summary = "Couldn’t create that catalog. Try another location.";
+                    self.create_error = Some(Failure::new(summary, error));
                     self.page = Page::Notice;
                 } else {
                     *self = Self::new(path, error);
@@ -151,18 +185,24 @@ impl RecoveryScreen {
         let mut outcome = RecoveryOutcome::None;
         let mut back = false;
         let copying = self.upgrade.is_some();
+        self.summaries.update(ctx, &self.backups);
         if let Some(backup) = self.confirm.clone() {
             let close = dialog(ctx, "Restore backup?", |ui| {
                 let date = backup.created_at_display();
-                ui.label(format!("Restore the backup from {date}? You’ll lose later changes. Spiteroom will keep a copy of the current catalog."));
+                ui.label(format!(
+                    "Restore the backup from {date}? You’ll lose later changes. \
+                     Spiteroom will keep a copy of the current catalog."
+                ));
+                let summary = self.summaries.get(&backup);
+                ui.strong(format!("This backup: {}", list::describe(summary)));
                 ui.horizontal(|ui| {
-                    if ui.button("Cancel").clicked() {
+                    if follow(ui.button("Cancel")).clicked() {
                         self.confirm = None;
                     }
-                    if ui.button(v2::destructive(ui, "Restore")).clicked() {
+                    if follow(ui.button(v2::destructive(ui, "Restore"))).clicked() {
                         match restore_and_reopen(&self.catalog_path, &backup.path) {
                             Ok(cat) => outcome = RecoveryOutcome::Recovered(cat),
-                            Err(e) => self.restore_error = Some(e),
+                            Err(e) => self.failed(e),
                         }
                         self.confirm = None;
                     }
@@ -174,85 +214,45 @@ impl RecoveryScreen {
             return outcome;
         }
         let close = dialog(ctx, "Catalog backups", |ui| {
+            back = follow(ui.button("Back")).clicked();
             if copying {
                 ui.label("Open a backup as a separate catalog.");
             }
-            if let Some(e) = &self.restore_error {
-                ui.colored_label(ui.visuals().error_fg_color, e);
+            if let Some(failure) = &self.restore_error {
+                ui.colored_label(ui.visuals().error_fg_color, failure.summary);
             }
-            egui::ScrollArea::vertical()
-                .id_salt("backup list")
-                .max_height((ctx.content_rect().height() - 285.).clamp(72., 320.))
-                .auto_shrink([false, true])
-                .show(ui, |ui| {
-                    for backup in &self.backups {
-                        ui.horizontal_wrapped(|ui| {
-                            ui.label(backup.created_at_display())
-                                .on_hover_text(backup.path.display().to_string());
-                            ui.weak(backup.reason.as_str());
-                            if copying {
-                                if ui.button("Open a copy").clicked() {
-                                    match open_copy(&self.catalog_path, &backup.path) {
-                                        Ok(cat) => outcome = RecoveryOutcome::Recovered(cat),
-                                        Err(e) => self.restore_error = Some(e),
-                                    }
-                                }
-                            } else if ui.button("Restore…").clicked() {
-                                self.confirm = Some(backup.clone());
-                            }
-                        });
+            let action = if copying { "Open a copy" } else { "Restore…" };
+            let mut chosen = None;
+            for backup in &self.backups {
+                ui.push_id(&backup.path, |ui| {
+                    if list::row(ui, backup, self.summaries.get(backup), action) {
+                        chosen = Some(backup.clone());
                     }
                 });
-            back = ui.button("Back").clicked();
+            }
+            if let Some(failure) = &self.restore_error {
+                details(ui, &failure.detail);
+            }
+            match chosen {
+                Some(backup) if copying => match open_copy(&self.catalog_path, &backup.path) {
+                    Ok(cat) => outcome = RecoveryOutcome::Recovered(cat),
+                    Err(e) => self.failed(e),
+                },
+                Some(backup) => self.confirm = Some(backup),
+                None => {}
+            }
         });
         if close || back {
             self.page = Page::Notice;
         }
         outcome
     }
-}
 
-/// Restore `catalog_path` from `backup_path` and reopen it, folding both
-/// steps' errors into one message for the recovery screen to display.
-pub(crate) fn restore_and_reopen(
-    catalog_path: &Path,
-    backup_path: &Path,
-) -> Result<Catalog, String> {
-    rpe_catalog::management::validate(backup_path)
-        .map_err(|e| format!("backup validation failed: {e}"))?;
-    let preserved = rpe_catalog::restore_backup(catalog_path, backup_path)
-        .map_err(|e| format!("restore failed: {e}"))?;
-    rpe_catalog::management::open_existing(catalog_path)
-        .map(|(catalog, _)| catalog)
-        .map_err(|e| {
-            format!(
-                "Restored catalog couldn't reopen: {e}. Previous database preserved at {}",
-                preserved.display()
-            )
-        })
-}
-
-/// Future catalogs stay in place, even if the user opens an older backup.
-pub(crate) fn open_copy(original: &Path, backup: &Path) -> Result<Catalog, String> {
-    rpe_catalog::management::validate(backup).map_err(|_| {
-        "This backup can’t be opened with this build. Try an earlier backup.".to_owned()
-    })?;
-    let name = original.file_stem().unwrap_or_default().to_string_lossy();
-    let copy = original.with_file_name(format!(
-        "{name} recovered {}.rpedb",
-        chrono::Local::now().format("%Y%m%d-%H%M%S-%6f")
-    ));
-    let mut src = std::fs::File::open(backup).map_err(|e| e.to_string())?;
-    let mut out = std::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&copy)
-        .map_err(|e| e.to_string())?;
-    let written = std::io::copy(&mut src, &mut out).and_then(|_| out.sync_all());
-    drop(out);
-    if let Err(e) = written {
-        let _ = std::fs::remove_file(&copy);
-        return Err(format!("Couldn’t copy the backup. {e}"));
+    /// Keep the list on screen, including any backup the attempt just made.
+    fn failed(&mut self, failure: Failure) {
+        if let Ok(backups) = rpe_catalog::list_backups(&self.catalog_path) {
+            self.backups = backups;
+        }
+        self.restore_error = Some(failure);
     }
-    catalog_lifecycle::open_path(&copy, false).map(|(cat, _)| cat)
 }
