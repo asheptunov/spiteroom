@@ -317,18 +317,24 @@ fn standard_sharpening_keeps_a_single_code_step_smooth_near_white() {
         let mut s = edit(V9, -100.);
         s.exposure = -2.;
         let mut saved = s.clone();
+        // This positive control predates both the rounding correction
+        // and the X-Trans sampling change.
         saved.smooth_low_bit_edges = false;
+        saved.balance_xtrans_guide = false;
         let json = saved.to_json().unwrap();
         assert!(!json.contains("smooth_low_bit_edges"));
         let mut old = DevelopSettings::from_json(&json).unwrap();
         assert!(!old.upgrade_process());
         let [a, b] = pair.each_ref().map(|raw| render(raw, &old, 1));
         assert_eq!(a.iter().zip(&b).map(|(x, y)| x.abs_diff(*y)).max(), Some(3));
-        for (color, amount) in [(25., 40.), (0., 40.), (25., 0.), (0., 0.)] {
-            s.color_nr = color;
-            s.sharpen.amount = amount;
-            let [a, b] = pair.each_ref().map(|raw| render(raw, &s, 1));
-            assert_delta(&a, &b, 2, pattern);
+        for balanced in [false, true] {
+            s.balance_xtrans_guide = balanced;
+            for (color, amount) in [(25., 40.), (0., 40.), (25., 0.), (0., 0.)] {
+                s.color_nr = color;
+                s.sharpen.amount = amount;
+                let [a, b] = pair.each_ref().map(|raw| render(raw, &s, 1));
+                assert_delta(&a, &b, 2, pattern);
+            }
         }
     }
 }
