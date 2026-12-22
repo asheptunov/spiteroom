@@ -91,6 +91,10 @@ def main():
         sys.exit("classic UI uses OpenGL; pick its adapter in the operating system settings")
     out = (args.out or root / "results" / f"{args.mode}-{args.ui}-{int(time.time())}").resolve()
     out.mkdir(parents=True, exist_ok=True)
+    if probes.screen_locked():
+        (out / "verdict.txt").write_text(analyze.LOCKED + "\n", encoding="utf-8")
+        print(analyze.LOCKED)
+        return analyze.NOT_MEASURED_EXIT
     app_csv = root / "app.csv"
     app_csv.unlink(missing_ok=True)
 
@@ -98,6 +102,7 @@ def main():
     if args.ui == "v2":
         command.append("--v2")
     seen, last_progress, hung = None, time.monotonic(), False
+    locked = False
     with open(out / "app.log", "wb") as log, open(out / "samples.csv", "w", newline="") as samples:
         process = subprocess.Popen(
             command, env=environment(root, args), stdout=log, stderr=log
@@ -108,6 +113,7 @@ def main():
         try:
             while process.poll() is None:
                 time.sleep(1)
+                locked = locked or probes.screen_locked() is True
                 row, _ = last_row(app_csv)
                 marker = None if row is None else row["elapsed_s"]
                 if marker != seen:
@@ -137,6 +143,7 @@ def main():
         "exit_code": process.returncode,
         "finished": finished,
         "hung": hung,
+        "screen_locked": locked,
     }
     (out / "run.json").write_text(json.dumps(outcome, indent=2), encoding="utf-8")
     return analyze.report(out)

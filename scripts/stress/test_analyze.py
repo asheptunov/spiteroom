@@ -1,8 +1,17 @@
 """`python -m unittest discover -s scripts/stress` (#529)."""
 
+import contextlib
+import io
+from pathlib import Path
+import sys
+import tempfile
 import unittest
+from unittest import mock
 
 import analyze
+import denoise_memory
+import probes
+import run as driver
 
 DONE = {"exit_code": 0, "finished": True, "hung": False}
 
@@ -42,6 +51,36 @@ class Judge(unittest.TestCase):
     def test_a_throttled_window_fails(self):
         self.assertIn("4 frames a second", analyze.judge(DONE, run(fps=4))[0])
 
+    def test_a_locked_session_is_not_measured_rather_than_failed(self):
+        locked = {**DONE, "screen_locked": True}
+        self.assertEqual(analyze.judge(locked, run(fps=4)), [])
+        failures = analyze.judge(locked, run(fps=4, stuck=2))
+        self.assertTrue(any("never drained" in f for f in failures))
+        self.assertFalse(any("frames a second" in f for f in failures))
+
+    def test_only_a_known_locked_flag_counts_as_locked(self):
+        self.assertIs(probes.locked_from_flags(1, 0), True)
+        self.assertIs(probes.locked_from_flags(1, 1), False)
+        self.assertIsNone(probes.locked_from_flags(1, -1))
+        self.assertIsNone(probes.locked_from_flags(0, 0))
+
+    def test_a_locked_session_at_the_start_launches_nothing(self):
+        with tempfile.TemporaryDirectory() as folder:
+            database = Path(folder, "local", "Spiteroom", "catalog.rpedb")
+            database.parent.mkdir(parents=True)
+            database.touch()
+            out = Path(folder, "out")
+            argv = ["run.py", "--catalog", folder, "--binary", "app", "--out", str(out)]
+            with mock.patch.object(sys, "argv", argv), mock.patch.object(
+                probes, "screen_locked", return_value=True
+            ), mock.patch("subprocess.Popen") as launch, contextlib.redirect_stdout(
+                io.StringIO()
+            ):
+                self.assertEqual(driver.main(), analyze.NOT_MEASURED_EXIT)
+            launch.assert_not_called()
+            verdict = (out / "verdict.txt").read_text(encoding="utf-8")
+            self.assertEqual(verdict.strip(), "not measured: screen locked")
+
     def test_work_that_never_drains_fails(self):
         failures = analyze.judge(DONE, run(stuck=2))
         self.assertTrue(any("never drained" in f for f in failures))
@@ -51,6 +90,17 @@ class Judge(unittest.TestCase):
         self.assertTrue(any("grew" in f for f in failures))
         warm_up = run(cycles=5, memory=lambda c: 200 if c == 0 else 900)
         self.assertEqual(analyze.judge(DONE, warm_up), [])
+
+
+class DenoiseMemory(unittest.TestCase):
+    def test_each_phase_reports_its_peak_and_end(self):
+        rows = [
+            {"phase": "preview", "private_mib": value, "gpu_dedicated_mib": ""}
+            for value in (100.0, 900.0, 400.0)
+        ]
+        self.assertEqual(
+            denoise_memory.peaks(rows), {"preview": {"private_mib": (900.0, 400.0)}}
+        )
 
 
 if __name__ == "__main__":

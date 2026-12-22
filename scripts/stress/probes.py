@@ -18,6 +18,52 @@ def rounded(value):
     return "" if value is None else round(value, 1)
 
 
+def screen_locked():
+    """Whether this session is locked: True, False, or None if it cannot be
+    told. A locked session does not paint its windows normally."""
+    if sys.platform == "win32":
+        return windows_locked()
+    if sys.platform == "darwin":
+        try:
+            text = subprocess.check_output(["ioreg", "-n", "Root", "-d1"], text=True)
+        except (subprocess.SubprocessError, OSError):
+            return None
+        return '"CGSSessionScreenIsLocked"=Yes' in text
+    return None
+
+
+def locked_from_flags(level, flags):
+    """WTSINFOEX level 1: session flags 0 is locked, 1 is unlocked."""
+    return flags == 0 if level == 1 and flags in (0, 1) else None
+
+
+def windows_locked():
+    import ctypes
+    from ctypes import wintypes
+
+    wts = ctypes.WinDLL("wtsapi32")
+    wts.WTSQuerySessionInformationW.argtypes = [
+        wintypes.HANDLE,
+        wintypes.DWORD,
+        ctypes.c_int,
+        ctypes.POINTER(ctypes.c_void_p),
+        ctypes.POINTER(wintypes.DWORD),
+    ]
+    wts.WTSFreeMemory.argtypes = [ctypes.c_void_p]
+    buffer, size = ctypes.c_void_p(), wintypes.DWORD()
+    current_session, info_ex = 0xFFFFFFFF, 25
+    if not wts.WTSQuerySessionInformationW(
+        None, current_session, info_ex, ctypes.byref(buffer), ctypes.byref(size)
+    ):
+        return None
+    try:
+        # Level, padding, then session id, connection state and flags.
+        words = ctypes.cast(buffer, ctypes.POINTER(ctypes.c_int32))
+        return locked_from_flags(words[0], words[4]) if size.value >= 20 else None
+    finally:
+        wts.WTSFreeMemory(buffer)
+
+
 class MacProbe:
     def __init__(self, pid):
         self.pid = pid

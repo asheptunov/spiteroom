@@ -189,6 +189,21 @@ input to the next frame starting, and `first_thumb_ms` from a wheel jump to the
 next newly decoded thumbnail. On macOS the GPU columns describe the whole
 device. Compare a run with a recorded one from the same machine by hand.
 
+A locked session does not paint normally. `run.py` then reports
+`not measured: screen locked` and exits with 2: at the start it launches
+nothing, and if the screen locks during a run the frame rate, latency and
+first-thumbnail figures are dropped while crashes, hangs, idle work and memory
+growth are still judged.
+
+`denoise_memory.py` measures commit and GPU memory before, during and five
+minutes after an AI Denoise preview, then with an export queued. A person does
+the steps it prints (about 15 minutes, quiet and unlocked machine):
+
+```
+cargo build --release -p rpe-gui
+python scripts/stress/denoise_memory.py --catalog <dir> --binary target/release/rpe-gui --models <model-dir>
+```
+
 ## Planned
 
 - `trycmd` CLI transcript suite (the readable regression surface) — #17.

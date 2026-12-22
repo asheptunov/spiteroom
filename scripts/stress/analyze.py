@@ -25,6 +25,11 @@ WARMUP_CYCLES = 1
 TREND_CYCLES = 3
 # A visible window paints far faster than this while being driven.
 MIN_ACTIVE_FPS = 15
+# A locked session does not paint normally, so anything timed by frames means
+# nothing. Exit code 2: not measured, which is neither a pass nor a failure.
+LOCKED = "not measured: screen locked"
+FRAME_TIMED = ["input_p95_ms", "first_thumb_ms"]
+NOT_MEASURED_EXIT = 2
 
 
 def number(value):
@@ -113,16 +118,21 @@ def judge(outcome, rows):
     for phase in ("browse", "jumps", "alternate", "strokes", "import"):
         if not any(r["phase"] == phase for r in rows):
             failures.append(f"the {phase} phase was never sampled")
-    if not any(number(r["first_thumb_ms"]) is not None for r in rows):
-        failures.append("no thumbnail appeared after any jump")
-    return failures + throttled(rows) + drained(tails) + growth(tails)
+    if not outcome.get("screen_locked"):
+        if not any(number(r["first_thumb_ms"]) is not None for r in rows):
+            failures.append("no thumbnail appeared after any jump")
+        failures += throttled(rows)
+    return failures + drained(tails) + growth(tails)
 
 
-def summary(rows):
+def summary(rows, locked=False):
     lines = []
     columns = MEMORY + ["gpu_percent", "cpu_percent", "textures", "thumbs_pending",
                         "thumbs_in_flight", "input_p95_ms", "first_thumb_ms"]
     for column in columns:
+        if locked and column in FRAME_TIMED:
+            lines.append(f"  {column}: {LOCKED}")
+            continue
         values = [v for v in (number(r.get(column)) for r in rows) if v is not None]
         if values:
             lines.append(f"  {column}: median {statistics.median(values):.1f}, max {max(values):.1f}")
@@ -140,12 +150,19 @@ def report(folder):
         rows = list(csv.DictReader(samples))
     failures = judge(outcome, rows)
     verdict = [f"{len(rows)} samples, mode {outcome['mode']}, ui {outcome['ui']}"]
-    verdict += summary(rows)
-    verdict += [f"FAIL: {f}" for f in failures] or ["PASS"]
+    locked = bool(outcome.get("screen_locked"))
+    verdict += summary(rows, locked)
+    verdict += [f"FAIL: {f}" for f in failures]
+    if locked:
+        verdict.append(f"frame rate and latency {LOCKED}")
+    elif not failures:
+        verdict.append("PASS")
     text = "\n".join(verdict)
     (folder / "verdict.txt").write_text(text + "\n", encoding="utf-8")
     print(text)
-    return 1 if failures else 0
+    if failures:
+        return 1
+    return NOT_MEASURED_EXIT if locked else 0
 
 
 if __name__ == "__main__":
