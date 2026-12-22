@@ -51,11 +51,10 @@ fn escape_closes_a_menu_and_leaves_crop_mode_open() {
     for preview in UIS {
         let mut h = launch(app_in_develop().0, preview);
         press(&mut h, Key::R);
-        let popup = egui::Id::new("a menu over the photo");
-        egui::Popup::open_id(&h.ctx, popup);
-        // Any open popup, whatever drew it, is the innermost layer.
-        assert!(egui::Popup::is_id_open(&h.ctx, popup));
+        click(&mut h, "File");
+        assert!(egui::Popup::is_any_open(&h.ctx), "{}", name(preview));
         press(&mut h, Key::Escape);
+        assert!(!egui::Popup::is_any_open(&h.ctx), "{}", name(preview));
         assert!(h.state().crop_edit().is_some(), "{}", name(preview));
     }
 }
@@ -63,8 +62,7 @@ fn escape_closes_a_menu_and_leaves_crop_mode_open() {
 #[test]
 fn escape_in_a_text_field_only_leaves_the_field() {
     let (mut h, ids) = library(3, false);
-    h.state_mut().tag_input.request_focus();
-    settle(&mut h);
+    press(&mut h, Key::T);
     assert!(h.ctx.text_edit_focused());
     press(&mut h, Key::Escape);
     assert!(!h.ctx.text_edit_focused());
@@ -76,8 +74,7 @@ fn escape_in_a_text_field_only_leaves_the_field() {
 #[test]
 fn a_text_field_takes_editing_keys_and_shortcut_letters() {
     let (mut h, ids) = library(2, false);
-    h.state_mut().tag_input.request_focus();
-    settle(&mut h);
+    press(&mut h, Key::T);
     for key in [Key::Delete, Key::Backspace, Key::ArrowLeft, Key::Num3] {
         press(&mut h, key);
     }

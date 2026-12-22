@@ -81,10 +81,13 @@ pub(crate) fn gallery_action(app: &mut RpeApp, side: Side) {
 }
 
 pub(crate) fn capture(app: &RpeApp) -> Vec<(AssetId, CullState)> {
-    if app.session.module() != Module::Library {
+    let targets = app.cull_targets();
+    // A batch set in the editor is undone from the Library. One photo there has
+    // nothing batched to restore.
+    if app.session.module() != Module::Library && targets.len() < 2 {
         return Vec::new();
     }
-    app.cull_targets()
+    targets
         .into_iter()
         .filter_map(|id| Some((id, app.asset(id)?.cull.clone())))
         .collect()

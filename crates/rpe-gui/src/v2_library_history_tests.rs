@@ -6,10 +6,10 @@ use egui::{Key, Modifiers};
 use egui_kittest::kittest::Queryable;
 use rpe_core::DevelopSettings;
 
-fn library(preview: bool) -> (App, Vec<AssetId>) {
+fn launch_on(preview: bool, module: Module) -> (App, Vec<AssetId>) {
     let (mut app, ids) = app_with_photos(3);
-    app.session.enter_module(Module::Library);
-    app.session.select(ids.clone());
+    app.session.set_active(ids[0]);
+    app.session.enter_module(module);
     (launch(app, preview), ids)
 }
 
@@ -20,14 +20,26 @@ fn ratings(h: &App, ids: &[AssetId]) -> Vec<u8> {
         .collect()
 }
 
+fn back_to_library(h: &mut App, preview: bool) {
+    let label = if preview { "Back" } else { "Library" };
+    let button = h
+        .get_by_role_and_label(egui::accesskit::Role::Button, label)
+        .rect();
+    click_at(h, button.center());
+    assert_eq!(h.state().session.module(), Module::Library);
+}
+
+/// Number keys rate in the editor only, so the batch starts there.
 #[test]
 fn a_batch_rating_is_one_undo_that_restores_each_photos_own_rating() {
     for preview in UIS {
-        let (mut h, ids) = library(preview);
+        let (mut h, ids) = launch_on(preview, Module::Develop);
         h.state_mut().set_rating(ids[0], 1);
         h.state_mut().set_rating(ids[1], 2);
-        h.state_mut().rate_selection(5);
-        settle(&mut h);
+        press_with(&mut h, Key::A, Modifiers::COMMAND);
+        press(&mut h, Key::Num5);
+        assert_eq!(ratings(&h, &ids), [5, 5, 5], "{}", name(preview));
+        back_to_library(&mut h, preview);
         undo(&mut h);
         assert_eq!(ratings(&h, &ids), [1, 2, 0], "{}", name(preview));
         redo(&mut h);
@@ -38,10 +50,11 @@ fn a_batch_rating_is_one_undo_that_restores_each_photos_own_rating() {
 #[test]
 fn batch_undo_keeps_a_later_change_and_reports_it() {
     for preview in UIS {
-        let (mut h, ids) = library(preview);
-        h.state_mut().rate_selection(4);
+        let (mut h, ids) = launch_on(preview, Module::Develop);
+        press_with(&mut h, Key::A, Modifiers::COMMAND);
+        press(&mut h, Key::Num4);
         h.state_mut().set_rating(ids[1], 2);
-        settle(&mut h);
+        back_to_library(&mut h, preview);
         undo(&mut h);
         assert_eq!(ratings(&h, &ids), [0, 2, 0], "{}", name(preview));
         assert_eq!(
@@ -53,6 +66,27 @@ fn batch_undo_keeps_a_later_change_and_reports_it() {
     }
 }
 
+#[test]
+fn tagging_several_photos_in_classic_library_is_one_undo() {
+    let (mut h, ids) = launch_on(false, Module::Library);
+    press_with(&mut h, Key::A, Modifiers::COMMAND);
+    press(&mut h, Key::T);
+    h.input_mut().events.push(egui::Event::Text("sky".into()));
+    settle(&mut h);
+    press(&mut h, Key::Enter);
+    let tagged = |h: &App| {
+        let catalog = &h.state().session.catalog;
+        ids.iter()
+            .filter(|&&id| !catalog.tags_for(id).unwrap().is_empty())
+            .count()
+    };
+    assert_eq!(tagged(&h), 3);
+    press(&mut h, Key::Escape);
+    undo(&mut h);
+    assert_eq!(tagged(&h), 0);
+    redo(&mut h);
+    assert_eq!(tagged(&h), 3);
+}
 fn members(h: &App) -> Vec<AssetId> {
     let all = rpe_catalog::collections::list(&h.state().session.catalog).unwrap();
     all.groups[&1].1.iter().copied().collect()
@@ -60,7 +94,7 @@ fn members(h: &App) -> Vec<AssetId> {
 
 #[test]
 fn adding_to_a_collection_is_one_undo_that_keeps_earlier_members() {
-    let (mut h, ids) = library(true);
+    let (mut h, ids) = launch_on(true, Module::Library);
     rpe_catalog::collections::create(&h.state().session.catalog, "Birds", &ids[..1]).unwrap();
     albums::refresh(h.state_mut());
     h.state_mut().review.add = Some(albums::Dialog::Choose(ids.clone()));
@@ -100,7 +134,7 @@ fn pasting_edits_onto_several_photos_is_one_undo() {
         .get_by_role_and_label(egui::accesskit::Role::Button, "Copy edits")
         .rect();
     click_at(&mut h, copy.center());
-    h.state_mut().session.select(ids.clone());
+    press_with(&mut h, Key::A, Modifiers::COMMAND);
     press_with(&mut h, Key::P, chord);
     let exposures = |h: &App| -> Vec<f32> {
         let catalog = &h.state().session.catalog;

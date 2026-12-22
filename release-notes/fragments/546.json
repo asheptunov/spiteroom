@@ -7,5 +7,5 @@
   "platforms": [
     "all"
   ],
-  "summary": "Library Undo now reverses ratings in Classic UI, keyboard users can reach New UI Preview sliders, and open dialogs no longer let shortcuts change the photo behind."
+  "summary": "Keyboard shortcuts no longer change the photo behind an open dialog, and Undo in Classic UI's Library now reverses tag changes."
 }
