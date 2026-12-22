@@ -73,7 +73,7 @@ mod tests {
         let catalog = rpe_catalog::Catalog::open(dir.path().join("Work.rpedb")).unwrap();
         let app = RpeApp::new(catalog);
         let ctx = egui::Context::default();
-        let mut titles = || {
+        let titles = || {
             let output = frame(&ctx, |ui| sync_title(&app, ui.ctx()));
             let commands = &output.viewport_output[&egui::ViewportId::ROOT].commands;
             commands
