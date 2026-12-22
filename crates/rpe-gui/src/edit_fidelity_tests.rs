@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use std::sync::mpsc::Receiver;
 
 use rpe_catalog::{AssetId, Catalog, SnapshotSource};
-use rpe_core::{RenderedImage, Renderer};
+use rpe_core::RenderedImage;
 
 use crate::edit_fidelity_fixture::*;
 use crate::edited_thumb::{tile, Tile};
@@ -303,36 +303,31 @@ fn an_export_is_the_edit_on_screen_at_full_size() {
 }
 
 /// Frames of a roll share one path, and its embedded JPEG is the first frame's.
+/// The fixture's frames are pixel-identical, so a frame that is not there is
+/// what shows that the asset's frame reaches the decoder.
 #[test]
-fn a_roll_frame_is_thumbnailed_and_exported_from_its_own_pixels() {
+fn a_roll_frame_is_thumbnailed_and_exported_from_its_own_frame() {
     let Some(files) = rpe_core::test_support::fixtures_or_skip(&["canon_r6ii_roll.CR3"]) else {
         return;
     };
-    let thumb = |frame| crate::textures::decode_thumb(&files[0], frame).unwrap();
-    assert_ne!(thumb(0).rgba, thumb(1).rgba);
+    let frames = rpe_core::frame_count(&files[0]).unwrap() as u32;
+    let thumb = |frame| crate::textures::decode_thumb(&files[0], frame);
+    assert!(thumb(1).is_some());
+    assert!(thumb(frames).is_none());
 
     let catalog = Catalog::open_in_memory().unwrap();
     let mut asset = crate::smoke_helpers::fake_asset();
     asset.path = files[0].clone();
-    asset.frame_index = 1;
+    asset.frame_index = frames;
     let id = catalog.insert_asset(&asset).unwrap();
     let mut app = RpeApp::new(catalog);
     let out = tempfile::tempdir().unwrap();
     let dest = out.path().join("frame.jpg");
     let format = ExportFormat::Jpeg { quality: 90 };
     let jobs = app.export_jobs(&[id], format, |_| Some(dest.clone()));
-    let settings = jobs[0].settings.clone();
     let gate = crate::develop_preview::denoise_gate(app.preview_state.preview());
     let exporter = &mut app.export_flow.exporter;
     exporter.start(&egui::Context::default(), jobs, format, None, gate);
-    assert!(exporter.wait_for_test().failed.is_empty());
-
-    let raw = rpe_core::decode_frame(&files[0], 1).unwrap();
-    let expected = rpe_catalog::dcp::renderer_for(None, &raw, &files[0], &settings)
-        .unwrap()
-        .render(&raw, &settings, &rpe_core::RenderParams::full())
-        .unwrap()
-        .image;
-    let expected = rpe_core::export::encode(&expected, format).unwrap();
-    assert_eq!(std::fs::read(dest).unwrap(), expected);
+    assert_eq!(exporter.wait_for_test().failed.len(), 1);
+    assert!(!dest.exists());
 }

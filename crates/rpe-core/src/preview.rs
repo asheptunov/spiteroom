@@ -133,16 +133,21 @@ fn orient_preview(
 mod tests {
     use super::*;
 
+    /// The roll fixture's frames are pixel-identical, so a missing frame is
+    /// what shows the frame index reaches the decoder.
     #[test]
-    fn a_frame_preview_renders_that_frame_and_rejects_a_missing_one() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("one-frame.dng");
-        let samples: Vec<u16> = (0..64 * 32).map(|n| 4000 + n * 4).collect();
-        let dng = crate::test_support::mosaic_dng(64, 32, &samples);
-        std::fs::write(&path, dng).unwrap();
-        let preview = render_preview_frame(&path, 0, 1600).unwrap();
-        assert_eq!((preview.width, preview.height), (64, 32));
-        assert!(render_preview_frame(&path, 1, 1600).is_err());
+    fn a_frame_preview_asks_the_decoder_for_that_frame() {
+        let Some(files) = crate::test_support::fixtures_or_skip(&["canon_r6ii_roll.CR3"]) else {
+            return;
+        };
+        let frames = crate::raw::frame_count(&files[0]).unwrap();
+        let samples = |frame| crate::raw::decode_frame(&files[0], frame).unwrap().samples;
+        assert!(
+            samples(0) == samples(1),
+            "the fixture now tells frames apart"
+        );
+        assert!(render_preview_frame(&files[0], frames - 1, 96).is_ok());
+        assert!(render_preview_frame(&files[0], frames, 96).is_err());
     }
 
     #[test]

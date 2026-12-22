@@ -1,8 +1,7 @@
 use super::*;
 use std::time::Duration;
 
-use rpe_core::decode;
-use rpe_core::test_support::fixtures_or_skip;
+use rpe_core::{decode, test_support::fixtures_or_skip};
 
 const ID: AssetId = 1;
 
@@ -118,7 +117,6 @@ fn dcp_worker_with_neutral((raw, profile): (Vec<u8>, Vec<u8>), expected_gains: O
     drop(tx);
     handle.join().unwrap();
 }
-
 #[test]
 fn dcp_retry_reissues_an_unchanged_edit_and_invalidates_stale_texture() {
     let (mut preview, requests, replies) = headless();
