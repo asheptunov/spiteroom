@@ -27,6 +27,34 @@ pub(crate) fn describe(name: &str, label: ColorLabel, rating: u8, flag: Flag) ->
     out
 }
 
+/// What a Classic thumbnail shows in place of its picture, if anything.
+pub(crate) fn state(has_picture: bool, pending: bool) -> &'static str {
+    match (has_picture, pending) {
+        (true, _) => "",
+        (false, true) => ", loading",
+        (false, false) => ", no preview",
+    }
+}
+
+/// Name a Classic thumbnail. A labelled one also says so on hover, because its
+/// border shows the label by color alone.
+pub(crate) fn announce(
+    response: egui::Response,
+    words: String,
+    state: &str,
+    selected: bool,
+    label: ColorLabel,
+) -> egui::Response {
+    let spoken = format!("{words}{state}");
+    response.widget_info(|| {
+        egui::WidgetInfo::selected(egui::WidgetType::Button, true, selected, &spoken)
+    });
+    if label == ColorLabel::None {
+        response
+    } else {
+        response.on_hover_text(words)
+    }
+}
 /// The label dot on a gallery tile. The colorblind setting adds its initial,
 /// matching the swatches.
 pub(crate) fn label_dot(ui: &egui::Ui, painter: &egui::Painter, at: egui::Pos2, label: ColorLabel) {

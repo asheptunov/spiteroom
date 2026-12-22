@@ -81,8 +81,10 @@ fn pasting_edits_onto_several_photos_is_one_undo() {
     app.commit_edit();
     let own = [1.0, 0.25, -0.5];
     for (&id, exposure) in ids.iter().zip(own).skip(1) {
-        let mut settings = DevelopSettings::default();
-        settings.exposure = exposure;
+        let settings = DevelopSettings {
+            exposure,
+            ..Default::default()
+        };
         let catalog = &app.session.catalog;
         let version = catalog.active_develop_version(id).unwrap();
         catalog
