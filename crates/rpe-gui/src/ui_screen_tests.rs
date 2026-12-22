@@ -152,7 +152,12 @@ fn cancelled_or_invalid_selection_preserves_the_last_good_profile() {
     h.get_by_label("Cancel").click();
     h.step();
     h.run();
-    assert!(tx.send(Ok((Choice::default(), None))).is_err());
+    assert!(tx
+        .send(Ok(Prepared::Ready(Conversion::Replace(
+            Choice::default(),
+            None
+        ))))
+        .is_err());
     assert!(h.state().preview_state.screen.active());
 }
 
@@ -161,9 +166,12 @@ fn proof_to_display_is_one_transform_and_output_profiles_cannot_drive_the_screen
     let temp = tempfile::tempdir().unwrap();
     let file = temp.path().join("screen.icm");
     std::fs::write(&file, ColorProfile::new_display_p3().encode().unwrap()).unwrap();
-    let (choice, display) = Choice::default()
+    let Prepared::Ready(Conversion::Replace(choice, display)) = Choice::default()
         .prepare(Change::Display(file.clone()))
-        .unwrap();
+        .unwrap()
+    else {
+        panic!("expected display conversion")
+    };
     let mut printer = ColorProfile::new_srgb();
     printer.cicp = None;
     printer.profile_class = ProfileClass::OutputDevice;
@@ -171,8 +179,16 @@ fn proof_to_display_is_one_transform_and_output_profiles_cannot_drive_the_screen
     assert!(Choice::default()
         .prepare(Change::Display(file.clone()))
         .is_err());
-    let (choice, _) = choice.prepare(Change::Proof(file)).unwrap();
-    let (choice, combined) = choice.prepare(Change::Perceptual(true)).unwrap();
+    let Prepared::Ready(Conversion::Replace(choice, _)) =
+        choice.prepare(Change::Proof(file)).unwrap()
+    else {
+        panic!("expected proof conversion")
+    };
+    let Prepared::Ready(Conversion::Replace(choice, combined)) =
+        choice.prepare(Change::Perceptual(true)).unwrap()
+    else {
+        panic!("expected proof conversion")
+    };
     assert!(choice.perceptual);
     let mut expected = [0.; 3];
     let mut result = [0.; 3];
@@ -281,6 +297,82 @@ fn current_display_is_opt_in_and_refreshes_only_on_request_in_both_shells() {
         assert!(screen.current.proof_enabled);
         assert!(Arc::ptr_eq(&proof, &screen.proof().unwrap().0));
         assert_eq!(h.state().develop.working(), &recipe);
+        assert_eq!(h.state().develop.develop_history.len(), history);
+    }
+}
+
+#[test]
+fn confirm_a_new_proof_only_after_the_entire_conversion_succeeds() {
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("Proof.icc");
+    let first = lut::profile(Some(true), true);
+    let second = lut::profile(Some(false), true);
+    for (gallery, scale, visuals) in [
+        (false, 0.85, egui::Visuals::dark()),
+        (true, 1.3, egui::Visuals::light()),
+    ] {
+        let mut h = harness(Some(path.clone()), gallery);
+        h.ctx.set_visuals(visuals);
+        h.ctx.set_zoom_factor(scale);
+        h.set_size(egui::vec2(340., 840.));
+        h.run();
+        let ctx = h.ctx.clone();
+        let recipe = h.state().develop.working().to_json().unwrap();
+        let history = h.state().develop.develop_history.len();
+        std::fs::write(&path, &first).unwrap();
+        lut::click(&h, "Choose profile…");
+        settle(&mut h);
+        assert!(h.state().preview_state.screen.proof().is_none());
+        assert!(!h.state().preview_state.screen.active());
+        lut::click(&h, "Keep current profile");
+        h.run();
+        assert!(h.state().preview_state.screen.offer.is_none());
+        lut::click(&h, "Choose profile…");
+        settle(&mut h);
+        std::fs::write(&path, &second).unwrap();
+        h.get_by_label("Use Perceptual").focus();
+        h.run();
+        h.key_press(egui::Key::Enter);
+        settle(&mut h);
+        let (selected, mode) = h.state().preview_state.screen.proof().unwrap();
+        assert!(mode && selected.bytes == first);
+        assert!(h.state().preview_state.screen.active());
+
+        lut::click(&h, "Show soft proof");
+        settle(&mut h);
+        h.state_mut()
+            .preview_state
+            .screen
+            .request(&ctx, Change::Perceptual(false));
+        settle(&mut h);
+        let screen = &h.state().preview_state.screen;
+        assert!(screen.error.is_some() && screen.offer.is_none());
+        assert!(screen.proof().unwrap().1 && !screen.active());
+        lut::click(&h, "Show soft proof");
+        settle(&mut h);
+        assert!(h.state().preview_state.screen.active());
+
+        lut::click(&h, "Choose profile…");
+        settle(&mut h);
+        assert!(Arc::ptr_eq(
+            &selected,
+            &h.state().preview_state.screen.proof().unwrap().0
+        ));
+        lut::click(&h, "Use Relative");
+        settle(&mut h);
+        let (selected, mode) = h.state().preview_state.screen.proof().unwrap();
+        assert!(!mode && selected.bytes == second);
+        // A one-way profile can export but cannot simulate its colors.
+        std::fs::write(&path, lut::profile(Some(true), false)).unwrap();
+        lut::click(&h, "Choose profile…");
+        settle(&mut h);
+        h.get_by_label("Choose an RGB profile that supports soft proofing.");
+        assert!(h.state().preview_state.screen.offer.is_none());
+        assert!(Arc::ptr_eq(
+            &selected,
+            &h.state().preview_state.screen.proof().unwrap().0
+        ));
+        assert_eq!(h.state().develop.working().to_json().unwrap(), recipe);
         assert_eq!(h.state().develop.develop_history.len(), history);
     }
 }

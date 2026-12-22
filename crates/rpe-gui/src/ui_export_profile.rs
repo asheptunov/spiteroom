@@ -3,9 +3,13 @@
 #[path = "ui_export_profile_tests.rs"]
 mod tests;
 
-use crate::ui_screen::{intent_picker, load, profile_error, Named};
+use crate::ui_screen::{
+    load,
+    mapping::{choose, confirm, intent, intent_picker, Alternative, Prepared},
+    profile_error, Named,
+};
 use egui::{Context, Ui};
-use rpe_icc::{Intent, Transform};
+use rpe_icc::Transform;
 use std::{
     path::PathBuf,
     sync::{mpsc, Arc},
@@ -20,12 +24,11 @@ pub(crate) struct Output {
 
 impl Output {
     pub(crate) fn prepare(profile: Arc<Named>, perceptual: bool) -> Result<Self, String> {
-        let intent = if perceptual {
-            Intent::Perceptual
-        } else {
-            Intent::RelativeColorimetric
-        };
-        let transform = Transform::output(&profile.profile, intent).map_err(profile_error)?;
+        Self::build(profile, perceptual).map_err(profile_error)
+    }
+
+    fn build(profile: Arc<Named>, perceptual: bool) -> Result<Self, rpe_icc::Error> {
+        let transform = Transform::output(&profile.profile, intent(perceptual))?;
         Ok(Self {
             profile,
             perceptual,
@@ -47,22 +50,24 @@ impl Output {
 #[derive(Default)]
 pub(crate) struct Selection {
     pub(crate) selected: Option<Output>,
-    pending: Option<mpsc::Receiver<Result<Output, String>>>,
+    pending: Option<mpsc::Receiver<Result<Prepared<Output>, String>>>,
     error: Option<String>,
+    offer: Option<Alternative<Output>>,
 }
 
 impl Selection {
     pub(crate) fn ready(&self) -> bool {
-        self.pending.is_none() && self.error.is_none()
+        self.pending.is_none() && self.error.is_none() && self.offer.is_none()
     }
 
     fn request(
         &mut self,
         ctx: &Context,
-        prepare: impl FnOnce() -> Result<Output, String> + Send + 'static,
+        prepare: impl FnOnce() -> Result<Prepared<Output>, String> + Send + 'static,
     ) {
         let (tx, rx) = mpsc::channel();
         self.pending = Some(rx);
+        self.offer = None;
         self.error = None;
         let wake = ctx.clone();
         std::thread::spawn(move || {
@@ -85,7 +90,8 @@ impl Selection {
         };
         self.pending = None;
         match result {
-            Ok(output) => self.selected = Some(output),
+            Ok(Prepared::Ready(output)) => self.selected = Some(output),
+            Ok(Prepared::Ask(offer)) => self.offer = Some(offer),
             Err(message) => self.error = Some(message),
         }
     }
@@ -103,10 +109,9 @@ impl Selection {
             .selected
             .as_ref()
             .map_or("sRGB", |o| o.profile.label.as_str());
-        ui.horizontal(|ui| {
-            ui.label("Output profile").on_hover_text(help);
+        crate::v2::setting_row(ui, "Output profile", help, |ui| {
             ui.add(egui::Label::new(current).truncate())
-                .on_hover_text(current);
+                .on_hover_text(format!("{current}\n{help}"));
         });
         if self.pending.is_some() {
             ui.horizontal(|ui| {
@@ -115,6 +120,9 @@ impl Selection {
             });
             return;
         }
+        if let Some(next) = confirm(ui, &mut self.offer) {
+            self.selected = Some(next);
+        }
         if let Some(error) = &self.error {
             ui.colored_label(ui.visuals().error_fg_color, error);
             if ui.button("Keep current profile").clicked() {
@@ -122,10 +130,15 @@ impl Selection {
             }
         }
         ui.horizontal_wrapped(|ui| {
-            if ui.button("Choose profile…").on_hover_text(help).clicked() {
+            if crate::v2::help(ui.button("Choose profile…"), help).clicked() {
                 if let Some(path) = picker() {
                     let intent = self.selected.as_ref().is_some_and(|o| o.perceptual);
-                    self.request(ui.ctx(), move || Output::prepare(load(path)?, intent));
+                    self.request(ui.ctx(), move || {
+                        let profile = load(path)?;
+                        choose(&profile.label, intent, |mode| {
+                            Output::build(profile.clone(), mode)
+                        })
+                    });
                 }
             }
             if let Some((profile, intent)) = proof {
@@ -134,7 +147,9 @@ impl Selection {
                     .on_hover_text("Use the profile and intent selected for soft proofing.")
                     .clicked()
                 {
-                    self.request(ui.ctx(), move || Output::prepare(profile, intent));
+                    self.request(ui.ctx(), move || {
+                        Output::prepare(profile, intent).map(Prepared::Ready)
+                    });
                 }
             }
             if self.selected.is_some() && ui.button("Use sRGB").clicked() {
@@ -145,7 +160,9 @@ impl Selection {
             let intent = intent_picker(ui, "Output intent", output.perceptual);
             if intent != output.perceptual {
                 let profile = output.profile.clone();
-                self.request(ui.ctx(), move || Output::prepare(profile, intent));
+                self.request(ui.ctx(), move || {
+                    Output::prepare(profile, intent).map(Prepared::Ready)
+                });
             }
         }
     }

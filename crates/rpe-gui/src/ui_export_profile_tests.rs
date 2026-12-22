@@ -121,3 +121,70 @@ fn proof_is_opt_in_and_invalid_replacements_require_confirmation() {
         assert!(h.state().ready() && h.state().selected.is_none());
     }
 }
+
+#[test]
+fn export_waits_for_a_supported_intent_and_never_reopens_the_file() {
+    use crate::ui_screen::lut;
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("Output.icc");
+    let first = lut::profile(Some(true), false);
+    let second = lut::profile(Some(false), true);
+    for (preview, scale, theme) in [
+        (false, 0.85, egui::Theme::Dark),
+        (true, 1.3, egui::Theme::Light),
+    ] {
+        let file = path.clone();
+        let mut h = Harness::builder()
+            .with_size(egui::vec2(320., 370.))
+            .with_pixels_per_point(scale)
+            .with_theme(theme)
+            .build_ui_state(
+                move |ui, state: &mut Selection| state.controls(ui, None, || Some(file.clone())),
+                Selection::default(),
+            );
+        crate::v2::enable(&h.ctx, preview);
+        h.run();
+        std::fs::write(&path, &first).unwrap();
+        lut::click(&h, "Choose profile…");
+        settle(&mut h);
+        assert!(!h.state().ready() && h.state().selected.is_none());
+        lut::click(&h, "Keep current profile");
+        h.run();
+        assert!(h.state().ready() && h.state().selected.is_none());
+        lut::click(&h, "Choose profile…");
+        settle(&mut h);
+        std::fs::write(&path, &second).unwrap();
+        h.get_by_label("Use Perceptual").focus();
+        h.run();
+        h.key_press(egui::Key::Enter);
+        settle(&mut h);
+        let selected = h.state().selected.as_ref().unwrap();
+        assert!(h.state().ready() && selected.perceptual);
+        assert_eq!(selected.bytes(), first);
+        let mut pixel = [0.; 3];
+        selected.convert(&[0.1, 0.2, 0.3], &mut pixel).unwrap();
+        assert!((pixel[0] - 0.25).abs() < 0.001);
+
+        lut::click(&h, "Choose profile…");
+        settle(&mut h);
+        assert!(!h.state().ready());
+        assert_eq!(h.state().selected.as_ref().unwrap().bytes(), first);
+        lut::click(&h, "Use Relative");
+        settle(&mut h);
+        assert!(h.state().ready());
+        assert_eq!(h.state().selected.as_ref().unwrap().bytes(), second);
+        assert!(!h.state().selected.as_ref().unwrap().perceptual);
+        std::fs::write(&path, &first).unwrap();
+        lut::click(&h, "Choose profile…");
+        settle(&mut h);
+        assert!(h.state().offer.is_some());
+        std::fs::write(&path, lut::profile(None, true)).unwrap();
+        lut::click(&h, "Choose profile…");
+        settle(&mut h);
+        assert!(h.state().offer.is_none() && h.state().error.is_some());
+        assert!(h.query_by_label("Use Perceptual").is_none());
+        lut::click(&h, "Keep current profile");
+        h.run();
+        assert_eq!(h.state().selected.as_ref().unwrap().bytes(), second);
+    }
+}
