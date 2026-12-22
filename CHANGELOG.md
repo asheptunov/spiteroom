@@ -6,6 +6,10 @@ SemVer with `vX.Y.Z` Git tags.
 
 ## Unreleased
 
+No user-facing changes yet.
+
+## 0.6.0 - 2026-12-22
+
 ### Added
 
 - Develop: Preserve more color in bright, saturated areas by turning on ProPhoto RGB with the Linear profile in V2.
@@ -75,6 +79,14 @@ SemVer with `vX.Y.Z` Git tags.
 - Library: In Classic UI, folder arrows, mask order buttons and the badge on edited photos no longer appear as empty boxes.
 - Library: Large catalogs now open much sooner on the first launch each day, when Spiteroom backs them up.
 - Performance: Spiteroom no longer redraws continuously while idle, and damaged photos that crash preview loading no longer stop other thumbnails from appearing.
+
+### Known limitations
+
+- Compatibility: macOS builds support Apple Silicon only.
+- Compatibility: Spiteroom 0.5.0 can’t open a catalog that this version has upgraded, but it can open the backup made just before the upgrade.
+- Develop: On later frames of a burst file, AI masks saved in an earlier version keep the first frame’s selection until you delete and recreate them.
+- Installation: If macOS blocks the first launch, you can allow the app to open in System Settings under Privacy & Security.
+- Installation: Windows may show an unknown-publisher warning during installation.
 
 ## 0.5.0 - 2026-12-05
 
