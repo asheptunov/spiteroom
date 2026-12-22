@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "id": "554",
+  "section": "Fixed",
+  "area": "Import",
+  "surface": "app",
+  "platforms": [
+    "all"
+  ],
+  "summary": "Keep original RAW bursts after extracting their frames, and choose whether to move the originals to the Trash/Recycle Bin once every frame is in your catalog."
+}
