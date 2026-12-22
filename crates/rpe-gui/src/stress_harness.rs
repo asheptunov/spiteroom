@@ -75,8 +75,12 @@ pub(crate) fn input(app: &mut RpeApp, ctx: &egui::Context, raw: &mut egui::RawIn
     h.metrics.frame_started();
     h.frame += 1;
     let Some((cycle, phase)) = h.script.at(h.metrics.elapsed()) else {
-        h.metrics.finish();
+        // `done` must stay the last line, so `sample` writes nothing after it.
+        if h.entered.take().is_some() {
+            h.metrics.finish();
+        }
         ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+        ctx.request_repaint_after(Duration::from_millis(500));
         return;
     };
     if h.entered != Some((cycle, phase)) {
