@@ -94,6 +94,7 @@ impl RpeApp {
         crate::ui_originals::bursts(self, &ctx);
         crate::ui_originals::relink_choice(self, &ctx);
         crate::transfer::dialog(&ctx);
+        crate::ui_rename::show(self, &ctx);
         crate::ui_process::dialog(self, &ctx);
         self.hide_folder_overlay_ui(&ctx);
         self.debug_overlay_ui(&ctx);

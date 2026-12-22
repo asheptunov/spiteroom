@@ -137,6 +137,10 @@ impl RpeApp {
             self.status = "Photos are still copying. Try again when that is done".into();
             return;
         }
+        if self.overlays.rename.is_busy() {
+            self.status = crate::rename_flow::BUSY.into();
+            return;
+        }
         let paths = ids.iter().filter_map(|&id| self.asset(id));
         let files: Vec<_> = paths.map(|asset| asset.path.clone()).collect();
         self.status = format!("Copying {} file(s) to {}…", files.len(), dir.display());
@@ -180,6 +184,10 @@ impl RpeApp {
                 "Files are still moving to the {}. Try again when that is done",
                 crate::originals_flow::TRASH
             );
+            return;
+        }
+        if self.overlays.rename.is_busy() {
+            self.status = crate::rename_flow::BUSY.into();
             return;
         }
         let trash = self.overlays.trash.clone();

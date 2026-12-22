@@ -31,7 +31,9 @@ impl RpeApp {
 
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     self.tasks_strip(ui);
-                    ui.label(&self.status);
+                    // A long message must not run over the module switcher.
+                    ui.add(egui::Label::new(&self.status).truncate())
+                        .on_hover_text(&self.status);
                 });
             });
         });
@@ -354,9 +356,21 @@ impl RpeApp {
                 cancelable: !copy.is_cancelling(),
             });
         }
+        let mut rename_task = None;
+        let now = ui.input(|i| i.time);
+        if let Some(progress) = self.overlays.rename.progress(now) {
+            rename_task = Some(active.len());
+            let (label, count) = crate::rename_flow::task(progress);
+            active.push(TaskStatus {
+                label: label.into(),
+                progress: count,
+                cancelable: progress.1 > 1,
+            });
+        }
         match tasks::tasks_ui(ui, &active) {
             task @ Some(_) if task == import_task => self.import_flow.importer.cancel(),
             task @ Some(_) if task == copy_task => self.overlays.copy.cancel(),
+            task @ Some(_) if task == rename_task => self.overlays.rename.cancel(),
             _ => {}
         }
     }

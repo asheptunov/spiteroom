@@ -139,7 +139,7 @@ fn summary(ui: &mut Ui, ov: &ImportOverlay) -> usize {
     selected
 }
 
-fn panel(ui: &mut Ui, side: Side, ov: &mut ImportOverlay, a: &mut Actions, busy: bool) {
+fn panel(ui: &mut Ui, side: Side, ov: &mut ImportOverlay, a: &mut Actions, wait: Option<&str>) {
     match side {
         Side::Left => folders(ui, ov, a),
         Side::Right => options(ui, ov),
@@ -169,13 +169,15 @@ fn panel(ui: &mut Ui, side: Side, ov: &mut ImportOverlay, a: &mut Actions, busy:
                 ui.label("Add in place");
             }
             let checked = plan::warning(ui, ov);
-            let ready =
-                checked && count > 0 && !busy && (!ov.copy || !ov.copy_dest.trim().is_empty());
+            let ready = checked
+                && count > 0
+                && wait.is_none()
+                && (!ov.copy || !ov.copy_dest.trim().is_empty());
             a.import = ui
                 .add_enabled(ready, egui::Button::new("Import checked photos"))
                 .clicked();
-            if busy {
-                ui.small("An import is already running.");
+            if let Some(reason) = wait {
+                ui.small(reason);
             }
         }
         _ => {}
@@ -186,7 +188,11 @@ fn key() -> Id {
     Id::new("pending import exit")
 }
 pub(super) fn show(app: &mut RpeApp, ctx: &Context) {
-    let busy = app.import_flow.importer.is_busy();
+    let wait = if app.import_flow.importer.is_busy() {
+        Some("An import is already running.")
+    } else {
+        app.overlays.rename.is_busy().then_some(rename_flow::BUSY)
+    };
     let Some(ov) = app.import_flow.overlay.as_mut() else {
         return;
     };
@@ -248,7 +254,7 @@ pub(super) fn show(app: &mut RpeApp, ctx: &Context) {
             false,
             false,
             [false; 4],
-            |side, ui| panel(ui, side, ov, &mut a, busy),
+            |side, ui| panel(ui, side, ov, &mut a, wait),
         );
     });
     let mut leave = false;

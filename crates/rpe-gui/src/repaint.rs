@@ -31,6 +31,7 @@ pub(crate) fn pump(app: &mut RpeApp, ctx: &egui::Context, gallery: bool) {
     app.pump_import();
     app.pump_deletion();
     crate::copy_flow::pump(app);
+    crate::rename_flow::pump(app);
     if let Some(outcome) = app.export_flow.exporter.poll() {
         app.status = outcome.summary();
     }
@@ -53,7 +54,7 @@ pub(crate) fn pump(app: &mut RpeApp, ctx: &egui::Context, gallery: bool) {
 fn busy(app: &RpeApp) -> bool {
     app.export_flow.exporter.is_busy()
         || app.import_flow.importer.is_busy()
-        || app.overlays.copy.is_busy()
+        || app.overlays.using_originals()
         || app.overlays.moving_originals()
         || app.update_flow.checker.is_busy()
         || app.update_flow.installer.is_busy()

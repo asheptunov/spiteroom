@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "id": "564",
+  "section": "Changed",
+  "area": "Library",
+  "surface": "app",
+  "platforms": [
+    "all"
+  ],
+  "summary": "Renaming a photo also renames its XMP sidecar, and an interrupted rename is finished or undone the next time the catalog opens."
+}

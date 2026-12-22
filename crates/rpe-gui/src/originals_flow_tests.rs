@@ -33,7 +33,7 @@ fn asset(n: usize, path: PathBuf, bytes: &[u8]) -> NewAsset {
 }
 
 /// An app offering to remove one burst that has a DNG for both frames.
-fn offered(dir: &Path) -> (RpeApp, PathBuf, Arc<Mutex<Vec<PathBuf>>>) {
+pub(crate) fn offered(dir: &Path) -> (RpeApp, PathBuf, Arc<Mutex<Vec<PathBuf>>>) {
     let catalog = Catalog::open_in_memory().unwrap();
     let path = dir.join("burst.cr3");
     std::fs::write(&path, b"burst").unwrap();

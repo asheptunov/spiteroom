@@ -72,7 +72,7 @@ pub(super) fn volume(path: &Path) -> io::Result<u64> {
 
 /// Best effort: the rename already happened, and some filesystems cannot sync a
 /// folder.
-pub(super) fn sync_parent(path: &Path) {
+pub(crate) fn sync_parent(path: &Path) {
     if let Some(parent) = path.parent() {
         let _ = File::open(parent).and_then(|folder| folder.sync_all());
     }

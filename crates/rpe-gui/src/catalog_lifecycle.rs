@@ -105,6 +105,7 @@ pub(crate) fn process_request(state: &mut RpeAppState) {
                         next.status =
                             "Catalog upgraded; its previous database was backed up.".into();
                     }
+                    rename_flow::recovered(&mut next, report.renames);
                     remember(&mut next);
                     if next.catalog_flow.saved_library.is_empty() {
                         next.settings_flow.settings.collapsed_folders.clear();
@@ -147,6 +148,7 @@ pub(crate) fn process_request(state: &mut RpeAppState) {
                         "Catalog restored. Previous contents preserved at {}",
                         safety.path.display()
                     );
+                    rename_flow::check(&mut next);
                     remember(&mut next);
                     *state = RpeAppState::Open(Box::new(next));
                 }

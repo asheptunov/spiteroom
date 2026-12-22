@@ -50,6 +50,7 @@ SemVer with `vX.Y.Z` Git tags.
 - Library: In Spiteroom 2.0, double-click photos and collections to open them, compare two selections, and check brightness with the waveform.
 - Library: Spiteroom 2.0 remembers your theme and interface size when you reopen the app.
 - Library: If a catalog can’t open, recovery options now stay above the error details, and you can see how many photos a backup holds before restoring it.
+- Library: Renaming a photo also renames its XMP sidecar, and an interrupted rename is finished or undone the next time the catalog opens.
 
 ### Fixed
 

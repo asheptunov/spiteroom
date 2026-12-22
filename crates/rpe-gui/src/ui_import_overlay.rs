@@ -37,6 +37,7 @@ impl RpeApp {
         }
         let thumbs = &mut self.thumbs;
         let import_busy = self.import_flow.importer.is_busy();
+        let renaming = self.overlays.rename.is_busy();
         let Some(ov) = self.import_flow.overlay.as_mut() else {
             return;
         };
@@ -154,7 +155,7 @@ impl RpeApp {
                     let needs_dest = ov.copy && ov.copy_dest.trim().is_empty();
                     if ui
                         .add_enabled(
-                            selected > 0 && !import_busy && !needs_dest,
+                            selected > 0 && !import_busy && !renaming && !needs_dest,
                             egui::Button::new("Import"),
                         )
                         .on_hover_text(if import_busy {
@@ -170,6 +171,9 @@ impl RpeApp {
                     }
                     cancel = ui.button("Cancel").clicked();
                 });
+                if renaming {
+                    ui.label(rename_flow::BUSY);
+                }
             };
             let mut grid = |ui: &mut egui::Ui, ov: &mut ImportOverlay| {
                 if let Some(e) = &ov.error {

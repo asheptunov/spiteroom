@@ -86,6 +86,8 @@ pub struct Overlays {
     /// Whether the About window is open. Carries no state of its own -- it
     /// renders the bundled artwork plus the build's version.
     pub about: bool,
+    /// Renaming photos on disk: its dialogs and the running job.
+    pub rename: crate::rename_flow::RenameFlow,
 }
 
 impl Overlays {
@@ -96,6 +98,11 @@ impl Overlays {
 
     /// Whether a question about original files is waiting for an answer.
     pub fn asking_about_originals(&self) -> bool {
-        self.bursts.is_open() || !self.relink_choices.is_empty()
+        self.bursts.is_open() || !self.relink_choices.is_empty() || self.rename.is_open()
+    }
+
+    /// Whether original files are being copied or renamed.
+    pub fn using_originals(&self) -> bool {
+        self.copy.is_busy() || self.rename.is_busy()
     }
 }

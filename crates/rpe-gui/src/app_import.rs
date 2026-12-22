@@ -20,6 +20,11 @@ impl RpeApp {
     /// catalog stays on the UI thread); the expensive probing starts on a
     /// worker and [`Self::pump_import`] folds results in as they land.
     pub(crate) fn import_checked(&mut self, ctx: &egui::Context, ov: &ImportOverlay) {
+        // The plan knows where the library already holds each photo.
+        if self.overlays.rename.is_busy() {
+            self.status = rename_flow::BUSY.into();
+            return;
+        }
         let picked: Vec<PathBuf> = ov
             .rows
             .iter()

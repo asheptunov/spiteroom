@@ -409,7 +409,7 @@ fn new_with_report_surfaces_a_migration_banner() {
     let report = OpenReport {
         migrated_from: Some(0),
         premigration_backup: Some(backup_info.clone()),
-        scheduled_backup: None,
+        ..OpenReport::default()
     };
     let app = RpeApp::new_with_report(restored, report);
     assert!(app.status.contains("upgraded from v0"), "{}", app.status);

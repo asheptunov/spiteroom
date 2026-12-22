@@ -13,6 +13,7 @@ mod color_output;
 mod denoise_render;
 mod develop_v2;
 mod import_command;
+mod rename;
 use rpe_catalog::{
     group, Catalog, ColorLabel, Filter, Flag, FolderFilter, GroupBy, ImportFilter, QuerySpec,
     RollPolicy, SortKey, SortOrder,
@@ -73,6 +74,8 @@ enum Command {
     Rescan,
     /// Re-point missing originals to moved/renamed copies, matched by content hash.
     Relink(RelinkArgs),
+    /// Rename photos on disk together with their XMP sidecars.
+    Rename(rename::Args),
     /// List catalogued assets, with optional filtering and sorting.
     List(ListArgs),
     /// Show full metadata + develop settings for one asset.
@@ -395,7 +398,7 @@ fn main() -> Result<()> {
         return cmd_catalog(&cli.catalog, action);
     }
 
-    let catalog = open_catalog(&cli.catalog)?;
+    let catalog = rename::open(&cli.catalog)?;
 
     match cmd {
         Command::Import {
@@ -420,6 +423,7 @@ fn main() -> Result<()> {
         }
         Command::Rescan => import_command::rescan(&catalog),
         Command::Relink(args) => import_command::relink(&catalog, &args),
+        Command::Rename(args) => rename::run(&catalog, &args),
         Command::List(args) => cmd_list(&catalog, &args),
         Command::Info { id } => cmd_info(&catalog, id),
         Command::Imports => cmd_imports(&catalog),
@@ -490,10 +494,6 @@ impl From<RollArg> for RollPolicy {
     }
 }
 
-fn open_catalog(path: &Path) -> Result<Catalog> {
-    Catalog::open(path).with_context(|| format!("opening catalog {}", path.display()))
-}
-
 fn cmd_catalog(path: &Path, action: CatalogAction) -> Result<()> {
     match action {
         CatalogAction::Info => cmd_catalog_info(path),
@@ -527,7 +527,7 @@ fn cmd_catalog_info(path: &Path) -> Result<()> {
 fn cmd_catalog_check(path: &Path, deep: bool) -> Result<()> {
     // A successful open() has already run (and passed) the quick check, so
     // there's nothing further to do for the non-deep case.
-    let catalog = open_catalog(path)?;
+    let catalog = rename::open(path)?;
     if !deep {
         println!("catalog is clean (quick check)");
         return Ok(());
@@ -552,7 +552,7 @@ fn cmd_catalog_check(path: &Path, deep: bool) -> Result<()> {
 }
 
 fn cmd_catalog_backup(path: &Path) -> Result<()> {
-    let catalog = open_catalog(path)?;
+    let catalog = rename::open(path)?;
     let info = catalog.backup(rpe_catalog::BackupReason::Manual)?;
     println!("backed up to {}", info.path.display());
     Ok(())

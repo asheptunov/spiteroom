@@ -237,21 +237,9 @@ impl RpeApp {
                             .on_hover_text(ai.tooltip())
                             .clicked()
                         {
-                            self.subject_error = None;
-                            self.subject.start(
-                                ui.ctx(),
-                                (path.clone(), self.asset(*id).map_or(0, |a| a.frame_index)),
-                                self.session.catalog.path(),
-                                self.develop.working().clone(),
-                                subject_select::SubjectTarget {
-                                    asset: *id,
-                                    kind: subject_select::SubjectTargetKind::NewMask,
-                                    // A new mask's single component is the base; op is ignored.
-                                    op: CombineOp::Add,
-                                    ai,
-                                    anchor: self.develop.working().crop.unwrap_or_default(),
-                                },
-                            );
+                            let kind = subject_select::SubjectTargetKind::NewMask;
+                            let photo = (*id, path.clone());
+                            self.start_subject(ui.ctx(), photo, kind, CombineOp::Add, ai);
                             ui.close();
                         }
                     }

@@ -25,6 +25,7 @@ impl eframe::App for RpeAppState {
                     *self =
                         RpeAppState::Open(Box::new(RpeApp::new(catalog).enable_panic_recovery()));
                     if let RpeAppState::Open(app) = self {
+                        rename_flow::check(app);
                         catalog_lifecycle::remember(app);
                     }
                 }

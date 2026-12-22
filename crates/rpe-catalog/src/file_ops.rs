@@ -26,9 +26,11 @@ mod sys;
 #[path = "file_ops/windows.rs"]
 mod sys;
 
-pub use identity::{CheckDepth, FileIdentity, IdentityMatch, Recheck};
+pub use identity::{same_file, CheckDepth, FileIdentity, IdentityMatch, Recheck};
 pub use publish::{
     is_partial_name, OnCollision, PendingFile, Publication, PublishError, PublishedFile,
 };
 pub use remove::{remove_if_same, Removal};
+pub(crate) use rename::folded;
 pub use rename::{rename_noreplace, RenameError};
+pub(crate) use sys::sync_parent;
