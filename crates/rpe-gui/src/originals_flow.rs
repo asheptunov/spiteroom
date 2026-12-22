@@ -181,12 +181,24 @@ impl BurstCleanup {
     }
 }
 
-fn count(n: usize, one: &str) -> String {
+pub(crate) fn count(n: usize, one: &str) -> String {
     format!("{n} {one}{}", if n == 1 { "" } else { "s" })
 }
 
+/// `a.cr3 (and 2 more)`
+pub(crate) fn name_and_more<'a>(
+    mut paths: impl ExactSizeIterator<Item = &'a PathBuf>,
+) -> Option<String> {
+    let name = paths.next()?.file_name().unwrap_or_default();
+    let name = name.to_string_lossy();
+    Some(match paths.len() {
+        0 => name.into_owned(),
+        n => format!("{name} (and {n} more)"),
+    })
+}
+
 /// `; could not move a.cr3: reason (and 2 more)`
-fn refused(failed: &[(PathBuf, String)]) -> String {
+pub(crate) fn refused(verb: &str, failed: &[(PathBuf, String)]) -> String {
     let Some((path, reason)) = failed.first() else {
         return String::new();
     };
@@ -195,12 +207,14 @@ fn refused(failed: &[(PathBuf, String)]) -> String {
         0 => String::new(),
         n => format!(" (and {n} more)"),
     };
-    format!("; could not move {name}: {reason}{more}")
+    format!("; could not {verb} {name}: {reason}{more}")
 }
-
 fn burst_status(report: &BurstRemovalReport) -> String {
     let moved = count(report.removed.len(), "original burst");
-    format!("Moved {moved} to the {TRASH}{}", refused(&report.kept))
+    format!(
+        "Moved {moved} to the {TRASH}{}",
+        refused("move", &report.kept)
+    )
 }
 
 pub fn deletion_status(report: &DeletionReport) -> String {
@@ -228,7 +242,7 @@ pub fn deletion_status(report: &DeletionReport) -> String {
             count(report.changed.len(), "file")
         );
     }
-    msg + &refused(&report.failed)
+    msg + &refused("move", &report.failed)
 }
 
 #[cfg(test)]

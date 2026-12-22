@@ -77,6 +77,8 @@ pub struct Overlays {
     pub bursts: crate::originals_flow::BurstCleanup,
     /// A running Delete from Disk.
     pub deletion: crate::originals_flow::DiskDeletion,
+    /// A running Copy to folder.
+    pub copy: crate::copy_flow::FolderCopy,
     /// Missing photos found in several places, each awaiting a choice.
     pub relink_choices: Vec<(AssetId, Vec<std::path::PathBuf>)>,
     /// Where Delete from Disk and burst cleanup send files.

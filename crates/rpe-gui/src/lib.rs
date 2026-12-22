@@ -34,6 +34,7 @@ use recovery_screen::{restore_and_reopen, RecoveryOutcome, RecoveryScreen};
 mod catalog_tests;
 mod clip_overlay;
 mod color_wheel;
+mod copy_flow;
 mod crop;
 mod crop_rotate;
 mod cull_toast;

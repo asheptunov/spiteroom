@@ -114,6 +114,9 @@ pub(crate) fn prepare_switch(app: &mut RpeApp) -> Result<(), String> {
     {
         return Err("Finish the import, export, or subject selection before changing catalogs. You can cancel an import in its progress panel, then retry.".into());
     }
+    if app.overlays.copy.is_busy() {
+        return Err("Photos are still copying to a folder. Cancel the copy or wait for it to finish, then retry.".into());
+    }
     if app.overlays.moving_originals() {
         return Err(format!(
             "Files are still moving to the {}. Change catalogs when that is done.",

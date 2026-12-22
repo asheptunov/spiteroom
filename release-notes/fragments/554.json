@@ -7,5 +7,5 @@
   "platforms": [
     "all"
   ],
-  "summary": "Keep original RAW bursts after extracting their frames, and choose whether to move the originals to the Trash/Recycle Bin once every frame is in your catalog."
+  "summary": "Importing burst frames as separate DNGs now keeps the original RAW file unless you choose to move it to the Trash/Recycle Bin."
 }

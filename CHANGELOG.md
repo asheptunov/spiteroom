@@ -65,7 +65,7 @@ SemVer with `vX.Y.Z` Git tags.
 - Develop: After upgrading to V2, standard sharpening and Color noise reduction produce smoother color transitions along bright edges in RAW photos with 10-bit or 12-bit white levels.
 - Develop: On X-Trans photos newly upgraded to V2, Color noise reduction leaves less green tint in lifted shadows beside bright edges.
 - Export: JPEG exports now include AI Denoise when it’s enabled for a photo.
-- Import: Keep original RAW bursts after extracting their frames, and choose whether to move the originals to the Trash/Recycle Bin once every frame is in your catalog.
+- Import: Importing burst frames as separate DNGs now keeps the original RAW file unless you choose to move it to the Trash/Recycle Bin.
 - Library: Spiteroom no longer crashes when you open a photo with an unusually large preview.
 
 ## 0.5.0 - 2026-12-05

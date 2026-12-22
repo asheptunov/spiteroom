@@ -31,7 +31,7 @@ pub mod trash;
 pub mod volume;
 
 pub use backup::{list_backups, prune_backups, restore_backup, BackupInfo, BackupReason};
-pub use copy_out::copy_to_folder;
+pub use copy_out::{copy_files, CopyReport, Source};
 pub use deletion::{delete_from_disk, DeletionReport};
 pub use error::{CatalogError, Result};
 pub use import::{

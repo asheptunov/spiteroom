@@ -385,13 +385,17 @@ fn copy_to_folder_suffixes_collisions_and_skips_unreachable() {
     let mut app = RpeApp::new(cat);
 
     app.copy_assets_to_folder(&ids, dest.path());
+    while app.overlays.copy.is_busy() {
+        crate::copy_flow::pump(&mut app);
+        std::thread::yield_now();
+    }
 
     // Both real files land, the collision suffixed so neither overwrites.
     assert!(dest.path().join("IMG.arw").is_file());
     assert!(dest.path().join("IMG-1.arw").is_file());
     // The unreachable source is skipped, never dropped silently.
     assert!(
-        app.status.contains("skipped 1"),
+        app.status.contains("could not copy"),
         "status was: {}",
         app.status
     );

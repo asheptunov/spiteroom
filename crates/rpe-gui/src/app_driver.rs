@@ -104,6 +104,7 @@ impl RpeApp {
         }
         self.pump_import();
         self.pump_deletion();
+        crate::copy_flow::pump(self);
         if let Some(outcome) = self.export_flow.exporter.poll() {
             self.status = outcome.summary();
         }
@@ -115,6 +116,7 @@ impl RpeApp {
         }
         if self.export_flow.exporter.is_busy()
             || self.import_flow.importer.is_busy()
+            || self.overlays.copy.is_busy()
             || self.update_flow.checker.is_busy()
             || self.update_flow.installer.is_busy()
             || self.subject.is_busy()

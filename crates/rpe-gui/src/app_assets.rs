@@ -130,29 +130,17 @@ impl RpeApp {
     }
 
     /// Copy the given photos' original files into `dir` (#229's right-click
-    /// "Copy to folder…"). [`rpe_catalog::copy_to_folder`] never overwrites and
-    /// suffixes a taken name. A source that isn't a reachable file (e.g. an
-    /// unplugged external drive) is skipped, and the status line reports the
-    /// copied/skipped tally.
+    /// "Copy to folder…"). Runs on a worker with progress and Cancel, and
+    /// [`crate::copy_flow::pump`] reports what was and was not copied.
     pub(crate) fn copy_assets_to_folder(&mut self, ids: &[AssetId], dir: &Path) {
-        let mut copied = 0;
-        let mut skipped = 0;
-        for &id in ids {
-            let Some(asset) = self.asset(id) else {
-                continue;
-            };
-            let reachable = asset.path.is_file();
-            if reachable && rpe_catalog::copy_to_folder(&asset.path, dir).is_ok() {
-                copied += 1;
-            } else {
-                skipped += 1;
-            }
+        if self.overlays.copy.is_busy() {
+            self.status = "Photos are still copying. Try again when that is done".into();
+            return;
         }
-        self.status = if skipped > 0 {
-            format!("Copied {copied} file(s); skipped {skipped} (unreachable or unwritable)")
-        } else {
-            format!("Copied {copied} file(s) to {}", dir.display())
-        };
+        let paths = ids.iter().filter_map(|&id| self.asset(id));
+        let files: Vec<_> = paths.map(|asset| asset.path.clone()).collect();
+        self.status = format!("Copying {} file(s) to {}…", files.len(), dir.display());
+        self.overlays.copy.start(files, dir);
     }
     /// Reveal one photo's original file in the system file browser (#229's
     /// right-click "Reveal" entry). Surfaces any failure in the status line.

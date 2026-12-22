@@ -376,8 +376,21 @@ impl RpeApp {
                 cancelable: false,
             });
         }
-        if tasks::tasks_ui(ui, &active) == import_task && import_task.is_some() {
+        let copy = &self.overlays.copy;
+        let copy_task = copy.is_busy().then_some(active.len());
+        if copy_task.is_some() {
+            active.push(TaskStatus {
+                label: copy.label().into(),
+                progress: copy.progress(),
+                cancelable: !copy.is_cancelling(),
+            });
+        }
+        let cancelled = tasks::tasks_ui(ui, &active);
+        if cancelled.is_some() && cancelled == import_task {
             self.import_flow.importer.cancel();
+        }
+        if cancelled.is_some() && cancelled == copy_task {
+            self.overlays.copy.cancel();
         }
     }
 }
