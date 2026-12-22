@@ -291,11 +291,20 @@ A separate `smooth_color_steps` flag is set on new upgrades. Missing or
 false preserves whole-radius steps, even on edits with spread protection.
 Above Color 25 the native filter weights the outer samples of each box
 by the fractional part of its radius and interpolates the corresponding
-neighborhood checks. The brightness-edge correction starts at the Color
-25 decision and fades into continuous weighting by 33. With non-default
-Smoothness, the interval between 25 and 33 needs an extra temporary Cr/Cb
-pair for that decision (about 12 MB at 24 MP). The retained guide size
-does not change. Local Noise follows the same revision. Fit uses the
+neighborhood checks.
+
+Fresh V2 upgrades also set `smooth_edge_support`. At native resolution
+the filter blends the ordinary local estimate with a correction from
+nearby pixels on the same side of a brightness edge. The blend depends
+on the available samples, brightness difference and color drift, even
+at Color 25. The separate `limit_edge_tint` check for broad casts still
+fades in between Color 25 and 33.
+
+Earlier continuous edits keep the Color 25 decision and fade into the
+continuous correction by 33. With non-default Smoothness only these
+edits need an extra temporary Cr/Cb pair between 25 and 33 (about 12 MB
+at 24 MP). The retained guide size does not change. Local Noise follows
+the same revision. Fit uses the
 unrounded radius to set the last pyramid level's strength. No new
 processing applies to AI Denoise or V1.
 
