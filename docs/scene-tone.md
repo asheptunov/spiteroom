@@ -27,10 +27,10 @@ affect individual channels.
 ### Reduce highlight casts
 
 If white clouds or reflections turn pink or green, enable **Adaptive tone**
-on a V2 photo and turn on **Reduce highlight casts**. For older Adaptive
-tone edits, turn Adaptive tone off and back on to see the option. This
-updates the tone response, so compare the result with the previous edit
-in History.
+on a V2 photo and turn on **Reduce highlight casts**. If the option is
+missing, turn Adaptive tone off and back on. This updates the tone
+response and clears the cast setting, so compare the result with the
+previous edit in History.
 
 By default, lowering Highlights gradually restores clipped colors using
 nearby samples. Reduce highlight casts uses the camera's original white

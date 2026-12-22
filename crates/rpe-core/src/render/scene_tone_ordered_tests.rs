@@ -82,11 +82,15 @@ fn either_slider_can_cross_zero_and_opacity_can_scale_both() {
         (-6., -0.45, 2.),
         (-6., -0.45, 0.25),
         (-11., -5., 5.),
+        // One-stop scene just above and below the single-control shortcut
+        // (0.51 and 0.50 stops of room give joint strengths 0.388 and 0.376).
+        (-6., -5., 4.49),
+        (-6., -5., 4.50),
     ] {
         raw.dng_baseline_ev = Some(file);
         let anchors = Anchors::fit(vec![low, high, high], [1.; 3]);
         for ev in [-10f32, -8.5, -6.7, -6.14, -6., -4., -2., -1., -0.2] {
-            for neighbor in [-0.5, 0., 0.5] {
+            for neighbor in [-0.5, -0.46, 0., 0.46, 0.5] {
                 let cache = field(ev + neighbor);
                 for revision in [
                     Rev::LocalContrastV7,
