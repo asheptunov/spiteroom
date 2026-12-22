@@ -32,6 +32,7 @@ SemVer with `vX.Y.Z` Git tags.
 - Develop: With As Shot white balance, new Adaptive tone edits reduce color casts at clipped edges and keep bright X-Trans skies smoother during noise reduction.
 - Develop: In V2, fully desaturated photos and masked areas stay gray when you lower Vibrance.
 - Develop: When you enable Adaptive tone, raising Shadows with Highlights above zero keeps bright details from getting darker.
+- Develop: When you enable Adaptive tone in V2, adjusting Highlights and Shadows together gives steadier brightness along backlit edges.
 - Develop: With imported dual-illuminant profiles in V2, previews and exports keep working as you fine-tune Custom white balance between nearby temperatures.
 - Develop: Zoomed previews update faster when masks with Local Noise fall entirely outside the preview area.
 - Develop: At 1:1, Color Smoothness adjusts faster on large photos, especially near the top of the frame.
@@ -40,6 +41,7 @@ SemVer with `vX.Y.Z` Git tags.
 - Develop: At 1:1, previews update faster while you adjust gradients, range masks and brush strokes with Auto Mask off.
 - Develop: In V2, bright colors retain more detail when you switch to a local camera profile without its own tone curve.
 - Develop: Turn on Adaptive Dehaze in V2 to add haze that varies with the brightness of the photo while preserving detail in bright areas.
+- Develop: On low-ISO photos in V2, strong Color noise reduction leaves less stray color along feathers against darker backgrounds.
 - Library: Spiteroom 2.0 uses larger text and controls across the library, editing panels and menus.
 - Library: In Spiteroom 2.0, double-click photos and collections to open them, compare two selections, and check brightness with the waveform.
 - Library: Spiteroom 2.0 remembers your theme and interface size when you reopen the app.
