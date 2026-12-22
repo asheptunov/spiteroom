@@ -1232,8 +1232,8 @@ struct ColorAdjust {
     vibrance_coeff: f32,
     /// Exponent on the per-pixel `(1 − current saturation)` vibrance weight.
     vibrance_weight: f32,
-    /// Weight at the join to the power curve, precomputed per adjustment.
-    vibrance_knee: Option<f32>,
+    /// Distance from full saturation and weight at the power curve join.
+    vibrance_knee: Option<(f32, f32)>,
     /// Base-profile chroma gain (from [`Calibration::base_chroma`]).
     chroma_gain: f32,
     /// Base-profile chroma-by-luma gains ([`Calibration::chroma_by_luma`]).
@@ -1241,8 +1241,6 @@ struct ColorAdjust {
 }
 
 impl ColorAdjust {
-    const KNEE: f32 = 0.16;
-
     fn from_settings(
         s: &DevelopSettings,
         chroma_gain: f32,
@@ -1278,8 +1276,14 @@ impl ColorAdjust {
             .then(|| {
                 let sat = saturation / 100.0;
                 let gentle = smooth && vibrance > 0.;
+                // Start gently, then restore the full slider range above
+                // +50 without a change of slope at the midpoint. Widen the
+                // transition in step with gain to limit the slope near black.
+                let upper = ((vibrance - 50.) / 50.).clamp(0., 1.);
+                let bend = upper * upper;
+                let scale = 1. + 0.5 * bend;
                 let strength = if gentle {
-                    vibrance * (2. / 3.)
+                    vibrance * ((2. / 3.) * scale)
                 } else {
                     vibrance
                 };
@@ -1303,7 +1307,10 @@ impl ColorAdjust {
                         * Calibration::signed(calib.vibrance_scale, vib)
                         * vib.abs(),
                     vibrance_weight: exponent,
-                    vibrance_knee: gentle.then(|| Self::KNEE.powf(exponent)),
+                    vibrance_knee: gentle.then(|| {
+                        let knee: f32 = 0.16 * (1. + bend);
+                        (knee, knee.powf(exponent))
+                    }),
                     chroma_gain,
                     chroma_by_luma,
                 }
@@ -1315,9 +1322,9 @@ impl ColorAdjust {
     // at the join while bringing the weight smoothly to zero at full saturation.
     #[inline]
     fn vibrance_response(&self, rest: f32) -> f32 {
-        if let Some(join) = self.vibrance_knee {
-            if rest < Self::KNEE {
-                let t = rest / Self::KNEE;
+        if let Some((knee, join)) = self.vibrance_knee {
+            if rest < knee {
+                let t = rest / knee;
                 let t2 = t * t;
                 return join * t * (1. + (1. - self.vibrance_weight) * 0.25 * (1. - t2 * t2));
             }

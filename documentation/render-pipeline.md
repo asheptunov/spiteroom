@@ -599,9 +599,10 @@ fitted per-sign scales, vibrance weighted by `(1 − current_sat)^w` to spare
 already-saturated pixels — and short-circuit at defaults.
 
 With the Camera profile in V2, **Smooth Vibrance** applies two thirds of
-the positive slider strength. Above 84% saturation a polynomial matches
-the weight and slope at the transition and reaches zero with finite slope
-at full saturation. This limits color jumps when a channel reaches black.
+the positive slider strength through +50 and gradually restores full
+strength at +100. Near full saturation, a polynomial matches the weight
+and slope at the transition and reaches zero with finite slope. The
+transition widens as the gain rises to limit jumps near black.
 The photo and each mask store their own choice. Older edits default to off.
 Use `develop set ID --smooth-vibrance true` for the photo in the CLI.
 

@@ -50,7 +50,15 @@ fn a_single_code_above_black_preserves_channel_order_and_avoids_a_color_jump() {
 #[test]
 fn the_join_is_continuous_and_only_affects_positive_vibrance() {
     let a = adjust(0., 100., true);
-    let k = ColorAdjust::KNEE;
+    let (k, _) = a.vibrance_knee.unwrap();
+    assert_eq!(k, 0.32);
+    assert_eq!(a.vibrance_coeff, adjust(0., 100., false).vibrance_coeff);
+    let mid = adjust(0., 50., true);
+    assert_eq!(mid.vibrance_knee.unwrap().0, 0.16);
+    assert_eq!(
+        mid.vibrance_coeff,
+        adjust(0., 50. * (2. / 3.), false).vibrance_coeff
+    );
     let weight = |r| a.vibrance_response(r);
     assert_eq!(weight(0.), 0.);
     assert_eq!(weight(1.), 1.);
@@ -68,6 +76,21 @@ fn the_join_is_continuous_and_only_affects_positive_vibrance() {
         let now = adjust(65., v, true);
         for c in [[0., 0.1, 0.8], [0.002, 0.8, 0.005], [0.35, 0.4, 0.5]] {
             assert_eq!(old.apply(c), now.apply(c));
+        }
+    }
+}
+
+#[test]
+fn widening_the_transition_keeps_slider_strength_ordered() {
+    for step in 0..=100 {
+        let rest = step as f32 / 100.;
+        let mut prior = 0.;
+        for value in 1..=100 {
+            let a = adjust(0., value as f32, true);
+            let gain = a.vibrance_coeff * a.vibrance_response(rest);
+            assert!(gain >= prior, "rest {rest} vibrance {value}");
+            assert!(gain - prior <= 0.03);
+            prior = gain;
         }
     }
 }
