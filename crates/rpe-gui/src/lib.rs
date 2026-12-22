@@ -71,6 +71,7 @@ mod panic_recovery;
 mod panic_worker;
 mod platform;
 mod preview_state;
+mod repaint;
 mod settings;
 mod snapshot;
 #[cfg(feature = "stress-harness")]
@@ -126,7 +127,6 @@ mod view_types;
 mod widgets_misc;
 mod widgets_sliders;
 mod widgets_thumbs;
-mod window_title;
 mod zoom;
 
 use std::{

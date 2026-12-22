@@ -85,19 +85,21 @@ pub(crate) fn input(app: &mut RpeApp, ctx: &egui::Context, raw: &mut egui::RawIn
         h.entered = Some((cycle, phase));
     }
     h.drive(app, ctx, phase, raw);
-    if phase == Phase::Idle {
-        ctx.request_repaint_after(Duration::from_millis(500));
-    } else {
-        ctx.request_repaint();
-    }
 }
 
-/// Called after each frame: sample queues once a second.
+/// Called after each frame: sample queues once a second and ask for the next
+/// one. A request made before the pass begins would be consumed by that pass,
+/// leaving a quiet app asleep.
 pub(crate) fn sample(app: &RpeApp, ctx: &egui::Context, frame: &eframe::Frame) {
     let Some(shared) = harness(ctx) else { return };
     let Ok(mut h) = shared.lock() else { return };
     if let Some((cycle, phase)) = h.entered {
         h.metrics.sample(app, ctx, frame, cycle, phase.name());
+        if phase == Phase::Idle {
+            ctx.request_repaint_after(Duration::from_millis(500));
+        } else {
+            ctx.request_repaint();
+        }
     }
 }
 

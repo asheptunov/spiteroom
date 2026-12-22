@@ -59,7 +59,7 @@ impl RpeApp {
         }
         self.maybe_start_auto_check(&ctx);
 
-        crate::window_title::sync(&ctx, self.session.catalog.path());
+        crate::repaint::sync_title(self, &ctx);
         if !gallery {
             self.top_bar(ui);
             crate::ui_preview_choice::toast(self, &ctx);
@@ -102,28 +102,7 @@ impl RpeApp {
         if let Err(e) = catalog_flow::save_library(self) {
             self.status = format!("Library state could not be saved: {e}");
         }
-        self.pump_import();
-        self.pump_deletion();
-        crate::copy_flow::pump(self);
-        if let Some(outcome) = self.export_flow.exporter.poll() {
-            self.status = outcome.summary();
-        }
-        self.pump_update_check();
-        self.pump_update_install(&ctx);
-        self.pump_subject_select();
-        if gallery {
-            cull_toast::finish_frame(self, &ctx);
-        }
-        crate::input_owner::finish_frame(self, &ctx);
-        if self.export_flow.exporter.is_busy()
-            || self.import_flow.importer.is_busy()
-            || self.overlays.copy.is_busy()
-            || self.update_flow.checker.is_busy()
-            || self.update_flow.installer.is_busy()
-            || self.subject.is_busy()
-        {
-            ctx.request_repaint();
-        }
+        crate::repaint::pump(self, &ctx, gallery);
     }
 
     /// Dispatch keyboard shortcuts. `InputContext::App` actions (e.g. the
