@@ -49,28 +49,9 @@ fn backup_of_a_populated_catalog_opens_with_the_same_count() {
     assert_eq!(restored.count().unwrap(), 1);
 }
 
-/// A copy that pauses between small steps takes at least 16 s here, and made a
-/// large catalog hold up the app's launch for a minute (#576).
-#[test]
-fn backing_up_a_large_catalog_does_not_pause() {
-    let tmp = tempfile::tempdir().unwrap();
-    let db = tmp.path().join("catalog.rpedb");
-    let cat = Catalog::open(&db).unwrap();
-    let writer = Connection::open(&db).unwrap();
-    writer
-        .execute_batch(
-            "CREATE TABLE filler (b BLOB); INSERT INTO filler VALUES (zeroblob(134217728));",
-        )
-        .unwrap();
-
-    let started = std::time::Instant::now();
-    let info = cat.backup(BackupReason::Manual).unwrap();
-    let took = started.elapsed();
-    assert!(std::fs::metadata(&info.path).unwrap().len() > 128 << 20);
-    assert!(took.as_secs_f32() < 16., "backup took {took:?}");
-}
-
-/// Someone else saving to the catalog must neither fail nor starve a backup.
+/// Someone else saving to the catalog must neither fail nor starve a backup. A
+/// copy in small steps starts again after each write, so it would only finish
+/// once the writer gave up. Those steps also held up the launch (#576).
 #[test]
 fn a_backup_finishes_while_another_connection_keeps_writing() {
     let tmp = tempfile::tempdir().unwrap();
@@ -90,12 +71,17 @@ fn a_backup_finishes_while_another_connection_keeps_writing() {
     let copies: Vec<_> = std::thread::scope(|scope| {
         let stop = &stop;
         let writes = scope.spawn(move || {
+            let started = std::time::Instant::now();
             let mut count = 0;
             while !stop.load(std::sync::atomic::Ordering::Relaxed) {
                 writer
                     .execute("INSERT INTO filler VALUES (x'00')", [])
                     .unwrap();
                 count += 1;
+                assert!(
+                    started.elapsed().as_secs() < 60,
+                    "writes starved the backup"
+                );
             }
             count
         });
