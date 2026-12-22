@@ -70,6 +70,7 @@ mod linear_white;
 mod luma_candidate;
 mod manual;
 mod mask_preview;
+mod recovery_grid;
 use manual::ManualNr;
 pub use mask_preview::{render_mask_preview, MaskPreview};
 mod output;

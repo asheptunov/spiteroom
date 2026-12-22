@@ -103,6 +103,7 @@ impl<'a, 'b> MaskTone<'a, 'b> {
         sample.mix = smoothstep(0., 1., -h * 0.01);
         if sample.mix == 0. {
             sample.reconstruction = None;
+            sample.grid = None;
         }
         sample.guide = if h < 0. || s > 0. || sample.fixed {
             sample.guide.map(|g| g.for_curve(sample.curve))

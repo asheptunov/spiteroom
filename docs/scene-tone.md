@@ -189,15 +189,23 @@ steps precede display encoding and use the combined global and local slider
 settings. A channel can still reach an endpoint after the profile curve,
 color adjustments, sharpening or 8-bit rounding.
 
-Pulling Highlights down also blends in a reconstruction for saturated sensor
-blocks. A fully clipped block gets a neutral estimate without invented
-texture. Partial clips use color ratios from at least two consistent nearby
-donors. The first negative adjustment builds a sparse map, reused on
-subsequent edits to the same head. Local contrast revisions use the last
-complete block inside the photo for the right and bottom edges.
+Lowering Highlights in newly enabled Adaptive tone edits
+(`local_contrast_v9`) builds a grid of color estimates from the RAW
+samples. On Bayer and X-Trans, the renderer checks whether the remaining
+channels vary across the clipped area and whether nearby colors support
+the same estimate on all four sides. The correction fades as the evidence
+weakens. A fully clipped area can still lose color. The renderer measures
+clipping before noise reduction and adds the correction to the filtered
+image, including inside masks. Fit and native windows use the same grid
+coordinates. Run `cargo test -p rpe-core --test highlight_continuity --test recovery_views`
+to check transitions and compare views.
 
-On X-Trans photos, a bright area can stop just below sensor white. Newly
-enabled Adaptive tone edits check for consistent nearby color ratios even
+Earlier versions use a sparse map for negative Highlights. A fully
+clipped block gets a neutral estimate without invented texture. Partial
+clips use color ratios from at least two consistent nearby donors.
+
+On X-Trans photos, a bright area can stop just below sensor white.
+The previous revision checks for consistent nearby color ratios even
 there. The estimate favors agreement across several directions. A
 match near the limit of the hue tolerance has little influence. At a
 color boundary, a continuous patch on one side can supply color at the
@@ -207,7 +215,7 @@ all reference channels are nearly clipped. A floor of one third
 of the neutral lift keeps weak color predictions from undoing recovery.
 Similar neighbors on the local contrast grid stabilize the estimate in
 noisy areas. This changes the confidence of recovery without blurring
-the image. New edits measure clipping before noise reduction so a
+the image. Recent revisions measure clipping before noise reduction so a
 smoothed green sample cannot hide a saturated channel. They apply
 recovery to the filtered image, including inside masks.
 

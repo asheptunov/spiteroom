@@ -49,6 +49,10 @@ pub enum AdaptiveToneVersion {
     LocalContrastV8,
     /// Use the same ordered gains with neutral cast correction.
     FixedRecoveryV8,
+    /// Use continuous sensor estimates for clipped colors on Bayer and X-Trans.
+    LocalContrastV9,
+    /// Remember V9 while using the optional neutral cast correction.
+    FixedRecoveryV9,
 }
 
 impl AdaptiveToneVersion {
@@ -64,7 +68,7 @@ impl AdaptiveToneVersion {
         self == Self::LocalContrastV6 || self.supports_fixed_recovery()
     }
 
-    /// Both families support the cast switch. Toggling it must keep the tone revision.
+    /// Recent revisions support the cast switch. Toggling it must keep the tone revision.
     pub fn supports_fixed_recovery(self) -> bool {
         matches!(
             self,
@@ -72,11 +76,19 @@ impl AdaptiveToneVersion {
                 | Self::FixedRecovery
                 | Self::LocalContrastV8
                 | Self::FixedRecoveryV8
+                | Self::LocalContrastV9
+                | Self::FixedRecoveryV9
         )
     }
 
     pub(crate) fn ordered_recovery(self) -> bool {
-        matches!(self, Self::LocalContrastV8 | Self::FixedRecoveryV8)
+        matches!(
+            self,
+            Self::LocalContrastV8
+                | Self::FixedRecoveryV8
+                | Self::LocalContrastV9
+                | Self::FixedRecoveryV9
+        )
     }
 
     pub(crate) fn progressive_recovery(self) -> bool {
@@ -1300,7 +1312,9 @@ pub fn uses_fixed_recovery(edit: &DevelopSettings) -> bool {
     edit.uses_adaptive_tone()
         && matches!(
             edit.adaptive_tone_version,
-            AdaptiveToneVersion::FixedRecovery | AdaptiveToneVersion::FixedRecoveryV8
+            AdaptiveToneVersion::FixedRecovery
+                | AdaptiveToneVersion::FixedRecoveryV8
+                | AdaptiveToneVersion::FixedRecoveryV9
         )
 }
 
@@ -1383,7 +1397,7 @@ impl DevelopSettings {
             self.adaptive_tone_version = AdaptiveToneVersion::Global;
         } else if !self.adaptive_tone && self.process_version == ProcessVersion::V2 {
             self.adaptive_tone = true;
-            self.adaptive_tone_version = AdaptiveToneVersion::LocalContrastV8;
+            self.adaptive_tone_version = AdaptiveToneVersion::LocalContrastV9;
         }
     }
 
@@ -1395,18 +1409,19 @@ impl DevelopSettings {
     /// Never upgrade an earlier saved tone revision as a side effect.
     pub fn set_fixed_recovery(&mut self, enabled: bool) -> bool {
         use AdaptiveToneVersion::{
-            FixedRecovery, FixedRecoveryV8, LocalContrastV7, LocalContrastV8,
+            FixedRecovery, FixedRecoveryV8, FixedRecoveryV9, LocalContrastV7, LocalContrastV8,
+            LocalContrastV9,
         };
-        if !self.uses_adaptive_tone() || !self.adaptive_tone_version.supports_fixed_recovery() {
+        if !self.uses_adaptive_tone() {
             return false;
         }
-        self.adaptive_tone_version = match (self.adaptive_tone_version.ordered_recovery(), enabled)
-        {
-            (false, false) => LocalContrastV7,
-            (false, true) => FixedRecovery,
-            (true, false) => LocalContrastV8,
-            (true, true) => FixedRecoveryV8,
+        let (normal, fixed) = match self.adaptive_tone_version {
+            LocalContrastV7 | FixedRecovery => (LocalContrastV7, FixedRecovery),
+            LocalContrastV8 | FixedRecoveryV8 => (LocalContrastV8, FixedRecoveryV8),
+            LocalContrastV9 | FixedRecoveryV9 => (LocalContrastV9, FixedRecoveryV9),
+            _ => return false,
         };
+        self.adaptive_tone_version = if enabled { fixed } else { normal };
         true
     }
 

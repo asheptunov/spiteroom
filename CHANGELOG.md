@@ -56,6 +56,7 @@ SemVer with `vX.Y.Z` Git tags.
 - Develop: On photos newly upgraded to V2, high Color noise reduction settings leave less of a color cast across neutral shadows near bright colors.
 - Develop: On photos newly upgraded to V2, increasing Color noise reduction above 25 produces smoother changes near edges at 1:1.
 - Develop: On photos newly upgraded to V2, the Linear profile keeps bright colors from changing abruptly as you adjust Highlights in sRGB.
+- Develop: When you turn on Adaptive tone in V2 and lower Highlights, bright edges are less likely to change color abruptly.
 - Develop: On photos newly upgraded to V2, small brightness differences near an edge cause fewer sudden color shifts at the default Color noise reduction setting.
 - Export: JPEG exports now include AI Denoise when it’s enabled for a photo.
 - Library: Spiteroom no longer crashes when you open a photo with an unusually large preview.

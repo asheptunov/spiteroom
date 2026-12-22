@@ -88,6 +88,7 @@ fn replay_preserves_prior_noise_response_on_the_same_head() {
         Rev::LocalContrastV5,
         Rev::LocalContrastV6,
         Rev::LocalContrastV7,
+        Rev::LocalContrastV8,
     ] {
         let saved = cloud_edit(rev, 25.);
         let prior = cpu.render(&plate, &saved, &params).unwrap().image;
@@ -100,15 +101,18 @@ fn replay_preserves_prior_noise_response_on_the_same_head() {
         let mut fresh = loaded.clone();
         fresh.set_adaptive_tone(false);
         fresh.set_adaptive_tone(true);
-        assert_eq!(fresh.adaptive_tone_version, Rev::LocalContrastV8);
+        assert_eq!(fresh.adaptive_tone_version, Rev::LocalContrastV9);
         let stopped = AtomicBool::new(true);
         assert!(cpu
             .render_working(&head, &plate, &fresh, Some(&stopped))
             .is_none());
         let render = |s: &DevelopSettings| cpu.render_working(&head, &plate, s, None).unwrap();
         let current = render(&fresh);
+        // V8 was the last revision sharing V3's weighted donor search.
+        let mut weighted = fresh.clone();
+        weighted.adaptive_tone_version = Rev::LocalContrastV8;
         assert_eq!(
-            current == prior,
+            render(&weighted) == prior,
             matches!(
                 rev,
                 Rev::LocalContrastV3
@@ -116,6 +120,7 @@ fn replay_preserves_prior_noise_response_on_the_same_head() {
                     | Rev::LocalContrastV5
                     | Rev::LocalContrastV6
                     | Rev::LocalContrastV7
+                    | Rev::LocalContrastV8
             )
         );
         assert_eq!(render(&loaded), prior);
