@@ -7,5 +7,5 @@
   "platforms": [
     "all"
   ],
-  "summary": "Reopen an older catalog after its upgrade is interrupted, and stop seeing half-written files listed as backups when the disk fills up."
+  "summary": "Reopen a Spiteroom 0.1.0 catalog to resume an upgrade interrupted in this version, and no longer see incomplete backups after the disk fills up."
 }
