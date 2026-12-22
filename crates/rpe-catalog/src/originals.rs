@@ -39,6 +39,8 @@ pub enum OriginalState {
 /// Compare the file at `asset.path` with the catalog's record of it. Reads the
 /// capture time when both sides have one, since cameras reuse names and many
 /// write every file at one size, and falls back to hashing the whole file.
+/// A quick answer for scans: two photos from one second can look the same, so
+/// never delete a file because of it.
 pub fn original_state(asset: &Asset) -> OriginalState {
     let Ok(meta) = std::fs::metadata(&asset.path) else {
         return OriginalState::Unavailable;

@@ -11,7 +11,7 @@ use rusqlite::{Transaction, TransactionBehavior};
 
 use crate::file_ops::FileIdentity;
 use crate::model::{Asset, AssetId};
-use crate::originals::{assets_using, is_unchanged, original_state, OriginalState};
+use crate::originals::{assets_using, is_unchanged};
 use crate::store::Catalog;
 use crate::trash::Trash;
 use crate::Result;
@@ -27,7 +27,8 @@ pub struct DeletionReport {
     pub shared: Vec<PathBuf>,
     /// Files that could not be reached. Their catalog entries are kept.
     pub unavailable: Vec<PathBuf>,
-    /// Files that are no longer the imported photo. Both are kept.
+    /// Files whose contents differ from the imported photo, including one that
+    /// another program only added metadata to. The file and its entry are kept.
     pub changed: Vec<PathBuf>,
     /// Files the Trash refused, with the reason.
     pub failed: Vec<(PathBuf, String)>,
@@ -91,14 +92,14 @@ fn delete_file(
         let unreadable = |e| format!("the file could not be read ({e})");
         Some(FileIdentity::read_with_hash(path).map_err(unreadable)?)
     };
-    if recorded.is_some() {
-        match original_state(&assets[0]) {
-            OriginalState::Same => {}
-            OriginalState::Different => return Ok(Outcome::Changed),
-            OriginalState::Unavailable => return Err("the file could not be read".into()),
+    if let Some(file) = &recorded {
+        // Another photo can share the name, size, capture second and camera, so
+        // only the contents show that this is the photo that was catalogued.
+        let same = |a: &Asset| file.sha256() == Some(a.content_hash.as_str());
+        if !assets.iter().all(same) {
+            return Ok(Outcome::Changed);
         }
     }
-
     // Dropping `tx` on any early return restores the entries.
     let (tx, users) = forget(catalog, path, assets).map_err(text)?;
     if users > 0 {
