@@ -122,11 +122,7 @@ impl RecoveryScreen {
         if let Some(failure) = &self.create_error {
             ui.colored_label(ui.visuals().error_fg_color, failure.summary);
         } else if !upgrading {
-            ui.label(if self.backups.is_empty() {
-                "Spiteroom couldn’t open this catalog."
-            } else {
-                "Spiteroom couldn’t open this catalog. Try again or restore a backup."
-            });
+            ui.label("Spiteroom couldn’t open this catalog.");
         }
         ui.horizontal_wrapped(|ui| {
             if !upgrading && follow(ui.button("Retry")).clicked() {
