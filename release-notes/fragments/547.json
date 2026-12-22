@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "id": "547",
+  "section": "Fixed",
+  "area": "Library",
+  "surface": "app",
+  "platforms": [
+    "all"
+  ],
+  "summary": "Edited photos no longer appear unedited in thumbnails, later roll frames display and export correctly, and exports no longer overwrite originals or newly added files."
+}
