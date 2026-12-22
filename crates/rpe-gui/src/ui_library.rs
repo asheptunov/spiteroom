@@ -203,7 +203,7 @@ impl RpeApp {
             if v2::enabled(ui.ctx()) {
                 v2::menu(ui);
             } else {
-                if ui.button("Try Spiteroom 2.0").clicked() {
+                if ui.button("Try New UI").clicked() {
                     self.review = Default::default();
                     v2::enable(ui.ctx(), true);
                     ui.close();
