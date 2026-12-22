@@ -44,7 +44,7 @@ after the action keeps the newer value, and the status line names it.
 
 | Flow | Classic UI | New UI Preview | Test |
 | --- | --- | --- | --- |
-| Open, select, edit, undo, export, return without a pointer | Supported | Supported | `keyboard::open_select_edit_undo_export_and_return_without_a_pointer` |
+| Open, select, edit, undo, export, return without a pointer | Supported | Not verified: the test fails to Tab to Exposure | `keyboard::open_select_edit_undo_export_and_return_without_a_pointer` |
 | Arrow keys move within the grid | Unavailable: Tab and Space (#535) | Supported | `gallery_arrows_range_and_open` |
 | Dialogs keep shortcuts from the photo behind | Supported | Supported | `focus::an_open_dialog_keeps_photo_shortcuts_from_the_photo_behind_it` |
 | Escape closes only the dialog | Supported | Supported | `focus::escape_closes_only_the_dialog_over_an_open_crop` |
@@ -73,8 +73,8 @@ after the action keeps the newer value, and the status line names it.
 | Reduced motion | Unavailable (#536) | Supported as a setting; system preference ignored (#536) | `lens_magnet_is_local_and_respects_reduced_motion` |
 | Interface size, separate from photo zoom | Unavailable (#413) | Supported | `larger_interface_keeps_photo_zoom_and_restores_classic_scale`, `size_shortcuts_do_not_zoom_the_photo` |
 
-No core workflow lacks an accessible way through in these headless tests, so
-nothing here blocks the release under the #524 rule. Screen reader results from
+The keyboard-only workflow in New UI Preview is not yet verified. Classic UI,
+the default, has no known core workflow without an accessible way through. Screen reader results from
 the script below can change that.
 
 ## Desktop candidate check

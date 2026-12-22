@@ -149,7 +149,10 @@ fn library_offers_relink_for_an_absent_unflagged_original() {
     assert!(!app.asset(id).unwrap().missing);
 
     let mut harness = library_harness(app);
-    let tile_center = harness.get_by_label_contains(", no preview").rect().center();
+    let tile_center = harness
+        .get_by_label_contains(", no preview")
+        .rect()
+        .center();
     secondary_click(&mut harness, tile_center);
 
     assert!(harness.query_by_label("Find missing photo...").is_some());
@@ -167,7 +170,10 @@ fn library_does_not_treat_a_present_preview_failure_as_missing() {
     assert!(!effective_missing(app.asset(id).unwrap()));
 
     let mut harness = library_harness(app);
-    let tile_center = harness.get_by_label_contains(", no preview").rect().center();
+    let tile_center = harness
+        .get_by_label_contains(", no preview")
+        .rect()
+        .center();
     secondary_click(&mut harness, tile_center);
 
     assert!(harness.query_by_label("Find missing photo...").is_none());

@@ -111,14 +111,13 @@ fn a_brush_stroke_and_each_mask_component_are_one_step_each() {
         let painted = one_step(&mut h, &masked, name(preview));
         assert_eq!(brush_strokes(h.state(), 0).len(), 1, "{}", name(preview));
 
-        h.state_mut()
-            .add_component(
-                MaskGeometry::Linear {
-                    start: [0.2, 0.2],
-                    end: [0.8, 0.8],
-                },
-                CombineOp::Subtract,
-            );
+        h.state_mut().add_component(
+            MaskGeometry::Linear {
+                start: [0.2, 0.2],
+                end: [0.8, 0.8],
+            },
+            CombineOp::Subtract,
+        );
         h.state_mut().commit_edit();
         let composed = one_step(&mut h, &painted, name(preview));
         assert_eq!(composed.masks[0].components.len(), 2, "{}", name(preview));

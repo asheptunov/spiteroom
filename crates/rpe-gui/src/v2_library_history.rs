@@ -131,10 +131,8 @@ fn travel(app: &mut RpeApp, undo: bool) {
         Step::Cull(batch) => Some(apply::cull(app, batch, undo, &mut kept))
             .filter(|b| !b.is_empty())
             .map(Step::Cull),
-        Step::Collection { id, added } => {
-            apply::collection(app, id, &added, undo, &mut kept)
-                .then_some(Step::Collection { id, added })
-        }
+        Step::Collection { id, added } => apply::collection(app, id, &added, undo, &mut kept)
+            .then_some(Step::Collection { id, added }),
         Step::Edits(edits) => Some(apply::edits(app, edits, undo, &mut kept))
             .filter(|e| !e.is_empty())
             .map(Step::Edits),

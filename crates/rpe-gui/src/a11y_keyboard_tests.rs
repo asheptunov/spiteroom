@@ -7,6 +7,7 @@ use egui_kittest::kittest::{NodeT, Queryable};
 
 /// Press Tab until a button or slider with this label has focus.
 fn tab_to(h: &mut App, label: &str) {
+    let mut seen = Vec::new();
     for _ in 0..300 {
         press(h, Key::Tab);
         let found = h.query_all_by_label_contains(label).any(|n| {
@@ -16,8 +17,24 @@ fn tab_to(h: &mut App, label: &str) {
         if found {
             return;
         }
+        let focused = h.query_all_by(|n| n.is_focused()).next().map(|n| {
+            let node = n.accesskit_node();
+            format!(
+                "{:?} {:?} {:?}",
+                node.role(),
+                node.label(),
+                node.labelled_by().next().and_then(|l| l.label())
+            )
+        });
+        if !seen.contains(&focused) {
+            seen.push(focused);
+        }
     }
-    panic!("Tab never reached {label:?}");
+    let app = h.state();
+    panic!(
+        "{:?}: Tab never reached {label:?}; focused {seen:#?}",
+        app.session.module()
+    );
 }
 
 #[test]

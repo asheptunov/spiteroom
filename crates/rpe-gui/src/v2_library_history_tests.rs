@@ -1,9 +1,9 @@
 //! #527: one logical batch undo for actions on several photos.
 use super::*;
 use crate::a11y_harness::*;
-use egui_kittest::kittest::Queryable;
 use crate::smoke_helpers::app_with_photos;
 use egui::{Key, Modifiers};
+use egui_kittest::kittest::Queryable;
 use rpe_core::DevelopSettings;
 
 fn library(preview: bool) -> (App, Vec<AssetId>) {

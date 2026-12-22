@@ -17,9 +17,8 @@ pub(super) fn cull(app: &mut RpeApp, batch: Culls, undo: bool, kept: &mut Vec<As
         let Some(a) = app.asset(id) else { continue };
         // Rate reset edits three fields in one step. Don't replay any of
         // the batch on this photo if a later edit changed one of them.
-        let changed_since = |changed: bool, now_from: bool, now_to: bool| {
-            changed && !now_from && !now_to
-        };
+        let changed_since =
+            |changed: bool, now_from: bool, now_to: bool| changed && !now_from && !now_to;
         if changed_since(
             from.rating != to.rating,
             a.cull.rating == from.rating,
@@ -148,8 +147,7 @@ fn restore(app: &mut RpeApp, edit: &Edit, undo: bool) -> bool {
         asset.develop = (**to).clone();
     }
     if app.develop.working_id == Some(edit.asset) {
-        app.develop
-            .replace_working((**to).clone(), &mut app.canvas);
+        app.develop.replace_working((**to).clone(), &mut app.canvas);
         app.develop.history.settled = (**to).clone();
     }
     true

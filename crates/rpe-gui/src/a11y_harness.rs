@@ -17,10 +17,7 @@ pub(crate) fn name(preview: bool) -> &'static str {
 
 pub(crate) fn launch(app: RpeApp, preview: bool) -> App {
     let mut frame = eframe::Frame::_new_kittest();
-    let mut h = Harness::new_ui_state(
-        move |ui, app: &mut RpeApp| app.ui(ui, &mut frame),
-        app,
-    );
+    let mut h = Harness::new_ui_state(move |ui, app: &mut RpeApp| app.ui(ui, &mut frame), app);
     h.ctx.options_mut(|o| o.zoom_with_keyboard = false);
     crate::v2::enable(&h.ctx, preview);
     h.set_size(vec2(1600., 1400.));
