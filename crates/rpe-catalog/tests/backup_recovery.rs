@@ -49,7 +49,7 @@ fn backup_of_a_populated_catalog_opens_with_the_same_count() {
     assert_eq!(restored.count().unwrap(), 1);
 }
 
-/// A copy that pauses between small steps takes at least 8 s here, and made a
+/// A copy that pauses between small steps takes at least 16 s here, and made a
 /// large catalog hold up the app's launch for a minute (#576).
 #[test]
 fn backing_up_a_large_catalog_does_not_pause() {
@@ -59,15 +59,15 @@ fn backing_up_a_large_catalog_does_not_pause() {
     let writer = Connection::open(&db).unwrap();
     writer
         .execute_batch(
-            "CREATE TABLE filler (b BLOB); INSERT INTO filler VALUES (zeroblob(67108864));",
+            "CREATE TABLE filler (b BLOB); INSERT INTO filler VALUES (zeroblob(134217728));",
         )
         .unwrap();
 
     let started = std::time::Instant::now();
     let info = cat.backup(BackupReason::Manual).unwrap();
     let took = started.elapsed();
-    assert!(std::fs::metadata(&info.path).unwrap().len() > 64 << 20);
-    assert!(took.as_secs_f32() < 8., "backup took {took:?}");
+    assert!(std::fs::metadata(&info.path).unwrap().len() > 128 << 20);
+    assert!(took.as_secs_f32() < 16., "backup took {took:?}");
 }
 
 /// Someone else saving to the catalog must neither fail nor starve a backup.

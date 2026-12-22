@@ -152,9 +152,10 @@ pub(crate) fn perform_backup_with(
         let backup = Backup::new(conn, &mut dst_conn)?;
         // Copy everything in one step. Pausing between small steps held up the
         // launch of a large catalog for a minute (#576), and gains nothing: in
-        // WAL mode the copy does not block writers, and a write between two
-        // steps would restart it. The pause only applies while another
-        // connection holds a lock.
+        // WAL mode, which catalogs use wherever the file system supports it,
+        // the copy does not block writers, and a write between two steps would
+        // restart it. The pause only applies while another connection holds a
+        // lock.
         backup.run_to_completion(i32::MAX, Duration::from_millis(50), None)?;
         Ok(())
     })()
