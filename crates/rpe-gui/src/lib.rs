@@ -222,7 +222,7 @@ pub fn run() -> eframe::Result<()> {
             }
             RpeAppState::Open(Box::new(app))
         }
-        Err(error) => RpeAppState::Recovery(RecoveryScreen::new(catalog_path, error)),
+        Err(error) => RpeAppState::Recovery(Box::new(RecoveryScreen::new(catalog_path, error))),
     };
 
     let gallery = std::env::args().any(|a| a == "--v2")
@@ -270,7 +270,7 @@ fn configure_egui(ctx: &egui::Context) {
 /// At startup, show recovery over an empty workspace until a catalog opens.
 enum RpeAppState {
     Open(Box<RpeApp>),
-    Recovery(RecoveryScreen),
+    Recovery(Box<RecoveryScreen>),
 }
 
 impl eframe::App for RpeAppState {
