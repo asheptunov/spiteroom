@@ -12,23 +12,7 @@ pub(super) struct Grid {
 // inside the active image. The final interval can be 1 to 4 pixels long.
 // When two filtered entries represent the same center, clamp to the
 // first one so the interpolation stays continuous at that endpoint.
-#[inline]
-pub(super) fn axis(
-    offset: usize,
-    count: usize,
-    center: f32,
-    extent: Option<usize>,
-) -> (usize, usize, f32) {
-    // Ordinary 4x4 blocks centered at +1.5 have eight exact phases.
-    // Keep the original conversion beyond f32 half-pixel precision.
-    if center == 1.5 && extent.is_none() && (offset | count) < 1 << 23 {
-        let ticks = (2 * offset)
-            .saturating_sub(3)
-            .min((count - 1) * (2 * SCALE));
-        let lo = ticks / (2 * SCALE);
-        let t = (ticks % (2 * SCALE)) as u8 as f32 / (2 * SCALE) as f32;
-        return (lo, (lo + 1).min(count - 1), t);
-    }
+fn axis(offset: usize, count: usize, center: f32, extent: Option<usize>) -> (usize, usize, f32) {
     let u = ((offset as f32 - center) / SCALE as f32).clamp(0., (count - 1) as f32);
     let lo = u as usize;
     if let Some(size) = extent {
@@ -111,6 +95,23 @@ impl EdgeGuard {
     }
 }
 
+// A four-pixel grid centered at +1.5 has eight exact phases per axis.
+// Above the f32 half-pixel precision limit preserve the old rounding.
+#[inline]
+pub(super) fn guide_axis(offset: usize, count: usize) -> (usize, usize, f32) {
+    if (offset | count) >= 1 << 23 {
+        let u = ((offset as f32 - 1.5) / SCALE as f32).clamp(0., (count - 1) as f32);
+        let lo = u as usize;
+        return (lo, (lo + 1).min(count - 1), u - lo as f32);
+    }
+    let ticks = (2 * offset)
+        .saturating_sub(3)
+        .min((count - 1) * (2 * SCALE));
+    let lo = ticks / (2 * SCALE);
+    let t = (ticks % (2 * SCALE)) as u8 as f32 / (2 * SCALE) as f32;
+    (lo, (lo + 1).min(count - 1), t)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -127,7 +128,7 @@ mod tests {
                 let u = ((offset as f32 - 1.5) / SCALE as f32).clamp(0., (count - 1) as f32);
                 let i = u as usize;
                 assert_eq!(
-                    axis(offset, count, 1.5, None),
+                    guide_axis(offset, count),
                     (i, (i + 1).min(count - 1), u - i as f32)
                 );
             }

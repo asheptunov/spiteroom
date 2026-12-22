@@ -142,8 +142,8 @@ impl DenoisePlanes {
     fn sample_planes<const N: usize>(&self, planes: [&[f32]; N], x: usize, y: usize) -> [f32; N] {
         // Plane sample (i, j) is the mean of full-res pixels
         // [4i, 4i+3] × [4j, 4j+3], centered at (4i + 1.5, 4j + 1.5).
-        let (i0, i1, fu) = xtrans::axis(x - self.x0, self.qw, 1.5, None);
-        let (j0, j1, fv) = xtrans::axis(y - self.y0, self.qh, 1.5, None);
+        let (i0, i1, fu) = xtrans::guide_axis(x - self.x0, self.qw);
+        let (j0, j1, fv) = xtrans::guide_axis(y - self.y0, self.qh);
         planes.map(|plane| {
             let top = plane[j0 * self.qw + i0] * (1.0 - fu) + plane[j0 * self.qw + i1] * fu;
             let bot = plane[j1 * self.qw + i0] * (1.0 - fu) + plane[j1 * self.qw + i1] * fu;
