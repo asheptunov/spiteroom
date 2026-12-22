@@ -192,3 +192,159 @@ fn native_base_requires_matching_asset_scale_and_reconstruction() {
     cached.heads[0].2.height = 2160;
     assert_eq!(base_scale(&cached, &req, 4), 4);
 }
+
+#[test]
+fn switching_zoom_during_manual_nr_rejects_late_frames_in_both_shells() {
+    use rpe_core::Renderer;
+
+    for (gallery, pattern) in [(false, "RGGB"), (true, rpe_core::test_support::XTRANS)] {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("synthetic.dng");
+        std::fs::write(&path, rpe_core::test_support::dcp_pair().0).unwrap();
+        let (mut app, id) = crate::smoke_helpers::app_with_asset_path(&path);
+        let settings = app.develop.working_mut();
+        settings.upgrade_process();
+        settings.set_edge_demosaic(true);
+
+        // Keep a real decoded mosaic in the worker cache. Only the existence
+        // and identity of the catalog file matter for this preview.
+        let mut cache = caches(3200, true);
+        let stamp = std::fs::metadata(&path).unwrap();
+        cache.source_stamp = Some((stamp.len(), stamp.modified().ok()));
+        let source = cache.decoded.as_mut().unwrap();
+        source.0 = id;
+        source.1 = path;
+        let metadata = &mut Arc::get_mut(&mut source.2).unwrap().metadata;
+        metadata.cfa_pattern = pattern.into();
+        metadata.black_levels = vec![512.; pattern.len()];
+        let raw = Arc::clone(&source.2);
+        let fresh = |edit: &DevelopSettings, downsample| {
+            let params = RenderParams {
+                downsample,
+                region: None,
+            };
+            CpuRenderer::default()
+                .render(&raw, edit, &params)
+                .unwrap()
+                .image
+        };
+
+        // Relay real responses by hand. A completed pass can be delivered
+        // after the zoom changes without racing a timer or the worker.
+        let (preview, requests, deliver) = crate::develop_preview::tests::headless();
+        *app.preview_state.preview_mut() = preview;
+        let (commands, rx) = mpsc::channel();
+        let (tx, results) = mpsc::channel();
+        let worker =
+            thread::spawn(move || worker::worker_loop_cached(rx, tx, Context::default(), cache));
+        let submit = || {
+            let req = requests.try_recv().unwrap();
+            assert!(requests.try_recv().is_err());
+            commands.send(req.clone()).unwrap();
+            req
+        };
+        let receive = |req: &Request, finished| {
+            let response = results.recv_timeout(Duration::from_secs(30)).unwrap();
+            assert_eq!(response.generation, req.generation);
+            assert_eq!(response.finished, finished);
+            assert!(
+                response.result.is_ok(),
+                "{:?}",
+                response.result.as_ref().err()
+            );
+            response
+        };
+        let mut h = egui_kittest::Harness::new_ui_state(
+            move |ui, app: &mut crate::RpeApp| {
+                app.photo_surface(ui, &ui.ctx().clone(), id, gallery);
+            },
+            app,
+        );
+        crate::v2::enable(&h.ctx, gallery);
+        h.set_size(egui::vec2(800., 600.));
+        h.step();
+        let first = submit();
+        deliver.send(receive(&first, false)).unwrap();
+        deliver.send(receive(&first, true)).unwrap();
+        h.step();
+
+        // At 50% the coarse proxy is transient. A switch to 1:1 must not
+        // reuse it, even when the worker has already finished the fine pass.
+        let zoom = h.state_mut().preview_state.zoom_mut();
+        zoom.toggle(None);
+        zoom.zoom_by(0.5, None);
+        assert!(h
+            .state_mut()
+            .develop
+            .working_mut()
+            .set_slider("luma_nr", 53.));
+        h.step();
+        let coarse = submit();
+        assert_eq!(coarse.downsample, Some(2));
+        deliver.send(receive(&coarse, false)).unwrap();
+        let late_whole = receive(&coarse, true);
+        h.step();
+        let shown = h.state().preview_state.preview().shown_generation();
+        h.state_mut().preview_state.zoom_mut().zoom_by(2., None);
+        h.step();
+        let native = submit();
+        assert!(coarse.cancel.load(Ordering::Relaxed));
+        assert_eq!(native.reuse_base, None);
+        let (x, y, w, height) = native.window.unwrap();
+        deliver.send(late_whole).unwrap();
+        h.step();
+        let preview = h.state().preview_state.preview();
+        assert_eq!(preview.shown_generation(), shown);
+        assert!(preview.is_rendering());
+        deliver.send(receive(&native, false)).unwrap();
+        deliver.send(receive(&native, true)).unwrap();
+        h.step();
+        let preview = h.state().preview_state.preview();
+        assert!(!preview.is_rendering());
+        let patch = preview.native.patch.as_ref().unwrap();
+        assert_eq!(patch.window, (x, y, w, height));
+        let full = fresh(h.state().develop.working(), 1);
+        for row in 0..height {
+            let start = 4 * ((row + y) * full.width + x);
+            assert!(patch.img.rgba[4 * row * w..][..4 * w] == full.rgba[start..][..4 * w]);
+        }
+
+        // Start a new Color edit at native zoom. Its background is allowed
+        // to use a reduced cached head, but the settled Fit must be exact.
+        assert!(h
+            .state_mut()
+            .develop
+            .working_mut()
+            .set_slider("color_nr", 82.));
+        h.step();
+        let color = submit();
+        deliver.send(receive(&color, false)).unwrap();
+        let late_patch = receive(&color, true);
+        assert!(matches!(&late_patch.result, Ok(Frame::Patch(..))));
+        h.step();
+        h.state_mut().preview_state.zoom_mut().toggle(None);
+        h.step();
+        let fit = submit();
+        assert!(color.cancel.load(Ordering::Relaxed));
+        assert_eq!(fit.window, None);
+        let ds = fit.downsample.unwrap();
+        assert!(ds > 2);
+        deliver.send(late_patch).unwrap();
+        h.step();
+        let preview = h.state().preview_state.preview();
+        assert!(preview.is_rendering());
+        assert!(preview.native.patch.is_none());
+        if ds < raw.width.div_ceil(PROXY_MAX_DIM) {
+            deliver.send(receive(&fit, false)).unwrap();
+        }
+        deliver.send(receive(&fit, true)).unwrap();
+        h.step();
+        let preview = h.state().preview_state.preview();
+        assert!(!preview.is_rendering());
+        assert_eq!(preview.shown_downsample, Some(ds));
+        let expected = fresh(h.state().develop.working(), ds);
+        assert!(preview.shown_rgba.as_ref().unwrap().2 == expected.rgba);
+        drop(commands);
+        worker.join().unwrap();
+    }
+}
