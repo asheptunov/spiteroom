@@ -46,6 +46,7 @@ SemVer with `vX.Y.Z` Git tags.
 - Develop: With a built-in profile, repeated Adaptive Dehaze adjustments update the preview faster, especially at 1:1.
 - Develop: If a new RGB profile lacks your selected rendering intent, you can confirm a compatible alternative for soft proofing or JPEG export.
 - Develop: On large RAW photos with manual noise reduction and no masks, the first preview appears sooner when you zoom from 50% to 1:1.
+- Develop: In V2, newly selected DCP profiles show more consistent saturated reds, blues and magentas with Camera tone off.
 - Library: Spiteroom 2.0 uses larger text and controls across the library, editing panels and menus.
 - Library: In Spiteroom 2.0, double-click photos and collections to open them, compare two selections, and check brightness with the waveform.
 - Library: Spiteroom 2.0 remembers your theme and interface size when you reopen the app.
@@ -64,6 +65,7 @@ SemVer with `vX.Y.Z` Git tags.
 - Develop: On photos newly upgraded to V2, small brightness differences near an edge cause fewer sudden color shifts at the default Color noise reduction setting.
 - Develop: After upgrading to V2, standard sharpening and Color noise reduction produce smoother color transitions along bright edges in RAW photos with 10-bit or 12-bit white levels.
 - Develop: On X-Trans photos newly upgraded to V2, Color noise reduction leaves less green tint in lifted shadows beside bright edges.
+- Develop: You can raise AI Amount after setting it to zero, where manual noise reduction takes over.
 - Export: JPEG exports now include AI Denoise when it’s enabled for a photo.
 - Library: Spiteroom no longer crashes when you open a photo with an unusually large preview.
 
