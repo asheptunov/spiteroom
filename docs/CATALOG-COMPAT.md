@@ -29,7 +29,7 @@ that back it (#97).
    `.rpedb`, so the fixture is reviewable and diffable in the PR. See the
    existing `schema_v0.sql` / `schema_v1.sql` for the shape.
 2. **Bump `SCHEMA_VERSION`** and write a `migrate_vN_to_vN+1` step in
-   `store.rs`, following the existing `migrate_v0_to_v1` (SQLite can't alter
+   `migration.rs`, following the existing `migrate_v0_to_v1` (SQLite can't alter
    constraints in place, so a constraint change means rebuild-the-table:
    create the new shape, `INSERT ... SELECT` the old rows across preserving
    ids, drop the old table, rename).

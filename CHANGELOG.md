@@ -44,6 +44,7 @@ SemVer with `vX.Y.Z` Git tags.
 
 ### Fixed
 
+- Compatibility: Reopen an older catalog after its upgrade is interrupted, and stop seeing half-written files listed as backups when the disk fills up.
 - Develop: After upgrading to V2 or enabling Adaptive tone, small Exposure and Highlights adjustments keep bright colors from turning abruptly pale in the Camera profile.
 - Develop: After upgrading to V2, standard sharpening and local Sharpness protect dark and bright detail from clipping.
 - Develop: After upgrading to V2, standard sharpening stays consistent when you switch display, soft proof or export profiles.
