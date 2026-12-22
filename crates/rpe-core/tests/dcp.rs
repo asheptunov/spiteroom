@@ -358,6 +358,46 @@ fn trilinear_lookup_wraps_hue_and_clips_saturation_and_value() {
 }
 
 #[test]
+fn red_sector_matches_euclidean_wrap_bit_for_bit() {
+    use rpe_core::color::hsv_to_rgb;
+    let mut profile = CameraProfile::parse(&LE.encode(LE.base())).unwrap();
+    // A constant power-of-two shift stays exact through interpolation.
+    let levels = [
+        -0.0_f32,
+        0.0,
+        0.0_f32.next_up(),
+        0.37,
+        0.37_f32.next_up(),
+        1.0,
+    ];
+    for shift in [-512., 0., 1024.] {
+        profile.look_table = Some(HsvTable {
+            dimensions: [1, 2, 1],
+            encoding: Encoding::Linear,
+            cells: vec![[shift, 1., 1.]; 2],
+        });
+        let p = profile.prepare(5000.).unwrap();
+        for g in levels {
+            for b in levels {
+                let delta = 1. - g.min(b);
+                let hue = if delta == 0. {
+                    0.
+                } else {
+                    60. * ((g - b) / delta).rem_euclid(6.)
+                };
+                let expected = hsv_to_rgb(hue + shift, delta, 1.);
+                let actual = p.apply_look([1., g, b]);
+                assert_eq!(
+                    actual.map(f32::to_bits),
+                    expected.map(f32::to_bits),
+                    "{g}, {b}, {shift}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn srgb_tables_change_only_value_domain_and_only_for_3d() {
     use rpe_core::color::srgb_linearize;
     let mut profile = CameraProfile::parse(&LE.encode(LE.base())).unwrap();

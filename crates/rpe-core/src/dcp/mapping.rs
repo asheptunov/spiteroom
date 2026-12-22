@@ -181,7 +181,13 @@ impl HsvTable {
         }
         let hue = 60.
             * if r == max {
-                ((g - b) / delta).rem_euclid(6.)
+                // |g - b| <= delta, so only negative sectors need wrapping.
+                let sector = (g - b) / delta;
+                if sector < 0. {
+                    sector + 6.
+                } else {
+                    sector
+                }
             } else if g == max {
                 (b - r) / delta + 2.
             } else {

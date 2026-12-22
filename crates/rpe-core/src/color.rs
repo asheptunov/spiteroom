@@ -268,13 +268,21 @@ pub fn srgb_linearize(v: f32) -> f32 {
 /// Convert an HSV triple to RGB. Hue wraps in degrees; saturation and value
 /// use normalized 0..=1 units.
 pub fn hsv_to_rgb(h_deg: f32, s: f32, v: f32) -> [f32; 3] {
-    let h = h_deg.rem_euclid(360.0);
+    let h = if (0.0..360.0).contains(&h_deg) {
+        h_deg
+    } else {
+        h_deg.rem_euclid(360.0)
+    };
     let s = s.clamp(0.0, 1.0);
     let v = v.clamp(0.0, 1.0);
     let chroma = v * s;
     let sector = h / 60.0;
-    let x = chroma * (1.0 - (sector.rem_euclid(2.0) - 1.0).abs());
-    let [r, g, b] = match sector as u32 {
+    // The wrapped sector is in [0, 6] including tiny negative hues that
+    // round up to a full turn. Subtract the even start of its sector pair.
+    let index = sector as u32;
+    let pair_start = (index & !1) as f32;
+    let x = chroma * (1.0 - (sector - pair_start - 1.0).abs());
+    let [r, g, b] = match index {
         0 => [chroma, x, 0.0],
         1 => [x, chroma, 0.0],
         2 => [0.0, chroma, x],
@@ -465,6 +473,19 @@ mod tests {
         assert_eq!(hsv_to_rgb(360.0, 1.0, 1.0), hsv_to_rgb(0.0, 1.0, 1.0));
         assert_eq!(hsv_to_rgb(-120.0, 1.0, 1.0), hsv_to_rgb(240.0, 1.0, 1.0));
         assert_eq!(hsv_to_rgb(73.0, 0.0, 0.4), [0.4, 0.4, 0.4]);
+    }
+
+    #[test]
+    fn hsv_sector_edges_match_red_rotation_bit_for_bit() {
+        // rotate_hue independently wraps with floating-point remainders.
+        for step in -18..=18 {
+            let edge = step as f32 * 60.0;
+            for h in [edge.next_down(), edge, edge.next_up(), edge + 19.25] {
+                let expected = rotate_hue([1.0, 0.0, 0.0], h);
+                let actual = hsv_to_rgb(h, 1.0, 1.0);
+                assert_eq!(actual.map(f32::to_bits), expected.map(f32::to_bits), "{h}°");
+            }
+        }
     }
 
     #[test]
