@@ -240,6 +240,7 @@ fn develop_v2_requires_consent_and_round_trips_detail_settings() {
     expected.edge_demosaic = true;
     rpe_core::develop::set_spatial_dehaze(&mut expected, true);
     assert!(settings().scene_haze);
+    assert!(settings().scene_dehaze);
     expected.smooth_vibrance = true;
     expected.float_sharpen = true;
     expected.luma_detail = 0.;

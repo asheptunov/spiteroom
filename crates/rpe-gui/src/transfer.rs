@@ -32,7 +32,7 @@ macro_rules! groups {
  }
  }
 }
-groups! {"Profile"=>[profile,dcp_camera_tone,dcp_highlights,dcp_preserve_hue],"White balance"=>[white_balance],"Exposure"=>[exposure],"Contrast"=>[contrast],"Highlights"=>[highlights],"Shadows"=>[shadows],"Whites"=>[whites],"Blacks"=>[blacks],"Vibrance"=>[vibrance,smooth_vibrance],"Saturation"=>[saturation],"Color grading"=>[color_grade],"Dehaze"=>[dehaze,spatial_dehaze,scene_haze],"Sharpening"=>[sharpen,float_sharpen],"Manual noise reduction"=>[color_nr,color_detail,color_smoothness,luma_nr,luma_detail,luma_contrast],"AI noise reduction"=>[ai_denoise],"Crop and straighten"=>[crop],"Orientation"=>[orientation],"Masks and local edits"=>[masks],"Adaptive tone"=>[adaptive_tone,adaptive_tone_version],"Recover fine detail"=>[edge_demosaic]}
+groups! {"Profile"=>[profile,dcp_camera_tone,dcp_highlights,dcp_preserve_hue],"White balance"=>[white_balance],"Exposure"=>[exposure],"Contrast"=>[contrast],"Highlights"=>[highlights],"Shadows"=>[shadows],"Whites"=>[whites],"Blacks"=>[blacks],"Vibrance"=>[vibrance,smooth_vibrance],"Saturation"=>[saturation],"Color grading"=>[color_grade],"Dehaze"=>[dehaze,spatial_dehaze,scene_haze,scene_dehaze],"Sharpening"=>[sharpen,float_sharpen],"Manual noise reduction"=>[color_nr,color_detail,color_smoothness,luma_nr,luma_detail,luma_contrast],"AI noise reduction"=>[ai_denoise],"Crop and straighten"=>[crop],"Orientation"=>[orientation],"Masks and local edits"=>[masks],"Adaptive tone"=>[adaptive_tone,adaptive_tone_version],"Recover fine detail"=>[edge_demosaic]}
 impl Recipe {
     fn apply(&self, to: &mut DevelopSettings) {
         // A paste never upgrades a process or plants hidden tuning in V1.
@@ -46,6 +46,7 @@ impl Recipe {
             to.adaptive_tone_version,
             to.spatial_dehaze,
             to.scene_haze,
+            to.scene_dehaze,
             to.float_sharpen,
             to.smooth_vibrance,
         );
@@ -61,6 +62,7 @@ impl Recipe {
                 to.adaptive_tone_version,
                 to.spatial_dehaze,
                 to.scene_haze,
+                to.scene_dehaze,
                 to.float_sharpen,
                 to.smooth_vibrance,
             ) = original;

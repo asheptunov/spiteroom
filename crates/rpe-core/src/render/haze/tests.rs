@@ -149,14 +149,14 @@ fn signed_response_is_continuous_monotone_and_bounded() {
 
 #[test]
 fn adding_haze_respects_brightness_and_retains_neutral_order_and_highlights() {
-    let dark = Mist::fit(vec![0.25; 256]);
-    let bright = Mist::fit(vec![1.; 256]);
+    let dark = Mist::fit(vec![0.25; 256], false);
+    let bright = Mist::fit(vec![1.; 256], false);
     let at = |m: Mist| display_response([0.1; 3], -0.5, Some(m))[0];
     assert!(at(bright) > at(dark) + 0.1);
     for m in [
         dark,
         bright,
-        Mist::fit((0..100).map(|i| i as f32 / 100.).collect()),
+        Mist::fit((0..100).map(|i| i as f32 / 100.).collect(), false),
     ] {
         let mut previous = vec![0.; 4097];
         for i in 0..=100 {
@@ -190,7 +190,7 @@ fn adding_haze_respects_brightness_and_retains_neutral_order_and_highlights() {
 }
 
 #[test]
-fn reactivating_adaptive_dehaze_updates_only_negative_amounts() {
+fn reactivating_adaptive_dehaze_selects_both_current_responses() {
     let cpu = CpuRenderer::default();
     let raw = synth_raw(
         128,
@@ -206,15 +206,15 @@ fn reactivating_adaptive_dehaze_updates_only_negative_amounts() {
     let render = |edit: &DevelopSettings| cpu.render_working(&head, &raw, edit, None).unwrap();
     let mut v1 = DevelopSettings::default();
     crate::develop::set_spatial_dehaze(&mut v1, true);
-    assert!(!v1.scene_haze && !v1.spatial_dehaze);
+    assert!(!v1.scene_haze && !v1.spatial_dehaze && !v1.scene_dehaze);
     let saved = edits().to_json().unwrap();
-    assert!(!saved.contains("scene_haze"));
+    assert!(!saved.contains("scene_haze") && !saved.contains("scene_dehaze"));
     let mut current = DevelopSettings::from_json(&saved).unwrap();
     crate::develop::set_spatial_dehaze(&mut current, true);
     assert_eq!(current, edits());
     crate::develop::set_spatial_dehaze(&mut current, false);
     crate::develop::set_spatial_dehaze(&mut current, true);
-    assert!(current.scene_haze);
+    assert!(current.scene_haze && current.scene_dehaze);
     assert_eq!(
         DevelopSettings::from_json(&current.to_json().unwrap()).unwrap(),
         current
@@ -229,11 +229,21 @@ fn reactivating_adaptive_dehaze_updates_only_negative_amounts() {
         }
         for amount in [0., 50., -50.] {
             current.dehaze = amount;
-            let legacy = DevelopSettings {
-                scene_haze: false,
+            let previous = DevelopSettings {
+                scene_dehaze: false,
                 ..current.clone()
             };
-            assert_eq!(render(&legacy) == render(&current), amount >= 0.);
+            let saved = previous.to_json().unwrap();
+            assert!(!saved.contains("scene_dehaze"));
+            let mut loaded = DevelopSettings::from_json(&saved).unwrap();
+            crate::develop::set_spatial_dehaze(&mut loaded, true);
+            assert_eq!(loaded, previous);
+            let legacy = DevelopSettings {
+                scene_haze: false,
+                ..previous.clone()
+            };
+            assert_eq!(render(&previous) == render(&current), amount <= 0.);
+            assert_eq!(render(&legacy) == render(&previous), amount >= 0.);
         }
     }
 }
@@ -272,6 +282,7 @@ fn scene_sampling_is_independent_of_worker_count_and_honors_cancellation() {
         let s = DevelopSettings {
             dehaze,
             scene_haze: true,
+            scene_dehaze: true,
             ..edits()
         };
         let pipeline = DisplayPipeline::new(&raw, &s, &cpu).unwrap();
@@ -312,6 +323,7 @@ fn check_anchors(scene_haze: bool) {
         raw.metadata.cfa_pattern = pattern.into();
         let mut s = edits();
         s.scene_haze = scene_haze;
+        s.scene_dehaze = scene_haze;
         let head = cpu
             .working_image(&raw, &RenderParams::full(), None)
             .unwrap();
@@ -337,11 +349,17 @@ fn check_anchors(scene_haze: bool) {
             Pass::prepare(head, &raw, &settings, &p, None)
                 .unwrap()
                 .unwrap()
-                .field
         };
-        let field = analysis(&head, &s);
+        let pass = analysis(&head, &s);
+        let field = &pass.field;
         for other in [&crop, &coarse] {
             let other = analysis(other, &s);
+            assert_eq!(other.mist.is_some(), scene_haze);
+            assert_eq!(
+                display_response([0.4, 0.55, 0.25], 0.75, pass.mist),
+                display_response([0.4, 0.55, 0.25], 0.75, other.mist)
+            );
+            let other = other.field;
             assert_eq!(field.dimensions(), other.dimensions());
             assert_eq!(field.airlight(), other.airlight());
             assert_eq!(
@@ -365,7 +383,7 @@ fn check_anchors(scene_haze: bool) {
             exposure: -0.6,
             ..s.clone()
         };
-        assert_ne!(analysis(&crop, &darker).airlight(), field.airlight());
+        assert_ne!(analysis(&crop, &darker).field.airlight(), field.airlight());
     }
 }
 
@@ -390,6 +408,7 @@ fn check_masks(scene_haze: bool) {
         .unwrap();
     let mut s = edits();
     s.scene_haze = scene_haze;
+    s.scene_dehaze = scene_haze;
     let stop = AtomicBool::new(true);
     let render = |edits: &DevelopSettings| cpu.render_working(&head, &raw, edits, None).unwrap();
     let legacy = DevelopSettings {

@@ -2,8 +2,9 @@
 
 In Develop, choose Use V2 and turn on Adaptive Dehaze above Dehaze.
 The switch changes how the global and masked Dehaze sliders work.
-Existing edits keep their saved behavior. At zero global and masked
-Dehaze the renderer skips the analysis.
+Existing edits keep their saved behavior. To try the current response on a
+photo that already has Adaptive Dehaze enabled, turn it off and on again.
+At zero global and masked Dehaze the renderer skips the analysis.
 
 ## Reproduce the comparison
 
@@ -104,11 +105,13 @@ black, saturated colors and bright skies. Positive amounts invert part
 of the veil with transmission bounded below by 0.52. Negative amounts
 add scattering, including a small contribution on initially clear scenes.
 
-The renderer uses one quarter of the positive optical correction and
-one thirty-second of the negative correction. A separate display response
-controls midtone brightness and color strength. A shared RGB gain limits
-chroma at the output boundary. This reduces the tendency of the physical
-model alone to lift deep shadows too far when adding haze. Compare both
+The renderer applies one quarter of the optical correction for positive
+amounts. For negative amounts the scene-aware response uses one
+sixty-fourth and the original response uses one thirty-second. A separate
+display curve controls midtone brightness and color strength. For positive
+amounts the current curve uses the darkest 2nd to 6th percentiles and
+the median to estimate how much contrast to restore. A common RGB gain
+leaves rounding room near black and white before sharpening. Check both
 signs on clear scenes as well as scenes with haze.
 
 This is a single-image estimate. It can mistake a pale object for haze,

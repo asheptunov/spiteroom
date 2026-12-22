@@ -70,8 +70,12 @@ fn copying_dehaze_preserves_its_response_only_between_v2_edits() {
     };
     let mut dst = DevelopSettings::default();
     paste(&current, &mut dst);
-    assert!(!dst.spatial_dehaze && !dst.scene_haze);
+    assert!(!dst.spatial_dehaze && !dst.scene_haze && !dst.scene_dehaze);
     dst.upgrade_process();
+    paste(&current, &mut dst);
+    assert_eq!(dst, current);
+    assert!(dst.scene_dehaze);
+    current.scene_dehaze = false;
     paste(&current, &mut dst);
     assert_eq!(dst, current);
     current.scene_haze = false;

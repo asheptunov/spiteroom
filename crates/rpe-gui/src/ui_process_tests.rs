@@ -150,9 +150,11 @@ fn adaptive_dehaze_is_keyboard_accessible_and_undoable_in_v2() {
     h.run();
     assert!(h.state().develop.working().uses_spatial_dehaze());
     assert!(h.state().develop.working().scene_haze);
+    assert!(h.state().develop.working().scene_dehaze);
     h.state_mut().undo();
     assert!(!h.state().develop.working().uses_spatial_dehaze());
     assert!(!h.state().develop.working().scene_haze);
+    assert!(!h.state().develop.working().scene_dehaze);
     assert_eq!(
         h.state().develop.working().process_version,
         ProcessVersion::V2

@@ -1001,6 +1001,10 @@ pub struct DevelopSettings {
     /// recipes use a fixed display response until the option is re-enabled.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub scene_haze: bool,
+    /// Use the scene's shadow floor for positive Adaptive Dehaze.
+    /// A missing flag selects the previous positive display curve.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub scene_dehaze: bool,
 
     /// Base look (`#[serde(default)]` so catalogs predating the field load as
     /// [`Profile::Camera`] without a schema bump).
@@ -1204,6 +1208,7 @@ impl Default for DevelopSettings {
             edge_demosaic: false,
             spatial_dehaze: false,
             scene_haze: false,
+            scene_dehaze: false,
             profile: Profile::default(),
             working_space: WorkingSpace::LinearSrgb,
             profile_xy_white: false,
@@ -1267,6 +1272,7 @@ pub fn set_spatial_dehaze(edit: &mut DevelopSettings, enabled: bool) {
     if edit.process_version == ProcessVersion::V2 && edit.spatial_dehaze != enabled {
         edit.spatial_dehaze = enabled;
         edit.scene_haze = enabled;
+        edit.scene_dehaze = enabled;
     }
 }
 
