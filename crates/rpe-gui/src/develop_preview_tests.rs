@@ -165,7 +165,7 @@ fn edit(exposure: f32) -> DevelopSettings {
 /// UI→worker request channel (to inspect what was sent) and the worker→UI
 /// response sender (to feed responses in).
 pub(super) fn headless() -> (LivePreview, Receiver<Request>, Sender<Response>) {
-    let (req_tx, req_rx) = mpsc::channel::<Request>();
+    let (req_tx, req_rx) = mpsc::sync_channel::<Request>(REQUEST_DEPTH);
     let (resp_tx, resp_rx) = mpsc::channel::<Response>();
     let mut lp = LivePreview::default();
     lp.worker = Some(Worker {

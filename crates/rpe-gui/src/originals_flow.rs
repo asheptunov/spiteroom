@@ -93,6 +93,14 @@ impl DiskDeletion {
         self.running.is_some()
     }
 
+    /// A deletion whose worker the test plays.
+    #[cfg(test)]
+    pub(crate) fn hand_driven(&mut self) -> mpsc::Sender<DeletionReport> {
+        let (tx, rx) = mpsc::channel();
+        self.running = Some(rx);
+        tx
+    }
+
     /// The outcome, once. `Err` if the worker died part-way.
     pub fn poll(&mut self) -> Option<Result<DeletionReport, String>> {
         let outcome = finished(&mut self.running)?;
@@ -137,6 +145,14 @@ impl BurstCleanup {
 
     pub fn is_busy(&self) -> bool {
         self.running.is_some()
+    }
+
+    /// A clean-up whose worker the test plays.
+    #[cfg(test)]
+    pub(crate) fn hand_driven(&mut self) -> mpsc::Sender<BurstRemovalReport> {
+        let (tx, rx) = mpsc::channel();
+        self.running = Some(rx);
+        tx
     }
 
     pub fn decline(&mut self) {

@@ -19,6 +19,11 @@ use std::thread;
 use egui::Context;
 use rpe_catalog::{AssetId, Catalog, ImportId, ImportReport, LeftBehind, ProbePlan, ProbedFile};
 
+/// Most probed files folded into the catalog per frame. Each is a catalog write
+/// on the UI thread, so an unbounded drain stalls browsing while probes keep
+/// arriving.
+const MAX_PER_PUMP: usize = 64;
+
 /// The result of a finished import, surfaced once via [`Importer::pump`].
 pub enum ImportOutcome {
     /// Ran to the end (`cancelled: false`) or was stopped early by the user
@@ -149,7 +154,8 @@ impl Importer {
         let Some(job) = self.in_flight.as_mut() else {
             return pump;
         };
-        loop {
+        // A backlog carries over: the app repaints while an import is busy.
+        for _ in 0..MAX_PER_PUMP {
             match job.rx.try_recv() {
                 Ok(_) if job.failed.is_some() => {}
                 Ok(file) => {
@@ -183,6 +189,7 @@ impl Importer {
                 }
             }
         }
+        pump
     }
 }
 
@@ -224,6 +231,24 @@ pub fn hand_driven_with_import(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_backlog_of_probes_is_folded_in_over_several_frames() {
+        let dir = tempfile::tempdir().unwrap();
+        let catalog = Catalog::open_in_memory().unwrap();
+        let total = 2 * MAX_PER_PUMP + 1;
+        let (mut importer, tx, _) = hand_driven(total);
+        for n in 0..total {
+            tx.send(probed_garbage(dir.path(), &format!("{n}.arw")))
+                .unwrap();
+        }
+        drop(tx);
+        for folded in [MAX_PER_PUMP, 2 * MAX_PER_PUMP] {
+            assert!(importer.pump(&catalog).finished.is_none());
+            assert_eq!(importer.progress(), Some((folded, total)));
+        }
+        assert!(importer.pump(&catalog).finished.is_some());
+    }
 
     /// Probe one real (garbage) file synchronously into a `ProbedFile`.
     fn probed_garbage(dir: &std::path::Path, name: &str) -> ProbedFile {

@@ -30,6 +30,7 @@ mod catalog_lifecycle;
 mod catalog_upgrade;
 mod recovery_screen;
 use recovery_screen::{restore_and_reopen, RecoveryOutcome, RecoveryScreen};
+mod app_shell;
 #[cfg(test)]
 mod catalog_tests;
 mod clip_overlay;
@@ -71,8 +72,11 @@ mod panic_recovery;
 mod panic_worker;
 mod platform;
 mod preview_state;
+mod repaint;
 mod settings;
 mod snapshot;
+#[cfg(feature = "stress-harness")]
+mod stress_harness;
 mod subject_select;
 mod tag_input;
 mod tasks;
@@ -271,32 +275,6 @@ fn configure_egui(ctx: &egui::Context) {
 enum RpeAppState {
     Open(Box<RpeApp>),
     Recovery(Box<RecoveryScreen>),
-}
-
-impl eframe::App for RpeAppState {
-    fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
-        match self {
-            RpeAppState::Open(app) => {
-                app.ui(ui, frame);
-                #[cfg(any(windows, target_os = "macos"))]
-                app.preview_state.screen.check_window(ui.ctx(), frame);
-            }
-            RpeAppState::Recovery(screen) => match screen.ui(ui) {
-                RecoveryOutcome::None => {}
-                RecoveryOutcome::Recovered(catalog) => {
-                    *self =
-                        RpeAppState::Open(Box::new(RpeApp::new(catalog).enable_panic_recovery()));
-                    if let RpeAppState::Open(app) = self {
-                        catalog_lifecycle::remember(app);
-                    }
-                }
-                // Same shutdown path as the OS close button / quit shortcut,
-                // rather than a raw process exit from inside a paint callback.
-                RecoveryOutcome::Quit => ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close),
-            },
-        }
-        catalog_lifecycle::process_request(self);
-    }
 }
 
 fn ensure_catalog_parent(path: &Path) -> std::io::Result<()> {

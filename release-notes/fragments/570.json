@@ -1,0 +1,9 @@
+{
+  "schema_version": 1,
+  "id": "570",
+  "section": "Fixed",
+  "area": "Performance",
+  "surface": "app",
+  "platforms": ["all"],
+  "summary": "Spiteroom now rests when idle instead of redrawing continuously, and thumbnails and comparison views keep working after failed image decodes."
+}

@@ -26,7 +26,7 @@ impl Probe {
         };
         let ctx = Context::default();
         let worker_ctx = ctx.clone();
-        let (tx, requests) = mpsc::channel();
+        let (tx, requests) = mpsc::sync_channel(REQUEST_DEPTH);
         let (responses, rx) = mpsc::channel();
         let handle = thread::spawn(move || {
             worker::worker_loop_cached(requests, responses, worker_ctx, cache)
