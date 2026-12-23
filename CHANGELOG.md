@@ -84,6 +84,7 @@ SemVer with `vX.Y.Z` Git tags.
 - Library: Delete from Disk now keeps a photo file if its contents have changed since you imported it, including when another photo has taken its filename.
 - Library: In Classic UI, folder arrows, mask order buttons and the badge on edited photos no longer appear as empty boxes.
 - Library: Large catalogs now open much sooner on the first launch each day, when Spiteroom backs them up.
+- Library: Removing photos from a large catalog with many saved edits no longer freezes the window.
 - Performance: Spiteroom no longer redraws continuously while idle, and damaged photos that crash preview loading no longer stop other thumbnails from appearing.
 
 ## 0.5.0 - 2026-12-05
