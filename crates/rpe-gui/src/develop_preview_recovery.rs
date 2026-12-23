@@ -188,7 +188,7 @@ impl worker::Caches {
             || stamp != self.source_stamp
         {
             self.ai.reset();
-            let decoded = decode_frame(path, frame as usize).map_err(|e| e.to_string())?;
+            let decoded = decode_editable(path, frame as usize).map_err(|e| e.to_string())?;
             self.decoded = Some((id, path.to_path_buf(), Arc::new(decoded)));
             self.heads.clear();
             self.native = Default::default();

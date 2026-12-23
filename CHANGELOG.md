@@ -76,6 +76,7 @@ SemVer with `vX.Y.Z` Git tags.
 - Develop: You can raise AI Amount after setting it to zero, where manual noise reduction takes over.
 - Develop: Previews refresh when you return to a previous slider value or zoom position, and AI Denoise stays with the intended photo when you switch photos.
 - Develop: Photos with a long edit history open without freezing the window.
+- Develop: Small RAW (sRAW, mRAW) and linear DNG files, which can’t be edited or exported, now show the camera’s preview instead of a pink, doubled picture.
 - Export: JPEG exports now include AI Denoise when it’s enabled for a photo.
 - Import: Importing burst frames as separate DNGs now keeps the original RAW file unless you choose to move it to the Trash/Recycle Bin.
 - Library: Spiteroom no longer crashes when you open a photo with an unusually large preview.

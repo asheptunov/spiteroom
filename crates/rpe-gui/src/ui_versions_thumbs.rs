@@ -82,7 +82,7 @@ impl Job {
             source.0 = Some((
                 self.path.clone(),
                 self.frame,
-                rpe_core::decode_frame(&self.path, self.frame).ok(),
+                rpe_core::raw::decode_editable(&self.path, self.frame).ok(),
             ));
         }
         let raw = source.0.as_ref()?.2.as_ref()?;

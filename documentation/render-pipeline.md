@@ -368,11 +368,15 @@ loops, so superseded slider renders stop promptly. Calibration supplies the
 Color-25 blend and base guided-filter radius/epsilon; the user amounts are
 clamped only at the render boundary. The pass applies regardless of Profile.
 
-3-color RGB mosaics (Bayer, X-Trans) develop fully; 4-color sensors (RGBE/CYGM),
-linear (already-demosaiced) files, and subsampled **sRAW/mRAW** variants (which
-decode to 3 components per pixel — `ImageMetadata::cpp != 1` — even though the
-camera reports its CFA) are importable and preview via their embedded JPEG, but
-aren't yet developed by this pipeline — see `ImageMetadata::is_renderable`.
+3-color RGB mosaics (Bayer, X-Trans) develop fully. 4-color sensors (RGBE/CYGM)
+and monochrome files develop with approximate color; see
+`ImageMetadata::is_renderable`.
+
+Linear DNG files and subsampled **sRAW/mRAW** variants decode to 3 components per
+pixel (`ImageMetadata::cpp != 1`), even when the camera reports a CFA. They can be
+imported but not developed. `raw::decode_editable` refuses them with
+`CoreError::PreviewOnly`, and every path that develops a photo goes through it.
+Develop shows the embedded JPEG with a message instead.
 
 ### Color: camera-native RGB → working RGB → display sRGB
 

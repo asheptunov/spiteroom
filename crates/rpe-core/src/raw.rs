@@ -146,6 +146,17 @@ pub fn decode_frame(path: &Path, frame: usize) -> Result<DecodedRaw> {
     catch_decoder_panic(path, || decode_inner(path, frame))
 }
 
+/// [`decode_frame`] for developing the photo: display, export, masks. Fails with
+/// [`CoreError::PreviewOnly`] where the result would not be a picture of it.
+pub fn decode_editable(path: &Path, frame: usize) -> Result<DecodedRaw> {
+    let raw = decode_frame(path, frame)?;
+    if raw.metadata.is_editable() {
+        Ok(raw)
+    } else {
+        Err(CoreError::PreviewOnly)
+    }
+}
+
 fn decode_inner(path: &Path, frame: usize) -> Result<DecodedRaw> {
     let src = RawSource::new(path).map_err(|e| CoreError::Decode(e.to_string()))?;
     let decoder = rawler::get_decoder(&src).map_err(|e| CoreError::Unsupported {
