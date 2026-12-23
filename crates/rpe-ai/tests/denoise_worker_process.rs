@@ -53,6 +53,12 @@ fn fixture(mode: &str) {
 fn command(mode: &str) -> Command {
     let mut command = Command::new(std::env::current_exe().unwrap());
     command.args(["--fixture", mode]);
+    // Dropping a worker kills it, sometimes while it writes its coverage profile.
+    // One cut-off profile fails the whole report, so keep these out of its folder.
+    command.env(
+        "LLVM_PROFILE_FILE",
+        std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("worker.profraw"),
+    );
     command
 }
 fn token() -> Arc<AtomicBool> {
