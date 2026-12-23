@@ -1,7 +1,7 @@
 //! #526: reconnecting originals after drives and folders move, without ever
 //! attaching someone's edits to the wrong file.
 
-mod burst_support;
+use super::burst_support;
 
 use std::fs;
 use std::path::{Path, PathBuf};

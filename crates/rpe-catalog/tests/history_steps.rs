@@ -1,6 +1,6 @@
 //! Listing Develop History must not read the settings saved in each step (#529).
 
-mod common;
+use super::common;
 
 use rpe_catalog::{
     history_develop, history_steps, Catalog, CatalogError, DevelopAction, HistoryStep, NewAsset,

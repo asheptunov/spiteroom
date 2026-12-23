@@ -1,6 +1,6 @@
 //! Named Develop snapshot persistence and collision/transaction hazards (#275).
 
-mod common;
+use super::common;
 
 use rpe_catalog::{Catalog, CatalogError, DevelopAction, NewAsset, SnapshotSource};
 use rpe_core::{Crop, DevelopSettings, Orientation};

@@ -163,66 +163,78 @@ fn as_shot_neutrals_stay_continuous_across_quantized_sensor_ceilings() {
     }
 }
 
-#[test]
-fn masked_recovery_matches_native_window_with_manual_noise_reduction() {
+fn assert_masked_recovery_matches_native_window(style: Ceiling) {
     use rpe_core::{render::viewport, Mask, MaskGeometry};
     let cpu = CpuRenderer::default();
-    for style in [Ceiling::Exact, Ceiling::Mixed, Ceiling::RedOnly] {
-        let plate = ramp([1.85, 1., 2.05], 4096, style);
-        let mut current = DevelopSettings {
-            profile: Profile::Linear,
-            exposure: -1.,
-            sharpen: Sharpen {
-                amount: 0.,
-                ..Default::default()
-            },
+    let plate = ramp([1.85, 1., 2.05], 4096, style);
+    let mut current = DevelopSettings {
+        profile: Profile::Linear,
+        exposure: -1.,
+        sharpen: Sharpen {
+            amount: 0.,
             ..Default::default()
-        };
-        assert!(current.upgrade_process());
-        current.set_adaptive_tone(true);
-        for (mut s, edge) in [edit(Rev::LocalContrastV3), current]
-            .into_iter()
-            .flat_map(|s| [(s.clone(), false), (s, true)])
-        {
-            s.edge_demosaic = edge;
-            s.highlights = 0.;
-            s.color_nr = 25.;
-            s.luma_nr = 35.;
-            let mut mask = Mask::from_geometry(MaskGeometry::Linear {
-                start: [0.3, 0.5],
-                end: [0.5, 0.5],
-            });
-            mask.adjustments.highlights = -100.;
-            s.masks.push(mask);
-            let full = cpu.render(&plate, &s, &RenderParams::full()).unwrap().image;
-            // Before and beyond the feather band, the masked output must
-            // match the corresponding global slider settings.
-            let mut global = s.clone();
-            global.masks.clear();
-            for (highlights, x) in [(0., W / 5), (-100., 3 * W / 5)] {
-                global.highlights = highlights;
-                let expected = cpu
-                    .render(&plate, &global, &RenderParams::full())
-                    .unwrap()
-                    .image;
-                let k = (W * (H / 2) + x) * 4;
-                assert_eq!(&full.rgba[k..k + 3], &expected.rgba[k..k + 3]);
-            }
-            let window = (281, 13, 439, 41);
-            let params = viewport::params(&plate, &s, window).unwrap();
-            let head = cpu
-                .working_image_for_settings(&plate, &params, &s, None)
-                .unwrap();
-            let roi = viewport::render_checked(&cpu, &head, &plate, &s, window, None)
+        },
+        ..Default::default()
+    };
+    assert!(current.upgrade_process());
+    current.set_adaptive_tone(true);
+    for (mut s, edge) in [edit(Rev::LocalContrastV3), current]
+        .into_iter()
+        .flat_map(|s| [(s.clone(), false), (s, true)])
+    {
+        s.edge_demosaic = edge;
+        s.highlights = 0.;
+        s.color_nr = 25.;
+        s.luma_nr = 35.;
+        let mut mask = Mask::from_geometry(MaskGeometry::Linear {
+            start: [0.3, 0.5],
+            end: [0.5, 0.5],
+        });
+        mask.adjustments.highlights = -100.;
+        s.masks.push(mask);
+        let full = cpu.render(&plate, &s, &RenderParams::full()).unwrap().image;
+        // Before and beyond the feather band, the masked output must
+        // match the corresponding global slider settings.
+        let mut global = s.clone();
+        global.masks.clear();
+        for (highlights, x) in [(0., W / 5), (-100., 3 * W / 5)] {
+            global.highlights = highlights;
+            let expected = cpu
+                .render(&plate, &global, &RenderParams::full())
                 .unwrap()
-                .unwrap();
-            for row in 0..roi.height {
-                let k = ((row + window.1) * W + window.0) * 4;
-                let n = roi.width * 4;
-                assert_eq!(&full.rgba[k..k + n], &roi.rgba[row * n..(row + 1) * n]);
-            }
+                .image;
+            let k = (W * (H / 2) + x) * 4;
+            assert_eq!(&full.rgba[k..k + 3], &expected.rgba[k..k + 3]);
+        }
+        let window = (281, 13, 439, 41);
+        let params = viewport::params(&plate, &s, window).unwrap();
+        let head = cpu
+            .working_image_for_settings(&plate, &params, &s, None)
+            .unwrap();
+        let roi = viewport::render_checked(&cpu, &head, &plate, &s, window, None)
+            .unwrap()
+            .unwrap();
+        for row in 0..roi.height {
+            let k = ((row + window.1) * W + window.0) * 4;
+            let n = roi.width * 4;
+            assert_eq!(&full.rgba[k..k + n], &roi.rgba[row * n..(row + 1) * n]);
         }
     }
+}
+
+#[test]
+fn masked_recovery_matches_native_window_exact_ceiling() {
+    assert_masked_recovery_matches_native_window(Ceiling::Exact);
+}
+
+#[test]
+fn masked_recovery_matches_native_window_mixed_ceiling() {
+    assert_masked_recovery_matches_native_window(Ceiling::Mixed);
+}
+
+#[test]
+fn masked_recovery_matches_native_window_red_only_ceiling() {
+    assert_masked_recovery_matches_native_window(Ceiling::RedOnly);
 }
 
 #[test]

@@ -3,12 +3,13 @@
 # Run the GitHub Actions CI checks locally.
 #
 # Usage:
-#   scripts/ci-local.sh [--fast] [--list] [--base REF]
+#   scripts/ci-local.sh [--fast] [--solo] [--list] [--base REF]
 #                       [--pr-body-file PATH] [--pr-title TITLE] [JOB ...]
 #
-#   (no args)   run every job (full CI parity)
+#   (no args)   run the full CI parity jobs: lint arch test parity bench transcripts deny gate
 #   --fast      run local-only checkpoint jobs: lint arch quick-test transcripts deny gate
-#   --list      print the job names and exit
+#   --solo      raise per-run CPU cap (RPE_CPU_MAX_SLICE=8) for faster runs on an idle PC
+#   --list      print all selectable job names and exit
 #   --base REF  compare branch/ref for changed files and diff coverage [default: main]
 #   JOB ...     run only the named jobs, in the given order
 #
@@ -26,6 +27,7 @@ source "$repo_root/scripts/ci/lib.sh"
 orig_args=("$@")
 
 ALL_JOBS=(lint arch quick-test test parity bench transcripts deny gate)
+FULL_JOBS=(lint arch test parity bench transcripts deny gate)
 FAST_JOBS=(lint arch quick-test transcripts deny gate)
 base_ref="$(default_base_ref)"
 pr_body_file=""
@@ -33,6 +35,7 @@ pr_title=""
 jobs=()
 failures=()
 blockers=()
+run_t0="$SECONDS"
 
 usage() {
 	sed -n '2,/^set /p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//; s/^#$//'
@@ -43,6 +46,7 @@ section() { printf '\n\033[1;34m=== %s ===\033[0m\n' "$1"; }
 while [[ $# -gt 0 ]]; do
 	case "$1" in
 	--fast) jobs+=("${FAST_JOBS[@]}"); shift ;;
+	--solo) export RPE_CPU_MAX_SLICE="${RPE_CPU_SOLO_SLICE:-8}"; shift ;;
 	--list) printf '%s\n' "${ALL_JOBS[@]}"; exit 0 ;;
 	--base) [[ $# -ge 2 && -n "$2" ]] || { echo "--base requires a ref" >&2; exit 2; }; base_ref="$2"; shift 2 ;;
 	--pr-body-file) [[ $# -ge 2 && -n "$2" ]] || { echo "--pr-body-file requires a path" >&2; exit 2; }; pr_body_file="$2"; shift 2 ;;
@@ -52,7 +56,7 @@ while [[ $# -gt 0 ]]; do
 	*) echo "unknown argument: $1" >&2; echo "run '$0 --list' for job names, '$0 --help' for usage" >&2; exit 2 ;;
 	esac
 done
-[[ ${#jobs[@]} -gt 0 ]] || jobs=("${ALL_JOBS[@]}")
+[[ ${#jobs[@]} -gt 0 ]] || jobs=("${FULL_JOBS[@]}")
 
 # Only throttle when jobs are actually about to run: --list/--help/bad-arg
 # exit above without ever touching priority or CARGO_BUILD_JOBS, so they stay
@@ -60,13 +64,24 @@ done
 # above shifted it away) so a Darwin/Linux re-exec replays the same invocation.
 rpe_throttle ${orig_args[@]+"${orig_args[@]}"}
 
+# Collect per-job and per-step wall-clock durations across child job scripts.
+# Created after rpe_throttle so a Darwin/Linux re-exec never leaks a temp file,
+# and before rpe_cpu_claim so its EXIT trap chains onto our cleanup.
+RPE_CI_TIMING_FILE="$(mktemp)"
+export RPE_CI_TIMING_FILE
+trap 'rm -f "$RPE_CI_TIMING_FILE"' EXIT
+
 # Admission control: refuse to start a build when the disk is already too
 # tight for one lane's worth of headroom (reserve + lane budget). See
 # rpe_require_free_space() in scripts/ci/lib.sh for the measured thresholds
 # and RPE_DISK_CHECK / RPE_DISK_RESERVE_GB / RPE_DISK_LANE_BUDGET_GB to
 # override or disable. This is a local convenience gate, not a required CI
 # check: it exits 3 (BLOCKED), same code as a missing prerequisite.
-rpe_require_free_space "ci-local" "$((RPE_DISK_RESERVE_GB + RPE_DISK_LANE_BUDGET_GB))"
+disk_check_path="$RPE_REPO_ROOT"
+if [[ -n "${CARGO_TARGET_DIR:-}" && -d "${CARGO_TARGET_DIR}" ]]; then
+	disk_check_path="$CARGO_TARGET_DIR"
+fi
+rpe_require_free_space "ci-local" "$((RPE_DISK_RESERVE_GB + RPE_DISK_LANE_BUDGET_GB))" "$disk_check_path"
 
 # Claim a share of the machine's CPU budget, coordinated with any other run in
 # progress (see rpe_cpu_claim() in scripts/ci/lib.sh). The claim arms its own
@@ -74,10 +89,44 @@ rpe_require_free_space "ci-local" "$((RPE_DISK_RESERVE_GB + RPE_DISK_LANE_BUDGET
 # shrinking everyone else's slice until the TTL expires.
 rpe_cpu_claim "ci-local"
 
+ensure_fixtures_once() {
+	local job="$1"
+	[[ "${RPE_FIXTURES_READY:-0}" != 1 ]] || return 0
+	local t0="$SECONDS" status=0
+	(fetch_fixtures "$job") || status=$?
+	local dt=$((SECONDS - t0))
+	if [[ $status -eq 0 ]]; then
+		ci_record_timing job "fixtures" "fixtures" "$dt" "PASS"
+		export RPE_FIXTURES_READY=1
+		return 0
+	fi
+	if [[ $status -eq 3 ]]; then
+		ci_record_timing job "fixtures" "fixtures" "$dt" "BLOCKED"
+		return 3
+	fi
+	ci_record_timing job "fixtures" "fixtures" "$dt" "FAIL"
+	return "$status"
+}
+
 run_job() {
-	local job="$1" status script
+	local job="$1" status script job_t0 job_steps_file
 	local -a args=()
 	script="scripts/ci/jobs/$job.sh"
+	case "$job" in
+	test | parity | bench)
+		ensure_fixtures_once "$job"
+		status=$?
+		if [[ $status -eq 3 ]]; then
+			blockers+=("$job")
+			ci_record_timing job "$job" "$job" "0" "BLOCKED"
+			return 0
+		elif [[ $status -ne 0 ]]; then
+			failures+=("$job")
+			ci_record_timing job "$job" "$job" "0" "FAIL"
+			return 0
+		fi
+		;;
+	esac
 	case "$job" in
 	arch | test) args+=(--base "$base_ref") ;;
 	gate)
@@ -86,17 +135,33 @@ run_job() {
 		[[ -z "$pr_title" ]] || args+=(--pr-title "$pr_title")
 		;;
 	esac
+	# Buffer this job's steps so the summary prints the job header line right
+	# above its nested steps.
+	job_steps_file="$(mktemp)"
+	job_t0="$SECONDS"
 	# ${args[@]+…}: macOS ships bash 3.2, where "${args[@]}" on an empty
 	# array trips `set -u` (fixed only in bash 4.4). The +-expansion form
 	# expands to nothing when the array is empty and is safe everywhere.
-	bash "$script" ${args[@]+"${args[@]}"}
+	RPE_CI_TIMING_FILE="$job_steps_file" bash "$script" ${args[@]+"${args[@]}"}
 	status=$?
+	local job_dt=$((SECONDS - job_t0))
+	local outcome="PASS"
 	case "$status" in
-	0) return 0 ;;
-	3) blockers+=("$job"); return 0 ;;
-	2) exit 2 ;;
-	*) failures+=("$job"); return 0 ;;
+	0)
+		if [[ "$job" == "test" || "$job" == "quick-test" ]]; then
+			export RPE_CLI_TRYCMD_DONE=1
+		fi
+		;;
+	3) outcome="BLOCKED"; blockers+=("$job") ;;
+	2) rm -f "$job_steps_file"; exit 2 ;;
+	*) outcome="FAIL"; failures+=("$job") ;;
 	esac
+	ci_record_timing job "$job" "$job" "$job_dt" "$outcome"
+	if [[ -s "$job_steps_file" ]]; then
+		cat "$job_steps_file" >>"$RPE_CI_TIMING_FILE"
+	fi
+	rm -f "$job_steps_file"
+	return 0
 }
 
 for job in "${jobs[@]}"; do
@@ -115,6 +180,8 @@ done
 # rather than in scripts/ci/jobs/ because hosted CI shares those job scripts and
 # has no hooks to verify.
 "$repo_root/scripts/ci/check-hooks.sh" >/dev/null || true
+
+ci_print_timing_summary "$RPE_CI_TIMING_FILE" "$((SECONDS - run_t0))"
 
 section "summary"
 if [[ ${#failures[@]} -eq 0 && ${#blockers[@]} -eq 0 ]]; then

@@ -186,13 +186,15 @@ exhausted, or to catch platform-specific failures the Linux runner can't (e.g. a
 
 ```bash
 scripts/ci/bootstrap-tools.sh                         # install pinned local CI tools
-scripts/ci-local.sh --pr-body-file .git/pr-body.md    # every job (full CI parity)
+scripts/ci-local.sh --pr-body-file .git/pr-body.md    # full CI parity (ends with a timing table)
 scripts/ci-local.sh --fast --pr-body-file .git/pr-body.md
 scripts/ci-local.sh lint gate --pr-body-file .git/pr-body.md
 scripts/ci-local.sh --list
 ```
 
-See the **Running CI locally** section of [`docs/TESTING.md`](docs/TESTING.md)
+Full mode skips `quick-test` (which stays in `--fast` and `--list`) because
+`test` already runs the full workspace test suite, doc tests, and hermetic shell
+tests. See the **Running CI locally** section of [`docs/TESTING.md`](docs/TESTING.md)
 for details (fixture fetch, required tools, and the PR-gate reproduction).
 
 ### Build cache (sccache) — recommended per-machine setup

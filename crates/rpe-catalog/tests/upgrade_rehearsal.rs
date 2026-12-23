@@ -3,7 +3,7 @@
 //! Interruptions inside the upgrade are covered by the crate's
 //! `migration_tests`, which can stop it between steps.
 
-mod common;
+use super::common;
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};

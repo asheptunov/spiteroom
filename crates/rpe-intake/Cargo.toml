@@ -5,6 +5,7 @@ edition.workspace = true
 license.workspace = true
 authors.workspace = true
 description = "Headless durable submission client for the SpiteRoom Intake API."
+autotests = false
 
 [dependencies]
 chrono.workspace = true
@@ -18,6 +19,10 @@ uuid.workspace = true
 
 [dev-dependencies]
 tempfile = "3"
+
+[[test]]
+name = "intake_suite"
+path = "tests/intake_suite.rs"
 
 [lints]
 workspace = true

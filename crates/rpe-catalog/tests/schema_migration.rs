@@ -8,7 +8,7 @@
 //! dropping in a new fixture file — no separate list to remember to update.
 //! See docs/CATALOG-COMPAT.md for the process to follow when adding one.
 
-mod common;
+use super::common;
 
 use std::path::{Path, PathBuf};
 
