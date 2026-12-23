@@ -22,8 +22,8 @@ use std::thread;
 
 use egui::Context;
 use rpe_core::{
-    decode_frame, CombineOp, Crop, DevelopSettings, MaskGeometry, RasterSource, RenderParams,
-    Renderer,
+    raw::decode_editable, CombineOp, Crop, DevelopSettings, MaskGeometry, RasterSource,
+    RenderParams, Renderer,
 };
 
 /// Long-side cap for the inference render. The model itself works at
@@ -341,7 +341,7 @@ fn run_subject_job(
     };
 
     send(SubjectMsg::Phase(SubjectPhase::Rendering));
-    let decoded = decode_frame(path, frame as usize).map_err(|e| e.to_string())?;
+    let decoded = decode_editable(path, frame as usize).map_err(|e| e.to_string())?;
     let params = RenderParams::for_max_dim(&decoded, INFER_MAX_DIM);
     let out = rpe_catalog::dcp::renderer_for(catalog, &decoded, path, settings)
         .map_err(|e| e.to_string())?

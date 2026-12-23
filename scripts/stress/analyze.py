@@ -1,7 +1,7 @@
 """Judge one stress run (#529): `python scripts/stress/analyze.py <results>`.
 
-Fails on a crash, a hang, idle work that never drains, or memory that keeps
-growing across identical cycles. It compares a run with itself only; comparing
+Fails on a crash, a hang, a window that freezes, idle work that never drains, or
+memory that keeps growing across identical cycles. It compares a run with itself only; comparing
 with a recorded known-good run is a human step.
 """
 
@@ -25,6 +25,9 @@ WARMUP_CYCLES = 1
 TREND_CYCLES = 3
 # A visible window paints far faster than this while being driven.
 MIN_ACTIVE_FPS = 15
+# The app reports once a second, so a jump this long between two reports means
+# the window stood still for about a second less.
+FREEZE_SECONDS = 3
 # A locked session does not paint normally, so anything timed by frames means
 # nothing. Exit code 2: not measured, which is neither a pass nor a failure.
 LOCKED = "not measured: screen locked"
@@ -104,6 +107,22 @@ def throttled(rows):
     return []
 
 
+def frozen(rows):
+    """Seconds when the app painted nothing, shorter than a hang."""
+    freezes = []
+    for before, after in zip(rows, rows[1:]):
+        gap = (number(after["elapsed_s"]) or 0) - (number(before["elapsed_s"]) or 0)
+        if gap >= FREEZE_SECONDS:
+            freezes.append((gap, before))
+    if not freezes:
+        return []
+    gap, row = max(freezes, key=lambda freeze: freeze[0])
+    return [
+        f"the window froze {len(freezes)} times, for up to {gap:.0f} seconds "
+        f"(cycle {row['cycle']}, {row['phase']}, at {float(row['elapsed_s']):.0f} s)"
+    ]
+
+
 def judge(outcome, rows):
     failures = []
     if outcome.get("hung"):
@@ -121,7 +140,7 @@ def judge(outcome, rows):
     if not outcome.get("screen_locked"):
         if not any(number(r["first_thumb_ms"]) is not None for r in rows):
             failures.append("no thumbnail appeared after any jump")
-        failures += throttled(rows)
+        failures += throttled(rows) + frozen(rows)
     return failures + drained(tails) + growth(tails)
 
 

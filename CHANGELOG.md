@@ -8,7 +8,7 @@ SemVer with `vX.Y.Z` Git tags.
 
 No user-facing changes yet.
 
-## 0.6.0 - 2026-12-22
+## 0.6.0 - 2026-12-23
 
 ### Added
 
@@ -43,6 +43,8 @@ No user-facing changes yet.
 - Develop: In V2, standard sharpening and local Sharpness no longer clip dark and bright detail.
 - Develop: In V2, fully desaturated photos and masked areas stay gray when you lower Vibrance.
 - Develop: At 1:1, photo pixels stay aligned with screen pixels as you pan, keeping fine detail sharp.
+- Develop: Photos with a long edit history open without freezing the window.
+- Develop: Small RAW (sRAW, mRAW) and linear DNG files, which can’t be edited or exported, now show the camera’s preview instead of a pink, doubled picture.
 - Export: JPEG exports now include AI Denoise when it’s enabled for a photo.
 - Export: Exports can no longer overwrite an original photo, or a file added to the folder while a batch export is running.
 - Import: Importing burst frames as separate DNGs now keeps the original RAW file unless you choose to move it to the Trash/Recycle Bin.
@@ -52,6 +54,7 @@ No user-facing changes yet.
 - Library: Delete from Disk now keeps a photo file if its contents have changed since you imported it, including when another photo has taken its filename.
 - Library: In Classic UI, folder arrows, mask order buttons and the badge on edited photos no longer appear as empty boxes.
 - Library: Large catalogs now open much sooner on the first launch each day, when Spiteroom backs them up.
+- Library: Rating, flagging, labeling, tagging or removing thousands of photos at once no longer freezes the window for many seconds.
 - Performance: Spiteroom no longer redraws continuously while idle, and damaged photos that crash preview loading no longer stop other thumbnails from appearing.
 
 ### Known limitations

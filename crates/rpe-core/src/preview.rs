@@ -93,7 +93,7 @@ pub fn render_preview(path: &Path, max_dim: usize) -> Result<PreviewImage> {
 /// [`render_preview`] for one frame of a roll file. [`embedded_preview`] only
 /// describes the first frame, so later frames must come from here.
 pub fn render_preview_frame(path: &Path, frame: usize, max_dim: usize) -> Result<PreviewImage> {
-    let raw = crate::raw::decode_frame(path, frame)?;
+    let raw = crate::raw::decode_editable(path, frame)?;
     let params = RenderParams::for_max_dim(&raw, max_dim);
     let out = CpuRenderer::default().render(&raw, &DevelopSettings::default(), &params)?;
     let img = out.image;

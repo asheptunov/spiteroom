@@ -336,12 +336,17 @@ mod tests {
 
     #[test]
     fn is_renderable_false_for_subsampled_sraw() {
+        use crate::raw::is_editable;
         // A Nikon/Canon sRAW decodes to 3 components per pixel: the camera
         // still reports its CFA name, but the data is not a mosaic and must
         // not be fed to the demosaic.
         let mut m = meta("RGGB");
         m.cpp = 3;
         assert!(!m.is_renderable());
+        assert!(!is_editable(&m));
+        // Approximate color is still a picture, so these stay editable.
+        assert!(is_editable(&meta("CYGM")));
+        assert!(is_editable(&meta("")));
     }
 
     #[test]

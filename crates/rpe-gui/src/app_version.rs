@@ -64,7 +64,7 @@ impl RpeApp {
         self.develop
             .replace_working(version.develop, &mut self.canvas);
         self.develop.working_version = Some(version.id);
-        match self.session.catalog.develop_history(version.id) {
+        match rpe_catalog::history_steps(&self.session.catalog, version.id) {
             Ok(history) => self.develop.develop_history = history,
             Err(error) => {
                 self.status =
@@ -329,7 +329,7 @@ impl RpeApp {
         {
             Ok(created) => {
                 if let Some(entry) = created {
-                    self.develop.develop_history.insert(0, entry);
+                    self.develop.develop_history.insert(0, entry.into());
                 }
                 let working = self.develop.working().clone();
                 if let Some(asset) = self.asset_mut(asset_id) {

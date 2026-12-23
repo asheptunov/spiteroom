@@ -25,8 +25,8 @@ use std::thread;
 use crate::ui_export_profile::Output;
 use egui::Context;
 use rpe_core::{
-    decode_frame, export, AiPlate, DevelopSettings, ExportFormat, ImageMetadata, RenderParams,
-    WorkingImage,
+    export, raw::decode_editable, AiPlate, DevelopSettings, ExportFormat, ImageMetadata,
+    RenderParams, WorkingImage,
 };
 
 use crate::{denoise_job, denoise_preview, export_publish};
@@ -299,7 +299,7 @@ fn run_export(
     }
     abandoned()?;
     report(ExportPhase::Decoding);
-    let decoded = decode_frame(&job.src, job.frame as usize).map_err(|e| e.to_string())?;
+    let decoded = decode_editable(&job.src, job.frame as usize).map_err(|e| e.to_string())?;
     report(ExportPhase::Rendering);
     let renderer =
         rpe_catalog::dcp::renderer_for(job.catalog.as_deref(), &decoded, &job.src, &job.settings)

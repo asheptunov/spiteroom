@@ -4,14 +4,18 @@
 
 <dir> comes from the `stress_catalog` example, and <binary> from a build with
 `--features stress-harness`. The app gets its own APPDATA, LOCALAPPDATA and
-HOME inside <dir>, so it never sees the real catalog or settings.
+HOME inside <dir>, so it never sees the real catalog or settings. The first run
+keeps a copy of the catalog, and every later run starts from that copy.
 """
 
 import argparse
+import contextlib
 import csv
 import json
 import os
 from pathlib import Path
+import shutil
+import sqlite3
 import subprocess
 import sys
 import time
@@ -58,6 +62,23 @@ def environment(root, args):
     return env
 
 
+def restore_start(database):
+    """Undo the edits and imports of earlier runs, so runs can be compared."""
+    start = database.with_name("stress-start.rpedb")
+    if not start.exists():
+        partial = start.with_suffix(".partial")
+        # The backup API also copies edits still in the write-ahead log.
+        with contextlib.closing(sqlite3.connect(database)) as source, contextlib.closing(
+            sqlite3.connect(partial)
+        ) as copy:
+            source.backup(copy)
+        partial.rename(start)
+        return
+    for suffix in ("-wal", "-shm"):
+        database.with_name(database.name + suffix).unlink(missing_ok=True)
+    shutil.copyfile(start, database)
+
+
 def last_row(path):
     try:
         lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
@@ -95,6 +116,7 @@ def main():
         (out / "verdict.txt").write_text(analyze.LOCKED + "\n", encoding="utf-8")
         print(analyze.LOCKED)
         return analyze.NOT_MEASURED_EXIT
+    restore_start(database)
     app_csv = root / "app.csv"
     app_csv.unlink(missing_ok=True)
 

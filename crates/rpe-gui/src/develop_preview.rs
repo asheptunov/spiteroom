@@ -31,8 +31,8 @@ use crate::denoise_preview::{requested as denoise_requested, DenoiseStatus};
 use egui::{Context, TextureHandle};
 use rpe_catalog::{AssetId, DevelopVersionId};
 use rpe_core::{
-    decode_frame, AiPlate, CpuRenderer, DecodedRaw, DevelopSettings, RenderParams, RenderedImage,
-    RenderedMaskCoverage, RgbHistogram, WorkingImage,
+    raw::decode_editable, AiPlate, CpuRenderer, DecodedRaw, DevelopSettings, RenderParams,
+    RenderedImage, RenderedMaskCoverage, RgbHistogram, WorkingImage,
 };
 
 use crate::textures::rgba_to_texture;

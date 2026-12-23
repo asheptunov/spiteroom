@@ -159,7 +159,7 @@ impl RpeApp {
                 asset.develop = working;
             }
         }
-        self.develop.develop_history.insert(0, entry);
+        self.develop.develop_history.insert(0, entry.into());
     }
 
     pub(crate) fn restore_snapshot_entry(&mut self, snapshot_id: DevelopSnapshotId) {
@@ -201,12 +201,11 @@ impl RpeApp {
                 "Couldn't restore Develop History: no active Develop version.".to_string();
             return;
         };
-        if let Some(error) = self
-            .develop
-            .develop_history
-            .iter()
-            .find(|entry| entry.id == history_id)
-            .and_then(|entry| profile_error(self, &entry.develop))
+        // An unreadable step falls through to `restore_history`, which reports it.
+        if let Some(error) =
+            rpe_catalog::history_develop(&self.session.catalog, version_id, history_id)
+                .ok()
+                .and_then(|develop| profile_error(self, &develop))
         {
             self.status = error;
             return;

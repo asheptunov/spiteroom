@@ -44,8 +44,8 @@
 
 use crate::{CanvasMode, DevelopAction, EditHistory};
 use rpe_catalog::{
-    AssetId, DevelopHistoryEntry, DevelopHistoryId, DevelopSnapshot, DevelopSnapshotId,
-    DevelopVersion, DevelopVersionId,
+    AssetId, DevelopHistoryId, DevelopSnapshot, DevelopSnapshotId, DevelopVersion,
+    DevelopVersionId, HistoryStep,
 };
 use rpe_core::DevelopSettings;
 
@@ -68,8 +68,9 @@ pub struct DevelopVersionState {
     /// switch/create/delete, #276) — an undo/redo stack never crosses either
     /// boundary.
     pub history: EditHistory,
-    /// The active version's durable newest-first History.
-    pub develop_history: Vec<DevelopHistoryEntry>,
+    /// The active version's durable newest-first History, without the settings
+    /// each step saved: those are read when a step is restored.
+    pub develop_history: Vec<HistoryStep>,
     /// Named immutable Develop milestones for the active version.
     pub develop_snapshots: Vec<DevelopSnapshot>,
     /// Every Develop version of the active asset (Primary first, then

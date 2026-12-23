@@ -178,13 +178,7 @@ impl RpeApp {
             && ui.button("Save selected state as snapshot").clicked();
 
         let mut restore = None;
-        // Only the per-row bits the loop actually needs are collected - not
-        // the full `Vec<DevelopHistoryEntry>` (each carrying a complete
-        // `DevelopSettings` payload), which the `.clone()` that used to sit
-        // here copied every frame the History panel was open for no reason:
-        // nothing in the loop body reads an entry's settings. Same technique
-        // as `version_picker_controls`, whose comment explains it; it had to
-        // be rediscovered here because the mitigation does not generalize.
+        // Labels are collected first because the loop body needs `self`.
         let rows: Vec<(DevelopHistoryId, String)> = self
             .develop
             .develop_history

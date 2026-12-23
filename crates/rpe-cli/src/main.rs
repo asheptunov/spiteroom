@@ -1028,23 +1028,14 @@ fn cmd_render(
         .get(id)?
         .ok_or_else(|| anyhow!("asset {id} not found"))?;
     println!("Decoding {} ...", a.path.display());
-    let decoded = rpe_core::decode_frame(&a.path, a.frame_index as usize)
+    let decoded = rpe_core::raw::decode_editable(&a.path, a.frame_index as usize)
         .with_context(|| format!("decoding {}", a.path.display()))?;
     if !decoded.metadata.is_renderable() {
-        if decoded.metadata.cpp != 1 {
-            eprintln!(
-                "warning: file decodes to {} components/pixel (sRAW/linear), \
-                 not a CFA mosaic; the demosaic pipeline can't develop it and \
-                 output will be wrong.",
-                decoded.metadata.cpp,
-            );
-        } else {
-            eprintln!(
-                "warning: CFA pattern '{}' isn't fully supported by the render \
-                 pipeline yet; output may be approximate.",
-                decoded.metadata.cfa_pattern,
-            );
-        }
+        eprintln!(
+            "warning: CFA pattern '{}' isn't fully supported by the render \
+             pipeline yet; output may be approximate.",
+            decoded.metadata.cfa_pattern,
+        );
     }
     let mut renderer =
         rpe_catalog::dcp::renderer_for(catalog.path(), &decoded, &a.path, &a.develop)?;
@@ -1118,7 +1109,8 @@ fn cmd_parity(
     apply_set(&mut settings, set)?;
 
     println!("Decoding {} ...", raw.display());
-    let decoded = rpe_core::decode(raw).with_context(|| format!("decoding {}", raw.display()))?;
+    let decoded = rpe_core::raw::decode_editable(raw, 0)
+        .with_context(|| format!("decoding {}", raw.display()))?;
     let out = CpuRenderer::default().render(&decoded, &settings, &RenderParams::full())?;
 
     println!("Loading reference {} ...", reference.display());

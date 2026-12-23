@@ -316,6 +316,7 @@ impl Catalog {
             return Err(CatalogError::IntegrityFailed(quick));
         }
 
+        crate::schema::index_links(&self.conn)?;
         crate::compatibility::attach(&self.conn, version)?;
         report.renames = crate::rename::recover(self);
         report.scheduled_backup = interval.and_then(|age| self.maybe_scheduled_backup(age));
@@ -1227,7 +1228,7 @@ impl Catalog {
         Ok(entry)
     }
 
-    fn ensure_version(&self, version_id: DevelopVersionId) -> Result<()> {
+    pub(crate) fn ensure_version(&self, version_id: DevelopVersionId) -> Result<()> {
         let exists: bool = self.conn.query_row(
             "SELECT EXISTS(SELECT 1 FROM develop_versions WHERE id = ?1)",
             params![version_id],
