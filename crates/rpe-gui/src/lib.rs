@@ -28,6 +28,7 @@ mod branding;
 mod catalog_flow;
 mod catalog_lifecycle;
 mod catalog_upgrade;
+mod graphics;
 mod recovery_screen;
 mod rename_flow;
 use recovery_screen::{restore_and_reopen, RecoveryOutcome, RecoveryScreen};
@@ -240,6 +241,7 @@ pub fn run() -> eframe::Result<()> {
     let options = eframe::NativeOptions {
         // See `platform::renderer` for the cross-platform backend rationale.
         renderer: platform::renderer(gallery),
+        wgpu_options: graphics::options(),
         viewport: egui::ViewportBuilder::default()
             .with_inner_size([1280.0, 820.0])
             .with_title(branding::APP_NAME)
