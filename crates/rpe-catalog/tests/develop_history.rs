@@ -493,7 +493,7 @@ fn imported_tone_revision_requires_v2_and_survives_reopen_and_restore() {
     // Pasting an earlier version alters the revision alone.
     assert_eq!(
         local.adaptive_tone_version,
-        rpe_core::AdaptiveToneVersion::LocalContrastV11
+        rpe_core::AdaptiveToneVersion::LocalContrastV12
     );
     let mut joint = local.clone();
     joint.adaptive_tone_version = rpe_core::AdaptiveToneVersion::LocalContrastV4;

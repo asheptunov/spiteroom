@@ -61,6 +61,10 @@ pub enum AdaptiveToneVersion {
     LocalContrastV11,
     /// Keep V11 measurements with neutral cast correction.
     FixedRecoveryV11,
+    /// Estimate local tone from neighboring sensor blocks on repeated detail.
+    LocalContrastV12,
+    /// Keep V12 local tone with neutral cast correction.
+    FixedRecoveryV12,
 }
 
 impl AdaptiveToneVersion {
@@ -97,7 +101,11 @@ impl AdaptiveToneVersion {
     }
 
     pub(crate) fn distributed_anchors(self) -> bool {
-        matches!(self, Self::LocalContrastV11 | Self::FixedRecoveryV11)
+        matches!(self, Self::LocalContrastV11 | Self::FixedRecoveryV11) || self.median_guide()
+    }
+
+    pub(crate) fn median_guide(self) -> bool {
+        matches!(self, Self::LocalContrastV12 | Self::FixedRecoveryV12)
     }
 
     pub(crate) fn progressive_recovery(self) -> bool {
@@ -1350,6 +1358,7 @@ pub fn uses_fixed_recovery(edit: &DevelopSettings) -> bool {
                 | AdaptiveToneVersion::FixedRecoveryV9
                 | AdaptiveToneVersion::FixedRecoveryV10
                 | AdaptiveToneVersion::FixedRecoveryV11
+                | AdaptiveToneVersion::FixedRecoveryV12
         )
 }
 
@@ -1435,7 +1444,7 @@ impl DevelopSettings {
             self.adaptive_tone_version = AdaptiveToneVersion::Global;
         } else if !self.adaptive_tone && self.process_version == ProcessVersion::V2 {
             self.adaptive_tone = true;
-            self.adaptive_tone_version = AdaptiveToneVersion::LocalContrastV11;
+            self.adaptive_tone_version = AdaptiveToneVersion::LocalContrastV12;
         }
     }
 
@@ -1447,8 +1456,9 @@ impl DevelopSettings {
     /// Never upgrade an earlier saved tone revision as a side effect.
     pub fn set_fixed_recovery(&mut self, enabled: bool) -> bool {
         use AdaptiveToneVersion::{
-            FixedRecovery, FixedRecoveryV10, FixedRecoveryV11, FixedRecoveryV8, FixedRecoveryV9,
-            LocalContrastV10, LocalContrastV11, LocalContrastV7, LocalContrastV8, LocalContrastV9,
+            FixedRecovery, FixedRecoveryV10, FixedRecoveryV11, FixedRecoveryV12, FixedRecoveryV8,
+            FixedRecoveryV9, LocalContrastV10, LocalContrastV11, LocalContrastV12, LocalContrastV7,
+            LocalContrastV8, LocalContrastV9,
         };
         if !self.uses_adaptive_tone() {
             return false;
@@ -1459,6 +1469,7 @@ impl DevelopSettings {
             LocalContrastV9 | FixedRecoveryV9 => (LocalContrastV9, FixedRecoveryV9),
             LocalContrastV10 | FixedRecoveryV10 => (LocalContrastV10, FixedRecoveryV10),
             LocalContrastV11 | FixedRecoveryV11 => (LocalContrastV11, FixedRecoveryV11),
+            LocalContrastV12 | FixedRecoveryV12 => (LocalContrastV12, FixedRecoveryV12),
             _ => return false,
         };
         self.adaptive_tone_version = if enabled { fixed } else { normal };

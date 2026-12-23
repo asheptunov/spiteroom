@@ -30,6 +30,7 @@ pub(super) struct Analysis {
     anchors: OnceLock<super::scene_tone::Anchors>,
     distributed: OnceLock<super::scene_tone::Anchors>,
     field: OnceLock<Arc<Field>>,
+    median_field: OnceLock<Arc<Field>>,
 }
 
 impl PartialEq for Cache {
@@ -109,6 +110,8 @@ impl Analysis {
             | Revision::FixedRecoveryV10
             | Revision::LocalContrastV11
             | Revision::FixedRecoveryV11
+            | Revision::LocalContrastV12
+            | Revision::FixedRecoveryV12
             | Revision::FixedRecoveryV8
             | Revision::FixedRecovery => &self.weighted_plan,
         };
@@ -206,7 +209,10 @@ impl<'a> Mapping<'a> {
         let grid = if use_donors
             && matches!(
                 s.adaptive_tone_version,
-                Revision::LocalContrastV9 | Revision::LocalContrastV10 | Revision::LocalContrastV11
+                Revision::LocalContrastV9
+                    | Revision::LocalContrastV10
+                    | Revision::LocalContrastV11
+                    | Revision::LocalContrastV12
             )
             && matches!(raw.metadata.cfa_dims(), (2, 2) | (6, 6))
         {
@@ -240,14 +246,12 @@ impl<'a> Mapping<'a> {
         // The guide also stabilizes clipping evidence. Keep that
         // evidence the same on either side of the Highlights zero point.
         let guide = if s.uses_local_tone() && (h < 0. || b > 0. || wb.is_some()) {
-            Some(Guide::prepare(
-                head,
-                raw,
-                &analysis.field,
-                curve,
-                s,
-                cancel,
-            )?)
+            let cache = if s.adaptive_tone_version.median_guide() {
+                &analysis.median_field
+            } else {
+                &analysis.field
+            };
+            Some(Guide::prepare(head, raw, cache, curve, s, cancel)?)
         } else {
             None
         };
@@ -395,11 +399,11 @@ mod tests {
         edit.set_adaptive_tone(true);
         let stopped = AtomicBool::new(true);
         assert!(super::Mapping::prepare(&head, &raw, &edit, None, None, Some(&stopped)).is_none());
-        assert!(cache.field.get().is_none());
+        assert!(cache.median_field.get().is_none());
         assert!(cache.distributed.get().is_none());
         edit.shadows = -80.;
         cpu.render_working(&head, &raw, &edit, None).unwrap();
-        assert!(cache.field.get().is_none());
+        assert!(cache.median_field.get().is_none());
         assert!(cache.distributed.get().is_some());
         edit.highlights = -20.;
         cpu.render_working(&head, &raw, &edit, None).unwrap();
@@ -500,10 +504,11 @@ mod tests {
             .unwrap();
         let stop = AtomicBool::new(true);
         assert!(Mapping::prepare(&head, &raw, &edit, None, None, Some(&stop)).is_none());
-        assert!(cache.weighted_plan.get().is_none() && cache.field.get().is_none());
+        assert!(cache.weighted_plan.get().is_none() && cache.median_field.get().is_none());
         let fixed = prepare(&edit).unwrap();
         assert!(fixed.reconstruction.is_none());
-        assert!(cache.field.get().is_some());
+        assert!(cache.median_field.get().is_some());
+        assert!(cache.field.get().is_none());
         let signed = [-0.1, 0.3, 0.55];
         assert_eq!(fixed.apply(4, 6, signed), signed);
         edit.highlights = -100.;

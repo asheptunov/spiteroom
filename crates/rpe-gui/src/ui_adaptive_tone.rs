@@ -101,7 +101,7 @@ mod tests {
                 h.run();
                 assert_eq!(
                     h.state().develop.working().adaptive_tone_version,
-                    Rev::LocalContrastV11
+                    Rev::LocalContrastV12
                 );
                 h.state_mut().redo();
                 h.run();
@@ -112,7 +112,7 @@ mod tests {
                 h.run();
                 assert_eq!(
                     h.state().develop.working().adaptive_tone_version,
-                    Rev::LocalContrastV11
+                    Rev::LocalContrastV12
                 );
             }
         }

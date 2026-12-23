@@ -3,6 +3,7 @@ use super::super::smoothstep;
 use super::{
     is_cancelled, stops, AtomicBool, Curve, DecodedRaw, DevelopSettings, Frame, WorkingImage,
 };
+use rayon::prelude::*;
 use std::sync::{Arc, OnceLock};
 
 #[path = "scene_tone_ordered.rs"]
@@ -11,6 +12,21 @@ use ordered::Ordered;
 
 const LOCAL_STRENGTH: f32 = 0.85;
 const BRIGHT_WEIGHT: f32 = 0.15;
+
+// Each diagonal preserves a monotone ramp, but rejects a narrow stripe at
+// the center. Average the two medians to avoid favoring one orientation.
+fn texture_guide(center: f32, [a, b, c, d]: [f32; 4]) -> f32 {
+    let lo = a.min(b);
+    let hi = a.max(b);
+    let other_lo = c.min(d);
+    let other_hi = c.max(d);
+    let filtered = 0.5 * (center.clamp(lo, hi) + center.clamp(other_lo, other_hi));
+    // The sensor phase can shift an edge's block mean, particularly on
+    // X-Trans. Keep the old guide at strong edges and near sensor black.
+    let span = hi.max(other_hi).max(center) - lo.min(other_lo).min(center);
+    let shadow = smoothstep(-10., -8., center.min(filtered));
+    center + (filtered - center) * shadow * (1. - smoothstep(1., 1.6, span))
+}
 
 #[derive(Debug)]
 pub(in crate::render) struct Field {
@@ -21,36 +37,82 @@ pub(in crate::render) struct Field {
 }
 
 impl Field {
-    fn sample(raw: &DecodedRaw, wb: [f32; 3], cancel: Option<&AtomicBool>) -> Option<Self> {
+    fn sample(
+        raw: &DecodedRaw,
+        wb: [f32; 3],
+        median: bool,
+        cancel: Option<&AtomicBool>,
+    ) -> Option<Self> {
         let (left, top, w, h) = crate::render::roi(raw);
         if w == 0 || h == 0 {
             return None;
         }
         let frame = Frame::new(raw);
         let block = frame.cfa_period().max(4).min(w).min(h).max(1);
-        // One complete CFA block per cell. The sensor grid stays the
-        // same across preview scales, native zoom and masks.
+        // Use the same sensor grid across preview scales, native zoom and masks.
         let step = w.max(h).div_ceil(256).max(block);
         let (width, height) = ((w / step).max(1), (h / step).max(1));
-        let center = |i: usize, n: usize, size: usize| {
-            i * size / n + ((i + 1) * size / n - i * size / n - block) / 2
+        let axis = |i: usize, n: usize, size: usize| {
+            let start = i * size / n;
+            let span = (i + 1) * size / n - start;
+            let margin = (span - block) / 2;
+            (start + margin, margin.min((span + 1) / 3))
         };
-        let mut values = Vec::with_capacity(width * height);
+        let columns: Vec<_> = (0..width).map(|x| axis(x, width, w)).collect();
+        let mut values = vec![0.; width * height];
         let xtrans = frame.cfa_period() == 6;
-        let mut channels = Vec::with_capacity(if xtrans { width * height } else { 0 });
-        for y in 0..height {
+        let mut channels = vec![[0.; 3]; if xtrans { width * height } else { 0 }];
+        let row = |y: usize, values: &mut [f32], channels: &mut [[f32; 3]]| {
             if is_cancelled(cancel) {
                 return None;
             }
-            let sy = top + center(y, height, h);
-            for x in 0..width {
-                let sx = left + center(x, width, w);
+            let (cy, dy) = axis(y, height, h);
+            let sy = top + cy;
+            for (x, &(cx, dx)) in columns.iter().enumerate() {
+                let sx = left + cx;
                 let rgb = frame.demosaic_block(sx, sy, block);
-                values.push(stops(rgb, wb));
                 if xtrans {
-                    channels.push(rgb);
+                    // Highlight evidence still uses the exact original block.
+                    channels[x] = rgb;
                 }
+                let center = stops(rgb, wb);
+                values[x] = if median && dx > 0 && dy > 0 && center > -10. {
+                    let at = |x, y| stops(frame.demosaic_block(x, y, block), wb);
+                    texture_guide(
+                        center,
+                        [
+                            at(sx - dx, sy - dy),
+                            at(sx + dx, sy + dy),
+                            at(sx - dx, sy + dy),
+                            at(sx + dx, sy - dy),
+                        ],
+                    )
+                } else {
+                    center
+                };
             }
+            Some(())
+        };
+        if !median || width * height < 1024 {
+            for (y, values) in values.chunks_mut(width).enumerate() {
+                let channels = if xtrans {
+                    &mut channels[y * width..(y + 1) * width]
+                } else {
+                    &mut []
+                };
+                row(y, values, channels)?;
+            }
+        } else if xtrans {
+            values
+                .par_chunks_mut(width)
+                .zip(channels.par_chunks_mut(width))
+                .enumerate()
+                .try_for_each(|(y, (v, c))| row(y, v, c))?;
+        } else {
+            values
+                .par_chunks_mut(width)
+                .enumerate()
+                .try_for_each(|(y, v)| row(y, v, &mut []))?;
         }
         if xtrans {
             channels = Self::smooth_channels(&channels, width, height, cancel)?;
@@ -132,7 +194,12 @@ impl<'a> Guide<'a> {
         let field = if let Some(existing) = cache.get() {
             existing
         } else {
-            let sampled = Field::sample(raw, curve.anchors.wb, cancel)?;
+            let sampled = Field::sample(
+                raw,
+                curve.anchors.wb,
+                settings.adaptive_tone_version.median_guide(),
+                cancel,
+            )?;
             cache.get_or_init(|| Arc::new(sampled))
         };
         let (_, _, w, h) = crate::render::roi(raw);
@@ -280,3 +347,7 @@ impl<'a> Guide<'a> {
 #[cfg(test)]
 #[path = "scene_tone_local_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "scene_tone_pattern_tests.rs"]
+mod pattern_tests;

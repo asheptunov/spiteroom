@@ -49,7 +49,7 @@ fn adaptive() -> DevelopSettings {
     assert!(s.upgrade_process());
     s.set_profile(Profile::Linear);
     s.set_adaptive_tone(true);
-    assert_eq!(s.adaptive_tone_version, Rev::LocalContrastV11);
+    assert_eq!(s.adaptive_tone_version, Rev::LocalContrastV12);
     s.color_nr = 0.;
     s.luma_nr = 0.;
     s.sharpen.amount = 0.;

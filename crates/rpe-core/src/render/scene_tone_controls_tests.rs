@@ -74,7 +74,7 @@ fn raising_shadows_leaves_bright_tiles_alone_with_positive_highlights() {
     edit.sharpen.amount = 0.;
     edit.color_nr = 0.;
     edit.highlights = 100.;
-    assert_eq!(edit.adaptive_tone_version, Rev::LocalContrastV11);
+    assert_eq!(edit.adaptive_tone_version, Rev::LocalContrastV12);
     let mut observed = 0;
     for ds in [1, 2, 4] {
         let p = RenderParams {
