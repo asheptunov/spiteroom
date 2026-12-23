@@ -9,7 +9,7 @@ pub(crate) const UIS: [bool; 2] = [false, true];
 
 pub(crate) fn name(preview: bool) -> &'static str {
     if preview {
-        "New UI Preview"
+        "New UI"
     } else {
         "Classic UI"
     }
@@ -96,7 +96,7 @@ pub(crate) fn focus(h: &mut App, role: egui::accesskit::Role, label: &str) {
     settle(h);
 }
 
-/// Open the adjustment sliders. Classic UI always shows them; New UI Preview
+/// Open the adjustment sliders. Classic UI always shows them; New UI
 /// pins them behind the Adjust lens.
 pub(crate) fn open_adjust(h: &mut App, preview: bool) {
     if preview {

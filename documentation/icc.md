@@ -8,9 +8,8 @@ keeps its own display and soft-proof selections in memory for the session.
 
 ## Preview a display or proof profile
 
-Open **Display and soft proof** near Profile in Develop. In the New UI
-Preview, expand **Color** first. The initial display is sRGB and proofing
-is off.
+Open **Display and soft proof** near Profile in Develop. In New UI, expand
+**Color** first. The initial display is sRGB and proofing is off.
 
 1. Select **Choose proof profile…** to simulate an RGB output profile on
    the current display. Use **Show soft proof** to compare the preview

@@ -136,7 +136,7 @@ fn file_menu_switches_workspace_without_replacing_the_catalog() {
     h.run();
     h.get_by_label("File").click();
     h.run();
-    h.get_by_label("Try Spiteroom 2.0").click();
+    h.get_by_label("Try New UI").click();
     h.run();
     assert!(enabled(&h.ctx));
     h.run_steps(15);

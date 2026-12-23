@@ -5,13 +5,13 @@ use serde_json::json;
 const DEFAULT: &str = "preview_default";
 const DISMISS: &str = "preview_dismissed";
 const CLASSIC: &str = "Classic UI";
-const PREVIEW: &str = "New UI Preview";
+const NEW: &str = "New UI";
 
 pub(crate) fn preferred(app: &RpeApp) -> bool {
     startup(&app.settings_flow.settings)
 }
-// Classic remains the default for pre-2.0 releases. Only a saved choice
-// or an explicit --v2 launch opts into the preview, including recovery.
+// Classic UI remains the default until 1.0. Only a saved choice or an
+// explicit --v2 launch opts into New UI, including recovery.
 pub(crate) fn startup(prefs: &settings::Settings) -> bool {
     prefs
         .extra
@@ -50,16 +50,16 @@ pub(crate) fn controls(app: &mut RpeApp, ui: &mut Ui, clean: bool) -> bool {
                     egui::Button::new(if preview {
                         "Switch to Classic UI"
                     } else {
-                        "Try New UI Preview"
+                        "Try New UI"
                     }),
                 )
                 .clicked();
 
             crate::v2::dropdown("startup interface")
-                .selected_text(if old { PREVIEW } else { CLASSIC })
+                .selected_text(if old { NEW } else { CLASSIC })
                 .show_ui(ui, |ui| {
                     ui.selectable_value(&mut choice, false, CLASSIC);
-                    ui.selectable_value(&mut choice, true, PREVIEW);
+                    ui.selectable_value(&mut choice, true, NEW);
                 });
         });
     });
@@ -91,8 +91,8 @@ pub(crate) fn toast(app: &mut RpeApp, ctx: &Context) {
  .anchor(egui::Align2::RIGHT_BOTTOM,egui::vec2(-18.,-36.)).show(ctx,|ui|{
  egui::Frame::popup(ui.style()).inner_margin(16).show(ui,|ui|{
  ui.set_width((ctx.content_rect().width()-80.).clamp(180.,370.));
- ui.strong(PREVIEW);
- ui.label("The new interface will become the default in a future release. You can switch back in Settings > Interface.");
+ ui.strong(NEW);
+ ui.label("New UI will become the default in version 1.0. You can switch back in Settings > Interface.");
  ui.add_space(6.);
  ui.horizontal_wrapped(|ui|{
  if ui.button("Try it now").clicked(){switch(app,ctx);}
