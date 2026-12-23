@@ -180,10 +180,14 @@ edited RAWs, paints mask strokes, browses during an import and then idles.
 discrete adapter for `v2`; classic uses OpenGL, so choose its adapter in the
 operating system's graphics settings. The adapter actually used is recorded.
 
+The first run saves the catalog as `stress-start.rpedb` beside it. Later runs
+start from that copy, so earlier edits and imports do not skew them.
+
 Results are `samples.csv`, `app.log` and `verdict.txt`. The run fails on a
 crash, a hang, queues or CPU that stay busy while idle, a phase that was never
 sampled, a window that barely painted (keep the screen unlocked and the window
-visible), or memory that grows across cycles. Growth needs at least four cycles
+visible), a window that froze for about two seconds or more, or memory that
+grows across cycles. Growth needs at least four cycles
 to judge, so `smoke` does not check it. `input_p95_ms` is the time from synthetic
 input to the next frame starting, and `first_thumb_ms` from a wheel jump to the
 next newly decoded thumbnail. On macOS the GPU columns describe the whole
