@@ -79,6 +79,9 @@ fn either_slider_can_cross_zero_and_opacity_can_scale_both() {
     let mut old_reversals = 0;
     for (low, high, file) in [
         (-9., -5., 0.),
+        (-7., -1., 0.),
+        (-7., -1., 2.),
+        (-7.2, -1.7, 0.),
         (-6., -0.45, 2.),
         (-6., -0.45, 0.25),
         (-11., -5., 5.),
@@ -99,6 +102,14 @@ fn either_slider_can_cross_zero_and_opacity_can_scale_both() {
                     Rev::FixedRecoveryV8,
                     Rev::LocalContrastV9,
                     Rev::FixedRecoveryV9,
+                    Rev::LocalContrastV10,
+                    Rev::FixedRecoveryV10,
+                    Rev::LocalContrastV11,
+                    Rev::FixedRecoveryV11,
+                    Rev::LocalContrastV12,
+                    Rev::FixedRecoveryV12,
+                    Rev::LocalContrastV13,
+                    Rev::FixedRecoveryV13,
                 ] {
                     let edit = settings(revision);
                     let full = anchors.curve(-100., 100.).combined(&raw, &edit);
@@ -143,31 +154,36 @@ fn signed_pixels_remain_ordered_with_a_fixed_neighborhood() {
     let head = CpuRenderer::default()
         .working_image(&raw, &RenderParams::full(), None)
         .unwrap();
-    let edit = settings(Rev::LocalContrastV8);
-    for file in [0., 0.25, 2., 5.] {
-        raw.dng_baseline_ev = Some(file);
-        for high in [-8., -5., -2., -0.45] {
-            let anchors = Anchors::fit(vec![high - 6., high, high], [1.; 3]);
-            for (h, s) in [
-                (-100., 100.),
-                (-80., 80.),
-                (-42., 100.),
-                (-100., 42.),
-                (0., 100.),
-                (-100., 0.),
-            ] {
-                let c = anchors.curve(h, s).combined(&raw, &edit);
-                for surround in [high, high - 2., high - 5.] {
-                    let cache = field(surround);
-                    let g = Guide::prepare(&head, &raw, &cache, c, &edit, None).unwrap();
-                    assert_eq!(g.apply(c, 1, 1, [0.; 3]), [0.; 3]);
-                    let mut last = 0.;
-                    for t in -1500..100 {
-                        let v = (t as f32 * 0.01).exp2();
-                        let [r, g, b] = g.apply(c, 1, 1, [v, 0.5 * v, -0.25 * v]);
-                        assert!(r.is_finite() && r > last);
-                        assert_eq!((2. * g, -4. * b), (r, r));
-                        last = r;
+    for edit in [
+        settings(Rev::LocalContrastV8),
+        settings(Rev::LocalContrastV13),
+    ] {
+        for file in [0., 0.25, 2., 5.] {
+            raw.dng_baseline_ev = Some(file);
+            for high in [-8., -5., -2., -0.45] {
+                let anchors = Anchors::fit(vec![high - 6., high, high], [1.; 3]);
+                for (h, s) in [
+                    (-100., 100.),
+                    (-80., 80.),
+                    (-42., 100.),
+                    (-20., 65.),
+                    (-100., 42.),
+                    (0., 100.),
+                    (-100., 0.),
+                ] {
+                    let c = anchors.curve(h, s).combined(&raw, &edit);
+                    for surround in [high, high - 2., high - 5.] {
+                        let cache = field(surround);
+                        let g = Guide::prepare(&head, &raw, &cache, c, &edit, None).unwrap();
+                        assert_eq!(g.apply(c, 1, 1, [0.; 3]), [0.; 3]);
+                        let mut last = 0.;
+                        for t in -1500..100 {
+                            let v = (t as f32 * 0.01).exp2();
+                            let [r, g, b] = g.apply(c, 1, 1, [v, 0.5 * v, -0.25 * v]);
+                            assert!(r.is_finite() && r > last);
+                            assert_eq!((2. * g, -4. * b), (r, r));
+                            last = r;
+                        }
                     }
                 }
             }

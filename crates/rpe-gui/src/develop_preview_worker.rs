@@ -16,27 +16,11 @@ pub(super) struct Caches {
     pub(super) source_stamp: Option<(u64, Option<std::time::SystemTime>)>,
     /// Roll frame to decode for the asset being prepared.
     pub(super) frame: u32,
+    pub(super) version: Option<DevelopVersionId>,
+    pub(super) catalog: Option<PathBuf>,
 }
 
 impl Caches {
-    /// Decode `id` if it isn't already cached; clears stale heads on a switch.
-    pub(super) fn ensure_decoded(&mut self, id: AssetId, path: &Path) -> Result<(), String> {
-        let stamp = std::fs::metadata(path)
-            .ok()
-            .map(|m| (m.len(), m.modified().ok()));
-        if self.decoded.as_ref().map(|(i, p, _)| (*i, p.as_path())) != Some((id, path))
-            || stamp != self.source_stamp
-        {
-            self.ai.reset();
-            let decoded = decode_frame(path, self.frame as usize).map_err(|e| e.to_string())?;
-            self.decoded = Some((id, path.to_path_buf(), Arc::new(decoded)));
-            self.heads.clear();
-            self.native = Default::default();
-            self.source_stamp = stamp;
-        }
-        Ok(())
-    }
-
     fn decoded(&self) -> &DecodedRaw {
         &self.decoded.as_ref().expect("decoded ensured").2
     }
@@ -93,7 +77,8 @@ pub(super) fn worker_loop_cached(
             if let Some(req) = &latest {
                 let _ = tx.send(Response::status(req.generation, caches.ai.status.clone()));
                 ctx.request_repaint();
-                if caches.ai.plate.is_some() {
+                // Never replace an edit already dequeued after the proxy pass.
+                if pending.is_none() && caches.ai.plate.is_some() {
                     pending = latest.clone();
                 }
             }
@@ -115,8 +100,7 @@ pub(super) fn worker_loop_cached(
 
         // One verified snapshot feeds proxy, full resolution and both overlays.
         // Re-check the store on the next edit, even with a cached RAW head.
-        caches.frame = req.frame;
-        let prepared = caches.ensure_decoded(req.id, &req.path).and_then(|_| {
+        let prepared = caches.select(&req).and_then(|_| {
             rpe_catalog::dcp::renderer_for(
                 req.catalog.as_deref(),
                 caches.decoded(),
@@ -162,15 +146,11 @@ pub(super) fn worker_loop_cached(
             })
             .is_ok()
         };
-        if req.retry_ai {
-            caches.ai.retry(req.download_ai);
+        match req.action.take() {
+            Some(DenoiseAction::Retry(download)) => caches.ai.retry(download),
+            Some(DenoiseAction::Cancel) => caches.ai.cancel(),
+            None => {}
         }
-        if req.cancel_ai {
-            caches.ai.cancel();
-        }
-        req.retry_ai = false;
-        req.download_ai = None;
-        req.cancel_ai = false;
         latest = Some(req.clone());
 
         // Target resolution: the view's explicit downsample (e.g. a zoomed-in

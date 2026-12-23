@@ -44,9 +44,10 @@ fn profile_paste_copies_the_selected_highlight_mapping() {
         rpe_core::dcp::ProfileId::from_sha256([7; 32]),
     ));
     source.dcp_camera_tone = true;
-    assert!(source.dcp_highlights);
-    for current in [true, false] {
-        source.dcp_highlights = current;
+    assert!(source.dcp_highlights && source.dcp_camera_boundary);
+    for (highlights, boundary) in [(true, true), (true, false), (false, false)] {
+        source.dcp_highlights = highlights;
+        source.dcp_camera_boundary = boundary;
         Recipe {
             source: Arc::new(source.clone()),
             selected: 1 << LABELS.iter().position(|name| *name == "Profile").unwrap(),
@@ -432,7 +433,7 @@ fn adaptive_tone_paste_preserves_revision_only_within_v2() {
     dst.normalize_short_neutral = false;
     dst.profile_xy_white = false;
     paste(&local, &mut dst);
-    assert_eq!(dst.adaptive_tone_version, Rev::LocalContrastV9);
+    assert_eq!(dst.adaptive_tone_version, Rev::LocalContrastV13);
     assert!(!dst.smooth_camera_highlights);
     assert!(!dst.smooth_linear_highlights);
     assert!(!dst.bounded_sharpen);

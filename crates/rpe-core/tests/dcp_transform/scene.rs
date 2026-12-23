@@ -47,7 +47,9 @@ fn camera_renderer(
     p: rpe_core::dcp::CameraProfile,
 ) -> (CpuRenderer, DevelopSettings) {
     let id = ProfileId::from_sha256([7; 32]);
-    let profile = ResolvedProfile::new(id, p, camera([1.; 3]), raw).unwrap();
+    let mut input = camera([1.; 3]);
+    input.baseline_exposure = raw.dng_baseline_ev;
+    let profile = ResolvedProfile::new(id, p, input, raw).unwrap();
     let cpu = CpuRenderer {
         dcp: Some(profile.into()),
         ..Default::default()
@@ -212,3 +214,9 @@ fn profile_mapping_follows_local_adjustments_in_preview_and_zoom() {
         }
     }
 }
+
+#[path = "camera_boundary.rs"]
+mod camera_boundary;
+
+#[path = "mask_exposure.rs"]
+mod mask_exposure;

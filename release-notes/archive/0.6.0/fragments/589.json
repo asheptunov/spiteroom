@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "id": "589",
+  "section": "Changed",
+  "area": "Performance",
+  "surface": "app",
+  "platforms": [
+    "all"
+  ],
+  "summary": "In V2, smaller 1:1 previews update faster as you fine-tune Color noise reduction with Luminance enabled."
+}

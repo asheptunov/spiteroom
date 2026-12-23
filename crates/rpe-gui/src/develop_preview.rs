@@ -53,8 +53,7 @@ pub struct PreviewOptions<'a> {
     /// Set only when the display can composite a native refinement.
     pub visible: Option<native::Visible>,
     pub catalog: Option<&'a Path>,
-    /// Which frame of a roll file the asset is. The asset id already tells
-    /// frames apart, so it is not part of the request identity.
+    /// Which frame to decode from a roll file.
     pub frame: u32,
     pub downsample: Option<usize>,
     pub sharpen_mask: bool,
@@ -70,12 +69,8 @@ type RenderPassOutput = (
 );
 type RenderPassResult = Result<RenderPassOutput, String>;
 
-/// A render request handed to the worker. It carries no `DevelopVersionId` —
-/// the worker receives the source path, catalog location and edits.
-/// The *version* only matters for the
-/// UI-side cache identity (see [`RequestKey`]/[`LivePreview::shown`]), which
-/// is reconstructed from the `RequestKey` in `self.requested` once the render
-/// lands, not from this struct.
+/// The worker needs version identity to keep denoise actions scoped
+/// to the edit that originated them, even across queued slider changes.
 #[derive(Clone)]
 struct Request {
     window: Option<native::Window>,
@@ -84,6 +79,7 @@ struct Request {
     catalog: Option<PathBuf>,
     generation: u64,
     id: AssetId,
+    version: DevelopVersionId,
     path: PathBuf,
     frame: u32,
     settings: DevelopSettings,
@@ -98,9 +94,7 @@ struct Request {
     /// Tripped by the UI when a newer edit supersedes this one, so an in-flight
     /// render abandons instead of finishing work nobody will show.
     cancel: Arc<AtomicBool>,
-    retry_ai: bool,
-    download_ai: Option<crate::denoise_job::Download>,
-    cancel_ai: bool,
+    action: Option<DenoiseAction>,
 }
 
 /// A finished render coming back from the worker. The histogram is computed on
@@ -145,6 +139,7 @@ struct Worker {
 
 #[derive(Clone, PartialEq)]
 struct RequestKey {
+    frame: u32,
     window: Option<native::Window>,
     catalog: Option<PathBuf>,
     id: AssetId,
@@ -202,9 +197,7 @@ struct PreviewStatus {
     screen: Option<rpe_icc::Transform>,
     error: Option<String>,
     denoise: DenoiseStatus,
-    retry_ai: bool,
-    download_ai: Option<crate::denoise_job::Download>,
-    cancel_ai: bool,
+    pending: Option<recovery::Pending>,
     ai_gate: Arc<crate::denoise_job::DenoiseGate>,
 }
 
@@ -261,6 +254,7 @@ impl LivePreview {
         self.poll(ctx);
 
         let mut desired = RequestKey {
+            frame,
             window: None,
             catalog: catalog.map(Path::to_owned),
             id,
@@ -272,55 +266,7 @@ impl LivePreview {
             mask_overlay,
         };
         desired.window = native::window(self, &desired, visible);
-        if self.requested.as_ref() != Some(&desired) && !self.shown_suffices(&desired) {
-            self.generation += 1;
-            // Abandon the previous in-flight render — it's now superseded.
-            if let Some(c) = &self.cancel {
-                c.store(true, Ordering::Relaxed);
-            }
-            let cancel = Arc::new(AtomicBool::new(false));
-            let req = Request {
-                window: desired.window,
-                reuse_base: self.native.reuse(self.requested.as_ref(), &desired),
-                screen: self.status.screen.clone(),
-                catalog: desired.catalog.clone(),
-                generation: self.generation,
-                id,
-                path: desired.path.clone(),
-                frame,
-                settings: settings.clone(),
-                downsample,
-                sharpen_mask,
-                mask_overlay,
-                cancel: cancel.clone(),
-                retry_ai: self.status.retry_ai,
-                download_ai: self.status.download_ai,
-                cancel_ai: self.status.cancel_ai,
-            };
-            let reuse = req.reuse_base.is_some();
-            if let Some(w) = &self.worker {
-                if w.tx.try_send(req).is_ok() {
-                    self.cancel = Some(cancel);
-                    self.requested = Some(desired);
-                    self.in_flight = true;
-                    // A same-recipe pan can deliver just a patch. Keep its
-                    // matching base mask until a new whole frame replaces it.
-                    if !reuse {
-                        self.shown_mask_overlay = None;
-                    }
-                    self.status = PreviewStatus {
-                        screen: self.status.screen.clone(),
-                        ai_gate: self.status.ai_gate.clone(),
-                        denoise: if denoise_requested(settings) {
-                            DenoiseStatus::Pending
-                        } else {
-                            DenoiseStatus::Off
-                        },
-                        ..Default::default()
-                    };
-                }
-            }
-        }
+        recovery::submit(self, ctx, desired);
 
         // Repaint until the worker answers - channel sends don't wake egui on
         // their own (the worker also nudges us via `request_repaint`).
@@ -482,39 +428,29 @@ impl LivePreview {
         id: AssetId,
         version: DevelopVersionId,
         path: &Path,
+        frame: u32,
+        catalog: Option<&Path>,
         settings: &DevelopSettings,
     ) -> DenoiseStatus {
         if !denoise_requested(settings) {
             return DenoiseStatus::Off;
+        }
+        if self.status.pending.is_some() {
+            return DenoiseStatus::Pending;
         }
         match &self.requested {
             Some(key)
                 if key.id == id
                     && key.version == version
                     && key.path == path
+                    && key.frame == frame
+                    && key.catalog.as_deref() == catalog
                     && key.settings == *settings =>
             {
                 self.status.denoise.clone()
             }
             _ => DenoiseStatus::Pending,
         }
-    }
-
-    /// Retry preparation without changing saved edits or adding an undo entry.
-    pub(crate) fn retry_denoise(&mut self, download: Option<crate::denoise_job::Download>) {
-        self.invalidate();
-        self.status = PreviewStatus {
-            retry_ai: true,
-            screen: self.status.screen.clone(),
-            download_ai: download,
-            ai_gate: self.status.ai_gate.clone(),
-            ..Default::default()
-        };
-    }
-
-    pub(crate) fn cancel_denoise(&mut self) {
-        self.requested = None;
-        self.status.cancel_ai = true;
     }
 
     fn ensure_worker(&mut self, ctx: &Context) {
@@ -551,6 +487,7 @@ pub(crate) fn set_denoise_gate(
 pub(crate) mod native;
 #[path = "develop_preview_recovery.rs"]
 mod recovery;
+pub(crate) use recovery::{queue_denoise, DenoiseAction};
 #[path = "develop_preview_screen.rs"]
 mod screen;
 #[path = "develop_preview_worker.rs"]

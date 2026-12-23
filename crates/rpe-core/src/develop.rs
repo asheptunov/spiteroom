@@ -53,6 +53,22 @@ pub enum AdaptiveToneVersion {
     LocalContrastV9,
     /// Remember V9 while using the optional neutral cast correction.
     FixedRecoveryV9,
+    /// Combine mask Exposure before profile rendering and highlight roll-off.
+    LocalContrastV10,
+    /// Keep V10 exposure order with neutral cast correction.
+    FixedRecoveryV10,
+    /// Distribute tone measurements across repeated patterns in the scene.
+    LocalContrastV11,
+    /// Keep V11 measurements with neutral cast correction.
+    FixedRecoveryV11,
+    /// Estimate local tone from neighboring sensor blocks on repeated detail.
+    LocalContrastV12,
+    /// Keep V12 local tone with neutral cast correction.
+    FixedRecoveryV12,
+    /// Extend positive Shadows into the midtones on high-contrast scenes.
+    LocalContrastV13,
+    /// Keep V13 Shadows with neutral cast correction.
+    FixedRecoveryV13,
 }
 
 impl AdaptiveToneVersion {
@@ -70,15 +86,7 @@ impl AdaptiveToneVersion {
 
     /// Recent revisions support the cast switch. Toggling it must keep the tone revision.
     pub fn supports_fixed_recovery(self) -> bool {
-        matches!(
-            self,
-            Self::LocalContrastV7
-                | Self::FixedRecovery
-                | Self::LocalContrastV8
-                | Self::FixedRecoveryV8
-                | Self::LocalContrastV9
-                | Self::FixedRecoveryV9
-        )
+        matches!(self, Self::LocalContrastV7 | Self::FixedRecovery) || self.ordered_recovery()
     }
 
     pub(crate) fn ordered_recovery(self) -> bool {
@@ -88,7 +96,24 @@ impl AdaptiveToneVersion {
                 | Self::FixedRecoveryV8
                 | Self::LocalContrastV9
                 | Self::FixedRecoveryV9
-        )
+        ) || self.scene_exposure()
+    }
+
+    pub(crate) fn scene_exposure(self) -> bool {
+        matches!(self, Self::LocalContrastV10 | Self::FixedRecoveryV10)
+            || self.distributed_anchors()
+    }
+
+    pub(crate) fn distributed_anchors(self) -> bool {
+        matches!(self, Self::LocalContrastV11 | Self::FixedRecoveryV11) || self.median_guide()
+    }
+
+    pub(crate) fn median_guide(self) -> bool {
+        matches!(self, Self::LocalContrastV12 | Self::FixedRecoveryV12) || self.backlit_shadows()
+    }
+
+    pub(crate) fn backlit_shadows(self) -> bool {
+        matches!(self, Self::LocalContrastV13 | Self::FixedRecoveryV13)
     }
 
     pub(crate) fn progressive_recovery(self) -> bool {
@@ -263,6 +288,14 @@ pub struct AiDenoise {
     /// Blend amount, 0..=100. The default is Lightroom's 50.
     #[serde(default = "default_ai_denoise_amount")]
     pub amount: f32,
+}
+
+impl AiDenoise {
+    /// At zero strength, keep the switch on but render with manual noise
+    /// reduction. Only a positive blend needs an AI plate.
+    pub fn requested(self) -> bool {
+        self.enabled && self.amount > 0.
+    }
 }
 
 fn default_ai_denoise_amount() -> f32 {
@@ -1046,6 +1079,11 @@ pub struct DevelopSettings {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub dcp_highlights: bool,
 
+    /// Align the lower boundary of missing and active camera correction
+    /// tables. Existing selections keep their earlier signed response.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub dcp_camera_boundary: bool,
+
     /// Process-wide Camera highlight handling selected on a V2 upgrade.
     /// Existing V2 edits can use the same transition via Adaptive tone V5
     /// without changing this choice on reset, paste or profile changes.
@@ -1235,6 +1273,7 @@ impl Default for DevelopSettings {
             dcp_camera_tone: false,
             dcp_preserve_hue: false,
             dcp_highlights: false,
+            dcp_camera_boundary: false,
             smooth_camera_highlights: false,
             smooth_linear_highlights: false,
             normalize_short_neutral: false,
@@ -1325,6 +1364,10 @@ pub fn uses_fixed_recovery(edit: &DevelopSettings) -> bool {
             AdaptiveToneVersion::FixedRecovery
                 | AdaptiveToneVersion::FixedRecoveryV8
                 | AdaptiveToneVersion::FixedRecoveryV9
+                | AdaptiveToneVersion::FixedRecoveryV10
+                | AdaptiveToneVersion::FixedRecoveryV11
+                | AdaptiveToneVersion::FixedRecoveryV12
+                | AdaptiveToneVersion::FixedRecoveryV13
         )
 }
 
@@ -1372,6 +1415,7 @@ impl DevelopSettings {
             self.dcp_preserve_hue = false;
             self.dcp_highlights =
                 self.process_version == ProcessVersion::V2 && matches!(profile, Profile::Dcp(_));
+            self.dcp_camera_boundary = self.dcp_highlights;
             self.set_working_space(WorkingSpace::LinearSrgb);
         }
     }
@@ -1409,7 +1453,7 @@ impl DevelopSettings {
             self.adaptive_tone_version = AdaptiveToneVersion::Global;
         } else if !self.adaptive_tone && self.process_version == ProcessVersion::V2 {
             self.adaptive_tone = true;
-            self.adaptive_tone_version = AdaptiveToneVersion::LocalContrastV9;
+            self.adaptive_tone_version = AdaptiveToneVersion::LocalContrastV13;
         }
     }
 
@@ -1421,8 +1465,9 @@ impl DevelopSettings {
     /// Never upgrade an earlier saved tone revision as a side effect.
     pub fn set_fixed_recovery(&mut self, enabled: bool) -> bool {
         use AdaptiveToneVersion::{
-            FixedRecovery, FixedRecoveryV8, FixedRecoveryV9, LocalContrastV7, LocalContrastV8,
-            LocalContrastV9,
+            FixedRecovery, FixedRecoveryV10, FixedRecoveryV11, FixedRecoveryV12, FixedRecoveryV13,
+            FixedRecoveryV8, FixedRecoveryV9, LocalContrastV10, LocalContrastV11, LocalContrastV12,
+            LocalContrastV13, LocalContrastV7, LocalContrastV8, LocalContrastV9,
         };
         if !self.uses_adaptive_tone() {
             return false;
@@ -1431,6 +1476,10 @@ impl DevelopSettings {
             LocalContrastV7 | FixedRecovery => (LocalContrastV7, FixedRecovery),
             LocalContrastV8 | FixedRecoveryV8 => (LocalContrastV8, FixedRecoveryV8),
             LocalContrastV9 | FixedRecoveryV9 => (LocalContrastV9, FixedRecoveryV9),
+            LocalContrastV10 | FixedRecoveryV10 => (LocalContrastV10, FixedRecoveryV10),
+            LocalContrastV11 | FixedRecoveryV11 => (LocalContrastV11, FixedRecoveryV11),
+            LocalContrastV12 | FixedRecoveryV12 => (LocalContrastV12, FixedRecoveryV12),
+            LocalContrastV13 | FixedRecoveryV13 => (LocalContrastV13, FixedRecoveryV13),
             _ => return false,
         };
         self.adaptive_tone_version = if enabled { fixed } else { normal };
@@ -1440,7 +1489,7 @@ impl DevelopSettings {
     pub fn uses_edge_demosaic(&self) -> bool {
         self.process_version == ProcessVersion::V2
             && self.edge_demosaic
-            && !(self.ai_denoise.enabled && self.ai_denoise.amount > 0.)
+            && !self.ai_denoise.requested()
     }
 
     /// An explicit reconstruction change selects its current Color guide and Fit preview.

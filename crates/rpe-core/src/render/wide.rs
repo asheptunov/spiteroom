@@ -205,7 +205,7 @@ fn chroma_gain(c: &ColorAdjust, [r, g, b]: [f32; 3], tone: f32) -> f32 {
     let vibrance = if c.vibrance_coeff != 0.0 {
         let peak = r.max(g).max(b);
         let saturation = ((peak - r.min(g).min(b)) / peak.max(1e-4)).clamp(0.0, 1.0);
-        1.0 + c.vibrance_coeff * (1.0 - saturation).powf(c.vibrance_weight)
+        1.0 + c.vibrance_coeff * c.vibrance_response(1.0 - saturation)
     } else {
         1.0
     };
@@ -247,17 +247,11 @@ fn render_trial(
         return Ok(None);
     };
     let head = matched.as_ref();
-    let mut request = std::borrow::Cow::Borrowed(settings);
-    if settings.ai_denoise.enabled {
-        if settings.ai_denoise.amount <= 0. {
-            request.to_mut().ai_denoise.enabled = false;
-        } else if head.ai_plate.is_none() {
-            return Err(CoreError::Decode(
-                "AI denoise requires a full-resolution plate".into(),
-            ));
-        }
+    if settings.ai_denoise.requested() && head.ai_plate.is_none() {
+        return Err(CoreError::Decode(
+            "AI denoise requires a full-resolution plate".into(),
+        ));
     }
-    let settings = request.as_ref();
     let Some(pipeline) = Pipeline::prepare(cpu, head, raw, settings, cancel)? else {
         return Ok(None);
     };

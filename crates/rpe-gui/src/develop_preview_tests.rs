@@ -54,15 +54,14 @@ fn dcp_worker_with_neutral((raw, profile): (Vec<u8>, Vec<u8>), expected_gains: O
             generation,
             id: ID,
             path: path.clone(),
+            version: 1,
             frame: 0,
             settings: settings.clone(),
             downsample: Some(ds),
             sharpen_mask,
             mask_overlay: Some(0),
             cancel: Arc::new(AtomicBool::new(false)),
-            retry_ai: false,
-            download_ai: None,
-            cancel_ai: false,
+            action: None,
         })
         .unwrap();
         let reply = responses.recv_timeout(Duration::from_secs(10)).unwrap();
@@ -217,7 +216,7 @@ fn edge_demosaic_replaces_cached_heads_and_keeps_ai_input_standard() {
     std::fs::write(&path, rpe_core::test_support::dcp_pair().0).unwrap();
     let renderer = CpuRenderer::default();
     let mut caches = Caches::default();
-    caches.ensure_decoded(ID, &path).unwrap();
+    caches.ensure_decoded(ID, &path, 0).unwrap();
     let mut req = Request {
         window: None,
         reuse_base: None,
@@ -226,15 +225,14 @@ fn edge_demosaic_replaces_cached_heads_and_keeps_ai_input_standard() {
         generation: 1,
         id: ID,
         path,
+        version: 1,
         frame: 0,
         settings: DevelopSettings::default(),
         downsample: None,
         sharpen_mask: false,
         mask_overlay: None,
         cancel: Arc::new(AtomicBool::new(false)),
-        retry_ai: false,
-        download_ai: None,
-        cancel_ai: false,
+        action: None,
     };
     req.settings.upgrade_process();
     for enabled in [false, true, false, true] {
@@ -430,6 +428,7 @@ fn accepted_response_exposes_matching_scalar_mask_coverage() {
     let path = PathBuf::from("unused.raw");
     preview.generation = 1;
     preview.requested = Some(RequestKey {
+        frame: 0,
         window: None,
         catalog: None,
         id: ID,
@@ -523,15 +522,14 @@ fn worker_delivers_proxy_then_full_and_converges_to_newest() {
                 generation: gen,
                 id: ID,
                 path: path.clone(),
+                version: 1,
                 frame: 0,
                 settings: edit(gen as f32 * 0.05),
                 downsample: None,
                 sharpen_mask: false,
                 mask_overlay: None,
                 cancel: cancel.clone(),
-                retry_ai: false,
-                download_ai: None,
-                cancel_ai: false,
+                action: None,
             })
             .unwrap();
         prev = Some(cancel);
@@ -591,7 +589,7 @@ fn render_pass_returns_matching_mask_coverage_and_recovers_from_invalid_index() 
     let path = paths[0].clone();
     let renderer = CpuRenderer::default();
     let mut caches = Caches::default();
-    caches.ensure_decoded(ID, &path).unwrap();
+    caches.ensure_decoded(ID, &path, 0).unwrap();
     let mask = rpe_core::Mask {
         name: None,
         components: vec![rpe_core::MaskComponent::new(
@@ -626,15 +624,14 @@ fn render_pass_returns_matching_mask_coverage_and_recovers_from_invalid_index() 
         generation: 1,
         id: ID,
         path: path.clone(),
+        version: 1,
         frame: 0,
         settings: settings.clone(),
         downsample: Some(16),
         sharpen_mask: false,
         mask_overlay,
         cancel: Arc::new(AtomicBool::new(false)),
-        retry_ai: false,
-        download_ai: None,
-        cancel_ai: false,
+        action: None,
     };
 
     let (image, _, _, overlay, _) = render_pass(&renderer, &mut caches, &request(Some(0)), 16)
@@ -734,6 +731,7 @@ fn last_render_ms_is_last_write_wins_across_proxy_and_full() {
 fn request_key_is_path_sensitive() {
     let settings = DevelopSettings::default();
     let old = RequestKey {
+        frame: 0,
         window: None,
         catalog: None,
         id: 7,
@@ -745,6 +743,7 @@ fn request_key_is_path_sensitive() {
         mask_overlay: None,
     };
     let new = RequestKey {
+        frame: 0,
         window: None,
         catalog: None,
         id: 7,
@@ -763,6 +762,7 @@ fn request_key_is_path_sensitive() {
 fn request_key_is_mask_overlay_sensitive() {
     let settings = DevelopSettings::default();
     let base = RequestKey {
+        frame: 0,
         window: None,
         catalog: None,
         id: 7,
@@ -793,26 +793,20 @@ fn request_key_is_version_sensitive() {
     let settings = DevelopSettings::default();
     let path = PathBuf::from("/photos/shared.arw");
     let primary = RequestKey {
+        frame: 0,
         window: None,
         catalog: None,
         id: 7,
         version: 1,
-        path: path.clone(),
-        settings: settings.clone(),
-        downsample: Some(4),
-        sharpen_mask: false,
-        mask_overlay: None,
-    };
-    let alternative = RequestKey {
-        window: None,
-        catalog: None,
-        id: 7,
-        version: 2,
         path,
         settings,
         downsample: Some(4),
         sharpen_mask: false,
         mask_overlay: None,
+    };
+    let alternative = RequestKey {
+        version: 2,
+        ..primary.clone()
     };
 
     assert!(
@@ -836,6 +830,7 @@ fn shown_render_does_not_leak_across_versions_of_the_same_asset() {
     // Simulate a finished render for version 1.
     lp.generation = 1;
     lp.requested = Some(RequestKey {
+        frame: 0,
         window: None,
         catalog: None,
         id: ID,

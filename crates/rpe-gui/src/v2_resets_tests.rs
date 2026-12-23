@@ -80,7 +80,7 @@ fn reset_detail_restores_luma_tuning_and_light_reset_preserves_it() {
 
 #[test]
 fn adaptive_tone_history_distinguishes_old_and_new_enables() {
-    use rpe_core::AdaptiveToneVersion::{self as Rev, LocalContrastV9 as Current};
+    use rpe_core::AdaptiveToneVersion::{self as Rev, LocalContrastV13 as Current};
     for revision in [
         Rev::Global,
         Rev::LocalContrast,

@@ -62,6 +62,7 @@ impl RequestKey {
 
 pub(super) fn same_recipe(a: &RequestKey, b: &RequestKey) -> bool {
     a.id == b.id
+        && a.frame == b.frame
         && a.catalog == b.catalog
         && a.version == b.version
         && a.path == b.path
@@ -110,16 +111,16 @@ impl View {
 
     /// A pending request cannot vouch for a base it hasn't delivered. Only
     /// carry the worker generation across uninterrupted same-recipe requests.
-    pub(super) fn reuse(
-        &mut self,
-        previous: Option<&RequestKey>,
-        desired: &RequestKey,
-    ) -> Option<u64> {
+    pub(super) fn reuse(&self, previous: Option<&RequestKey>, desired: &RequestKey) -> Option<u64> {
         if desired.window.is_none() || !previous.is_some_and(|p| same_recipe(p, desired)) {
-            self.patch = None;
-            self.base = None;
+            return None;
         }
         self.base
+    }
+
+    pub(super) fn clear_refinement(&mut self) {
+        self.patch = None;
+        self.base = None;
     }
 }
 

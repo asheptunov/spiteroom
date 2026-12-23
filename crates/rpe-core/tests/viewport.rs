@@ -501,5 +501,79 @@ fn native_color_prefix_tracks_padded_windows_and_overlapping_noise_masks() {
     }
 }
 
+#[test]
+fn zero_ai_amount_replays_manual_noise_at_fit_native_and_export() {
+    let cpu = CpuRenderer::default();
+    for pattern in ["RGGB", rpe_core::test_support::XTRANS] {
+        let mut raw = mosaic();
+        raw.metadata.cfa_pattern = pattern.into();
+        raw.metadata.black_levels = vec![0.; pattern.len()];
+        let raw = std::sync::Arc::new(raw);
+        for upgrade in [false, true] {
+            let mut manual = DevelopSettings::default();
+            if upgrade {
+                assert!(manual.upgrade_process());
+                manual.set_edge_demosaic(true);
+                let mut mask = Mask::from_geometry(MaskGeometry::Linear {
+                    start: [0.1, 0.2],
+                    end: [0.9, 0.8],
+                });
+                mask.adjustments.noise = 75.;
+                mask.adjustments.blend_noise = true;
+                manual.masks.push(mask);
+            }
+            manual.color_nr = 60.;
+            manual.luma_nr = 35.;
+            let mut zero = manual.clone();
+            zero.ai_denoise.enabled = true;
+            zero.ai_denoise.amount = 0.;
+            let zero = DevelopSettings::from_json(&zero.to_json().unwrap()).unwrap();
+            assert!(zero.ai_denoise.enabled);
+            assert!(!zero.ai_denoise.requested());
+            assert_eq!(zero.uses_edge_demosaic(), upgrade);
+            let mut active = zero.clone();
+            active.ai_denoise.amount = 50.;
+            assert!(!viewport::supports(&active));
+            let window = (36, 52, 41, 17);
+            for ds in [4, 2, 1] {
+                let p = RenderParams {
+                    downsample: ds,
+                    region: None,
+                };
+                let expected = cpu.render(&raw, &manual, &p).unwrap().image;
+                assert_eq!(cpu.render(&raw, &zero, &p).unwrap().image, expected);
+                let mut head = cpu
+                    .working_image_for_settings(&raw, &p, &zero, None)
+                    .unwrap();
+                if ds == 1 {
+                    let plate = rpe_core::AiPlate::new(
+                        head.width,
+                        head.height,
+                        vec![[65535, 0, 0]; head.width * head.height],
+                    )
+                    .unwrap();
+                    assert!(cpu.set_ai_plate(&mut head, Some(plate)));
+                    assert_ne!(
+                        cpu.render_working(&head, &raw, &active, None).unwrap(),
+                        expected
+                    );
+                    let params = viewport::params(&raw, &zero, window).unwrap();
+                    assert_eq!(Some(params), viewport::params(&raw, &manual, window));
+                    let mut cache = viewport::NativeHeadCache::default();
+                    let region = cache.prepare(&cpu, &raw, &params, &zero, None).unwrap();
+                    let patch = viewport::render_checked(&cpu, region, &raw, &zero, window, None)
+                        .unwrap()
+                        .unwrap();
+                    compare_rows(&expected, &patch, window);
+                }
+                assert_eq!(
+                    cpu.render_working(&head, &raw, &zero, None).unwrap(),
+                    expected
+                );
+            }
+        }
+    }
+}
+
 #[path = "viewport/mask.rs"]
 mod mask;

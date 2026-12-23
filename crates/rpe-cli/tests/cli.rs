@@ -235,7 +235,7 @@ fn develop_v2_requires_consent_and_round_trips_detail_settings() {
     assert!(settings().uses_local_tone());
     assert_eq!(
         settings().adaptive_tone_version,
-        rpe_core::AdaptiveToneVersion::LocalContrastV9
+        rpe_core::AdaptiveToneVersion::LocalContrastV13
     );
     expected.edge_demosaic = true;
     rpe_core::develop::set_spatial_dehaze(&mut expected, true);
@@ -282,7 +282,7 @@ fn develop_v2_requires_consent_and_round_trips_detail_settings() {
     assert!(full.set_fixed_recovery(true));
     assert_eq!(
         full.adaptive_tone_version,
-        rpe_core::AdaptiveToneVersion::FixedRecoveryV9
+        rpe_core::AdaptiveToneVersion::FixedRecoveryV13
     );
     assert_eq!(settings(), full);
     set()

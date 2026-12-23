@@ -85,6 +85,7 @@ pub struct CameraTransform<'a> {
 enum LookRange {
     Sdr,
     Extended,
+    BoundedCamera,
     Camera([f32; 2]),
 }
 
@@ -146,7 +147,7 @@ impl CameraProfile {
             look_range: if self.tone_curve.is_some() {
                 LookRange::Sdr
             } else {
-                LookRange::Extended
+                LookRange::BoundedCamera
             },
         })
     }
@@ -194,11 +195,21 @@ impl CameraTransform<'_> {
 
     /// Configure this render only. Standalone diagnostics have no camera
     /// shoulder. A supplied tone curve always owns its SDR input range.
-    pub(crate) fn configure_look(&mut self, extended: bool, shoulder: Option<[f32; 2]>) {
+    pub(crate) fn configure_look(
+        &mut self,
+        extended: bool,
+        bounded: bool,
+        shoulder: Option<[f32; 2]>,
+    ) {
         self.look_range = if !extended || self.prepared.has_tone_curve() {
             LookRange::Sdr
         } else {
-            shoulder.map_or(LookRange::Extended, LookRange::Camera)
+            let range = if bounded {
+                LookRange::BoundedCamera
+            } else {
+                LookRange::Extended
+            };
+            shoulder.map_or(range, LookRange::Camera)
         };
     }
 
@@ -216,11 +227,15 @@ impl CameraTransform<'_> {
         // Sample the SDR camera correction at the top plane in highlights.
         // Restore headroom before baseline EV, which can be negative.
         let peak = rgb.into_iter().fold(1., f32::max);
-        let corrected = self.prepared.apply_hue_sat(rgb.map(|v| v / peak));
+        let normalized = rgb.map(|v| v / peak);
+        let corrected = match self.look_range {
+            LookRange::BoundedCamera => self.prepared.bounded_camera(normalized, camera),
+            _ => self.prepared.apply_hue_sat(normalized),
+        };
         let exposed = corrected.map(|v| v * peak * self.gain * exposure);
         let look = match self.look_range {
             LookRange::Sdr => self.prepared.apply_look(exposed),
-            LookRange::Extended => self.prepared.extended_look(exposed),
+            LookRange::Extended | LookRange::BoundedCamera => self.prepared.extended_look(exposed),
             LookRange::Camera(shoulder) => {
                 // Match the look table's black boundary even when it is
                 // absent or neutral. Otherwise a negative channel keeps

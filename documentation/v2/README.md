@@ -1,4 +1,4 @@
-# Spiteroom 2.0 design reference
+# New UI design reference
 
 **Whenever one image is on screen, the full editor is available.** A photographer reviewing a shoot can lift the shadows, decide to keep the frame, advance, and come back to exactly that edit. The same interaction should feel natural on an illustration or a composite.
 

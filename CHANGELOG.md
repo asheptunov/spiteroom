@@ -12,7 +12,7 @@ No user-facing changes yet.
 
 ### Added
 
-- Develop: V2 is new image processing, separate from the Spiteroom 2.0 interface, that you turn on per photo with Use V2 above Profile.
+- Develop: V2 is new image processing that you turn on per photo with Use V2 above Profile.
 - Develop: In V2, Color noise reduction leaves fewer color casts near edges and in shadows, and Color Detail and Color Smoothness help preserve texture and reduce blotches.
 - Develop: In V2, use high Luminance with Color noise reduction to smooth mottled shadows and reduce bright speckles.
 - Develop: In V2, turn on Adaptive tone to recover highlights and lift shadows while retaining texture and steady brightness along backlit edges, even where masks overlap.
@@ -25,9 +25,9 @@ No user-facing changes yet.
 - Develop: In V2 with the Linear profile, turn on ProPhoto RGB to preserve more color in bright, saturated areas.
 - Develop: In V2, import SDR camera profiles (DCP), and use Camera tone and Preserve hue with profiles that have no tone curve.
 - Develop: Preview colors with your display’s profile and soft proofing, then convert JPEGs to the proof profile and embed it in Export.
-- Develop: In Spiteroom 2.0, set white balance by picking a neutral gray area in the photo.
-- Library: From the File menu, choose Try Spiteroom 2.0 for an optional interface with larger text and controls where you rate and adjust photos in one view.
-- Library: In Spiteroom 2.0, group photos into collections, copy edits between photos, compare two photos side by side, and check brightness with a waveform.
+- Develop: In New UI, set white balance by picking a neutral gray area in the photo.
+- Library: From the File menu, choose Try New UI for an optional interface with larger text and controls where you rate and adjust photos in one view.
+- Library: In New UI, group photos into collections, copy edits between photos, compare two photos side by side, and check brightness with a waveform.
 - Library: Use Rename photo in a photo’s right-click menu to rename the file with its matching XMP sidecar, and undo it from the Library.
 
 ### Changed

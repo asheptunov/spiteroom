@@ -93,8 +93,13 @@ fn chroma(c: &ColorAdjust, rgb: [f32; 3]) -> ([f32; 3], f32) {
         let peak = r.max(g).max(b);
         let sat = ((peak - r.min(g).min(b)) / peak.max(1e-4)).clamp(0., 1.);
         let rest = 1. - sat;
-        // Bound the derivative of the fractional power near full saturation.
-        let weight = rest * rest.max(0.008).powf(c.vibrance_weight - 1.);
+        // Smooth Vibrance already limits the slope at full saturation.
+        // Keep the signed trial's original continuation for older edits.
+        let weight = if c.vibrance_knee.is_some() {
+            c.vibrance_response(rest)
+        } else {
+            rest * rest.max(0.008).powf(c.vibrance_weight - 1.)
+        };
         (1. + c.vibrance_coeff * weight).max(0.)
     };
     (calibrated, c.saturation_factor * vibrance)

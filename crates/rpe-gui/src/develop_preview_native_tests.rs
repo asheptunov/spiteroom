@@ -466,6 +466,12 @@ fn proxy_generation_is_not_carried_through_unfinished_edits() {
     settings.ai_denoise.enabled = true;
     preview.update(&ctx, 1, 1, path, &settings, options(1100));
     assert_eq!(rx.try_recv().unwrap().window, None);
+    settings.ai_denoise.amount = 0.;
+    preview.update(&ctx, 1, 1, path, &settings, options(1100));
+    assert!(rx.try_recv().unwrap().window.is_some());
+    settings.ai_denoise.amount = 60.;
+    preview.update(&ctx, 1, 1, path, &settings, options(1100));
+    assert_eq!(rx.try_recv().unwrap().window, None);
     settings.ai_denoise.enabled = false;
     preview.update(&ctx, 1, 2, path, &settings, options(1100));
     assert_eq!(rx.try_recv().unwrap().window, None);
@@ -632,3 +638,83 @@ fn upgraded_v2_keeps_standard_sharpening_in_srgb_for_proof_and_display() {
 
 #[path = "develop_preview_mask_zoom_tests.rs"]
 mod mask_zoom;
+
+#[test]
+fn a_full_queue_keeps_the_last_accepted_color_and_native_refinement_live() {
+    let (mut preview, rx, tx) = headless();
+    let ctx = Context::default();
+    let path = Path::new("synthetic.raw");
+    let update = |p: &mut LivePreview, color, ds| {
+        let mut s = DevelopSettings::default();
+        s.upgrade_process();
+        s.color_nr = color;
+        p.update(
+            &ctx,
+            1,
+            1,
+            path,
+            &s,
+            PreviewOptions {
+                downsample: Some(ds),
+                visible: Some(((500, 250, 100, 70), vec2(1600., 800.))),
+                ..Default::default()
+            },
+        );
+    };
+    // Fill the actual request channel with a drag ending at Color 25.
+    for step in 0..REQUEST_DEPTH {
+        update(&mut preview, 25. - (REQUEST_DEPTH - step - 1) as f32, 4);
+    }
+    update(&mut preview, 60., 4);
+    update(&mut preview, 25., 1);
+    update(&mut preview, 25., 4);
+    let fit = rx.try_iter().last().unwrap();
+    assert_eq!(fit.settings.color_nr, 25.);
+    assert_eq!(preview.generation, fit.generation);
+    assert!(!fit.cancel.load(Ordering::Relaxed));
+    let whole = |value| {
+        let img = solid(400, 200, value);
+        let hist = img.histogram(HISTOGRAM_BINS);
+        Frame::Whole((img, hist, 4, None, None), (1600, 800))
+    };
+    deliver(&tx, fit.generation, whole(10), true);
+    update(&mut preview, 25., 4);
+    assert!(!preview.is_rendering());
+    assert!(rx.try_recv().is_err());
+    update(&mut preview, 25., 1);
+    let native = rx.try_recv().unwrap();
+    assert_eq!(native.reuse_base, Some(fit.generation));
+    let window = native.window.unwrap();
+    let patch = || Frame::Patch(solid(window.2, window.3, 20), window, None, None);
+    deliver(&tx, native.generation, patch(), true);
+    preview.poll(&ctx);
+    assert!(preview.native.patch.is_some());
+
+    for _ in 0..REQUEST_DEPTH {
+        assert!(preview
+            .worker
+            .as_ref()
+            .unwrap()
+            .tx
+            .try_send(native.clone())
+            .is_ok());
+    }
+    update(&mut preview, 60., 4);
+    assert_eq!(preview.native.base, Some(fit.generation));
+    assert!(preview.native.patch.is_some());
+    assert!(!native.cancel.load(Ordering::Relaxed));
+    assert_eq!(rx.try_iter().count(), REQUEST_DEPTH);
+    update(&mut preview, 60., 4);
+    let replacement = rx.try_recv().unwrap();
+    assert!(native.cancel.load(Ordering::Relaxed));
+    assert!(preview.native.base.is_none() && preview.native.patch.is_none());
+    deliver(&tx, native.generation, patch(), true);
+    deliver(&tx, fit.generation, whole(30), true);
+    preview.poll(&ctx);
+    assert!(preview.is_rendering());
+    assert_eq!(preview.rgba_for(1, 1, path).unwrap().2[0], 10);
+    deliver(&tx, replacement.generation, whole(40), true);
+    preview.poll(&ctx);
+    assert!(!preview.is_rendering());
+    assert_eq!(preview.rgba_for(1, 1, path).unwrap().2[0], 40);
+}

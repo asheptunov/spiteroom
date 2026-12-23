@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "id": "567",
+  "section": "Changed",
+  "area": "Develop",
+  "surface": "app",
+  "platforms": [
+    "all"
+  ],
+  "summary": "In V2, newly selected DCP profiles show more consistent saturated reds, blues and magentas with Camera tone off."
+}

@@ -1,4 +1,4 @@
-//! Current Adaptive tone composes Highlights and Shadows in slider units.
+//! Current Adaptive tone composes Highlights, Shadows and Exposure in slider units.
 //! Measure mask ranges on the global render, then blend the jointly
 //! covered regions at feathered edges. Older edits add differences in display color.
 use super::super::LocalPass;
@@ -9,7 +9,7 @@ pub(in crate::render) fn combine_masks(settings: &DevelopSettings) -> bool {
 }
 
 pub(in crate::render) struct MaskTone<'a, 'b> {
-    template: Mapping<'a>,
+    template: Option<Mapping<'a>>,
     passes: Vec<&'b LocalPass<'a>>,
 }
 
@@ -27,7 +27,7 @@ impl<'a, 'b> MaskTone<'a, 'b> {
         }
         let passes: Vec<_> = locals
             .iter()
-            .filter(|p| p.tone_amounts != [0.; 2])
+            .filter(|p| p.tone_amounts != [0.; 3])
             .collect();
         if passes.is_empty() {
             return Some(None);
@@ -41,7 +41,26 @@ impl<'a, 'b> MaskTone<'a, 'b> {
             h += p.tone_amounts[0].min(0.);
             s += p.tone_amounts[1].max(0.);
         }
-        let template = Mapping::build(head, raw, settings, short_gains, (h, s), cancel)?;
+        // Exposure alone needs no scene analysis. Positive Highlights or
+        // negative Shadows can need a curve even if both extrema are zero.
+        let template = if settings.highlights != 0.
+            || settings.shadows != 0.
+            || crate::develop::uses_fixed_recovery(settings)
+            || passes
+                .iter()
+                .any(|p| p.tone_amounts[0] != 0. || p.tone_amounts[1] != 0.)
+        {
+            Some(Mapping::build(
+                head,
+                raw,
+                settings,
+                short_gains,
+                (h, s),
+                cancel,
+            )?)
+        } else {
+            None
+        };
         Some(Some(Self { template, passes }))
     }
 
@@ -56,7 +75,7 @@ impl<'a, 'b> MaskTone<'a, 'b> {
         i: usize,
         raw: &DecodedRaw,
         settings: &DevelopSettings,
-        draw: impl Fn(Option<&Mapping<'a>>) -> [f32; 3],
+        draw: impl Fn(Option<&Mapping<'a>>, f32) -> [f32; 3],
     ) -> [f32; 3] {
         let mut start = 0.;
         let mut rgb = [0.; 3];
@@ -64,16 +83,18 @@ impl<'a, 'b> MaskTone<'a, 'b> {
             let mut end = 1.0_f32;
             let mut h = f64::from(settings.highlights);
             let mut s = f64::from(settings.shadows);
+            let mut ev = 0_f64;
             for p in &self.passes {
                 let coverage = p.coverage[i];
                 if coverage > start {
                     end = end.min(coverage);
                     h += f64::from(p.opacity) * f64::from(p.tone_amounts[0]);
                     s += f64::from(p.opacity) * f64::from(p.tone_amounts[1]);
+                    ev += f64::from(p.opacity) * f64::from(p.tone_amounts[2]);
                 }
             }
             let mapping = self.at(h as f32, s as f32, raw, settings);
-            let color = draw(mapping.as_ref());
+            let color = draw(mapping.as_ref(), ev as f32);
             rgb = if start == 0. {
                 color
             } else {
@@ -95,10 +116,10 @@ impl<'a, 'b> MaskTone<'a, 'b> {
         raw: &DecodedRaw,
         settings: &DevelopSettings,
     ) -> Option<Mapping<'a>> {
-        if h == 0. && s == 0. && !self.template.fixed {
+        let mut sample = self.template?;
+        if h == 0. && s == 0. && !sample.fixed {
             return None;
         }
-        let mut sample = self.template;
         sample.curve = sample.curve.with_controls(h, s, raw, settings);
         sample.mix = smoothstep(0., 1., -h * 0.01);
         if sample.mix == 0. {

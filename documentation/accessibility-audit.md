@@ -1,7 +1,6 @@
 # Undo, keyboard and accessibility audit (0.6.0)
 
-Audit for #527 of **Classic UI** (the default) and **New UI Preview** (labelled
-Spiteroom 2.0 in the app). "Supported" means a headless test drives the step
+Audit for #527 of **Classic UI** (the default) and **New UI**. "Supported" means a headless test drives the step
 with keys, clicks or drags and checks the result. "State only" means the test
 calls the app for the step named, so its control has not been driven. A test
 may still set up photos or open a dialog directly; the row says when it does.
@@ -17,7 +16,7 @@ the row says otherwise.
 
 ## Undo boundaries
 
-| Flow | Classic UI | New UI Preview | Test |
+| Flow | Classic UI | New UI | Test |
 | --- | --- | --- | --- |
 | One settled slider drag is one step | Supported | Supported | `undo::a_settled_slider_drag_is_one_step_and_a_new_edit_drops_redo`, `undo::a_wandering_slider_drag_is_still_one_step` |
 | New edit after undo discards redo | Supported | Supported | same as above |
@@ -33,7 +32,7 @@ the row says otherwise.
 Library undo keeps the last 64 actions until the app closes. A photo changed
 after the action keeps the newer value, and the status line names it.
 
-| Flow | Classic UI | New UI Preview | Test |
+| Flow | Classic UI | New UI | Test |
 | --- | --- | --- | --- |
 | Ratings on photos selected in Develop, undone in Library | Supported | Supported | `batch::a_batch_rating_is_one_undo_that_restores_each_photos_own_rating` |
 | Flags and labels, same route | State only | State only | `batch_metadata_history_persists_mixed_values_and_branches` |
@@ -49,7 +48,7 @@ after the action keeps the newer value, and the status line names it.
 
 ## Focus and keyboard
 
-| Flow | Classic UI | New UI Preview | Test |
+| Flow | Classic UI | New UI | Test |
 | --- | --- | --- | --- |
 | Open, select, edit, undo, export, return without a pointer | Supported | Supported | `keyboard::open_select_edit_undo_export_and_return_without_a_pointer` |
 | Arrow keys move within the grid | Unavailable: Tab and Space (#535) | Supported | `gallery_arrows_range_and_open` |
@@ -70,7 +69,7 @@ after the action keeps the newer value, and the status line names it.
 
 ## Accessibility
 
-| Flow | Classic UI | New UI Preview | Test |
+| Flow | Classic UI | New UI | Test |
 | --- | --- | --- | --- |
 | Library and editor controls have names | Supported | Supported | `names::every_control_in_the_library_and_editor_has_a_name` |
 | Thumbnails name label, rating and flag | Supported | Supported | `names::thumbnails_name_their_color_label_rating_and_flag` |
@@ -88,11 +87,11 @@ reader results from the script below can change that.
 ## Desktop candidate check
 
 About 20 minutes on copies of a few RAW files, in a new catalog. Do steps 1–6
-in Classic UI, then switch to New UI Preview in Settings and repeat them. Do not
+in Classic UI, then switch to New UI in Settings and repeat them. Do not
 touch the mouse or trackpad. Use Cmd for Ctrl on macOS.
 
 1. **Open and select (3 min).** Import the copies. Reach a thumbnail (Tab in
-   Classic UI, arrows in New UI Preview), select it, and open Develop.
+   Classic UI, arrows in New UI), select it, and open Develop.
 2. **Edit and undo (3 min).** Tab to Exposure, press the arrow keys, then
    Ctrl+Z and Ctrl+Shift+Z. The photo must not change. Press R, then Escape.
 3. **Batch (3 min).** Give two photos different ratings. In Develop, select all
@@ -107,7 +106,7 @@ touch the mouse or trackpad. Use Cmd for Ctrl on macOS.
 6. **Export and return (2 min).** Export one photo and return to Library.
 7. **Small window and scaling (2 min).** At the smallest window size, with OS
    scaling at 200% (Windows) or "Larger Text" (macOS), check that dialogs'
-   buttons can be reached. In New UI Preview, also set interface size to 200%:
+   buttons can be reached. In New UI, also set interface size to 200%:
    the photo's zoom level must not change.
 8. **Screen reader (4 min).** With Narrator (Windows) or VoiceOver (macOS), Tab
    through Library and Develop. Thumbnails must read their name, color label,

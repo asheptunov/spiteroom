@@ -1,10 +1,13 @@
 //! Prepared manual noise reduction shared by display, export and range masks.
 use super::*;
 use luma_candidate::dct;
+use std::sync::Arc;
+
+pub(super) mod luma_cache;
 
 /// Normalized controls at the render boundary. Mask Noise has a single
 /// independent strength, so its two retention controls stay neutral.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 pub(super) struct Luminance {
     pub amount: f32,
     pub detail: f32,
@@ -39,7 +42,7 @@ impl Luminance {
 pub(super) enum ManualNr<'a> {
     Native {
         pass: denoise::DenoiseApply<'a>,
-        luma: Option<Vec<f32>>,
+        luma: Option<Arc<Vec<f32>>>,
         wb: [f32; 2],
     },
     Preview(preview_nr::Filter),
@@ -74,7 +77,7 @@ pub(super) fn local_noise(settings: &DevelopSettings, mask: &Mask) -> (f32, f32,
 }
 
 pub(super) fn support(raw: &DecodedRaw, settings: &DevelopSettings, ds: usize) -> usize {
-    if settings.process_version == ProcessVersion::V1 || settings.ai_denoise.enabled {
+    if settings.process_version == ProcessVersion::V1 || settings.ai_denoise.requested() {
         return 0;
     }
     let local = settings
@@ -127,7 +130,7 @@ impl<'a> ManualNr<'a> {
         if is_cancelled(cancel) {
             return None;
         }
-        if settings.ai_denoise.enabled {
+        if settings.ai_denoise.requested() {
             return Some(None);
         }
         let Some(planes) = head.denoise.as_ref() else {
@@ -200,24 +203,12 @@ impl<'a> ManualNr<'a> {
                     if settings.signed_luminance {
                         pass.blend_signed_color(dct::blend_weight(controls.amount));
                     }
-                    let mut y = vec![0.; head.cam.len()];
-                    y.par_chunks_mut(head.width)
-                        .zip(head.cam.par_chunks(head.width))
-                        .try_for_each(|(line, pixels)| {
-                            if is_cancelled(cancel) {
-                                return None;
-                            }
-                            for (v, p) in line.iter_mut().zip(pixels) {
-                                *v = (wb[0] * p[0] + 2. * p[1] + wb[1] * p[2]) * 0.25;
-                            }
-                            Some(())
-                        })?;
-                    Some(dct::correction(
-                        &y,
-                        head.width,
-                        origin,
+                    Some(luma_cache::correction(
+                        head,
+                        wb,
                         controls,
                         dct::Spectrum::new(head, raw, settings.process_version),
+                        local.is_none(),
                         cancel,
                     )?)
                 } else {
@@ -346,8 +337,8 @@ mod tests {
                     )
                     .unwrap()
                 };
-                assert!(actual == expected(correct));
-                assert!(actual != expected(wrong));
+                assert!(*actual == expected(correct));
+                assert!(*actual != expected(wrong));
             }
         }
     }

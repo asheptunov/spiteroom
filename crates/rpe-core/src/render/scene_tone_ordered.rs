@@ -10,6 +10,7 @@ pub(super) struct Ordered {
     strength: f32,
     budget: f32,
     curvature: f32,
+    reach: f32,
 }
 
 impl Ordered {
@@ -21,13 +22,27 @@ impl Ordered {
             strength: Guide::strength(full),
             budget: JOINT_EASING * full.anchors.shadow_stops() * full.joint,
             curvature: easing / (1. - easing),
+            // With five or more stops between the two transitions there
+            // is room to move the dark ramp up by at most one stop. Keep
+            // its slope, the deep toe and the full combined response.
+            reach: if settings.adaptive_tone_version.backlit_shadows() {
+                let a = full.anchors;
+                a.contrast * super::smoothstep(5., 6., a.high - a.low)
+            } else {
+                0.
+            },
         }
     }
 
     #[inline]
-    fn shadows(&self, ev: f32, delta: f32) -> f32 {
+    fn shadows(&self, ev: f32, delta: f32, reach: f32) -> f32 {
         let v = ev + LOCAL_STRENGTH * delta;
-        self.full.dark(v) * self.full.anchors.shadow_stops() + self.full.toe(v)
+        // At the brighter transition a given EV change produces more
+        // visible overshoot. Keep full local texture for small differences
+        // but cap the guide's influence at strong edges on the moved ramp.
+        let excess = delta - delta.clamp(-0.11, 0.11);
+        let shifted = v - reach * (1. + LOCAL_STRENGTH * excess);
+        self.full.dark(shifted) * self.full.anchors.shadow_stops() + self.full.toe(v)
     }
 
     #[inline]
@@ -55,6 +70,15 @@ impl Ordered {
     // zero into edits where the two controls move in the same direction.
     #[inline]
     fn single(&self, curve: Curve, ev: f32, delta: f32, [dark, bright]: [f32; 2]) -> f32 {
+        if self.reach > 0. && curve.toe_lift > 0. {
+            // The expanded corner still has to meet the projected joint
+            // corner at zero Highlights, including on high-contrast edges.
+            let mut lift = self.shadows(ev, delta, self.reach);
+            if self.full.joint < 0.38 {
+                lift = lift.max(self.joint(ev, delta) - self.budget);
+            }
+            return curve.toe_lift * lift + curve.recover * curve.bright(ev + bright * delta);
+        }
         let original = curve.log_gain(ev + dark * delta, ev + bright * delta);
         // |delta| <= 0.26 EV. The largest dark ramp slope is 1.5/4.6
         // times full lift, so a budget of 0.076 times lift covers even
@@ -66,7 +90,7 @@ impl Ordered {
         }
         let joint = self.joint(ev, delta);
         if curve.toe_lift > 0. && joint > self.budget {
-            let excess = joint - self.budget - self.shadows(ev, delta);
+            let excess = joint - self.budget - self.shadows(ev, delta, 0.);
             return original + curve.toe_lift * excess.max(0.);
         }
         if curve.highlight_cut > 0. && joint < -self.budget {
@@ -89,14 +113,21 @@ impl Ordered {
             return if self.budget == 0. {
                 joint
             } else if joint > 0. {
-                self.project(joint, 0., self.shadows(ev, delta))
+                self.project(joint, 0., self.shadows(ev, delta, 0.))
             } else {
                 self.project(joint, self.highlights(ev, delta), 0.)
             };
         }
-        let lift = self.shadows(ev, delta);
+        let lift = self.shadows(ev, delta, 0.);
         let cut = self.highlights(ev, delta);
+        // Project against the original endpoints, then widen just the
+        // positive Shadows corner. This leaves the joint endpoint exact.
         let joint = self.project(joint, cut, lift);
+        let lift = if self.reach > 0. {
+            self.shadows(ev, delta, self.reach)
+        } else {
+            lift
+        };
         self.interpolate(x, y, cut.min(joint), lift.max(joint), joint)
     }
 

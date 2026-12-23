@@ -172,7 +172,7 @@ struct Plan {
 /// Check eligibility before queuing a pan. AI plates require whole heads.
 /// Auto Mask samples stamp centers potentially far outside the visible area.
 pub fn supports(settings: &DevelopSettings) -> bool {
-    if settings.ai_denoise.enabled {
+    if settings.ai_denoise.requested() {
         return false;
     }
     if let Some(crop) = &settings.crop {
