@@ -47,6 +47,24 @@ fn a_small_raw_shows_a_message_and_never_renders() {
     }
 }
 
+/// The preview is far larger than the window, so it has to be scaled to fit.
+#[test]
+fn a_real_small_raw_shows_its_whole_preview_below_the_message() {
+    let Some(files) = rpe_core::test_support::fixtures_or_skip(&["nikon_d810_sraw.NEF"]) else {
+        return;
+    };
+    let bytes = std::fs::read(&files[0]).unwrap();
+    for gallery in [false, true] {
+        let (_dir, h) = harness(3, &bytes, gallery);
+        let picture = h.get_by_label("Camera preview").rect();
+        let window = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(900., 600.));
+        assert!(window.contains_rect(picture), "{picture:?}");
+        assert!(picture.top() >= h.get_by_label(MESSAGE).rect().bottom());
+        assert!(picture.width() > 600., "{picture:?}");
+        assert!((picture.width() / picture.height() - 1.5).abs() < 0.02);
+    }
+}
+
 #[test]
 fn an_ordinary_raw_still_renders() {
     let (_dir, mut h) = harness(1, &rpe_core::test_support::dcp_pair().0, true);
