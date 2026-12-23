@@ -33,7 +33,9 @@ pub(crate) fn show(app: &mut RpeApp, ui: &mut egui::Ui, id: AssetId) -> bool {
         let scale = (space.width() / size.x).min(space.height() / size.y);
         ui.put(
             egui::Rect::from_center_size(space.center(), size * scale),
-            egui::Image::new(&texture).alt_text("Camera preview"),
+            egui::Image::new(&texture)
+                .fit_to_exact_size(size * scale)
+                .alt_text("Camera preview"),
         );
     }
     true
