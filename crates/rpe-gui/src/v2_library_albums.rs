@@ -213,12 +213,14 @@ pub(crate) fn menu(app: &mut RpeApp, ui: &mut Ui, targets: &[AssetId]) {
                     .iter()
                     .filter_map(|&id| Some((id, app.asset(id)?.cull.clone())))
                     .collect();
-                for &id in targets {
-                    match app.session.catalog.add_tag(id, &tag) {
-                        Ok(()) => app.resync_tags(id),
-                        Err(e) => app.status = e.to_string(),
+                crate::bulk::save(app, |app| {
+                    for &id in targets {
+                        match app.session.catalog.add_tag(id, &tag) {
+                            Ok(()) => app.resync_tags(id),
+                            Err(e) => app.status = e.to_string(),
+                        }
                     }
-                }
+                });
                 if app.session.module() == Module::Library {
                     record(app, before);
                 }

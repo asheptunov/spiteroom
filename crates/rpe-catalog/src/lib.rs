@@ -7,6 +7,7 @@
 
 pub mod backup;
 pub mod backup_summary;
+pub mod batch;
 pub mod collections;
 pub mod compatibility;
 mod copy_out;

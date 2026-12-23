@@ -44,9 +44,11 @@ impl RpeApp {
             .map(|a| a.cull.rating)
             .unwrap_or(0);
         let new = if anchor == stars { 0 } else { stars };
-        for id in self.cull_targets() {
-            self.set_rating(id, new);
-        }
+        crate::bulk::save(self, |app| {
+            for id in app.cull_targets() {
+                app.set_rating(id, new);
+            }
+        });
         v2_library::record(self, before);
         new
     }
@@ -69,9 +71,11 @@ impl RpeApp {
         } else {
             label
         };
-        for id in self.cull_targets() {
-            self.set_label(id, new);
-        }
+        crate::bulk::save(self, |app| {
+            for id in app.cull_targets() {
+                app.set_label(id, new);
+            }
+        });
         v2_library::record(self, before);
         new
     }
@@ -80,9 +84,11 @@ impl RpeApp {
     /// multi-selection).
     pub(crate) fn flag_selection(&mut self, flag: Flag) {
         let before = v2_library::capture(self);
-        for id in self.cull_targets() {
-            self.set_flag(id, flag);
-        }
+        crate::bulk::save(self, |app| {
+            for id in app.cull_targets() {
+                app.set_flag(id, flag);
+            }
+        });
         v2_library::record(self, before);
     }
 
@@ -160,16 +166,24 @@ impl RpeApp {
     /// Remove photos from the catalog only, leaving their files on disk.
     pub(crate) fn remove_from_catalog(&mut self, ids: &[AssetId]) {
         let mut report = rpe_catalog::DeletionReport::default();
-        for &id in ids {
-            match self.session.catalog.remove_asset(id) {
-                Ok(_) => report.removed.push(id),
-                Err(e) => {
-                    self.status = format!("delete failed: {e}");
-                    return self.finish_delete(None);
+        let mut failed = None;
+        let saved = crate::bulk::save(self, |app| {
+            for &id in ids {
+                match app.session.catalog.remove_asset(id) {
+                    Ok(_) => report.removed.push(id),
+                    Err(e) => {
+                        failed = Some(format!("delete failed: {e}"));
+                        break;
+                    }
                 }
             }
+        });
+        if let Some(reason) = failed.filter(|_| saved) {
+            self.status = reason;
+        } else if saved {
+            return self.finish_delete(Some(report));
         }
-        self.finish_delete(Some(report));
+        self.finish_delete(None);
     }
 
     /// Delete photos from the catalog *and* move their files to the OS Trash.

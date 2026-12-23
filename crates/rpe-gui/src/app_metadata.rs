@@ -89,11 +89,13 @@ impl RpeApp {
             return;
         };
         let before = v2_library::capture(self);
-        for id in self.cull_targets() {
-            if self.session.catalog.add_tag(id, &tag).is_ok() {
-                self.resync_tags(id);
+        crate::bulk::save(self, |app| {
+            for id in app.cull_targets() {
+                if app.session.catalog.add_tag(id, &tag).is_ok() {
+                    app.resync_tags(id);
+                }
             }
-        }
+        });
         v2_library::record(self, before);
     }
 
@@ -101,11 +103,13 @@ impl RpeApp {
     /// photo in [`Self::cull_targets`], mirroring [`Self::add_tag_to_targets`].
     pub(crate) fn remove_tag_from_targets(&mut self, tag: &str) {
         let before = v2_library::capture(self);
-        for id in self.cull_targets() {
-            if self.session.catalog.remove_tag(id, tag).is_ok() {
-                self.resync_tags(id);
+        crate::bulk::save(self, |app| {
+            for id in app.cull_targets() {
+                if app.session.catalog.remove_tag(id, tag).is_ok() {
+                    app.resync_tags(id);
+                }
             }
-        }
+        });
         v2_library::record(self, before);
     }
 

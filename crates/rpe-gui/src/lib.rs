@@ -25,6 +25,7 @@ mod app_paths;
 mod app_types;
 mod app_version;
 mod branding;
+mod bulk;
 mod catalog_flow;
 mod catalog_lifecycle;
 mod catalog_upgrade;
