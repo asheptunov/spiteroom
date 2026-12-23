@@ -81,6 +81,7 @@ mod stress_harness;
 mod subject_select;
 mod tag_input;
 mod tasks;
+pub mod texture_cleanup;
 mod textures;
 mod thumb_cache;
 mod thumb_names;
