@@ -4100,6 +4100,7 @@ dependencies = [
  "tempfile",
  "trash",
  "ureq",
+ "wgpu",
 ]
 
 [[package]]

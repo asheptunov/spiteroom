@@ -11,6 +11,7 @@ impl eframe::App for RpeAppState {
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
+        texture_cleanup::run(frame);
         match self {
             RpeAppState::Open(app) => {
                 app.ui(ui, frame);
