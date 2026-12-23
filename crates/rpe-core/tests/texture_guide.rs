@@ -31,7 +31,7 @@ fn adaptive() -> DevelopSettings {
     assert!(s.upgrade_process());
     s.set_profile(Profile::Linear);
     s.set_adaptive_tone(true);
-    assert_eq!(s.adaptive_tone_version, Rev::LocalContrastV12);
+    assert_eq!(s.adaptive_tone_version, Rev::LocalContrastV13);
     s.color_nr = 0.;
     s.luma_nr = 0.;
     s.sharpen.amount = 0.;
@@ -60,6 +60,8 @@ fn strong_diagonal_edges_keep_the_original_tone_at_every_xtrans_phase() {
                     .map(|i| XTRANS.as_bytes()[(i / 6 + oy) % 6 * 6 + (i % 6 + ox) % 6] as char)
                     .collect();
                 let mut s = adaptive();
+                // Isolate the V12 guide from later changes to shadow lift.
+                s.adaptive_tone_version = Rev::LocalContrastV12;
                 s.exposure = 2.5;
                 let p = RenderParams::for_region(0, 24, 16 * 96, 24);
                 let head = cpu.working_image_for_settings(&raw, &p, &s, None).unwrap();

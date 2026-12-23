@@ -49,7 +49,7 @@ fn adaptive() -> DevelopSettings {
     assert!(s.upgrade_process());
     s.set_profile(Profile::Linear);
     s.set_adaptive_tone(true);
-    assert_eq!(s.adaptive_tone_version, Rev::LocalContrastV12);
+    assert_eq!(s.adaptive_tone_version, Rev::LocalContrastV13);
     s.color_nr = 0.;
     s.luma_nr = 0.;
     s.sharpen.amount = 0.;
@@ -147,7 +147,15 @@ fn a_cached_fit_head_replays_prior_measurements_in_either_order() {
             let old = cpu.render(&raw, &saved, &params).unwrap().image;
             let new = cpu.render(&raw, &current, &params).unwrap().image;
             assert_eq!(red(&old, 6, 6), 27);
-            assert_eq!(red(&new, 6, 6), 50);
+            // The V11 meter is still in use, with the V13 shadow lift.
+            let mut metered = current.clone();
+            metered.adaptive_tone_version = Rev::LocalContrastV11;
+            assert!(metered.set_fixed_recovery(fixed));
+            assert_eq!(
+                red(&cpu.render(&raw, &metered, &params).unwrap().image, 6, 6),
+                50
+            );
+            assert_eq!(red(&new, 6, 6), 53);
             for (first, a, second, b) in [
                 (&saved, &old, &current, &new),
                 (&current, &new, &saved, &old),
