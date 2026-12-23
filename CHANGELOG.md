@@ -85,6 +85,7 @@ SemVer with `vX.Y.Z` Git tags.
 - Library: In Classic UI, folder arrows, mask order buttons and the badge on edited photos no longer appear as empty boxes.
 - Library: Large catalogs now open much sooner on the first launch each day, when Spiteroom backs them up.
 - Library: Removing photos from a large catalog with many saved edits no longer freezes the window.
+- Library: Rating, flagging, labeling or tagging thousands of photos at once no longer freezes the window for many seconds.
 - Performance: Spiteroom no longer redraws continuously while idle, and damaged photos that crash preview loading no longer stop other thumbnails from appearing.
 
 ## 0.5.0 - 2026-12-05
