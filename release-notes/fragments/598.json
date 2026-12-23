@@ -1,0 +1,9 @@
+{
+  "schema_version": 1,
+  "id": "598",
+  "section": "Fixed",
+  "area": "Library",
+  "surface": "app",
+  "platforms": ["all"],
+  "summary": "Rating, flagging, labeling or tagging thousands of photos at once no longer freezes the window for many seconds."
+}

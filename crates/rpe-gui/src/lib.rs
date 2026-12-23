@@ -25,9 +25,11 @@ mod app_paths;
 mod app_types;
 mod app_version;
 mod branding;
+mod bulk;
 mod catalog_flow;
 mod catalog_lifecycle;
 mod catalog_upgrade;
+mod graphics;
 mod recovery_screen;
 mod rename_flow;
 use recovery_screen::{restore_and_reopen, RecoveryOutcome, RecoveryScreen};
@@ -110,6 +112,7 @@ mod ui_move_mask;
 mod ui_originals;
 mod ui_preview;
 mod ui_preview_choice;
+mod ui_preview_only;
 mod ui_process;
 mod ui_progress;
 mod ui_rename;
@@ -240,6 +243,7 @@ pub fn run() -> eframe::Result<()> {
     let options = eframe::NativeOptions {
         // See `platform::renderer` for the cross-platform backend rationale.
         renderer: platform::renderer(gallery),
+        wgpu_options: graphics::options(),
         viewport: egui::ViewportBuilder::default()
             .with_inner_size([1280.0, 820.0])
             .with_title(branding::APP_NAME)
@@ -329,6 +333,9 @@ mod smoke_export;
 #[cfg(test)]
 #[path = "smoke_helpers.rs"]
 mod smoke_helpers;
+#[cfg(test)]
+#[path = "smoke_history.rs"]
+mod smoke_history;
 #[cfg(test)]
 #[path = "smoke_import.rs"]
 mod smoke_import;

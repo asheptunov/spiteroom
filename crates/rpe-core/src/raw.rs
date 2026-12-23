@@ -130,6 +130,9 @@ pub fn frame_count(path: &Path) -> Result<usize> {
 #[path = "raw_probe.rs"]
 mod metadata_probe;
 pub use metadata_probe::{probe, probe_frame};
+#[path = "raw_editable.rs"]
+mod editable;
+pub use editable::{decode_editable, is_editable};
 
 /// Fully decode a RAW, including sensor samples for the render pipeline.
 /// Equivalent to [`decode_frame`] with frame 0 (the only frame, for non-rolls).

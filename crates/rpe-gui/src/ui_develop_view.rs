@@ -123,6 +123,9 @@ impl RpeApp {
             });
             return;
         }
+        if crate::ui_preview_only::show(self, ui, active_id) {
+            return;
+        }
         // Disable the crop in the renderer while its overlay edits the full
         // frame. Request an explicit zoom only once we know native dimensions.
         // A fallback version must never alias another Develop version (#276).

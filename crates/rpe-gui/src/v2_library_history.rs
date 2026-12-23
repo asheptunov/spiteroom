@@ -163,9 +163,20 @@ fn travel(app: &mut RpeApp, undo: bool) {
     };
     let mut kept = Vec::new();
     let applied = match step {
-        Step::Cull(batch) => Some(apply::cull(app, batch, undo, &mut kept))
-            .filter(|b| !b.is_empty())
-            .map(Step::Cull),
+        Step::Cull(batch) => {
+            let again = batch.clone();
+            let mut applied = Vec::new();
+            if !crate::bulk::save(app, |app| {
+                applied = apply::cull(app, batch, undo, &mut kept);
+            }) {
+                // Nothing changed, so the same step can be tried again.
+                let h = &mut app.review.changes;
+                let stack = if undo { &mut h.undo } else { &mut h.redo };
+                stack.push(Step::Cull(again));
+                return;
+            }
+            Some(applied).filter(|b| !b.is_empty()).map(Step::Cull)
+        }
         Step::Collection { id, added } => apply::collection(app, id, &added, undo, &mut kept)
             .then_some(Step::Collection { id, added }),
         Step::Edits(edits) => Some(apply::edits(app, edits, undo, &mut kept))

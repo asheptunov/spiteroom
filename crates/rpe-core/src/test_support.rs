@@ -264,6 +264,14 @@ pub fn mosaic_dng(width: u32, height: u32, samples: &[u16]) -> Vec<u8> {
     dcp_pair_with_white(white, (width, height, samples)).0
 }
 
+/// A linear DNG: three values per pixel, like a camera's sRAW/mRAW file.
+pub fn linear_dng() -> Vec<u8> {
+    let samples = (0..32 * 16 * 3)
+        .map(|n| 8000 + n * 12)
+        .collect::<Vec<u16>>();
+    mosaic_dng(32, 16, &samples)
+}
+
 fn dcp_pair_with_white(white: TestWhite, mosaic: (u32, u32, &[u16])) -> (Vec<u8>, Vec<u8>) {
     use rawler::formats::tiff::{Rational, SRational, TiffWriter, Value};
     use rawler::tags::{DngTag, TiffCommonTag as Tag};
@@ -271,7 +279,8 @@ fn dcp_pair_with_white(white: TestWhite, mosaic: (u32, u32, &[u16])) -> (Vec<u8>
     let mut raw = Cursor::new(Vec::new());
     let mut writer = TiffWriter::new(&mut raw).unwrap();
     let (width, height, samples) = mosaic;
-    assert_eq!(samples.len(), (width * height) as usize);
+    let linear = samples.len() == (width * height * 3) as usize;
+    assert!(linear || samples.len() == (width * height) as usize);
     let offset = writer.write_data_u16_le(samples).unwrap();
     let identity = Value::SRational(
         [1, 0, 0, 0, 1, 0, 0, 0, 1]
@@ -320,11 +329,17 @@ fn dcp_pair_with_white(white: TestWhite, mosaic: (u32, u32, &[u16])) -> (Vec<u8>
     root.add_tag(DngTag::ColorMatrix1, identity.clone());
     root.add_tag(Tag::ImageWidth, width);
     root.add_tag(Tag::ImageLength, height);
-    root.add_tag(Tag::BitsPerSample, 16u16);
-    root.add_tag(Tag::SamplesPerPixel, 1u16);
-    root.add_tag(Tag::PhotometricInt, 32803u16);
-    root.add_tag(Tag::CFARepeatPatternDim, Value::Short(vec![2, 2]));
-    root.add_tag(Tag::CFAPattern, Value::Byte(vec![0, 1, 1, 2]));
+    if linear {
+        root.add_tag(Tag::BitsPerSample, Value::Short(vec![16; 3]));
+        root.add_tag(Tag::SamplesPerPixel, 3u16);
+        root.add_tag(Tag::PhotometricInt, 34892u16);
+    } else {
+        root.add_tag(Tag::BitsPerSample, 16u16);
+        root.add_tag(Tag::SamplesPerPixel, 1u16);
+        root.add_tag(Tag::PhotometricInt, 32803u16);
+        root.add_tag(Tag::CFARepeatPatternDim, Value::Short(vec![2, 2]));
+        root.add_tag(Tag::CFAPattern, Value::Byte(vec![0, 1, 1, 2]));
+    }
     root.add_tag(Tag::Compression, 1u16);
     root.add_tag(Tag::StripOffsets, offset);
     root.add_tag(Tag::StripByteCounts, samples.len() as u32 * 2);

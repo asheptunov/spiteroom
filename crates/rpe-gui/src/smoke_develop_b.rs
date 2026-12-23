@@ -955,10 +955,9 @@ fn restoring_older_history_appends_and_restores_the_complete_state() {
     app.restore_history_entry(source_id);
     assert_eq!(app.develop.develop_history.len(), before + 1);
     assert_eq!(app.develop.develop_history[0].action_key, "restore_history");
-    assert_eq!(
-        app.develop.develop_history[0].source_history_id,
-        Some(source_id)
-    );
+    let version = app.develop.working_version.unwrap();
+    let saved = app.session.catalog.develop_history(version).unwrap();
+    assert_eq!(saved[0].source_history_id, Some(source_id));
     assert!(app
         .develop
         .develop_history

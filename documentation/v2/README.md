@@ -95,7 +95,7 @@ Continue gradient guides faintly into the matte, like an overlay above the print
 
 ## Engineering direction and evidence
 
-Retain the Rust engine and catalog. Start with egui and eframe on desktop and a wgpu photo surface with custom glass and compositing. Prefer Vulkan on the tested Windows laptop, retain Direct3D 12 as a fallback and target Metal on Apple hardware. Keep a Glow recovery option, particularly for the existing [WSLg workaround](../../crates/rpe-gui/src/platform.rs). Select adapters with power use in mind. Qt Quick, Flutter and Slint were considered architecturally. The lab measured native backends and the browser study.
+Retain the Rust engine and catalog. Start with egui and eframe on desktop and a wgpu photo surface with custom glass and compositing. On Windows, prefer Direct3D 12 and keep Vulkan as a fallback. The lab results below favored Vulkan, but in the full app its driver kept taking GPU memory until it held 1.8 GB after eight hours, while Direct3D 12 stayed flat and drew frames as fast ([#529](https://github.com/asheptunov/spiteroom/issues/529)). Target Metal on Apple hardware. Keep a Glow recovery option, particularly for the existing [WSLg workaround](../../crates/rpe-gui/src/platform.rs). Select adapters with power use in mind. Qt Quick, Flutter and Slint were considered architecturally. The lab measured native backends and the browser study.
 
 ### What the lab measured
 

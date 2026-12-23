@@ -193,3 +193,28 @@ fn closing_during_a_run_writes_nothing() {
     assert!(entered.recv().is_err());
     assert!(!dest.exists());
 }
+
+/// One small RAW in a batch is skipped with a reason; the rest still export.
+#[test]
+fn a_small_raw_is_not_exported_and_the_batch_continues() {
+    let dir = tempfile::tempdir().unwrap();
+    let small = job(dir.path(), "small", 0.);
+    let good = job(dir.path(), "good", 0.);
+    fs::write(&small.src, rpe_core::test_support::linear_dng()).unwrap();
+    fs::write(&small.dest, b"prior jpeg").unwrap();
+    let mut worker = Exporter::default();
+    worker.start_with_plate(
+        &Context::default(),
+        vec![small.clone(), good.clone()],
+        JPEG,
+        None,
+        |_, _| unreachable!("no AI denoise in this batch"),
+    );
+    let result = wait(&mut worker);
+    assert_eq!(result.exported, vec![good.dest]);
+    assert_eq!(result.failed[0].0, small.src);
+    let summary = result.summary();
+    assert!(summary.contains("small.dng"), "{summary}");
+    assert!(summary.contains("preview only"), "{summary}");
+    assert_eq!(fs::read(small.dest).unwrap(), b"prior jpeg");
+}

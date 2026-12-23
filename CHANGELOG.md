@@ -75,6 +75,8 @@ SemVer with `vX.Y.Z` Git tags.
 - Develop: On X-Trans photos newly upgraded to V2, Color noise reduction leaves less green tint in lifted shadows beside bright edges.
 - Develop: You can raise AI Amount after setting it to zero, where manual noise reduction takes over.
 - Develop: Previews refresh when you return to a previous slider value or zoom position, and AI Denoise stays with the intended photo when you switch photos.
+- Develop: Photos with a long edit history open without freezing the window.
+- Develop: Small RAW (sRAW, mRAW) and linear DNG files, which can’t be edited or exported, now show the camera’s preview instead of a pink, doubled picture.
 - Export: JPEG exports now include AI Denoise when it’s enabled for a photo.
 - Import: Importing burst frames as separate DNGs now keeps the original RAW file unless you choose to move it to the Trash/Recycle Bin.
 - Library: Spiteroom no longer crashes when you open a photo with an unusually large preview.
@@ -83,6 +85,8 @@ SemVer with `vX.Y.Z` Git tags.
 - Library: Delete from Disk now keeps a photo file if its contents have changed since you imported it, including when another photo has taken its filename.
 - Library: In Classic UI, folder arrows, mask order buttons and the badge on edited photos no longer appear as empty boxes.
 - Library: Large catalogs now open much sooner on the first launch each day, when Spiteroom backs them up.
+- Library: Removing photos from a large catalog with many saved edits no longer freezes the window.
+- Library: Rating, flagging, labeling or tagging thousands of photos at once no longer freezes the window for many seconds.
 - Performance: Spiteroom no longer redraws continuously while idle, and damaged photos that crash preview loading no longer stop other thumbnails from appearing.
 
 ## 0.5.0 - 2026-12-05
