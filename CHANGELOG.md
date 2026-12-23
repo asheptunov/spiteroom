@@ -51,6 +51,7 @@ SemVer with `vX.Y.Z` Git tags.
 - Develop: When you turn on Adaptive tone in V2, lowering Exposure in a mask can recover bright detail lost to a global Exposure increase.
 - Develop: When you enable Adaptive tone in V2, moving a striped pattern slightly within the frame has less effect on shadow brightness elsewhere.
 - Develop: In V2, Fit previews of Bayer photos now reflect changes to Luminance Detail below 50 when Luminance is set to 100.
+- Develop: When you enable Adaptive tone in V2 and raise Shadows, stripes vary less in brightness as they shift slightly between shots.
 - Library: Spiteroom 2.0 uses larger text and controls across the library, editing panels and menus.
 - Library: In Spiteroom 2.0, double-click photos and collections to open them, compare two selections, and check brightness with the waveform.
 - Library: Spiteroom 2.0 remembers your theme and interface size when you reopen the app.

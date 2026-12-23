@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "id": "586",
+  "section": "Changed",
+  "area": "Develop",
+  "surface": "app",
+  "platforms": [
+    "all"
+  ],
+  "summary": "When you enable Adaptive tone in V2 and raise Shadows, stripes vary less in brightness as they shift slightly between shots."
+}
