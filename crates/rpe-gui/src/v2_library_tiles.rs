@@ -214,10 +214,11 @@ fn tile(
     let label = a.cull.label;
     let (rating, flag) = (a.cull.rating, a.cull.flag);
     let tint = thumb_tint(a.cull.flag);
-    let edited = if a.is_edited() { "  ·  Edited" } else { "" };
+    let (edited, versions) = (a.is_edited(), a.versions.version_count);
+    let edited_mark = if edited { "  ·  Edited" } else { "" };
     let version = version_count_indicator(a.versions.version_count).unwrap_or_default();
     let summary = format!(
-        "{}  {}  {version}{edited}",
+        "{}  {}  {version}{edited_mark}",
         stars(a.cull.rating),
         flag_glyph(a.cull.flag)
     );
@@ -314,22 +315,23 @@ fn tile(
         let at = rect.right_bottom() - vec2(16., 18.);
         crate::thumb_names::label_dot(ui, &paint, at, label);
     }
-    response.widget_info(|| {
-        egui::WidgetInfo::selected(
-            egui::WidgetType::Button,
-            ui.is_enabled(),
-            selected,
-            if collection.is_some() {
-                format!("{title} {caption}")
-            } else {
-                let mut name = format!("{title} {caption}");
-                if unavailable {
-                    name = format!("{name} {}", crate::edited_thumb::UNAVAILABLE);
-                }
-                crate::thumb_names::describe(&name, label, rating, flag)
-            },
-        )
-    });
+    // The caption shows stars and flags as symbols. Say them in words.
+    let words = if collection.is_some() {
+        format!("{title} {caption}")
+    } else {
+        let mut words = crate::thumb_names::describe(&title, label, rating, flag);
+        if versions > 1 {
+            words.push_str(&format!(", {versions} versions"));
+        }
+        if edited {
+            words.push_str(", edited");
+        }
+        if unavailable {
+            words.push_str(&format!(", {}", crate::edited_thumb::UNAVAILABLE));
+        }
+        words
+    };
+    crate::thumb_names::speak(&response, &words, selected);
     if collection.is_none() {
         response.context_menu(|ui| app.thumb_context_menu(ui, id));
     }

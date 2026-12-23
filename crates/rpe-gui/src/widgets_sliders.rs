@@ -245,6 +245,9 @@ fn slider_with_clamping(
     .max(48.);
     let bounds = ui.ctx().content_rect();
     let float = crate::v2_develop::slider_start(ui);
+    // The number exactly as the field shows it, for screen readers.
+    let shown = std::rc::Rc::new(std::cell::RefCell::new(String::new()));
+    let formatted = shown.clone();
     let slider = egui::Slider::from_get_set(lo..=hi, |set| {
         if let Some(new_abs) = set {
             *value = if fine && (pointer.is_some() || released || anchor.is_some()) {
@@ -261,11 +264,16 @@ fn slider_with_clamping(
         // Match egui's default formatting, but on bipolar sliders show an
         // explicit '+' on positives (it already shows '-' on negatives).
         let s = egui::emath::format_with_decimals_in_range(n, decimals);
-        if signed && !s.starts_with('-') && s.bytes().any(|b| b.is_ascii_digit() && b != b'0') {
+        let s = if signed
+            && !s.starts_with('-')
+            && s.bytes().any(|b| b.is_ascii_digit() && b != b'0')
+        {
             format!("+{s}")
         } else {
             s
-        }
+        };
+        formatted.borrow_mut().clone_from(&s);
+        s
     });
     let resp = if float.is_some() || crate::v2::enabled(ui.ctx()) {
         crate::v2_develop::adjustment_row(ui, label, slider)
@@ -273,6 +281,7 @@ fn slider_with_clamping(
         ui.add(slider.text(label))
     };
     crate::v2_develop::slider_end(ui, float, &resp);
+    crate::spoken_values::slider(&resp, &shown.borrow());
     let resp = match slider_description(label) {
         Some(desc) => resp.on_hover_text(help_text(desc)),
         None => resp,
