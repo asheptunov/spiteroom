@@ -101,7 +101,7 @@ fn replay_preserves_prior_noise_response_on_the_same_head() {
         let mut fresh = loaded.clone();
         fresh.set_adaptive_tone(false);
         fresh.set_adaptive_tone(true);
-        assert_eq!(fresh.adaptive_tone_version, Rev::LocalContrastV10);
+        assert_eq!(fresh.adaptive_tone_version, Rev::LocalContrastV13);
         let stopped = AtomicBool::new(true);
         assert!(cpu
             .render_working(&head, &plate, &fresh, Some(&stopped))

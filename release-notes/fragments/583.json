@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "id": "583",
+  "section": "Changed",
+  "area": "Develop",
+  "surface": "app",
+  "platforms": [
+    "all"
+  ],
+  "summary": "When you enable Adaptive tone in V2, moving a striped pattern slightly within the frame has less effect on shadow brightness elsewhere."
+}

@@ -150,3 +150,81 @@ fn native_coverage_rejects_invalid_selections_and_old_or_cancelled_frames() {
     cancel.store(true, std::sync::atomic::Ordering::Relaxed);
     assert!(render(w, 1).unwrap().is_none());
 }
+
+#[test]
+fn native_luminance_replays_color_and_mask_drags_across_sources_and_zoom() {
+    let cpu = CpuRenderer::default();
+    let mut cache = viewport::NativeHeadCache::default();
+    let window = (41, 71, 23, 18);
+    for pattern in ["RGGB", rpe_core::test_support::XTRANS] {
+        let mut raw = mosaic();
+        raw.metadata.cfa_pattern = pattern.into();
+        raw.metadata.black_levels = vec![1024.; pattern.len()];
+        for offset in [0, 1057] {
+            let mut source = raw.clone();
+            for v in &mut source.samples {
+                *v = v.saturating_add(offset);
+            }
+            let source = std::sync::Arc::new(source);
+            let mut s = edited();
+            s.set_edge_demosaic(true);
+            let params = viewport::params(&source, &s, window).unwrap();
+            let head = cache.prepare(&cpu, &source, &params, &s, None).unwrap();
+            let check = |edit: &DevelopSettings| {
+                assert_eq!(viewport::params(&source, edit, window), Some(params));
+                let patch = viewport::render_mask_checked(
+                    &cpu,
+                    head,
+                    &source,
+                    edit,
+                    (window, 1),
+                    None,
+                    None,
+                )
+                .unwrap()
+                .unwrap();
+                let fresh = cpu
+                    .working_image_for_settings(&source, &params, edit, None)
+                    .unwrap();
+                let reference = viewport::render_mask_checked(
+                    &cpu,
+                    &fresh,
+                    &source,
+                    edit,
+                    (window, 1),
+                    None,
+                    None,
+                )
+                .unwrap()
+                .unwrap();
+                assert_eq!(patch.coverage.coverage, reference.coverage.coverage);
+                assert_eq!(patch.image, reference.image);
+                let full = cpu.render(&source, edit, &RenderParams::full()).unwrap();
+                compare_rows(&full.image, &patch.image, window);
+            };
+            check(&s);
+            let mut color = s.clone();
+            color.color_nr = 72.;
+            color.masks[1].adjustments.noise = s.luma_nr;
+            color.masks[0].adjustments.exposure = -0.5;
+            check(&color);
+            let fit = RenderParams {
+                downsample: 3,
+                region: None,
+            };
+            let preview = cpu
+                .working_image_for_settings(&source, &fit, &s, None)
+                .unwrap();
+            assert_eq!(
+                cpu.render_working(&preview, &source, &color, None).unwrap(),
+                cpu.render(&source, &color, &fit).unwrap().image
+            );
+            let mut luma = color.clone();
+            luma.luma_nr = 91.;
+            luma.luma_detail = 13.;
+            luma.luma_contrast = 27.;
+            rayon::join(|| check(&color), || check(&luma));
+            check(&s);
+        }
+    }
+}

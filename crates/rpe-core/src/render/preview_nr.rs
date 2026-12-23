@@ -4,7 +4,8 @@
 //! a short pyramid of edge-aware low-pass filters, all on the preview grid.
 
 use super::{
-    denoise, is_cancelled, manual::Luminance, smoothstep, DecodedRaw, DevelopSettings, WorkingImage,
+    demosaic::Head, denoise, is_cancelled, manual::Luminance, smoothstep, DecodedRaw,
+    DevelopSettings, WorkingImage,
 };
 use rayon::prelude::*;
 use std::borrow::Cow;
@@ -49,6 +50,13 @@ impl Plan {
         })
     }
 
+    // At full strength no part of the first pass remains to blend away.
+    // Work on the already smoothed Y, never extrapolate the removed grain.
+    // Edge-aware X-Trans stays at or below half strength by design.
+    fn extra_smoothing(&self, detail: f32) -> f32 {
+        (-detail).max(0.) * smoothstep(0.5, 1., self.luminance)
+    }
+
     // A separable [1 2 1]/4 pass with tap spacing d adds d²/2 variance per
     // axis. Interpolate the final level to avoid jumps across zoom levels.
     fn levels(&self) -> impl Iterator<Item = (usize, f32, f32)> + '_ {
@@ -74,7 +82,10 @@ impl Plan {
 /// Pass the same settings and scale to [prepare].
 pub fn support(settings: &DevelopSettings, downsample: usize) -> usize {
     Plan::new(settings, downsample)
-        .map(|plan| plan.levels().map(|(step, _, _)| step).sum())
+        .map(|plan| {
+            let extra = plan.extra_smoothing(Luminance::new(settings, None).detail);
+            plan.levels().map(|(step, _, _)| step).sum::<usize>() + usize::from(extra > 0.)
+        })
         .unwrap_or(0)
 }
 
@@ -230,6 +241,9 @@ pub(super) struct Filter {
     contrast: f32,
     fine_weight: f32,
     last_color: f32,
+    width: usize,
+    smoothing: f32,
+    noise_scale: f32,
 }
 
 impl Filter {
@@ -251,18 +265,14 @@ impl Filter {
         let gains = [(wb[0] / g).clamp(0.1, 10.0), (wb[2] / g).clamp(0.1, 10.0)];
 
         let controls = Luminance::new(settings, None);
-        // An edge-aware X-Trans head already averages reconstructed
-        // pixels. A full blend here smooths broad structure that survives
-        // the native 8x8 transform. Scale only the final Y blend, keeping
-        // the pyramid, Color guide and padding independent of the slider.
-        // Native shadow smoothing starts above the same 60% knee.
+        let xtrans = raw.metadata.cfa_dims() == (6, 6);
+        // Edge-aware X-Trans already averages reconstructed pixels. Scale
+        // only the Y blend to preserve broad structure and match native
+        // shadow smoothing above 60 without changing the Color guide.
         if settings.match_xtrans_preview
             && settings.process_version == crate::ProcessVersion::V2
-            && raw.metadata.cfa_dims() == (6, 6)
-            && matches!(
-                working.demosaic,
-                super::demosaic::Head::Cached { edge: true, .. }
-            )
+            && xtrans
+            && matches!(working.demosaic, Head::Cached { edge: true, .. })
         {
             plan.luminance *= 0.25 * (1. + smoothstep(0.6, 1., controls.amount));
         }
@@ -275,7 +285,15 @@ impl Filter {
         } else {
             (1. - plan.luminance) * controls.detail
         };
+        let fine_weight = (2. / working.downsample as f32).powi(2);
+        // Native Detail leaves each 8x8 mean intact. Taper above half a block
+        // and allow for the wider X-Trans sampling footprint.
+        let reach = (4. / working.downsample as f32).min(1.).powi(2);
+        let reach = reach * if xtrans { 1. / 3. } else { 1. };
         Some(Some(Self {
+            width: working.width,
+            smoothing: plan.extra_smoothing(controls.detail) * fine_weight * reach,
+            noise_scale: (2. / working.downsample as f32).sqrt(),
             last_color: if plan.color > 0. && data.terminal.is_some() {
                 plan.last_color_level().1
             } else {
@@ -285,8 +303,27 @@ impl Filter {
             plan,
             detail,
             contrast: 0.65 * controls.contrast,
-            fine_weight: (2. / working.downsample as f32).powi(2),
+            fine_weight,
         }))
+    }
+
+    // Four tap weights sum to at most half. Even a checkerboard cannot
+    // flip sign. Taper each tap at the same edge threshold as low_pass.
+    #[inline]
+    fn smooth_target_delta(&self, i: usize, l: f32) -> f32 {
+        let target = &self.data.target;
+        let w = self.width;
+        let x = i % w;
+        let limit = ((0.015 + 0.05 * l) * self.noise_scale).powi(2).recip();
+        let tap = |j: usize| {
+            let d = target[j][0] - l;
+            (1. - smoothstep(1., 4., limit * d * d)) * d
+        };
+        let left = if x > 0 { tap(i - 1) } else { 0. };
+        let right = if x + 1 < w { tap(i + 1) } else { 0. };
+        let up = if i >= w { tap(i - w) } else { 0. };
+        let down = if i + w < target.len() { tap(i + w) } else { 0. };
+        0.125 * (left + right + up + down)
     }
 
     #[inline]
@@ -309,6 +346,9 @@ impl Filter {
             };
             let low = p[0] - l - high;
             dy -= self.plan.luminance * (self.detail * high + self.contrast * low);
+        }
+        if self.smoothing > 0. {
+            dy += self.plan.luminance * self.smoothing * self.smooth_target_delta(index, p[0]);
         }
         let dr = (p[1] - r) * self.plan.color;
         let db = (p[2] - b) * self.plan.color;

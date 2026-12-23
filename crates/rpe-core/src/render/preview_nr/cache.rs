@@ -63,6 +63,9 @@ impl Plan {
 pub(in crate::render) struct Cache {
     pub(super) pyramid: Mutex<Option<Arc<Pyramid>>>,
     pub(in crate::render) blend: crate::render::blend_cache::Cache,
+    // Native windows have no pyramid. Keep their correction with the
+    // immutable camera buffer, separate from the guide shared across pans.
+    pub(in crate::render) native_luma: crate::render::manual::luma_cache::Cache,
 }
 
 // Only the original camera pixels define a head. Its memoized derivative

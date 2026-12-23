@@ -49,10 +49,15 @@ SemVer with `vX.Y.Z` Git tags.
 - Develop: On large RAW photos with manual noise reduction and no masks, the first preview appears sooner when you zoom from 50% to 1:1.
 - Develop: In V2, newly selected DCP profiles show more consistent saturated reds, blues and magentas with Camera tone off.
 - Develop: When you turn on Adaptive tone in V2, lowering Exposure in a mask can recover bright detail lost to a global Exposure increase.
+- Develop: When you enable Adaptive tone in V2, moving a striped pattern slightly within the frame has less effect on shadow brightness elsewhere.
+- Develop: In V2, Fit previews of Bayer photos now reflect changes to Luminance Detail below 50 when Luminance is set to 100.
+- Develop: When you enable Adaptive tone in V2 and raise Shadows, stripes vary less in brightness as they shift slightly between shots.
+- Develop: When you enable Adaptive tone in V2, raising Shadows brings out more detail in backlit subjects.
 - Library: Spiteroom 2.0 uses larger text and controls across the library, editing panels and menus.
 - Library: In Spiteroom 2.0, double-click photos and collections to open them, compare two selections, and check brightness with the waveform.
 - Library: Spiteroom 2.0 remembers your theme and interface size when you reopen the app.
 - Library: If a catalog can’t open, recovery options now stay above the error details, and you can see how many photos a backup holds before restoring it.
+- Performance: In V2, smaller 1:1 previews update faster as you fine-tune Color noise reduction with Luminance enabled.
 
 ### Fixed
 
