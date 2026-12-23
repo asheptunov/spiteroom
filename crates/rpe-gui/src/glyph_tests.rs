@@ -1,6 +1,6 @@
 //! Every symbol in the interface needs a glyph in the fonts egui bundles.
 //! Without one it is drawn as an empty box (#272, #569). Classic UI uses only
-//! those fonts, and Spiteroom 2.0 falls back to them.
+//! those fonts, and New UI falls back to them.
 use std::{collections::BTreeMap, path::Path};
 
 /// Non-ASCII characters in the code of `source`, without comments and tests.

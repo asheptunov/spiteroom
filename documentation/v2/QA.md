@@ -1,4 +1,4 @@
-# Spiteroom 2.0 · December QA pass
+# New UI · December QA pass
 
 Use the native app with `--v2`, a disposable catalog, two imports and a grid long enough to scroll. Keep [parity.xlsx](parity.xlsx) for 1.0 feature coverage. This checklist tracks the finer interactions across features.
 
@@ -72,7 +72,7 @@ Check both desktop scales and appearances. These are retest instructions, not a 
 - Try reversible mask groups with Add, Subtract and Intersect. Keep source masks editable. Decide how nested groups, per-component inversion, opacity and context-menu combinations should work before changing saved recipes.
 - Rename Range to describe the coverage refinement and prototype a picker, including luminance and color sampling. This limits the affected pixels independently from the adjustment itself.
 
-## New UI Preview QA
+## New UI QA
 
 Use a disposable catalog with two imports, nested folders, shared tags and a RAW photo. Repeat at 100% and 150% scale. These checks are pending.
 

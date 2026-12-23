@@ -53,7 +53,7 @@ def environment(root, args):
         RPE_STRESS_SCRIPT=args.mode,
     )
     if args.gpu != "default":
-        # Read by the wgpu backend, which only the New UI Preview uses.
+        # Read by the wgpu backend, which only New UI uses.
         env["WGPU_POWER_PREF"] = args.gpu
     return env
 
