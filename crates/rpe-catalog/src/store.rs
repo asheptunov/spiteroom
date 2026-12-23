@@ -1227,7 +1227,7 @@ impl Catalog {
         Ok(entry)
     }
 
-    fn ensure_version(&self, version_id: DevelopVersionId) -> Result<()> {
+    pub(crate) fn ensure_version(&self, version_id: DevelopVersionId) -> Result<()> {
         let exists: bool = self.conn.query_row(
             "SELECT EXISTS(SELECT 1 FROM develop_versions WHERE id = ?1)",
             params![version_id],

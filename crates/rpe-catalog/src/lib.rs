@@ -14,6 +14,7 @@ pub mod dcp;
 pub mod deletion;
 pub mod error;
 pub mod file_ops;
+pub mod history;
 pub mod import;
 pub mod integrity;
 pub mod management;
@@ -36,6 +37,7 @@ pub use backup_summary::{summarize_backup, BackupSummary};
 pub use copy_out::{copy_files, CopyReport, Source};
 pub use deletion::{delete_from_disk, DeletionReport};
 pub use error::{CatalogError, Result};
+pub use history::{history_develop, history_steps, HistoryStep};
 pub use import::{
     import_dir, import_dir_with, import_files, insert_probed, probe_files, scan_dir,
     split_new_paths, FileHandling, ImportBackend, ImportOptions, ImportReport, LeftBehind,
