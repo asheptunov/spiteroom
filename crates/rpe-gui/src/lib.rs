@@ -334,6 +334,9 @@ mod smoke_export;
 #[path = "smoke_helpers.rs"]
 mod smoke_helpers;
 #[cfg(test)]
+#[path = "smoke_history.rs"]
+mod smoke_history;
+#[cfg(test)]
 #[path = "smoke_import.rs"]
 mod smoke_import;
 #[cfg(test)]

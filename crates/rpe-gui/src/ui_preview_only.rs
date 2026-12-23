@@ -10,7 +10,7 @@ pub(crate) const MESSAGE: &str = "Preview only. Small RAW (sRAW, mRAW) and linea
 pub(crate) fn show(app: &mut RpeApp, ui: &mut egui::Ui, id: AssetId) -> bool {
     let Some((path, frame)) = app
         .asset(id)
-        .filter(|a| !a.metadata.is_editable())
+        .filter(|a| !rpe_core::raw::is_editable(&a.metadata))
         .map(|a| (a.path.clone(), a.frame_index))
     else {
         return false;

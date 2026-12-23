@@ -130,6 +130,9 @@ pub fn frame_count(path: &Path) -> Result<usize> {
 #[path = "raw_probe.rs"]
 mod metadata_probe;
 pub use metadata_probe::{probe, probe_frame};
+#[path = "raw_editable.rs"]
+mod editable;
+pub use editable::{decode_editable, is_editable};
 
 /// Fully decode a RAW, including sensor samples for the render pipeline.
 /// Equivalent to [`decode_frame`] with frame 0 (the only frame, for non-rolls).
@@ -144,17 +147,6 @@ pub fn decode_frame(path: &Path, frame: usize) -> Result<DecodedRaw> {
         return Err(CoreError::NotFound(path.to_path_buf()));
     }
     catch_decoder_panic(path, || decode_inner(path, frame))
-}
-
-/// [`decode_frame`] for developing the photo: display, export, masks. Fails with
-/// [`CoreError::PreviewOnly`] where the result would not be a picture of it.
-pub fn decode_editable(path: &Path, frame: usize) -> Result<DecodedRaw> {
-    let raw = decode_frame(path, frame)?;
-    if raw.metadata.is_editable() {
-        Ok(raw)
-    } else {
-        Err(CoreError::PreviewOnly)
-    }
 }
 
 fn decode_inner(path: &Path, frame: usize) -> Result<DecodedRaw> {
