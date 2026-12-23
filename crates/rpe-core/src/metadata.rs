@@ -228,6 +228,15 @@ impl ImageMetadata {
         self.cpp == 1 && !pat.is_empty() && pat.iter().all(|c| matches!(c, b'R' | b'G' | b'B'))
     }
 
+    /// Whether developing this file gives a picture of the photo at all. False
+    /// for files with several values per pixel (`cpp != 1`): read as a mosaic,
+    /// they come out pink and doubled (#593). Broader than
+    /// [`Self::is_renderable`], which also rejects monochrome and four-color
+    /// sensors. Those develop with approximate color.
+    pub fn is_editable(&self) -> bool {
+        self.cpp == 1
+    }
+
     /// Human-friendly shutter speed, e.g. "1/250" or "2.0".
     pub fn shutter_display(&self) -> Option<String> {
         self.shutter_speed.map(|s| {
@@ -342,6 +351,10 @@ mod tests {
         let mut m = meta("RGGB");
         m.cpp = 3;
         assert!(!m.is_renderable());
+        assert!(!m.is_editable());
+        // Approximate color is still a picture, so these stay editable.
+        assert!(meta("CYGM").is_editable());
+        assert!(meta("").is_editable());
     }
 
     #[test]

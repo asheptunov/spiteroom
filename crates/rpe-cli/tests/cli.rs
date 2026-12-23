@@ -673,6 +673,26 @@ fn render_uses_the_assets_roll_frame() {
         .failure()
         .stderr(predicate::str::contains("decoding"));
 }
+/// A small RAW opens but can't be developed, so nothing may be written.
+#[test]
+fn render_refuses_a_small_raw_and_writes_nothing() {
+    let dir = tempdir().unwrap();
+    let photos = dir.path().join("photos");
+    std::fs::create_dir(&photos).unwrap();
+    let file = photos.join("linear.dng");
+    std::fs::write(&file, rpe_core::test_support::linear_dng()).unwrap();
+    let db = dir.path().join("t.rpedb");
+    rpe(&db).arg("import").arg(&photos).assert().success();
+    let out = dir.path().join("out.png");
+    rpe(&db)
+        .args(["render", "1", "--out"])
+        .arg(&out)
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains("preview only"));
+    assert!(!out.exists());
+}
+
 /// `--rolls first|skip` change what lands in the catalog, not just the report.
 #[test]
 fn roll_policy_flags_through_cli() {

@@ -15,6 +15,14 @@ pub enum CoreError {
     #[error("unsupported file format for {path}: {reason}")]
     Unsupported { path: PathBuf, reason: String },
 
+    /// The file opens, but its pixels are not the one-value-per-pixel mosaic
+    /// that the pipeline develops. See [`crate::ImageMetadata::is_editable`].
+    #[error(
+        "This RAW type can\u{2019}t be edited or exported yet. Small RAW (sRAW, mRAW) \
+         and linear DNG files are preview only."
+    )]
+    PreviewOnly,
+
     #[error("failed to decode raw: {0}")]
     Decode(String),
 
