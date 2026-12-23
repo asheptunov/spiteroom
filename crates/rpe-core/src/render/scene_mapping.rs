@@ -112,6 +112,8 @@ impl Analysis {
             | Revision::FixedRecoveryV11
             | Revision::LocalContrastV12
             | Revision::FixedRecoveryV12
+            | Revision::LocalContrastV13
+            | Revision::FixedRecoveryV13
             | Revision::FixedRecoveryV8
             | Revision::FixedRecovery => &self.weighted_plan,
         };
@@ -213,6 +215,7 @@ impl<'a> Mapping<'a> {
                     | Revision::LocalContrastV10
                     | Revision::LocalContrastV11
                     | Revision::LocalContrastV12
+                    | Revision::LocalContrastV13
             )
             && matches!(raw.metadata.cfa_dims(), (2, 2) | (6, 6))
         {

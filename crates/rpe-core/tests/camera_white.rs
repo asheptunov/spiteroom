@@ -243,9 +243,9 @@ fn older_camera_edits_opt_in_only_while_a_new_adaptive_tone_is_active() {
         assert!(render(&restored) == original);
     }
     edit.set_adaptive_tone(true);
-    assert_eq!(edit.adaptive_tone_version, Rev::LocalContrastV12);
+    assert_eq!(edit.adaptive_tone_version, Rev::LocalContrastV13);
     let saved = edit.to_json().unwrap();
-    assert!(saved.contains("local_contrast_v12"));
+    assert!(saved.contains("local_contrast_v13"));
     assert!(!saved.contains("smooth_camera_highlights"));
     let mut fresh = DevelopSettings::from_json(&saved).unwrap();
     let current = render(&fresh);
@@ -306,7 +306,7 @@ fn camera_shoulder_does_not_change_joint_recovery_on_other_profiles() {
         let mut fresh = edit.clone();
         fresh.set_adaptive_tone(false);
         fresh.set_adaptive_tone(true);
-        assert_eq!(fresh.adaptive_tone_version, Rev::LocalContrastV12);
+        assert_eq!(fresh.adaptive_tone_version, Rev::LocalContrastV13);
         let expected = render(&fresh);
         fresh.smooth_camera_highlights = true;
         assert_eq!(render(&fresh), expected);

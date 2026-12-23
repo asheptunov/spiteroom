@@ -73,7 +73,7 @@ fn new_enable_changes_only_opposing_controls_including_split_mask_edits() {
     assert_eq!(current, saved);
     current.set_adaptive_tone(false);
     current.set_adaptive_tone(true);
-    assert_eq!(current.adaptive_tone_version, Revision::LocalContrastV12);
+    assert_eq!(current.adaptive_tone_version, Revision::LocalContrastV13);
     // This regression compares the original joint response with its predecessor.
     current.adaptive_tone_version = Revision::LocalContrastV6;
 
@@ -135,7 +135,7 @@ fn a_backlit_subject_keeps_its_lift_as_file_gain_uses_up_the_headroom() {
     let mut edit = DevelopSettings::default();
     edit.upgrade_process();
     edit.set_adaptive_tone(true);
-    assert_eq!(edit.adaptive_tone_version, Revision::LocalContrastV12);
+    assert_eq!(edit.adaptive_tone_version, Revision::LocalContrastV13);
     edit.highlights = -100.;
     edit.shadows = 100.;
     let a = anchors();
