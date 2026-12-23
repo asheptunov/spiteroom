@@ -113,3 +113,19 @@ pub(crate) fn create(db: &Connection) -> Result<()> {
     )?;
     Ok(())
 }
+
+/// Indexes the links that SQLite follows backwards when a row is deleted.
+///
+/// Without them it reads the whole table once per deleted History step: removing
+/// 200 photos from a catalog with 50,000 steps took 108 seconds (#529). Runs at
+/// every open, so catalogs already in the current format get them too.
+pub(crate) fn index_links(db: &Connection) -> Result<()> {
+    db.execute_batch(
+        "CREATE INDEX IF NOT EXISTS idx_develop_history_source
+             ON develop_history(source_history_id);
+         CREATE INDEX IF NOT EXISTS idx_develop_snapshots_source
+             ON develop_snapshots(source_history_id);
+         CREATE INDEX IF NOT EXISTS idx_asset_tags_tag ON asset_tags(tag_id);",
+    )?;
+    Ok(())
+}
