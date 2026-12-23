@@ -3,6 +3,7 @@
 import contextlib
 import io
 from pathlib import Path
+import sqlite3
 import sys
 import tempfile
 import unittest
@@ -21,13 +22,13 @@ def run(cycles=4, memory=lambda cycle: 500, stuck=0, fps=60):
     for cycle in range(cycles):
         active = ["browse", "jumps", "alternate", "strokes", "import"]
         phases = [p for p in active for _ in range(2)] + ["idle"] * 12
-        for second, phase in enumerate(phases):
+        for second, phase in enumerate(phases, cycle * len(phases)):
             row = {column: "0" for column in analyze.QUEUES}
             row.update(
                 cycle=str(cycle),
                 phase=phase,
-                elapsed_s=str(cycle * 100 + second),
-                frames=str((cycle * 100 + second) * fps),
+                elapsed_s=str(second),
+                frames=str(second * fps),
                 first_thumb_ms="12",
                 private_mib=str(memory(cycle)),
                 cpu_percent="3",
@@ -50,6 +51,35 @@ class Judge(unittest.TestCase):
 
     def test_a_throttled_window_fails(self):
         self.assertIn("4 frames a second", analyze.judge(DONE, run(fps=4))[0])
+
+    def test_a_window_that_stops_painting_for_seconds_fails(self):
+        rows = run()
+        for row in rows[30:]:
+            row["elapsed_s"] = str(float(row["elapsed_s"]) + 16)
+        failures = analyze.judge(DONE, rows)
+        self.assertEqual(len(failures), 1)
+        self.assertIn("froze 1 times, for up to 17 seconds (cycle 1, strokes", failures[0])
+        # A locked session paints rarely, so its gaps say nothing.
+        self.assertEqual(analyze.judge({**DONE, "screen_locked": True}, rows), [])
+
+    def test_every_run_starts_from_the_first_catalog(self):
+        with tempfile.TemporaryDirectory() as folder:
+            database = Path(folder, "catalog.rpedb")
+
+            def edits(sql=None):
+                with contextlib.closing(sqlite3.connect(database)) as db:
+                    if sql:
+                        db.execute(sql)
+                        db.commit()
+                    return db.execute("SELECT count(*) FROM edits").fetchone()[0]
+
+            with contextlib.closing(sqlite3.connect(database)) as db:
+                db.execute("PRAGMA journal_mode=WAL")
+                db.execute("CREATE TABLE edits (id INTEGER)")
+            driver.restore_start(database)
+            self.assertEqual(edits("INSERT INTO edits VALUES (1)"), 1)
+            driver.restore_start(database)
+            self.assertEqual(edits(), 0)
 
     def test_a_locked_session_is_not_measured_rather_than_failed(self):
         locked = {**DONE, "screen_locked": True}
