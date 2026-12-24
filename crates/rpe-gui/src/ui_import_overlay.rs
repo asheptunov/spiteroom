@@ -246,25 +246,13 @@ impl RpeApp {
         }
     }
 
-    /// Open the export overlay for `id`, seeded with default options.
-    /// The photos an export acts on: the whole multi-selection, or the active
-    /// photo alone when nothing else is selected (mirrors [`Self::delete_targets`]).
-    pub(crate) fn export_targets(&self) -> Vec<AssetId> {
-        let sel = self.session.selection();
-        if !sel.is_empty() {
-            sel.to_vec()
-        } else {
-            self.session.active_id().into_iter().collect()
-        }
-    }
-
     pub(crate) fn open_export_dialog(&mut self) {
-        self.open_export_dialog_for(self.export_targets());
+        self.open_export_dialog_for(self.cull_targets());
     }
 
     /// Open the export dialog for an explicit set of ids (the right-click
     /// menu's resolved target — #322) rather than reading the live selection
-    /// via [`export_targets`]. This keeps a context-menu Export on an
+    /// via [`Self::cull_targets`]. This keeps a context-menu Export on an
     /// unselected photo from clobbering an existing multi-selection the way
     /// selecting `ids` first would; [`export_settings_for`] still resolves
     /// live-vs-saved settings correctly either way since it keys off

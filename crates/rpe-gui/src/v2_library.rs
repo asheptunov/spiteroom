@@ -241,20 +241,19 @@ pub(crate) fn panel(app: &mut RpeApp, side: Side, ui: &mut egui::Ui) {
 fn properties(app: &mut RpeApp, ui: &mut egui::Ui) {
     let n = selected(app);
     select::compare_button(app, ui);
-    match app
-        .session
-        .active_id()
-        .and_then(|id| app.asset(id))
-        .filter(|_| n > 0)
-    {
+    let photo = cursor::photo(app);
+    match photo.and_then(|id| app.asset(id)) {
         Some(a) => {
             let suffix = match n {
-                1 => String::new(),
+                0 | 1 => String::new(),
                 2 => " & 1 other".into(),
                 _ => format!(" & {} others", n - 1),
             };
             ui.add(egui::Label::new(format!("{}{suffix}", a.display_name())).truncate())
-                .on_hover_text(format!("{n} selected"));
+                .on_hover_text(match n {
+                    0 => "Nothing selected. Changes apply to this photo.".into(),
+                    _ => format!("{n} selected"),
+                });
         }
         None => {
             ui.label("No photos selected");
@@ -262,12 +261,10 @@ fn properties(app: &mut RpeApp, ui: &mut egui::Ui) {
     }
     ui.horizontal_wrapped(|ui| {
         if ui
-            .add_enabled(
-                app.session.active_id().is_some(),
-                egui::Button::new("Open photo(s)"),
-            )
+            .add_enabled(photo.is_some(), egui::Button::new("Open photo(s)"))
             .clicked()
         {
+            app.session.set_primary(photo);
             app.session.enter_module(Module::Develop);
             close(ui.ctx());
         }
@@ -275,10 +272,7 @@ fn properties(app: &mut RpeApp, ui: &mut egui::Ui) {
             app.session.select_all(&app.selection_order());
         }
         if ui
-            .add_enabled(
-                !app.export_targets().is_empty(),
-                egui::Button::new("Export…"),
-            )
+            .add_enabled(!app.cull_targets().is_empty(), egui::Button::new("Export…"))
             .clicked()
         {
             app.open_export_dialog();
@@ -286,7 +280,7 @@ fn properties(app: &mut RpeApp, ui: &mut egui::Ui) {
         }
     });
     ui.separator();
-    if n > 0 {
+    if photo.is_some() {
         review::marks(app, ui);
     }
     crate::v2::section(ui, "Tags", true, |ui| app.library_metadata_panel(ui));

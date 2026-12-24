@@ -57,6 +57,13 @@ fn a_thumbnail_follows_its_file_out_and_back() {
         let path = dir.path().join("photo.arw");
         let away = dir.path().join("in the bin");
         let mut h = launch(app, preview);
+        // The real decode fails, and must not land on top of the picture below.
+        let start = Instant::now();
+        while h.state().thumbs.dispatched() == 0 || h.state().thumbs.is_busy() {
+            assert!(start.elapsed() < Duration::from_secs(20), "still decoding");
+            h.step();
+            std::thread::yield_now();
+        }
         let key = ThumbKey::Asset(id, path.clone());
         let image = egui::ColorImage::filled([30, 20], egui::Color32::GREEN);
         let texture = h.ctx.load_texture("t", image, Default::default());

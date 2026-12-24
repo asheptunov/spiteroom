@@ -61,10 +61,8 @@ impl RpeApp {
     /// without opening Develop. A muted placeholder stands in when nothing is
     /// selected, rather than an empty panel.
     pub(crate) fn library_metadata_panel(&mut self, ui: &mut egui::Ui) {
-        let Some(id) = self
-            .session
-            .active_id()
-            .filter(|id| self.asset(*id).is_some())
+        let Some(id) =
+            crate::v2_library::cursor::photo(self).filter(|id| self.asset(*id).is_some())
         else {
             ui.weak("Select a photo to view and edit its tags.");
             return;
@@ -221,7 +219,7 @@ impl RpeApp {
             }
             if ui
                 .add_enabled(
-                    !self.export_targets().is_empty(),
+                    !self.cull_targets().is_empty(),
                     egui::Button::new("Export…"),
                 )
                 .on_hover_text("Configure and export the selected photo(s) (or the active image)")

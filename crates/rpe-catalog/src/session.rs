@@ -3,6 +3,8 @@
 //! entirely decoupled from any view. A GUI — or the CLI — drives this and reads
 //! back state; it owns no rendering or widget concerns.
 
+use std::collections::HashSet;
+
 use rpe_core::DevelopSettings;
 
 use crate::error::Result;
@@ -29,10 +31,23 @@ pub struct Session {
     active: Option<AssetId>,
     /// The pivot for Shift+click range selection — the last asset that started
     /// a fresh selection (plain click, toggle-in, or range endpoint anchor).
-    anchor: Option<AssetId>,
+    anchor: Option<Anchor>,
     /// Where the keyboard is in a list of photos. Independent of the
     /// selection, so it survives deselecting (#602).
     cursor: Option<AssetId>,
+}
+
+struct Anchor {
+    id: AssetId,
+    /// The selection before a Cmd/Ctrl+Shift range began here, and whether the
+    /// range adds to it or takes away.
+    run: Option<(Vec<AssetId>, bool)>,
+}
+
+impl Anchor {
+    fn at(id: AssetId) -> Self {
+        Self { id, run: None }
+    }
 }
 
 impl Session {
@@ -72,22 +87,17 @@ impl Session {
         self.cursor
     }
 
-    /// Move the cursor alone. The selection is left as it is.
+    /// Move the cursor alone. The selection is left as it is, and the next
+    /// range starts at the cursor.
     pub fn set_cursor(&mut self, id: Option<AssetId>) {
         self.cursor = id;
+        self.anchor = None;
     }
 
     /// Change the photo single-image operations focus on, without touching the
     /// selection or the cursor.
     pub fn set_primary(&mut self, id: Option<AssetId>) {
         self.active = id;
-    }
-
-    /// Add to the selection, keeping what is already there.
-    pub fn also_select(&mut self, ids: &[AssetId]) {
-        let have: std::collections::HashSet<_> = self.selection.iter().copied().collect();
-        self.selection
-            .extend(ids.iter().filter(|id| !have.contains(id)));
     }
 
     pub fn selection(&self) -> &[AssetId] {
@@ -115,7 +125,7 @@ impl Session {
             .cursor
             .filter(|id| self.selection.contains(id))
             .or_else(|| self.selection.first().copied());
-        self.anchor = self.selection.first().copied();
+        self.anchor = self.selection.first().copied().map(Anchor::at);
         self.cursor = self.active.or(self.cursor);
     }
 
@@ -124,7 +134,7 @@ impl Session {
     pub fn select_single(&mut self, id: AssetId) {
         self.selection = vec![id];
         self.active = Some(id);
-        self.anchor = Some(id);
+        self.anchor = Some(Anchor::at(id));
         self.cursor = Some(id);
     }
 
@@ -141,7 +151,7 @@ impl Session {
             self.selection.push(id);
             self.active = Some(id);
         }
-        self.anchor = Some(id);
+        self.anchor = Some(Anchor::at(id));
         self.cursor = Some(id);
     }
 
@@ -153,7 +163,7 @@ impl Session {
     /// grow or shrink the range from the same pivot.
     pub fn select_range(&mut self, ordered: &[AssetId], id: AssetId) {
         let position = |x: AssetId| ordered.iter().position(|&o| o == x);
-        let from = [self.anchor, self.cursor, self.active]
+        let from = [self.anchor.as_ref().map(|a| a.id), self.cursor, self.active]
             .into_iter()
             .flatten()
             .find_map(|x| Some((x, position(x)?)));
@@ -164,8 +174,49 @@ impl Session {
         let (lo, hi) = if a <= b { (a, b) } else { (b, a) };
         self.selection = ordered[lo..=hi].to_vec();
         self.active = Some(id);
-        self.anchor = Some(anchor);
+        self.anchor = Some(Anchor::at(anchor));
         self.cursor = Some(id);
+    }
+
+    /// Cmd/Ctrl+Shift: add another range to the selection, or take one out of
+    /// it. A range that continues from an anchor does what was last done to
+    /// that photo. One that starts at the cursor flips the photo there.
+    /// Repeated calls from the same anchor grow or shrink the same range.
+    pub fn extend_range(&mut self, ordered: &[AssetId], id: AssetId) {
+        let position = |x: AssetId| ordered.iter().position(|&o| o == x);
+        let anchor = self.anchor.take().filter(|a| position(a.id).is_some());
+        let anchor = anchor.or_else(|| {
+            let id = self.cursor.filter(|&x| position(x).is_some())?;
+            let run = Some((self.selection.clone(), !self.is_selected(id)));
+            Some(Anchor { id, run })
+        });
+        let (Some(anchor), Some(b)) = (anchor, position(id)) else {
+            self.toggle_selected(id);
+            return;
+        };
+        let a = position(anchor.id).unwrap_or(b);
+        let range = &ordered[a.min(b)..=a.max(b)];
+        let (base, add) = anchor
+            .run
+            .unwrap_or_else(|| (self.selection.clone(), self.is_selected(anchor.id)));
+        self.selection = if add {
+            let have: HashSet<_> = base.iter().copied().collect();
+            let new = range.iter().filter(|x| !have.contains(x));
+            base.iter().chain(new).copied().collect()
+        } else {
+            let gone: HashSet<_> = range.iter().copied().collect();
+            base.iter().filter(|x| !gone.contains(x)).copied().collect()
+        };
+        self.active = [Some(id), self.active]
+            .into_iter()
+            .flatten()
+            .find(|x| self.selection.contains(x))
+            .or_else(|| self.selection.last().copied());
+        self.cursor = Some(id);
+        self.anchor = Some(Anchor {
+            id: anchor.id,
+            run: Some((base, add)),
+        });
     }
 
     /// Select every visible asset (Cmd/Ctrl+A). The cursor stays put and its
@@ -177,9 +228,11 @@ impl Session {
             .filter(|id| ordered.contains(id))
             .or_else(|| ordered.first().copied());
         self.active = self.cursor;
-        if self.anchor.is_none_or(|x| !ordered.contains(&x)) {
-            self.anchor = self.active;
-        }
+        let anchor = self.anchor.take().map(|a| a.id);
+        self.anchor = anchor
+            .filter(|x| ordered.contains(x))
+            .or(self.active)
+            .map(Anchor::at);
     }
 
     /// Collapse a multi-selection back to just the active photo (Esc). The
@@ -187,7 +240,7 @@ impl Session {
     /// active photo the selection empties.
     pub fn clear_selection(&mut self) {
         self.selection = self.active.into_iter().collect();
-        self.anchor = self.active;
+        self.anchor = self.active.map(Anchor::at);
     }
 
     pub fn active_id(&self) -> Option<AssetId> {
@@ -199,7 +252,7 @@ impl Session {
         self.cursor = Some(id);
         if !self.selection.contains(&id) {
             self.selection = vec![id];
-            self.anchor = Some(id);
+            self.anchor = Some(Anchor::at(id));
         }
     }
 
@@ -239,6 +292,59 @@ mod tests {
         assert_eq!(s.active_id(), Some(30));
         assert!(s.is_selected(30));
         assert!(!s.is_selected(20));
+    }
+
+    #[test]
+    fn a_moved_cursor_starts_the_next_range_and_leaves_the_selection() {
+        let mut s = session();
+        s.select_range(&ORDER, 10);
+        s.select_range(&ORDER, 20);
+        s.set_cursor(Some(40));
+        assert_eq!(s.selection(), &[10, 20]);
+        s.select_range(&ORDER, 50);
+        assert_eq!(s.selection(), &[40, 50]);
+        // The same start again: the range shrinks and flips over it.
+        s.select_range(&ORDER, 30);
+        assert_eq!(s.selection(), &[30, 40]);
+    }
+
+    #[test]
+    fn a_run_adds_or_removes_and_keeps_the_rest() {
+        let mut s = session();
+        s.select_single(10);
+        s.set_cursor(Some(30));
+        s.extend_range(&ORDER, 50);
+        assert_eq!(s.selection(), &[10, 30, 40, 50]);
+        s.extend_range(&ORDER, 40);
+        assert_eq!(s.selection(), &[10, 30, 40]);
+        assert_eq!((s.active_id(), s.cursor()), (Some(40), Some(40)));
+        // From a selected photo it removes, and gives back what it passes.
+        s.set_cursor(Some(40));
+        s.extend_range(&ORDER, 10);
+        assert_eq!(s.selection(), &[] as &[AssetId]);
+        assert_eq!((s.active_id(), s.cursor()), (None, Some(10)));
+        s.extend_range(&ORDER, 30);
+        assert_eq!((s.selection(), s.active_id()), (&[10][..], Some(10)));
+        // It repeats what was last done to one photo.
+        s.toggle_selected(50);
+        s.extend_range(&ORDER, 40);
+        assert_eq!(s.selection(), &[10, 50, 40]);
+        s.toggle_selected(50);
+        s.extend_range(&ORDER, 40);
+        assert_eq!(s.selection(), &[10]);
+    }
+
+    #[test]
+    fn a_run_without_a_visible_start_toggles_one_photo() {
+        let mut s = session();
+        s.extend_range(&ORDER, 30);
+        assert_eq!(s.selection(), &[30]);
+        s.select_single(99);
+        s.extend_range(&ORDER, 30);
+        assert_eq!(s.selection(), &[99, 30]);
+        // A target that is not visible.
+        s.extend_range(&ORDER, 77);
+        assert_eq!(s.selection(), &[99, 30, 77]);
     }
 
     #[test]
@@ -339,8 +445,6 @@ mod tests {
         s.set_cursor(Some(30));
         s.select_range(&ORDER, 50);
         assert_eq!(s.selection(), &[30, 40, 50]);
-        s.also_select(&[10, 30]);
-        assert_eq!(s.selection(), &[30, 40, 50, 10]);
     }
 
     #[test]

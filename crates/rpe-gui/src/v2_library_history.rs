@@ -158,7 +158,7 @@ pub(crate) fn gallery_actions(app: &RpeApp) -> [bool; 4] {
         !h.undo.is_empty(),
         !h.redo.is_empty(),
         true,
-        app.session.active_id().is_some() || app.session.selection_len() > 0,
+        !app.cull_targets().is_empty(),
     ]
 }
 

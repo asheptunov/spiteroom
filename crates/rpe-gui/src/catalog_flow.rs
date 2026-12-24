@@ -80,7 +80,11 @@ pub(crate) fn restore_library(app: &mut RpeApp) {
                     .collect();
                 app.session.select(ids);
                 if let Some(id) = state.active.filter(|id| app.asset(*id).is_some()) {
-                    app.session.set_active(id);
+                    if app.session.is_selected(id) {
+                        app.session.set_active(id);
+                    } else {
+                        app.session.set_cursor(Some(id));
+                    }
                 }
                 app.catalog_flow.saved_library = json;
             }

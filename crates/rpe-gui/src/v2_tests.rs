@@ -567,7 +567,8 @@ fn gallery_arrows_range_and_open() {
     let mut h = gallery(app);
     h.key_press(egui::Key::ArrowRight);
     h.run_steps(5);
-    assert_eq!(h.state().session.active_id(), Some(ids[1]));
+    assert_eq!(h.state().session.cursor(), Some(ids[1]));
+    assert_eq!(h.state().session.selection(), &ids[..1]);
     h.input_mut().modifiers = egui::Modifiers::SHIFT;
     h.key_press(egui::Key::ArrowRight);
     h.run_steps(5);

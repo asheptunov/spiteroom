@@ -15,7 +15,10 @@ pub(super) struct Sweep {
     append: bool,
     remove: bool,
     crossed: bool,
+    /// The selection before a sweep over collections.
     initial: Vec<AssetId>,
+    /// The photo that was open at the press.
+    shown: Option<AssetId>,
 }
 
 pub(super) enum Items<'a> {
@@ -84,12 +87,14 @@ pub(super) fn activate(
             last: id,
             module,
             collection,
-            shift: mods.shift,
+            // With Ctrl or Cmd the run that starts here is added or removed.
+            shift: mods.shift && !mods.command,
             append: mods.command,
             remove: app.session.is_selected(id)
                 && (mods.command || app.session.selection_len() > 1),
             crossed: false,
             initial: Vec::new(),
+            shown: app.session.active_id(),
         });
     }
     if response.clicked() && !app.review.sweep.as_ref().is_some_and(|s| s.crossed) {
@@ -110,7 +115,9 @@ pub(super) fn activate(
         if !s.crossed {
             clear_activation(ui);
             s.crossed = true;
-            if s.remove || s.append {
+            if !collection {
+                start(app, &s);
+            } else if s.remove || s.append {
                 s.initial = app.session.selection().to_vec();
             }
         }
@@ -119,10 +126,26 @@ pub(super) fn activate(
         ui.ctx().request_repaint();
     }
     if release {
+        // Keyboard focus goes where the cursor went, as it does for a click.
+        if s.crossed && !collection && module == Module::Library {
+            app.review.grid.want_focus = Some(s.last);
+        }
         return !s.crossed && id == s.first;
     }
     app.review.sweep = Some(s);
     false
+}
+
+/// The photo pressed first anchors the run, so Shift and an arrow continue it.
+fn start(app: &mut RpeApp, s: &Sweep) {
+    if s.shift {
+        return;
+    }
+    if s.remove || s.append {
+        app.session.toggle_selected(s.first);
+    } else {
+        app.session.select_single(s.first);
+    }
 }
 
 fn apply(app: &mut RpeApp, s: &Sweep, items: Items<'_>) {
@@ -172,22 +195,26 @@ fn apply(app: &mut RpeApp, s: &Sweep, items: Items<'_>) {
                 app.session.select_range(order, s.last);
                 return;
             }
-            let Some(a) = order.iter().position(|id| *id == s.first) else {
+            if ![s.first, s.last].iter().all(|id| order.contains(id)) {
                 return;
-            };
-            let Some(b) = order.iter().position(|id| *id == s.last) else {
-                return;
-            };
-            order[a.min(b)..=a.max(b)].to_vec()
+            }
+            if s.remove || s.append {
+                app.session.extend_range(order, s.last);
+            } else {
+                app.session.select_range(order, s.last);
+            }
+            if !s.remove {
+                app.session.set_primary(Some(s.first));
+            } else if s.module == Module::Develop {
+                app.session.set_primary(s.shown);
+            }
+            return;
         }
     };
     if s.remove {
         let removed: HashSet<_> = range.into_iter().collect();
         app.session
             .select(s.initial.iter().copied().filter(|id| !removed.contains(id)));
-        if s.module == Module::Develop && app.session.active_id().is_none() {
-            app.session.select_single(s.first);
-        }
     } else {
         let mut seen = HashSet::new();
         app.session.select(
@@ -198,10 +225,6 @@ fn apply(app: &mut RpeApp, s: &Sweep, items: Items<'_>) {
                 .filter(|id| seen.insert(*id)),
         );
         app.session.set_active(s.first);
-    }
-    // The position is where the sweep has got to.
-    if !s.collection {
-        app.session.set_cursor(Some(s.last));
     }
 }
 
@@ -222,8 +245,10 @@ mod tests {
             append: true,
             remove: false,
             crossed: true,
-            initial: vec![ids[0]],
+            initial: vec![],
+            shown: Some(ids[0]),
         };
+        start(&mut app, &s);
         apply(&mut app, &s, Items::Strip(&ids));
         assert_eq!(
             app.session.selection(),
@@ -232,7 +257,13 @@ mod tests {
         s.last = ids[3];
         apply(&mut app, &s, Items::Strip(&ids));
         assert_eq!(app.session.selection(), &[ids[0], ids[2], ids[3]]);
+        // The pressed photo anchors what comes next.
+        app.session.select_range(&ids, ids[4]);
+        assert_eq!(app.session.selection(), &ids[2..5]);
+        // Shift sweeps from the anchor instead of the photo pressed.
+        app.session.select_single(ids[0]);
         s.shift = true;
+        s.append = false;
         apply(&mut app, &s, Items::Strip(&ids));
         assert_eq!(app.session.selection(), &ids[..4]);
     }

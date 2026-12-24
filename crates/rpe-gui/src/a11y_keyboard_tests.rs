@@ -28,7 +28,7 @@ fn open_select_edit_undo_export_and_return_without_a_pointer() {
 
         if preview {
             press(&mut h, Key::ArrowRight);
-            assert_eq!(h.state().session.active_id(), Some(ids[1]), "{why}");
+            assert_eq!(h.state().session.cursor(), Some(ids[1]), "{why}");
             press(&mut h, Key::Enter);
         } else {
             tab_to(&mut h, "1.arw");

@@ -156,7 +156,7 @@ impl RpeApp {
                 self.start_update_check(ctx, false);
             }
             if v2::enabled(ctx) && matches!(action, Action::CopyEdits | Action::PasteEdits) {
-                if let Some(id) = self.session.active_id() {
+                if let Some(id) = v2_library::cursor::photo(self) {
                     crate::transfer::run(self, ctx, id, action == Action::CopyEdits);
                 }
             }
