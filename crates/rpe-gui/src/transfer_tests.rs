@@ -43,6 +43,7 @@ fn profile_paste_copies_the_selected_highlight_mapping() {
     source.set_profile(rpe_core::Profile::Dcp(
         rpe_core::dcp::ProfileId::from_sha256([7; 32]),
     ));
+    source.creative_look = Some(rpe_core::dcp::LookId::from_sha256([9; 32]));
     source.dcp_camera_tone = true;
     assert!(source.dcp_highlights && source.dcp_camera_boundary);
     for (highlights, boundary) in [(true, true), (true, false), (false, false)] {
@@ -223,9 +224,11 @@ fn manual_noise_pastes_tuning_only_between_v2_photos() {
     assert!(dst.limit_color_spread);
     assert!(dst.smooth_color_steps);
     assert!(dst.limit_edge_tint);
+    assert!(dst.smooth_halo_guard);
     dst.limit_color_spread = false;
     dst.smooth_color_steps = false;
     dst.limit_edge_tint = false;
+    dst.smooth_halo_guard = false;
     dst.preserve_point_colors = false;
     dst.signed_color_guide = false;
     dst.align_xtrans_color = false;
@@ -238,6 +241,7 @@ fn manual_noise_pastes_tuning_only_between_v2_photos() {
     assert!(!dst.limit_color_spread);
     assert!(!dst.smooth_color_steps);
     assert!(!dst.limit_edge_tint);
+    assert!(!dst.smooth_halo_guard);
     assert!(dst.preserve_point_colors);
     assert!(dst.signed_color_guide);
     assert!(dst.align_xtrans_color);
@@ -252,10 +256,12 @@ fn manual_noise_pastes_tuning_only_between_v2_photos() {
     Arc::make_mut(&mut recipe.source).limit_color_spread = false;
     Arc::make_mut(&mut recipe.source).smooth_color_steps = false;
     Arc::make_mut(&mut recipe.source).limit_edge_tint = false;
+    Arc::make_mut(&mut recipe.source).smooth_halo_guard = false;
     recipe.apply(&mut dst);
     assert!(dst.limit_color_spread);
     assert!(dst.smooth_color_steps);
     assert!(dst.limit_edge_tint);
+    assert!(dst.smooth_halo_guard);
 }
 
 #[test]
@@ -291,6 +297,7 @@ fn transferring_only_mask_noise_updates_the_native_guide_on_v2() {
     assert!(dst.noise_before_local);
     assert!(!dst.smooth_camera_highlights);
     assert!(!dst.smooth_linear_highlights);
+    assert!(!dst.linear_color_adjust);
     assert!(!dst.bounded_sharpen);
     assert!(!dst.smooth_low_bit_edges);
     assert!(!dst.sharpen_before_output);
@@ -413,6 +420,7 @@ fn adaptive_tone_paste_preserves_revision_only_within_v2() {
         DevelopSettings {
             smooth_camera_highlights: true,
             smooth_linear_highlights: true,
+            linear_color_adjust: true,
             bounded_sharpen: true,
             smooth_low_bit_edges: true,
             sharpen_before_output: true,
@@ -420,6 +428,7 @@ fn adaptive_tone_paste_preserves_revision_only_within_v2() {
             smooth_color_steps: true,
             smooth_edge_support: true,
             limit_edge_tint: true,
+            smooth_halo_guard: true,
             normalize_short_neutral: true,
             profile_xy_white: true,
             ..legacy
@@ -427,6 +436,7 @@ fn adaptive_tone_paste_preserves_revision_only_within_v2() {
     );
     dst.smooth_camera_highlights = false;
     dst.smooth_linear_highlights = false;
+    dst.linear_color_adjust = false;
     dst.bounded_sharpen = false;
     dst.smooth_low_bit_edges = false;
     dst.sharpen_before_output = false;
@@ -436,6 +446,7 @@ fn adaptive_tone_paste_preserves_revision_only_within_v2() {
     assert_eq!(dst.adaptive_tone_version, Rev::LocalContrastV13);
     assert!(!dst.smooth_camera_highlights);
     assert!(!dst.smooth_linear_highlights);
+    assert!(!dst.linear_color_adjust);
     assert!(!dst.bounded_sharpen);
     assert!(!dst.smooth_low_bit_edges);
     assert!(!dst.sharpen_before_output);

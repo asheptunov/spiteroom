@@ -84,6 +84,7 @@ fn upgrade_selects_current_process_revisions_and_reset_keeps_them() {
             match_xtrans_preview: true,
             smooth_camera_highlights: true,
             smooth_linear_highlights: true,
+            linear_color_adjust: true,
             bounded_sharpen: true,
             smooth_low_bit_edges: true,
             sharpen_before_output: true,
@@ -91,6 +92,7 @@ fn upgrade_selects_current_process_revisions_and_reset_keeps_them() {
             smooth_color_steps: true,
             smooth_edge_support: true,
             limit_edge_tint: true,
+            smooth_halo_guard: true,
             normalize_short_neutral: true,
             profile_xy_white: true,
             ..legacy
@@ -117,6 +119,7 @@ fn upgrade_selects_current_process_revisions_and_reset_keeps_them() {
             match_xtrans_preview: true,
             smooth_camera_highlights: true,
             smooth_linear_highlights: true,
+            linear_color_adjust: true,
             bounded_sharpen: true,
             smooth_low_bit_edges: true,
             sharpen_before_output: true,
@@ -124,6 +127,7 @@ fn upgrade_selects_current_process_revisions_and_reset_keeps_them() {
             smooth_color_steps: true,
             smooth_edge_support: true,
             limit_edge_tint: true,
+            smooth_halo_guard: true,
             normalize_short_neutral: true,
             profile_xy_white: true,
             ..Default::default()
@@ -270,6 +274,19 @@ fn previous_continuous_color_waits_for_a_color_or_local_noise_edit() {
     assert!(!old.limit_edge_tint);
     rpe_core::develop::use_current_noise_filters(&mut old);
     assert!(old.limit_edge_tint);
+    assert!(old.smooth_halo_guard);
+
+    // Earlier V2 edits with smooth_edge_support wait for a Color or Local Noise edit.
+    let mut prior = DevelopSettings::default();
+    assert!(prior.upgrade_process());
+    prior.smooth_halo_guard = false;
+    let saved = prior.to_json().unwrap();
+    assert!(!saved.contains("smooth_halo_guard"));
+    let mut restored = DevelopSettings::from_json(&saved).unwrap();
+    assert!(restored.set_slider("exposure", 0.25));
+    assert!(!restored.smooth_halo_guard);
+    assert!(restored.set_slider("color_nr", 60.));
+    assert!(restored.smooth_halo_guard);
 }
 
 #[test]

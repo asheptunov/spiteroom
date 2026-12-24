@@ -37,6 +37,7 @@ impl Permit {
 impl Drop for Permit {
     fn drop(&mut self) {
         self.0.store(false, Ordering::Release);
+        crate::denoise_gate::watch(&self.0);
     }
 }
 impl Drop for Job {

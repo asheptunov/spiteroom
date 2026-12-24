@@ -14,6 +14,10 @@ Options:
           Base profile: `camera` (default look), `monochrome` (B&W), or `linear` (no base look)
       --dcp <FILE>
           Copy a matching local camera profile beside the catalog and use it for this V2 edit
+      --look <FILE>
+          Copy a local creative XMP look beside the catalog and apply it over a V2 DCP
+      --clear-look
+          Remove the creative XMP look from this edit
       --camera-tone <CAMERA_TONE>
           Use Camera default brightness and contrast with a V2 local profile that has no tone curve [possible values: true, false]
       --preserve-profile-hue <PRESERVE_PROFILE_HUE>

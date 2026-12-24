@@ -21,6 +21,7 @@ No user-facing changes yet.
 - Develop: In V2, turn on Recover fine detail to reduce false color along fine edges in Bayer and X-Trans RAW photos.
 - Develop: In V2, turn on Precision sharpening to bring out fine detail with fewer halos.
 - Develop: In V2, turn on Blend Local Noise to increase a mask’s noise reduction gradually without fading its other adjustments.
+- Develop: In V2, Saturation and Vibrance change colors while keeping subjects closer to their original brightness.
 - Develop: In V2 with the Camera default profile, turn on Smooth Vibrance for gentler color boosts across the photo or inside a mask.
 - Develop: In V2 with the Linear profile, turn on ProPhoto RGB to preserve more color in bright, saturated areas.
 - Develop: In V2, import SDR camera profiles (DCP), and use Camera tone and Preserve hue with profiles that have no tone curve.
@@ -45,6 +46,7 @@ No user-facing changes yet.
 - Develop: At 1:1, photo pixels stay aligned with screen pixels as you pan, keeping fine detail sharp.
 - Develop: Photos with a long edit history open without freezing the window.
 - Develop: Small RAW (sRAW, mRAW) and linear DNG files, which can’t be edited or exported, now show the camera’s preview instead of a pink, doubled picture.
+- Develop: On Windows PCs with NVIDIA cards, accelerated AI Denoise in two Spiteroom windows no longer risks freezing the PC; the second waits for the first.
 - Export: JPEG exports now include AI Denoise when it’s enabled for a photo.
 - Export: Exports can no longer overwrite an original photo, or a file added to the folder while a batch export is running.
 - Import: Importing burst frames as separate DNGs now keeps the original RAW file unless you choose to move it to the Trash/Recycle Bin.

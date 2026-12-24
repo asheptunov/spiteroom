@@ -111,6 +111,7 @@ fn linear_chroma_uses_working_primaries_and_preserves_y() {
             [1.; 4],
             ProcessVersion::V2,
             false,
+            false,
             &Calibration::default(),
         )
         .unwrap()

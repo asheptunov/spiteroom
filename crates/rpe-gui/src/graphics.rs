@@ -5,6 +5,9 @@
 //! allocated, and reached 1.8 GB overnight (#529). Direct3D 12 stayed flat.
 //! `WGPU_BACKEND=vulkan` still selects Vulkan.
 
+#[path = "graphics_loss.rs"]
+pub(crate) mod loss;
+
 use eframe::egui_wgpu::{WgpuConfiguration, WgpuSetup};
 use eframe::wgpu::{Adapter, Backend, DeviceType, PowerPreference, Surface};
 

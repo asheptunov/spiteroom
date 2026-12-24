@@ -61,6 +61,7 @@ mod camera_white;
 mod chroma;
 pub use chroma::render_chroma_working;
 mod blend_cache;
+mod color_adjust;
 pub mod demosaic;
 mod float_sharpen;
 mod xtrans_guide;
@@ -573,6 +574,8 @@ pub struct CpuRenderer {
     pub histogram_bins: usize,
     /// Verified local profile for this decoded RAW. Ignored for built-in looks.
     pub dcp: Option<std::sync::Arc<crate::dcp::ResolvedProfile>>,
+    /// Verified local creative XMP look for a V2 DCP edit. Ignored otherwise.
+    pub creative_look: Option<std::sync::Arc<crate::dcp::ResolvedLook>>,
     /// The look/slider-response constants the pipeline renders with. The
     /// default is the committed Lightroom-parity fit; only the calibration
     /// fitter (`examples/calibrate.rs`) supplies anything else.
@@ -584,6 +587,7 @@ impl Default for CpuRenderer {
         CpuRenderer {
             histogram_bins: 256,
             dcp: None,
+            creative_look: None,
             calibration: Calibration::default(),
         }
     }
@@ -1260,6 +1264,8 @@ struct ColorAdjust {
     chroma_gain: f32,
     /// Base-profile chroma-by-luma gains ([`Calibration::chroma_by_luma`]).
     chroma_by_luma: [f32; 4],
+    /// V2 linear-light Saturation/Vibrance pass when `linear_color_adjust` is active.
+    linear: Option<color_adjust::LinearColor>,
 }
 
 impl ColorAdjust {
@@ -1276,6 +1282,7 @@ impl ColorAdjust {
             chroma_by_luma,
             s.process_version,
             s.smooth_vibrance && crate::develop::supports_smooth_vibrance(s),
+            s.process_version == ProcessVersion::V2 && s.linear_color_adjust,
             calib,
         )
     }
@@ -1285,6 +1292,7 @@ impl ColorAdjust {
     /// chroma terms) and per-mask local adjustments (which pass the neutral
     /// `1.0` / `[1.0; 4]`), so local color can never fork from the calibrated
     /// global math. `None` when everything is neutral.
+    #[allow(clippy::too_many_arguments)]
     fn from_sliders(
         saturation: f32,
         vibrance: f32,
@@ -1292,6 +1300,7 @@ impl ColorAdjust {
         chroma_by_luma: [f32; 4],
         version: ProcessVersion,
         smooth: bool,
+        linear_adjust: bool,
         calib: &Calibration,
     ) -> Option<ColorAdjust> {
         (saturation != 0.0 || vibrance != 0.0 || chroma_gain != 1.0 || chroma_by_luma != [1.0; 4])
@@ -1317,6 +1326,9 @@ impl ColorAdjust {
                         * sat
                             .abs()
                             .powf(Calibration::signed(calib.saturation_gamma, sat));
+                let linear = linear_adjust
+                    .then(|| color_adjust::LinearColor::new(saturation, vibrance, smooth))
+                    .flatten();
                 // Both fitted factors can go negative near their lower stops.
                 // In V2 a fully desaturated pixel must stay gray even where
                 // negative Vibrance would make the product positive again.
@@ -1335,6 +1347,7 @@ impl ColorAdjust {
                     }),
                     chroma_gain,
                     chroma_by_luma,
+                    linear,
                 }
             })
     }
@@ -1366,6 +1379,15 @@ impl ColorAdjust {
         let (i, f) = (t as usize, t - t.floor());
         let by_luma =
             self.chroma_by_luma[i] + (self.chroma_by_luma[i + 1] - self.chroma_by_luma[i]) * f;
+        if let Some(linear) = &self.linear {
+            let base_f = (self.chroma_gain * by_luma).max(0.0);
+            let base = if base_f != 1.0 {
+                std::array::from_fn(|i| (luma + (rgb[i] - luma) * base_f).clamp(0.0, 1.0))
+            } else {
+                rgb
+            };
+            return linear.apply(base);
+        }
         let vib_f = if self.vibrance_coeff != 0.0 {
             let mx = rgb[0].max(rgb[1]).max(rgb[2]);
             let mn = rgb[0].min(rgb[1]).min(rgb[2]);
@@ -1680,6 +1702,7 @@ impl<'a> LocalPass<'a> {
             [1.0; 4],
             settings.process_version,
             a.smooth_vibrance && crate::develop::supports_smooth_vibrance(settings),
+            settings.process_version == ProcessVersion::V2 && settings.linear_color_adjust,
             calib,
         );
         let sharpen = if settings.uses_float_sharpen() {
@@ -2521,6 +2544,36 @@ impl<'a> DisplayPipeline<'a> {
         } else {
             None
         };
+        let creative = if let Some(look_id) = settings.creative_look {
+            if settings.process_version != ProcessVersion::V2
+                || !matches!(settings.profile, Profile::Dcp(_))
+            {
+                return Err(CoreError::Profile(
+                    "A creative look requires V2 and a local camera profile.".into(),
+                ));
+            }
+            let resolved = renderer
+                .creative_look
+                .as_deref()
+                .filter(|r| r.id() == look_id)
+                .ok_or_else(|| {
+                    CoreError::Profile(
+                        "The selected creative look is unavailable. Select it again.".into(),
+                    )
+                })?;
+            Some(resolved.look())
+        } else {
+            None
+        };
+        let mut dcp = dcp;
+        if let (Some(transform), Some(cl)) = (dcp.as_mut(), creative) {
+            transform.attach_creative_look(&cl.table);
+        }
+        let creative_curve = creative.map(|cl| {
+            let xs: Vec<f32> = cl.tone_curve.iter().map(|p| p[0]).collect();
+            let ys: Vec<f32> = cl.tone_curve.iter().map(|p| p[1]).collect();
+            MonotoneSpline::new(&xs, &ys)
+        });
         // The profile's own curve always wins, even for a hand-edited recipe.
         let camera_tone =
             settings.dcp_camera_tone && dcp.as_ref().is_some_and(|p| !p.prepared.has_tone_curve());
@@ -2567,8 +2620,11 @@ impl<'a> DisplayPipeline<'a> {
             cam2rgb = color::mat3_mul(&[weights, weights, weights], &cam2rgb);
         }
         let slider_tone = ToneCurve::from_settings(settings, calib);
-        let has_sliders = slider_tone.is_some() || dehaze_amount != 0.;
+        let has_sliders = creative_curve.is_some() || slider_tone.is_some() || dehaze_amount != 0.;
         let adjust = |mut value: f32| {
+            if let Some(curve) = &creative_curve {
+                value = curve.eval(value).clamp(0.0, 1.0);
+            }
             if dehaze_amount != 0.0 {
                 value = if dehaze_amount > 0.0 {
                     ((value - dehaze_amount) / (1.0 - dehaze_amount)).clamp(0.0, 1.0)

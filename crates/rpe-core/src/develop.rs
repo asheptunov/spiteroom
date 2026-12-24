@@ -1064,6 +1064,11 @@ pub struct DevelopSettings {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub profile_xy_white: bool,
 
+    /// Content-addressed local creative XMP look applied on top of a V2 DCP (#587).
+    /// Separate from the selected DCP; never substitutes a base profile by name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub creative_look: Option<crate::dcp::LookId>,
+
     /// Use Camera default exposure and contrast with a V2 local profile
     /// that does not supply a tone curve. Older edits remain unchanged.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -1115,6 +1120,9 @@ pub struct DevelopSettings {
     /// Gentler positive Vibrance on V2 Camera. Omitted on older edits.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub smooth_vibrance: bool,
+    /// V2 opt-in for linear-light Saturation and Vibrance (#496). Omitted on older edits.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub linear_color_adjust: bool,
     pub saturation: f32,
 
     /// Dehaze, -100..=100 (+ cuts haze, − adds it). `#[serde(default)]` so
@@ -1198,6 +1206,10 @@ pub struct DevelopSettings {
     /// a brightness edge. Older continuous Color edits opt in on adjustment.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub limit_edge_tint: bool,
+    /// Use full box luminance extrema and smooth chroma-aware edge gating
+    /// during native Color NR to eliminate block-grid halo artifacts (#480).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub smooth_halo_guard: bool,
 
     /// V2 protection for small color transitions under Color NR, 0..=100.
     #[serde(
@@ -1270,6 +1282,7 @@ impl Default for DevelopSettings {
             profile: Profile::default(),
             working_space: WorkingSpace::LinearSrgb,
             profile_xy_white: false,
+            creative_look: None,
             dcp_camera_tone: false,
             dcp_preserve_hue: false,
             dcp_highlights: false,
@@ -1286,6 +1299,7 @@ impl Default for DevelopSettings {
             blacks: 0.0,
             vibrance: 0.0,
             smooth_vibrance: false,
+            linear_color_adjust: false,
             saturation: 0.0,
             dehaze: 0.0,
             color_grade: ColorGrade::default(),
@@ -1306,6 +1320,7 @@ impl Default for DevelopSettings {
             smooth_color_steps: false,
             smooth_edge_support: false,
             limit_edge_tint: false,
+            smooth_halo_guard: false,
             color_detail: default_nr_midpoint(),
             color_smoothness: default_nr_midpoint(),
             luma_nr: 0.0,
@@ -1379,6 +1394,7 @@ pub fn reset_defaults(edit: &DevelopSettings) -> DevelopSettings {
         profile_xy_white: edit.profile_xy_white,
         smooth_camera_highlights: edit.smooth_camera_highlights,
         smooth_linear_highlights: edit.smooth_linear_highlights,
+        linear_color_adjust: edit.linear_color_adjust,
         normalize_short_neutral: edit.normalize_short_neutral,
         protect_color_fringes: edit.protect_color_fringes,
         preserve_point_colors: edit.preserve_point_colors,
@@ -1390,6 +1406,7 @@ pub fn reset_defaults(edit: &DevelopSettings) -> DevelopSettings {
         smooth_color_steps: edit.smooth_color_steps,
         smooth_edge_support: edit.smooth_edge_support,
         limit_edge_tint: edit.limit_edge_tint,
+        smooth_halo_guard: edit.smooth_halo_guard,
         smooth_mottling: edit.smooth_mottling,
         smooth_bayer_shadows: edit.smooth_bayer_shadows,
         bounded_sharpen: edit.bounded_sharpen,
@@ -1411,6 +1428,7 @@ impl DevelopSettings {
     pub fn set_profile(&mut self, profile: Profile) {
         if self.profile != profile {
             self.profile = profile;
+            self.creative_look = None;
             self.dcp_camera_tone = false;
             self.dcp_preserve_hue = false;
             self.dcp_highlights =
@@ -1516,6 +1534,7 @@ impl DevelopSettings {
                 self.profile_xy_white = true;
                 self.smooth_camera_highlights = true;
                 self.smooth_linear_highlights = true;
+                self.linear_color_adjust = true;
                 self.normalize_short_neutral = true;
                 self.bounded_sharpen = true;
                 self.smooth_low_bit_edges = true;
@@ -1547,6 +1566,9 @@ impl DevelopSettings {
         if self.process_version == ProcessVersion::V2 {
             if self.smooth_color_steps {
                 self.limit_edge_tint = true;
+                if self.smooth_edge_support {
+                    self.smooth_halo_guard = true;
+                }
             }
             self.protect_color_fringes = true;
             self.preserve_point_colors = true;

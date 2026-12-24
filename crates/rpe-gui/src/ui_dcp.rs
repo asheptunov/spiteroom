@@ -64,6 +64,16 @@ pub(crate) fn check(app: &RpeApp, target: AssetId, next: &DevelopSettings) -> Re
         store(app)?
             .validate(id, &input(app, target)?)
             .map_err(|e| e.to_string())?;
+        if let Some(look_id) = next.creative_look {
+            let catalog_path = app
+                .session
+                .catalog
+                .path()
+                .ok_or_else(|| NO_STORE.to_string())?;
+            rpe_catalog::look::LookStore::for_catalog(catalog_path)
+                .name(look_id)
+                .map_err(|e| e.to_string())?;
+        }
     }
     Ok(())
 }

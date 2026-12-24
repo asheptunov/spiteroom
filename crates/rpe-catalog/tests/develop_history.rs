@@ -128,6 +128,7 @@ fn local_noise_saves_both_revisions_and_history_restores_old_v2() {
     assert!(!restored.limit_color_spread);
     assert!(!restored.smooth_color_steps);
     assert!(!restored.limit_edge_tint);
+    assert!(!restored.smooth_halo_guard);
     assert!(!restored.normalize_short_neutral);
     assert!(!restored.profile_xy_white);
     assert_eq!(restored.masks[0].adjustments.noise, 60.);
@@ -387,6 +388,7 @@ fn process_upgrade_is_atomic_and_reversible_across_reopen() {
             match_xtrans_preview: true,
             smooth_camera_highlights: true,
             smooth_linear_highlights: true,
+            linear_color_adjust: true,
             bounded_sharpen: true,
             smooth_low_bit_edges: true,
             sharpen_before_output: true,
@@ -394,6 +396,7 @@ fn process_upgrade_is_atomic_and_reversible_across_reopen() {
             smooth_color_steps: true,
             smooth_edge_support: true,
             limit_edge_tint: true,
+            smooth_halo_guard: true,
             normalize_short_neutral: true,
             profile_xy_white: true,
             ..original.clone()
