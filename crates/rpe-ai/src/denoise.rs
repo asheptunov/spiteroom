@@ -1,5 +1,8 @@
 //! Pinned SCUNet real-photo model and cross-platform ONNX session.
-use crate::{AiError, ModelSpec};
+use crate::{
+    denoise_turn::{self, Turn},
+    AiError, ModelSpec,
+};
 use ort::{ep, session::Session, value::Tensor};
 use std::{
     path::{Path, PathBuf},
@@ -31,6 +34,8 @@ pub trait Backend {
 pub struct Model {
     runtime: Runtime,
     pub provider: String,
+    /// Last, so the graphics memory is free before the turn ends.
+    _turn: Option<Turn>,
 }
 enum Runtime {
     Native(Session),
@@ -49,6 +54,11 @@ impl Model {
         if cancel.load(Ordering::Relaxed) {
             return Err(AiError::Inference("denoise canceled".into()));
         }
+        let turn = if cpu_only {
+            None
+        } else {
+            denoise_turn::wait(&cancel)?
+        };
         if cfg!(windows) && !cpu_only && allow_rtx {
             if let Some(dir) = path.parent().filter(|p| crate::rtx_store::present(p)) {
                 if let Some(graph) = crate::rtx_store::bundled_graph().filter(|p| p.is_file()) {
@@ -64,6 +74,7 @@ impl Model {
                             return Ok(Self {
                                 runtime: Runtime::Isolated(process),
                                 provider: "TensorRT RTX".into(),
+                                _turn: turn,
                             })
                         }
                         Err(error) if cancel.load(Ordering::Relaxed) => return Err(error),
@@ -98,13 +109,16 @@ impl Model {
                             "Core ML"
                         }
                         .into(),
+                        _turn: turn,
                     });
                 }
             }
         }
+        drop(turn);
         Ok(Self {
             runtime: Runtime::Native(session(path, None)?),
             provider: "CPU".into(),
+            _turn: None,
         })
     }
     pub fn is_isolated(&self) -> bool {

@@ -153,6 +153,10 @@ fn verified_model_export_matches_render_with_the_generated_plate() {
     let dir = tempfile::tempdir().unwrap();
     let ai = job(dir.path(), "real", 100.);
     let gate = Arc::new(denoise_job::DenoiseGate::default());
+    let (idle, second) = (
+        gate.clone(),
+        rpe_ai::denoise_store::verified(Path::new(&models)),
+    );
     let (tx, rx) = mpsc::channel();
     let mut worker = Exporter::default();
     worker.start_with_plate(
@@ -171,6 +175,17 @@ fn verified_model_export_matches_render_with_the_generated_plate() {
     let output = fs::read(&ai.dest).unwrap();
     assert_eq!(output, expected(&ai, Some(rx.recv().unwrap())));
     assert_ne!(output, expected(&ai, None));
+
+    // The exporter's model is now idle but still loaded. It must make way for another.
+    let cancel = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let stop = cancel.clone();
+    thread::spawn(move || {
+        thread::sleep(Duration::from_secs(120));
+        stop.store(true, Ordering::Relaxed);
+    });
+    rpe_ai::denoise::Model::load_cancellable(&second.unwrap(), false, true, cancel)
+        .expect("an idle model gives up the graphics card");
+    drop(idle);
 }
 
 #[test]

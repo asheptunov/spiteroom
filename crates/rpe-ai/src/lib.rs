@@ -27,6 +27,7 @@ pub mod denoise_process;
 pub mod denoise_session;
 pub mod denoise_store;
 pub mod denoise_tiles;
+pub mod denoise_turn;
 pub mod denoise_worker;
 pub mod fdncnn;
 pub mod fetch;
