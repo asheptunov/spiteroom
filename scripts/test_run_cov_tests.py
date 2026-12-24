@@ -44,6 +44,13 @@ class RunCovTestsUnitTest(unittest.TestCase):
         p2 = run_cov_tests.resolve_cov_target_dir(root, {"CARGO_TARGET_DIR": p1})
         self.assertEqual(p1, p2)
 
+    def test_parse_args_no_coverage_omits_report_flags(self) -> None:
+        args = run_cov_tests.parse_args(["--repo-root", "/repo", "--no-coverage"])
+        self.assertTrue(args.no_coverage)
+        self.assertEqual(args.cobertura_out, "")
+        with self.assertRaises(SystemExit):
+            run_cov_tests.parse_args(["--repo-root", "/repo"])
+
 
 if __name__ == "__main__":
     unittest.main()

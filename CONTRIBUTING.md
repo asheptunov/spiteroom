@@ -194,7 +194,11 @@ scripts/ci-local.sh --list
 
 Full mode skips `quick-test` (which stays in `--fast` and `--list`) because
 `test` already runs the full workspace test suite, doc tests, and hermetic shell
-tests. See the **Running CI locally** section of [`docs/TESTING.md`](docs/TESTING.md)
+tests. Coverage instrumentation in `test` is diff-scoped: when no covered crate
+`.rs` file (any workspace crate other than `rpe-cli`/`rpe-gui`) or coverage
+harness file changed against `--base`, `test` runs the full workspace suite
+uninstrumented (pass `--coverage` or `RPE_FORCE_COVERAGE=1` to force coverage).
+See the **Running CI locally** section of [`docs/TESTING.md`](docs/TESTING.md)
 for details (fixture fetch, required tools, and the PR-gate reproduction).
 
 ### Build cache (sccache) — recommended per-machine setup
