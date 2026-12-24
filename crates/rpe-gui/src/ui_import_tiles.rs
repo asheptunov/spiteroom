@@ -104,11 +104,15 @@ pub(super) fn grid(
     let width = (bounds.width() - 17.).max(1.);
     let size = crate::v2_library::grid_keys::size(&ctx, true);
     let cols = ((width / size) as usize).max(1);
-    let target = cmd.and_then(|cmd| keyboard(&mut h, ov, cols, cmd));
     let cell = vec2(
         ((width + gap) / cols as f32 - gap).floor().max(1.),
         153. * size / 175.,
     );
+    let page = (bounds.height() / (cell.y + gap)).floor().max(1.) as usize;
+    let target = cmd.and_then(|cmd| {
+        crate::keymap::grid::consume(&ctx);
+        keyboard(&mut h, ov, (cols, page), cmd)
+    });
     let mut hit = false;
     let stride = cell.y + gap;
     let rows = ov.rows.len().div_ceil(cols);
@@ -139,7 +143,8 @@ pub(super) fn grid(
                         let dup = c.already_imported;
                         let (tile, check) = ui
                             .push_id(i, |ui| {
-                                paint(ui, thumbs, c, *checked, h.ids.contains(&i), cell)
+                                let marks = (h.ids.contains(&i), h.cursor == Some(i));
+                                paint(ui, thumbs, c, *checked, marks, cell)
                             })
                             .inner;
                         let over = ui.rect_contains_pointer(tile.rect);
@@ -179,7 +184,7 @@ fn paint(
     thumbs: &mut ThumbStore,
     c: &rpe_catalog::ScanCandidate,
     checked: bool,
-    selected: bool,
+    (selected, cursor): (bool, bool),
     size: egui::Vec2,
 ) -> (Response, Response) {
     let (rect, r) = ui.allocate_exact_size(size, Sense::click());
@@ -232,20 +237,16 @@ fn paint(
     });
     let edge = ui.ctx().animate_bool_with_time(
         r.id.with("edge"),
-        selected || r.has_focus(),
+        selected,
         if last == frame.checked_sub(1) {
             duration
         } else {
             0.
         },
     );
-    p.rect_filled(rect, 9, ink.gamma_multiply(0.10 * edge + 0.055 * hover));
-    p.rect_stroke(
-        rect.shrink(0.75),
-        9,
-        Stroke::new(1. + edge, ink.gamma_multiply(0.65 * edge + 0.19 * hover)),
-        StrokeKind::Inside,
-    );
+    // As in the gallery: highlighted is filled, the cursor is an outline.
+    let ringed = cursor || r.has_focus();
+    crate::v2_library::cursor::marks(ui, rect, edge, hover, ringed);
     let bright = blend("checked", checked);
     if let Some(tex) = tex {
         let dest = Rect::from_center_size(
@@ -319,7 +320,7 @@ fn paint(
 
 #[test]
 fn import_navigation_keeps_checks_independent() {
-    use crate::keymap::grid::GridAction;
+    use crate::keymap::grid::{GridAction, Step};
     let mut flow = crate::import_flow::ImportFlow::new();
     flow.open();
     let ov = flow.overlay.as_mut().unwrap();
@@ -340,20 +341,33 @@ fn import_navigation_keeps_checks_independent() {
         keyboard(
             &mut h,
             ov,
-            3,
+            (3, 2),
             GridAction::Move {
-                dx: 1,
-                dy: 0,
+                to: Step::By { dx: 1, dy: 0 },
                 extend,
+                keep: false,
             },
         );
     }
     assert_eq!(h.ids.len(), 2);
     assert!(!ov.rows.iter().any(|r| r.1));
-    keyboard(&mut h, ov, 3, GridAction::Activate);
+    keyboard(&mut h, ov, (3, 2), GridAction::Activate);
     assert_eq!(ov.rows.iter().filter(|r| r.1).count(), 2);
-    keyboard(&mut h, ov, 3, GridAction::All);
+    // Ctrl moves the cursor alone, and Ctrl+Shift adds to the highlight.
+    let keys = |to, extend| GridAction::Move {
+        to,
+        extend,
+        keep: true,
+    };
+    keyboard(&mut h, ov, (3, 2), keys(Step::End, false));
+    assert_eq!((h.cursor, h.ids.len()), (Some(5), 2));
+    keyboard(&mut h, ov, (3, 2), GridAction::Toggle);
+    keyboard(&mut h, ov, (3, 2), keys(Step::Home, false));
+    assert_eq!((h.cursor, h.ids.len()), (Some(0), 3));
+    keyboard(&mut h, ov, (3, 2), keys(Step::By { dx: 1, dy: 0 }, true));
+    assert!(h.ids.contains(&5) && h.ids.contains(&1));
+    keyboard(&mut h, ov, (3, 2), GridAction::All);
     assert_eq!(h.ids.len(), 5);
-    keyboard(&mut h, ov, 3, GridAction::Activate);
+    keyboard(&mut h, ov, (3, 2), GridAction::Activate);
     assert!(!ov.rows.iter().any(|r| r.1));
 }

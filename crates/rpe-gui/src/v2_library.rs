@@ -17,6 +17,8 @@ mod review;
 #[path = "v2_library_select.rs"]
 mod select;
 pub(crate) use select::compare_button;
+#[path = "v2_library_cursor.rs"]
+pub(crate) mod cursor;
 #[path = "v2_grid_keys.rs"]
 pub(crate) mod grid_keys;
 #[path = "v2_library_strips.rs"]
@@ -157,6 +159,21 @@ pub(crate) fn grid(app: &mut RpeApp, ui: &mut egui::Ui) {
     }
     let sections = app.group_sections(&visible);
     spill(ui, |ui| tiles::gallery(app, ui, &sections));
+    app.review.grid.shown = sections;
+}
+
+/// The gallery focuses and scrolls to the cursor when it comes back from a
+/// photo, however the photo was left.
+pub(crate) fn note_photo(app: &mut RpeApp) {
+    app.review.grid.in_photo = true;
+}
+
+/// A collection overview shows no photos, so a key there must not rate the
+/// hidden cursor photo.
+pub(crate) fn marks_blocked(app: &RpeApp) -> bool {
+    app.review.collections
+        && app.browse.library_filter().is_none()
+        && app.session.selection_len() == 0
 }
 
 pub(crate) fn panel(app: &mut RpeApp, side: Side, ui: &mut egui::Ui) {
@@ -339,7 +356,7 @@ pub(crate) fn fade_edges(ui: &egui::Ui, outer: egui::Rect, gap: f32, height: f32
 }
 
 // A bulk action in a filtered view must never include hidden photos.
-fn keep_visible(app: &mut RpeApp) {
+pub(super) fn keep_visible(app: &mut RpeApp) {
     let visible: std::collections::HashSet<_> = app.visible_asset_ids().into_iter().collect();
     let ids: Vec<_> = app
         .session
@@ -349,7 +366,10 @@ fn keep_visible(app: &mut RpeApp) {
         .filter(|id| visible.contains(id))
         .collect();
     if ids.len() != app.session.selection_len() {
+        // The gallery finds the nearest survivor for a hidden cursor itself.
+        let cursor = app.session.cursor();
         app.session.select(ids);
+        app.session.set_cursor(cursor);
     }
 }
 

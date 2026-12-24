@@ -1,5 +1,5 @@
 use super::{tiles::Row, *};
-use crate::keymap::grid::{self, GridAction};
+use crate::keymap::grid::{self, GridAction, Step};
 use egui::{Context, Id, Ui};
 fn key(import: bool) -> Id {
     Id::new(("thumbnail size", import))
@@ -21,21 +21,10 @@ pub(crate) fn slider(ui: &mut Ui, import: bool) {
         }
     });
 }
-pub(super) fn gallery(app: &mut RpeApp, ui: &Ui, rows: &[Row<'_>], cols: usize) -> Option<usize> {
-    if app.import_flow.overlay.is_some()
-        || app.overlays.settings.is_some()
-        || app.overlays.delete_prompt.is_some()
-        || app.overlays.asking_about_originals()
-        || app.review.add.is_some()
-        || crate::transfer::open(ui.ctx())
-        || ui.ctx().memory(|m| m.focused().is_some())
-    {
-        return None;
-    }
-    let cmd = grid::read(ui.ctx(), &app.settings_flow.keymap)?;
+/// The photos on screen, each once, with the row each sits in.
+fn flatten(rows: &[Row<'_>]) -> (Vec<AssetId>, Vec<usize>) {
     let mut seen = std::collections::HashSet::new();
-    let mut order = vec![];
-    let mut locations = vec![];
+    let (mut order, mut locations) = (vec![], vec![]);
     for (row, items) in rows.iter().enumerate() {
         if let Row::Tiles(ids) = items {
             for &id in *ids {
@@ -46,53 +35,251 @@ pub(super) fn gallery(app: &mut RpeApp, ui: &Ui, rows: &[Row<'_>], cols: usize) 
             }
         }
     }
-    if order.is_empty() {
-        return None;
+    (order, locations)
+}
+
+fn row_of(rows: &[Row<'_>], id: AssetId, hint: usize) -> Option<usize> {
+    let holds = |row: &usize| matches!(rows.get(*row), Some(Row::Tiles(ids)) if ids.contains(&id));
+    Some(hint)
+        .filter(holds)
+        .or_else(|| (0..rows.len()).find(holds))
+}
+
+/// Up and down keep the column, stopping at the last photo of a short row.
+fn vertical(locations: &[usize], at: usize, rows: isize) -> usize {
+    let starts: Vec<_> = (0..locations.len())
+        .filter(|&i| i == 0 || locations[i] != locations[i - 1])
+        .collect();
+    let row = starts.partition_point(|&s| s <= at) - 1;
+    let to = row.saturating_add_signed(rows).min(starts.len() - 1);
+    if to == row {
+        return at;
     }
+    let end = starts.get(to + 1).copied().unwrap_or(locations.len());
+    (starts[to] + at - starts[row]).min(end - 1)
+}
+
+/// Keep the cursor on a photo that is on screen.
+fn settle(app: &mut RpeApp, ctx: &Context, rows: &[Row<'_>]) {
+    let Some(cursor) = app.session.cursor() else {
+        return;
+    };
+    if let Some(row) = row_of(rows, cursor, app.review.grid.row) {
+        app.review.grid.row = row;
+        return;
+    }
+    let (order, _) = flatten(rows);
+    let present = order.iter().copied().collect();
+    let next = cursor::nearest(&app.review.grid.shown, cursor, &present)
+        .or_else(|| order.first().copied());
+    // The old tile is gone, so take keyboard focus along if it had it.
+    if app.review.grid.on_tile(ctx) {
+        app.review.grid.want_focus = next;
+    }
+    app.session.set_cursor(next);
+    app.review.grid.reveal = true;
+}
+
+pub(super) fn gallery(app: &mut RpeApp, ui: &Ui, rows: &[Row<'_>], cols: usize) -> Option<usize> {
+    settle(app, ui.ctx(), rows);
+    if std::mem::take(&mut app.review.grid.in_photo) {
+        app.review.grid.reveal = true;
+        app.review.grid.want_focus = app.session.cursor();
+    }
+    if std::mem::replace(&mut app.review.grid.cols, cols) != cols {
+        app.review.grid.reveal = true;
+    }
+    let blocked = app.import_flow.overlay.is_some()
+        || app.overlays.settings.is_some()
+        || app.overlays.delete_prompt.is_some()
+        || app.overlays.asking_about_originals()
+        || app.review.add.is_some()
+        || crate::transfer::open(ui.ctx())
+        || !app.review.grid.owns_keys(ui.ctx());
+    if !blocked {
+        keys(app, ui.ctx(), rows, cols);
+    }
+    let cursor = app.session.cursor()?;
+    let row = row_of(rows, cursor, app.review.grid.row)?;
+    app.review.grid.row = row;
+    std::mem::take(&mut app.review.grid.reveal).then_some(row)
+}
+
+fn keys(app: &mut RpeApp, ctx: &Context, rows: &[Row<'_>], cols: usize) {
+    let Some(cmd) = grid::read(ctx, &app.settings_flow.keymap) else {
+        return;
+    };
+    let (order, locations) = flatten(rows);
+    if order.is_empty() {
+        return;
+    }
+    grid::consume(ctx);
     let current = app
         .session
-        .active_id()
+        .cursor()
         .and_then(|id| order.iter().position(|&x| x == id));
     let mut at = current.unwrap_or(0);
     let text = match cmd {
         GridAction::All => {
             app.session.select_all(&order);
-            return None;
+            return;
         }
-        GridAction::Move { dx, dy, extend } => {
-            at = grid::step(current, order.len(), cols, dx, dy);
-            if dy != 0 && current.is_some() {
-                let row = locations[current?];
-                let col = current? - locations.partition_point(|&r| r < row);
-                let boundary = if dy > 0 {
-                    locations.partition_point(|&r| r <= row)
-                } else {
-                    locations.partition_point(|&r| r < row).saturating_sub(1)
-                };
-                if let Some(&target) = locations.get(boundary) {
-                    at = (locations.partition_point(|&r| r < target) + col)
-                        .min(locations.partition_point(|&r| r <= target) - 1);
-                }
-            }
-            if extend {
-                app.session.select_range(&order, order[at]);
-                "Extend selection"
-            } else {
-                app.session.select_single(order[at]);
-                "Select photo"
-            }
+        GridAction::Move { to, extend, keep } => {
+            let page = app.review.grid.page.max(1) as isize;
+            at = match (current, to) {
+                (Some(i), Step::By { dy, .. }) if dy != 0 => vertical(&locations, i, dy),
+                (Some(i), Step::Page(d)) => vertical(&locations, i, d * page),
+                _ => grid::step(current, order.len(), cols, 1, to),
+            };
+            travel(app, &order, order[at], extend, keep)
         }
         GridAction::Toggle => {
             app.session.toggle_selected(order[at]);
             "Toggle selection"
         }
         GridAction::Activate => {
-            app.session.select_single(order[at]);
-            app.session.enter_module(Module::Develop);
-            close(ui.ctx());
+            open(app, order[at]);
+            close(ctx);
             "Open photo"
         }
     };
-    crate::cull_toast::action(ui.ctx(), || text.into());
-    Some(locations[at])
+    app.review.grid.reveal = true;
+    app.review.grid.want_focus = Some(order[at]);
+    crate::cull_toast::action(ctx, || text.into());
+}
+
+/// Arrows move and select, Shift extends from the anchor, and Ctrl or Cmd
+/// moves the cursor alone.
+fn travel(
+    app: &mut RpeApp,
+    order: &[AssetId],
+    id: AssetId,
+    extend: bool,
+    keep: bool,
+) -> &'static str {
+    if extend {
+        let before = keep.then(|| app.session.selection().to_vec());
+        app.session.select_range(order, id);
+        if let Some(before) = before {
+            app.session.also_select(&before);
+        }
+        "Extend selection"
+    } else if keep {
+        app.session.set_cursor(Some(id));
+        "Move"
+    } else {
+        app.session.select_single(id);
+        "Select photo"
+    }
+}
+
+/// Show `id`, keeping a selection it is part of.
+fn open(app: &mut RpeApp, id: AssetId) {
+    app.session.set_active(id);
+    app.session.enter_module(Module::Develop);
+}
+
+/// The Photos lens follows the gallery's rules in one column. Runs ahead of
+/// the keymap and takes the keys it uses. Left, Right and Space keep their
+/// photo meanings until the keyboard is in the lens or Ctrl or Shift is held.
+pub(crate) fn strip(app: &mut RpeApp, ctx: &Context) {
+    if !app.review.grid.strip_shown(ctx) {
+        // Without the lens there is no position apart from the photo shown.
+        app.session.set_cursor(app.session.active_id());
+        return;
+    }
+    if app.crop_edit().is_some() {
+        // Space drags the crop view, so a tile must not also take it.
+        if app.review.grid.on_tile(ctx) {
+            ctx.memory_mut(|m| {
+                if let Some(id) = m.focused() {
+                    m.surrender_focus(id);
+                }
+            });
+        }
+        return;
+    }
+    if !app.review.grid.owns_keys(ctx) {
+        return;
+    }
+    let Some(cmd) = grid::read(ctx, &app.settings_flow.keymap) else {
+        return;
+    };
+    let on_tile = app.review.grid.on_tile(ctx);
+    let held = ctx.input(|i| i.modifiers.command || i.modifiers.shift);
+    let order = app.review.order(app);
+    let shown = app.session.active_id();
+    let current = app
+        .session
+        .cursor()
+        .or(shown)
+        .and_then(|id| order.iter().position(|&x| x == id));
+    let Some(mut at) = current.or((!order.is_empty()).then_some(0)) else {
+        return;
+    };
+    let mut focus = true;
+    let text = match cmd {
+        GridAction::All => return,
+        GridAction::Toggle if !held && !on_tile => return,
+        GridAction::Activate if !on_tile => return,
+        GridAction::Move { to, extend, keep } => {
+            focus = on_tile || held || !matches!(to, Step::By { dy: 0, .. });
+            let page = app.review.grid.page.max(1);
+            at = grid::step(current, order.len(), 1, page, to);
+            travel(app, &order, order[at], extend, keep)
+        }
+        GridAction::Toggle => {
+            app.session.toggle_selected(order[at]);
+            app.session.set_primary(shown);
+            "Toggle selection"
+        }
+        GridAction::Activate => {
+            app.session.set_active(order[at]);
+            "Switch photo"
+        }
+    };
+    grid::consume(ctx);
+    if focus {
+        app.review.grid.want_focus = Some(order[at]);
+    }
+    crate::cull_toast::action(ctx, || text.into());
+}
+
+/// Escape drops a multiple selection in the Photos lens before closing it.
+pub(crate) fn strip_escape(app: &mut RpeApp, ctx: &Context) -> bool {
+    let many = app.session.selection_len() > 1;
+    if app.session.module() != Module::Develop
+        || !many
+        || !app.review.grid.strip_shown(ctx)
+        || app.crop_edit().is_some()
+        || app.mask_edit().is_some()
+    {
+        return false;
+    }
+    let shown = app.session.active_id();
+    app.session.select([]);
+    app.session.set_primary(shown);
+    true
+}
+
+pub(crate) fn is_mark(action: Action) -> bool {
+    matches!(action, Action::Rate(_) | Action::Flag(_) | Action::Label(_))
+}
+
+/// The gallery takes rating, flag and label keys too. They are bound under
+/// Develop, which is where the rest of that context stays.
+pub(crate) fn marks(app: &mut RpeApp, ctx: &Context) {
+    if egui::Popup::is_any_open(ctx) || ctx.any_popup_open() {
+        return;
+    }
+    let context = InputContext::Develop;
+    for action in crate::keymap::grid::unowned(&app.settings_flow.keymap, context, ctx) {
+        if !is_mark(action) || super::marks_blocked(app) {
+            continue;
+        }
+        if let Some(id) = app.mark_anchor().map(|a| a.id) {
+            super::apply_mark(app, action);
+            crate::cull_toast::rating(app, ctx, context, action, id);
+        }
+    }
 }

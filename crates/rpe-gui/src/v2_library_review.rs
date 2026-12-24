@@ -14,6 +14,7 @@ pub(crate) struct Review {
     pub(super) sweep: Option<sweep::Sweep>,
     queue: Vec<AssetId>,
     advance: bool,
+    pub(crate) grid: super::cursor::Grid,
     bounds: std::cell::RefCell<Option<Bounds>>,
     undo: Vec<(AssetId, Action)>,
 }
@@ -94,16 +95,23 @@ pub(crate) fn step(app: &mut RpeApp, delta: isize) -> bool {
 pub(crate) fn apply_mark(app: &mut RpeApp, action: Action) {
     if !review_action(app, action) {
         apply(app, action);
+        // A mark can move a photo out of a filtered gallery.
+        if app.session.module() == Module::Library && app.browse.cull_filter().is_active() {
+            super::keep_visible(app);
+        }
     }
 }
 
 fn review_action(app: &mut RpeApp, action: Action) -> bool {
-    if app.review.queue.is_empty() || app.session.selection_len() > 1 {
+    if app.review.queue.is_empty() {
         return false;
     }
     let Some(id) = app.session.active_id() else {
         return false;
     };
+    if app.cull_targets() != [id] {
+        return false;
+    }
     let Some(asset) = app.asset(id) else {
         return false;
     };

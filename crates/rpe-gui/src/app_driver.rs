@@ -8,6 +8,9 @@ impl RpeApp {
         crate::settings::appearance::sync(self, &ctx);
         self.sync_working();
         let gallery = v2::enabled(&ctx);
+        if !gallery {
+            self.review.grid = Default::default();
+        }
         if gallery {
             crate::ui_develop_sliders::denoise::settle(self, &ctx);
             crate::ui_import_overlay::drop_files(self, &ctx);
@@ -34,6 +37,7 @@ impl RpeApp {
                     || crate::v2_develop::picker::cancel(&ctx)
                     || crate::ui_masking_list::cancel_rename(self)
                     || crate::v2_develop::leave_comparison(self)
+                    || v2_library::grid_keys::strip_escape(self, &ctx)
                     || (!self.preview_state.filmstrip().fullscreen()
                         && self.crop_edit().is_none()
                         && v2_glass::escape(&ctx))
@@ -164,6 +168,10 @@ impl RpeApp {
             }
         }
 
+        if self.session.module() == Module::Library && v2::enabled(ctx) {
+            v2_library::grid_keys::marks(self, ctx);
+        }
+
         // Esc collapses a Library multi-selection back to the active photo.
         // Handled here rather than as a rebindable binding because Esc is an
         // overloaded modal exit (crop-cancel in Crop, fullscreen-exit in
@@ -178,6 +186,9 @@ impl RpeApp {
 
         if self.session.module() != Module::Develop {
             return;
+        }
+        if v2::enabled(ctx) {
+            v2_library::grid_keys::strip(self, ctx);
         }
         // Develop/Crop actions only make sense with a photo in focus; batch
         // cull targets are resolved per-action from the selection.
@@ -198,7 +209,7 @@ impl RpeApp {
         let actions = keymap::grid::unowned(&self.settings_flow.keymap, context, ctx);
         let pointer = ctx.input(|i| i.pointer.latest_pos());
         for action in actions {
-            if matches!(action, Action::Rate(_) | Action::Flag(_) | Action::Label(_)) {
+            if v2_library::grid_keys::is_mark(action) {
                 crate::v2_library::apply_mark(self, action);
                 cull_toast::rating(self, ctx, context, action, active);
                 continue;
