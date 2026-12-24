@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "id": "644",
+  "section": "Changed",
+  "area": "Develop",
+  "surface": "app",
+  "platforms": [
+    "all"
+  ],
+  "summary": "In V2, Precision sharpening brings out crisper fine detail in feathers, fur and foliage without adding edge halos or background grain."
+}
