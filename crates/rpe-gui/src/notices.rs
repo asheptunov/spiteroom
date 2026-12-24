@@ -23,7 +23,7 @@ struct Card {
 
 /// Most messages are text by the time they get here, so go by the wording that
 /// the app uses for problems.
-fn is_problem(message: &str) -> bool {
+pub(crate) fn is_problem(message: &str) -> bool {
     let message = message.to_lowercase().replace('\u{2019}', "'");
     let signs = [
         "could not",
