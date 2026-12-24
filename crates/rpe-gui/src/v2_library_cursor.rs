@@ -1,7 +1,7 @@
 //! The keyboard position in the Gallery and the Photos lens (#602): where it
 //! is, what it looks like, and how it agrees with the focused tile.
 use super::*;
-use egui::{Color32, Context, Id, Rect, Response, Stroke, StrokeKind, Ui};
+use egui::{Color32, Context, Rect, Response, Stroke, StrokeKind, Ui};
 
 #[derive(Default)]
 pub(crate) struct Grid {
@@ -14,10 +14,7 @@ pub(crate) struct Grid {
     pub(super) cols: usize,
     /// Tile rows that fit in the viewport, for Page Up and Page Down.
     pub(super) page: usize,
-    /// The tile that holds keyboard focus, or last asked for it.
-    pub(super) focus: Option<Id>,
-    /// The photo whose tile should take focus when it is next drawn.
-    pub(super) want_focus: Option<AssetId>,
+    pub(super) focus: picks::Focus<AssetId>,
     /// A photo was shown since the gallery was last drawn.
     pub(super) in_photo: bool,
     /// The pass that last drew the Photos lens.
@@ -30,15 +27,10 @@ impl Grid {
             .is_some_and(|pass| pass + 1 >= ctx.cumulative_pass_nr())
     }
 
-    /// Whether the keyboard is free for grid keys: nothing is focused, or one
-    /// of the photo tiles is.
-    pub(super) fn owns_keys(&self, ctx: &Context) -> bool {
-        ctx.memory(|m| m.focused())
-            .is_none_or(|id| Some(id) == self.focus)
-    }
-
-    pub(super) fn on_tile(&self, ctx: &Context) -> bool {
-        self.focus.is_some() && ctx.memory(|m| m.focused()) == self.focus
+    /// Show `id` and give its tile focus when the gallery is next drawn.
+    pub(super) fn want_first(&mut self, id: Option<AssetId>) {
+        self.reveal = true;
+        self.focus.want = id;
     }
 }
 
@@ -163,31 +155,8 @@ pub(crate) fn removed(app: &mut RpeApp, visible: &[AssetId]) -> bool {
 /// Keyboard focus and the cursor are one position: Tab or a screen reader
 /// moving focus moves the cursor, and a moved cursor takes focus with it.
 pub(super) fn sync_focus(app: &mut RpeApp, ui: &Ui, response: &Response, id: AssetId) {
-    let grid = &mut app.review.grid;
-    let pressed = ui.input(|i| i.pointer.any_pressed());
-    if pressed {
-        grid.want_focus = None;
-    }
-    if grid.want_focus == Some(id) {
-        grid.want_focus = None;
-        grid.focus = Some(response.id);
-        response.request_focus();
-    } else if response.has_focus() && grid.focus != Some(response.id) {
-        grid.focus = Some(response.id);
+    if app.review.grid.focus.sync(ui, response, id) {
         app.session.set_cursor(Some(id));
-    }
-    if response.has_focus() {
-        ui.memory_mut(|m| {
-            m.set_focus_lock_filter(
-                response.id,
-                egui::EventFilter {
-                    tab: false,
-                    horizontal_arrows: true,
-                    vertical_arrows: true,
-                    escape: true,
-                },
-            )
-        });
     }
 }
 
@@ -238,12 +207,21 @@ pub(crate) fn marks(ui: &Ui, rect: Rect, selection: f32, hover: f32, cursor: boo
         paint.rect_filled(rect, 9, selected_fill(light).gamma_multiply(selection));
     }
     if cursor {
-        paint.rect_stroke(
-            rect.shrink(1.),
-            9,
-            Stroke::new(2., cursor_ink(light)),
-            StrokeKind::Inside,
-        );
+        outline(ui, rect.expand(1.));
+    }
+}
+
+/// The only outline a tile gets, so the general focus ring stays off it. It is
+/// see-through, and catches the pointer's light like the edge of a lens.
+fn outline(ui: &Ui, edge: Rect) {
+    let clip = ui.clip_rect().intersect(edge.expand(1.));
+    let paint = ui.painter().with_clip_rect(clip);
+    let ink = cursor_ink(crate::v2::light(ui.ctx()));
+    paint.rect_stroke(edge, 10, Stroke::new(3., ink), StrokeKind::Inside);
+    if let Some(pointer) = ui.ctx().pointer_latest_pos() {
+        let mut light = Vec::new();
+        crate::v2_glass::rounded_rim(&mut light, edge.shrink(1.), pointer, 1., 9.);
+        paint.extend(light);
     }
 }
 
@@ -257,9 +235,9 @@ fn selected_fill(light: bool) -> Color32 {
 
 fn cursor_ink(light: bool) -> Color32 {
     if light {
-        Color32::from_gray(20)
+        Color32::from_black_alpha(128)
     } else {
-        Color32::WHITE
+        Color32::from_white_alpha(115)
     }
 }
 #[cfg(test)]

@@ -99,10 +99,16 @@ pub(crate) fn finish_frame(ctx: &Context) {
     }
 }
 
-/// One ring for every control, painted or standard.
+/// The focused tile of a photo grid outlines the keyboard position itself.
+pub(crate) fn outlined(ctx: &Context, id: Id) {
+    ctx.data_mut(|d| d.insert_temp(Id::new("own outline"), id));
+}
+
+/// One ring for every other control, painted or standard.
 fn ring(ctx: &Context) {
     let Some(r) = ctx
         .memory(|m| m.focused())
+        .filter(|&id| ctx.data(|d| d.get_temp(Id::new("own outline"))) != Some(id))
         .and_then(|id| ctx.read_response(id))
     else {
         return;

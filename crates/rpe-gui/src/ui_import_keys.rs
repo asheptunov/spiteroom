@@ -1,87 +1,68 @@
+//! The gallery's keys in the Import grid (#628). They highlight photos, and
+//! Enter checks or unchecks. Only checks decide what is imported.
 use super::*;
+use crate::keymap::grid::{step, GridAction, Step};
+
+/// Returns the photo the keyboard is now on.
 pub(super) fn keyboard(
     h: &mut Highlights,
     ov: &mut ImportOverlay,
     (cols, page): (usize, usize),
-    cmd: crate::keymap::grid::GridAction,
+    cmd: GridAction,
 ) -> Option<usize> {
-    use crate::keymap::grid::{step, GridAction, Step};
-    let eligible: Vec<_> = ov
-        .rows
-        .iter()
-        .enumerate()
-        .filter_map(|(i, (c, _))| (!c.already_imported).then_some(i))
-        .collect();
-    let first = *eligible.first()?;
-    let cursor = h.cursor.filter(|i| eligible.contains(i));
+    let order = eligible(ov);
+    let first = *order.first()?;
+    let cursor = h.picks.cursor().filter(|i| order.contains(i));
     let at = cursor.unwrap_or(first);
     match cmd {
         GridAction::All => {
-            h.ids = eligible.into_iter().collect();
-            h.anchor = Some(first);
-            h.cursor = Some(at);
+            h.ids = order;
+            h.picks.set_cursor(Some(at));
             return None;
         }
-        GridAction::Toggle => {
-            if !h.ids.remove(&at) {
-                h.ids.insert(at);
-            }
-            h.anchor = Some(at);
-            h.cursor = Some(at);
-        }
+        GridAction::Toggle => h.pick(Pick::Toggle, &order, at),
         GridAction::Activate => {
-            h.toggle(
-                ov,
-                if h.ids.contains(&at) {
-                    at
-                } else {
-                    h.ids.first().copied().unwrap_or(at)
-                },
-            );
+            // The same as a click on the checkbox there.
+            h.toggle(ov, at);
+            if cursor.is_none() {
+                h.picks.set_cursor(Some(at));
+            }
         }
         GridAction::Move { to, extend, keep } => {
-            let target = step(cursor, ov.rows.len(), cols, page, to);
-            let forward = match to {
-                Step::By { dx, dy } => dx + dy > 0,
-                Step::Page(d) => d > 0,
-                Step::Home => true,
-                Step::End => false,
-            };
-            let i = if cursor.is_none() && to != Step::End {
-                first
-            } else if forward {
-                eligible
-                    .iter()
-                    .copied()
-                    .find(|&n| n >= target)
-                    .unwrap_or(*eligible.last()?)
-            } else {
-                eligible
-                    .iter()
-                    .copied()
-                    .rev()
-                    .find(|&n| n <= target)
-                    .unwrap_or(first)
-            };
-            h.cursor = Some(i);
-            h.drag = None;
-            if keep && !extend {
-                return Some(i);
-            }
-            if !extend {
-                h.anchor = Some(i);
-            }
-            let a = *h.anchor.get_or_insert(at);
-            if !keep {
-                h.ids.clear();
-            }
-            h.ids.extend(
-                eligible
-                    .into_iter()
-                    .filter(|n| (a.min(i)..=a.max(i)).contains(n)),
+            let i = land(
+                &order,
+                cursor,
+                step(cursor, ov.rows.len(), cols, page, to),
+                to,
             );
+            h.drag = None;
+            match (extend, keep) {
+                (false, _) => h.picks.set_cursor(Some(i)),
+                (true, false) => h.pick(Pick::Range, &order, i),
+                (true, true) => h.pick(Pick::Run, &order, i),
+            }
             return Some(i);
         }
     }
     Some(at)
+}
+
+/// The nearest photo that can be imported, onwards from where a move aims.
+fn land(order: &[usize], cursor: Option<usize>, target: usize, to: Step) -> usize {
+    let (first, last) = (order[0], order[order.len() - 1]);
+    let forward = match to {
+        Step::By { dx, dy } => dx + dy > 0,
+        Step::Page(d) => d > 0,
+        Step::Home => true,
+        Step::End => false,
+    };
+    if cursor.is_none() && to != Step::End {
+        first
+    } else if forward {
+        let next = order.iter().copied().find(|&n| n >= target);
+        next.unwrap_or(last)
+    } else {
+        let next = order.iter().rev().copied().find(|&n| n <= target);
+        next.unwrap_or(first)
+    }
 }

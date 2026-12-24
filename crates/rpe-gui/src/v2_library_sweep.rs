@@ -3,24 +3,29 @@
 //! Finger drags remain native scroll gestures and taps retain direct opening.
 use super::*;
 use egui::{scroll_area::ScrollSource, Response, ScrollArea, Ui};
+use picks::Pick;
 use std::collections::HashSet;
 use tiles::Collection;
 
 pub(super) struct Sweep {
-    first: AssetId,
-    last: AssetId,
+    first: Entry,
+    last: Entry,
     module: Module,
-    collection: bool,
     shift: bool,
     append: bool,
     remove: bool,
     crossed: bool,
-    /// The selection before a sweep over collections.
-    initial: Vec<AssetId>,
     /// The photo that was open at the press.
     shown: Option<AssetId>,
 }
 
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum Entry {
+    Photo(AssetId),
+    Card(albums::Key),
+}
+
+#[derive(Clone, Copy)]
 pub(super) enum Items<'a> {
     Collections(&'a [Collection]),
     Gallery(&'a [(String, Vec<AssetId>)]),
@@ -36,7 +41,8 @@ pub(super) fn scroll(ui: &Ui) -> ScrollArea {
 
 pub(crate) fn deselect(app: &mut RpeApp) {
     app.review.sweep = None;
-    app.review.anchor = None;
+    let cards = &mut app.review.cards.picks;
+    cards.set_cursor(cards.cursor());
     app.session.select([]);
 }
 
@@ -73,10 +79,9 @@ pub(super) fn activate(
     app: &mut RpeApp,
     ui: &Ui,
     response: &Response,
-    id: AssetId,
+    id: Entry,
     items: Items<'_>,
 ) -> bool {
-    let collection = matches!(items, Items::Collections(_));
     let module = app.session.module();
     if response.is_pointer_button_down_on()
         && ui.input(|i| i.pointer.primary_pressed() && !i.any_touches())
@@ -86,14 +91,11 @@ pub(super) fn activate(
             first: id,
             last: id,
             module,
-            collection,
             // With Ctrl or Cmd the run that starts here is added or removed.
             shift: mods.shift && !mods.command,
             append: mods.command,
-            remove: app.session.is_selected(id)
-                && (mods.command || app.session.selection_len() > 1),
+            remove: selected(app, id, items) && (mods.command || several(app, id, items)),
             crossed: false,
-            initial: Vec::new(),
             shown: app.session.active_id(),
         });
     }
@@ -107,7 +109,7 @@ pub(super) fn activate(
     let Some(mut s) = app.review.sweep.take() else {
         return false;
     };
-    if s.collection != collection || s.module != module {
+    if s.module != module || matches!(s.first, Entry::Card(_)) != matches!(id, Entry::Card(_)) {
         return false;
     }
     let release = ui.input(|i| i.pointer.primary_released());
@@ -115,11 +117,7 @@ pub(super) fn activate(
         if !s.crossed {
             clear_activation(ui);
             s.crossed = true;
-            if !collection {
-                start(app, &s);
-            } else if s.remove || s.append {
-                s.initial = app.session.selection().to_vec();
-            }
+            start(app, &s, items);
         }
         s.last = id;
         apply(app, &s, items);
@@ -127,8 +125,11 @@ pub(super) fn activate(
     }
     if release {
         // Keyboard focus goes where the cursor went, as it does for a click.
-        if s.crossed && !collection && module == Module::Library {
-            app.review.grid.want_focus = Some(s.last);
+        if s.crossed && module == Module::Library {
+            match s.last {
+                Entry::Photo(id) => app.review.grid.focus.want = Some(id),
+                Entry::Card(key) => app.review.cards.focus.want = Some(key),
+            }
         }
         return !s.crossed && id == s.first;
     }
@@ -136,95 +137,89 @@ pub(super) fn activate(
     false
 }
 
-/// The photo pressed first anchors the run, so Shift and an arrow continue it.
-fn start(app: &mut RpeApp, s: &Sweep) {
+fn photos<'a>(id: Entry, items: Items<'a>) -> &'a [AssetId] {
+    match (id, items) {
+        (Entry::Card(key), Items::Collections(groups)) => groups
+            .iter()
+            .find(|g| g.filter == key)
+            .map_or(&[], |g| &g.ids),
+        _ => &[],
+    }
+}
+
+fn selected(app: &RpeApp, id: Entry, items: Items<'_>) -> bool {
+    if let Entry::Photo(id) = id {
+        return app.session.is_selected(id);
+    }
+    let picked = app.session.selection().iter().copied().collect();
+    picks::held(photos(id, items), &picked)
+}
+
+/// Whether more than the pressed item is selected.
+fn several(app: &RpeApp, id: Entry, items: Items<'_>) -> bool {
+    app.session.selection_len() > photos(id, items).len().max(1)
+}
+
+/// The item pressed first anchors the run, so Shift and an arrow continue it.
+fn start(app: &mut RpeApp, s: &Sweep, items: Items<'_>) {
     if s.shift {
         return;
     }
-    if s.remove || s.append {
-        app.session.toggle_selected(s.first);
-    } else {
-        app.session.select_single(s.first);
+    let toggle = s.remove || s.append;
+    match (s.first, items) {
+        (Entry::Card(key), Items::Collections(groups)) => {
+            let how = if toggle { Pick::Toggle } else { Pick::Only };
+            cards::pick(app, groups, how, key);
+        }
+        (Entry::Photo(id), _) if toggle => app.session.toggle_selected(id),
+        (Entry::Photo(id), _) => app.session.select_single(id),
+        _ => {}
     }
 }
 
 fn apply(app: &mut RpeApp, s: &Sweep, items: Items<'_>) {
-    let range = match items {
-        Items::Collections(groups) => {
-            let Some(a) = groups
-                .iter()
-                .position(|g| g.ids.first().copied() == Some(s.first))
-            else {
-                return;
-            };
-            let Some(b) = groups
-                .iter()
-                .position(|g| g.ids.first().copied() == Some(s.last))
-            else {
-                return;
-            };
-            if s.shift {
-                app.review.anchor.get_or_insert(groups[a].filter);
-                select::select_groups(app, groups, &groups[b], true, false);
-                return;
-            }
-            app.review.anchor = Some(groups[a].filter);
-            groups[a.min(b)..=a.max(b)]
-                .iter()
-                .flat_map(|g| g.ids.iter().copied())
-                .collect::<Vec<_>>()
-        }
-        Items::Gallery(_) | Items::Strip(_) => {
-            let flat;
-            let order = match items {
-                Items::Gallery(sections) => {
-                    let mut seen = HashSet::new();
-                    flat = sections
-                        .iter()
-                        .filter(|(key, _)| !app.browse.is_collapsed(key))
-                        .flat_map(|(_, ids)| ids)
-                        .copied()
-                        .filter(|id| seen.insert(*id))
-                        .collect::<Vec<_>>();
-                    flat.as_slice()
-                }
-                Items::Strip(ids) => ids,
-                Items::Collections(_) => unreachable!(),
-            };
-            if s.shift {
-                app.session.select_range(order, s.last);
-                return;
-            }
-            if ![s.first, s.last].iter().all(|id| order.contains(id)) {
-                return;
-            }
-            if s.remove || s.append {
-                app.session.extend_range(order, s.last);
-            } else {
-                app.session.select_range(order, s.last);
-            }
-            if !s.remove {
-                app.session.set_primary(Some(s.first));
-            } else if s.module == Module::Develop {
-                app.session.set_primary(s.shown);
-            }
+    let run = !s.shift && (s.remove || s.append);
+    let (first, last) = match (s.first, s.last, items) {
+        (_, Entry::Card(key), Items::Collections(groups)) => {
+            let how = if run { Pick::Run } else { Pick::Range };
+            cards::pick(app, groups, how, key);
             return;
         }
+        (Entry::Photo(first), Entry::Photo(last), _) => (first, last),
+        _ => return,
     };
-    if s.remove {
-        let removed: HashSet<_> = range.into_iter().collect();
-        app.session
-            .select(s.initial.iter().copied().filter(|id| !removed.contains(id)));
-    } else {
-        let mut seen = HashSet::new();
-        app.session.select(
-            s.initial
+    let flat;
+    let order = match items {
+        Items::Gallery(sections) => {
+            let mut seen = HashSet::new();
+            flat = sections
                 .iter()
+                .filter(|(key, _)| !app.browse.is_collapsed(key))
+                .flat_map(|(_, ids)| ids)
                 .copied()
-                .chain(range)
-                .filter(|id| seen.insert(*id)),
-        );
-        app.session.set_active(s.first);
+                .filter(|id| seen.insert(*id))
+                .collect::<Vec<_>>();
+            flat.as_slice()
+        }
+        Items::Strip(ids) => ids,
+        Items::Collections(_) => return,
+    };
+    if s.shift {
+        app.session.select_range(order, last);
+        return;
+    }
+    if ![first, last].iter().all(|id| order.contains(id)) {
+        return;
+    }
+    if run {
+        app.session.extend_range(order, last);
+    } else {
+        app.session.select_range(order, last);
+    }
+    if !s.remove {
+        app.session.set_primary(Some(first));
+    } else if s.module == Module::Develop {
+        app.session.set_primary(s.shown);
     }
 }
 
@@ -237,24 +232,22 @@ mod tests {
         app.session.enter_module(Module::Library);
         app.session.select_single(ids[0]);
         let mut s = Sweep {
-            first: ids[2],
-            last: ids[5],
+            first: Entry::Photo(ids[2]),
+            last: Entry::Photo(ids[5]),
             module: Module::Library,
-            collection: false,
             shift: false,
             append: true,
             remove: false,
             crossed: true,
-            initial: vec![],
             shown: Some(ids[0]),
         };
-        start(&mut app, &s);
+        start(&mut app, &s, Items::Strip(&ids));
         apply(&mut app, &s, Items::Strip(&ids));
         assert_eq!(
             app.session.selection(),
             &[ids[0], ids[2], ids[3], ids[4], ids[5]]
         );
-        s.last = ids[3];
+        s.last = Entry::Photo(ids[3]);
         apply(&mut app, &s, Items::Strip(&ids));
         assert_eq!(app.session.selection(), &[ids[0], ids[2], ids[3]]);
         // The pressed photo anchors what comes next.
