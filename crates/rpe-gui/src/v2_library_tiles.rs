@@ -36,68 +36,11 @@ pub(super) fn collections(visible: &[&Asset], imports: &[ImportInfo]) -> Vec<Col
     groups
 }
 
-fn size(ui: &egui::Ui) -> (usize, egui::Vec2) {
+pub(super) fn size(ui: &egui::Ui) -> (usize, egui::Vec2) {
     let width = (ui.available_width() - 12.).max(1.);
     let cols = (width / grid_keys::size(ui.ctx(), false)).floor().max(1.) as usize;
     let cell = (width - ui.spacing().item_spacing.x * (cols - 1) as f32) / cols as f32;
     (cols, vec2(cell, cell * 0.68 + 62.))
-}
-
-pub(super) fn overviews(app: &mut RpeApp, ui: &mut egui::Ui, groups: &[Collection]) {
-    let (cols, cell) = size(ui);
-    let pad = padding(ui);
-    let outer = ui.clip_rect();
-    let stride = cell.y + ui.spacing().item_spacing.y;
-    let rows = groups.len().div_ceil(cols);
-    sweep::scroll(ui)
-        .id_salt("v2-imports")
-        .show_viewport(ui, |ui, viewport| {
-            ui.set_min_height(pad * 2. + stride * rows as f32);
-            let first = ((viewport.top() - pad) / stride).floor() as usize;
-            let last = ((viewport.bottom() - pad) / stride).ceil() as usize;
-            ui.add_space(pad + first as f32 * stride);
-            for row in first..last.min(rows) {
-                ui.horizontal(|ui| {
-                    for group in groups.iter().skip(row * cols).take(cols) {
-                        let subtitle = format!("{} photos", group.ids.len());
-                        if group.ids.is_empty() {
-                            let r = ui.add_sized(
-                                cell,
-                                egui::Button::new(format!("{}\nNo photos", group.name)),
-                            );
-                            if r.clicked() && select::opens(ui, &r, r.id.value() as i64, true) {
-                                albums::open(app, group);
-                            }
-                            r.context_menu(|ui| {
-                                if ui.button("Rename collection…").clicked() {
-                                    app.review.add = Some(albums::Dialog::Name(
-                                        Some(group.filter),
-                                        group.name.clone(),
-                                        vec![],
-                                    ));
-                                    ui.close();
-                                }
-                            });
-                            continue;
-                        }
-                        let response = ui
-                            .push_id(("collection", &group.name, group.ids[0]), |ui| {
-                                let key = ui.id().with("collection tile");
-                                tile(
-                                    app,
-                                    ui,
-                                    group.ids[0],
-                                    cell,
-                                    (key, Some((&group.name, &subtitle))),
-                                )
-                            })
-                            .inner;
-                        select::collection(app, ui, groups, group, &response);
-                    }
-                });
-            }
-            super::fade_edges(ui, outer, pad, stride * rows as f32);
-        });
 }
 
 pub(super) enum Row<'a> {
@@ -190,7 +133,7 @@ pub(super) fn gallery(app: &mut RpeApp, ui: &mut egui::Ui, sections: &[(String, 
                                     app,
                                     ui,
                                     &response,
-                                    id,
+                                    sweep::Entry::Photo(id),
                                     sweep::Items::Gallery(sections),
                                 ) {
                                     let open = select::opens(ui, &response, id, false);
@@ -200,8 +143,7 @@ pub(super) fn gallery(app: &mut RpeApp, ui: &mut egui::Ui, sections: &[(String, 
                                     let order = dedup_section_order(sections);
                                     cursor::clicked(app, ui, id, &order, open);
                                     // Focus follows the click, as it does the keys.
-                                    app.review.grid.focus = Some(response.id);
-                                    response.request_focus();
+                                    app.review.grid.focus.take(&response);
                                 }
                             }
                         }
@@ -212,12 +154,20 @@ pub(super) fn gallery(app: &mut RpeApp, ui: &mut egui::Ui, sections: &[(String, 
         });
 }
 
-fn tile(
+/// What a collection's card says over its cover photo.
+pub(super) struct Card<'a> {
+    pub(super) name: &'a str,
+    pub(super) count: &'a str,
+    pub(super) selected: bool,
+    pub(super) cursor: bool,
+}
+
+pub(super) fn tile(
     app: &mut RpeApp,
     ui: &mut egui::Ui,
     id: AssetId,
     size: egui::Vec2,
-    (key, collection): (egui::Id, Option<(&str, &str)>),
+    (key, collection): (egui::Id, Option<Card<'_>>),
 ) -> egui::Response {
     let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
     let response = ui.interact(rect, key, egui::Sense::click());
@@ -236,8 +186,15 @@ fn tile(
         stars(a.cull.rating),
         flag_glyph(a.cull.flag)
     );
-    let (title, caption) = collection.unwrap_or((&name, &summary));
-    let selected = app.session.is_selected(id);
+    let (title, caption, selected, at_cursor) = match &collection {
+        Some(card) => (card.name, card.count, card.selected, card.cursor),
+        None => (
+            &name[..],
+            &summary[..],
+            app.session.is_selected(id),
+            app.session.cursor() == Some(id),
+        ),
+    };
     let (title, caption) = (title.to_owned(), caption.to_owned());
     let (tex, missing) = match crate::edited_thumb::tile(ui, app, id, true) {
         Tile::Image(tex) => (Some(tex), None),
@@ -261,8 +218,6 @@ fn tile(
     };
     let hover = blend("hover", response.hovered());
     let selection = blend("selected", selected);
-    // Collections have no cursor of their own, only keyboard focus.
-    let at_cursor = collection.is_none() && app.session.cursor() == Some(id);
     cursor::marks(
         ui,
         rect,
@@ -270,7 +225,10 @@ fn tile(
         hover,
         at_cursor || response.has_focus(),
     );
-    let open = cursor::open_mark(app, ui, rect, id);
+    let open = match collection {
+        Some(_) => "",
+        None => cursor::open_mark(app, ui, rect, id),
+    };
 
     let image = Rect::from_min_max(rect.min + vec2(7., 7.), rect.max - vec2(7., 57.));
     if let Some(tex) = tex {
@@ -304,21 +262,7 @@ fn tile(
             },
         );
     }
-    for (line, font_size, offset, color, reserve) in
-        [(&title, 16., 52., 236, 22.), (&caption, 14., 28., 187, 34.)]
-    {
-        let mut job = egui::text::LayoutJob::simple_singleline(
-            line.to_owned(),
-            FontId::proportional(font_size),
-            Color32::from_gray(if light { 255 - color } else { color }),
-        );
-        job.wrap = egui::text::TextWrapping::truncate_at_width((size.x - reserve).max(1.));
-        paint.galley(
-            rect.left_bottom() + vec2(11., -offset),
-            paint.layout_job(job),
-            Color32::WHITE,
-        );
-    }
+    captions(ui, rect, &title, &caption);
     if collection.is_none() && label != ColorLabel::None {
         let at = rect.right_bottom() - vec2(16., 18.);
         crate::thumb_names::label_dot(ui, &paint, at, label);
@@ -349,6 +293,26 @@ fn tile(
     response.on_hover_text(title)
 }
 
+pub(super) fn captions(ui: &egui::Ui, rect: Rect, title: &str, caption: &str) {
+    let light = crate::v2::light(ui.ctx());
+    let paint = ui.painter_at(rect);
+    for (line, font_size, offset, color, reserve) in
+        [(title, 16., 52., 236, 22.), (caption, 14., 28., 187, 34.)]
+    {
+        let mut job = egui::text::LayoutJob::simple_singleline(
+            line.to_owned(),
+            FontId::proportional(font_size),
+            Color32::from_gray(if light { 255 - color } else { color }),
+        );
+        job.wrap = egui::text::TextWrapping::truncate_at_width((rect.width() - reserve).max(1.));
+        paint.galley(
+            rect.left_bottom() + vec2(11., -offset),
+            paint.layout_job(job),
+            Color32::WHITE,
+        );
+    }
+}
+
 pub(crate) fn filmstrip(app: &mut RpeApp, ui: &mut egui::Ui) {
     sweep::begin(app, ui);
     app.thumbs.pump(ui.ctx());
@@ -374,7 +338,13 @@ pub(crate) fn filmstrip(app: &mut RpeApp, ui: &mut egui::Ui) {
             let key = egui::Id::new(("strip tile", id));
             let response = tile(app, ui, id, cell, (key, None));
             cursor::sync_focus(app, ui, &response, id);
-            if sweep::activate(app, ui, &response, id, sweep::Items::Strip(&ids)) {
+            if sweep::activate(
+                app,
+                ui,
+                &response,
+                sweep::Entry::Photo(id),
+                sweep::Items::Strip(&ids),
+            ) {
                 // A click leaves Space and the arrows to the photo.
                 response.surrender_focus();
                 crate::cull_toast::action(ui.ctx(), || "Switch photo".into());
@@ -386,7 +356,7 @@ pub(crate) fn filmstrip(app: &mut RpeApp, ui: &mut egui::Ui) {
     app.review.grid.shown = vec![(String::new(), ids)];
 }
 
-fn padding(ui: &egui::Ui) -> f32 {
+pub(super) fn padding(ui: &egui::Ui) -> f32 {
     ui.data(|d| {
         d.get_temp(egui::Id::new("gallery padding"))
             .unwrap_or_default()

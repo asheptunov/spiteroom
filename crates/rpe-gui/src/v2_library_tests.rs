@@ -208,6 +208,7 @@ fn gallery_double_click_checks_the_target_and_opens_only_the_second_tile() {
 
 #[test]
 fn collection_range_and_toggle_target_all_member_photos() {
+    use picks::Pick;
     let (mut app, ids) = app_with_photos(5);
     let groups: Vec<_> = ids
         .chunks(2)
@@ -218,11 +219,11 @@ fn collection_range_and_toggle_target_all_member_photos() {
             name: format!("Group {n}"),
         })
         .collect();
-    select::select_groups(&mut app, &groups, &groups[0], false, false);
+    cards::pick(&mut app, &groups, Pick::Only, groups[0].filter);
     assert_eq!(app.session.selection(), &ids[..2]);
-    select::select_groups(&mut app, &groups, &groups[2], true, false);
+    cards::pick(&mut app, &groups, Pick::Range, groups[2].filter);
     assert_eq!(app.session.selection(), ids);
-    select::select_groups(&mut app, &groups, &groups[1], false, true);
+    cards::pick(&mut app, &groups, Pick::Toggle, groups[1].filter);
     assert_eq!(app.session.selection(), &[ids[0], ids[1], ids[4]]);
 }
 

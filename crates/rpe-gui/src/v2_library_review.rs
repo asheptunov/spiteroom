@@ -10,7 +10,7 @@ pub(crate) struct Review {
     pub(super) tags: tags::Editor,
     pub(crate) collections: bool,
     pub(crate) pair: Option<[AssetId; 2]>,
-    pub(super) anchor: Option<albums::Key>,
+    pub(super) cards: cards::Cards,
     pub(super) sweep: Option<sweep::Sweep>,
     queue: Vec<AssetId>,
     advance: bool,

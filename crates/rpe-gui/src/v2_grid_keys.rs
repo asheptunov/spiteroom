@@ -73,28 +73,31 @@ fn settle(app: &mut RpeApp, ctx: &Context, rows: &[Row<'_>]) {
     let next = cursor::nearest(&app.review.grid.shown, cursor, &present)
         .or_else(|| order.first().copied());
     // The old tile is gone, so take keyboard focus along if it had it.
-    if app.review.grid.on_tile(ctx) {
-        app.review.grid.want_focus = next;
+    if app.review.grid.focus.on_tile(ctx) {
+        app.review.grid.focus.want = next;
     }
     app.session.set_cursor(next);
     app.review.grid.reveal = true;
+}
+
+/// Something in front of the grid has the keyboard.
+pub(super) fn blocked(app: &RpeApp, ctx: &Context) -> bool {
+    crate::input_owner::dialog_open(app, ctx)
+        || app.overlays.asking_about_originals()
+        || app.review.add.is_some()
+        || crate::transfer::open(ctx)
 }
 
 pub(super) fn gallery(app: &mut RpeApp, ui: &Ui, rows: &[Row<'_>], cols: usize) -> Option<usize> {
     settle(app, ui.ctx(), rows);
     if std::mem::take(&mut app.review.grid.in_photo) {
         app.review.grid.reveal = true;
-        app.review.grid.want_focus = app.session.cursor();
+        app.review.grid.focus.want = app.session.cursor();
     }
     if std::mem::replace(&mut app.review.grid.cols, cols) != cols {
         app.review.grid.reveal = true;
     }
-    let blocked = crate::input_owner::dialog_open(app, ui.ctx())
-        || app.overlays.asking_about_originals()
-        || app.review.add.is_some()
-        || crate::transfer::open(ui.ctx())
-        || !app.review.grid.owns_keys(ui.ctx());
-    if !blocked {
+    if !blocked(app, ui.ctx()) && app.review.grid.focus.owns_keys(ui.ctx()) {
         keys(app, ui.ctx(), rows, cols);
     }
     let cursor = app.session.cursor()?;
@@ -144,7 +147,7 @@ fn keys(app: &mut RpeApp, ctx: &Context, rows: &[Row<'_>], cols: usize) {
         }
     };
     app.review.grid.reveal = true;
-    app.review.grid.want_focus = Some(order[at]);
+    app.review.grid.focus.want = Some(order[at]);
     crate::cull_toast::action(ctx, || text.into());
 }
 
@@ -195,7 +198,7 @@ pub(crate) fn strip(app: &mut RpeApp, ctx: &Context) {
     }
     if app.crop_edit().is_some() {
         // Space drags the crop view, so a tile must not also take it.
-        if app.review.grid.on_tile(ctx) {
+        if app.review.grid.focus.on_tile(ctx) {
             ctx.memory_mut(|m| {
                 if let Some(id) = m.focused() {
                     m.surrender_focus(id);
@@ -204,13 +207,13 @@ pub(crate) fn strip(app: &mut RpeApp, ctx: &Context) {
         }
         return;
     }
-    if !app.review.grid.owns_keys(ctx) {
+    if !app.review.grid.focus.owns_keys(ctx) {
         return;
     }
     let Some(cmd) = grid::read(ctx, &app.settings_flow.keymap) else {
         return;
     };
-    let on_tile = app.review.grid.on_tile(ctx);
+    let on_tile = app.review.grid.focus.on_tile(ctx);
     let held = ctx.input(|i| i.modifiers.command || i.modifiers.shift);
     let order = app.review.order(app);
     let shown = app.session.active_id();
@@ -259,7 +262,7 @@ pub(crate) fn strip(app: &mut RpeApp, ctx: &Context) {
     };
     grid::consume(ctx);
     if focus {
-        app.review.grid.want_focus = Some(order[at]);
+        app.review.grid.focus.want = Some(order[at]);
     }
     crate::cull_toast::action(ctx, || text.into());
 }

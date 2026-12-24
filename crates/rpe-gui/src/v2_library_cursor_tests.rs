@@ -874,8 +874,10 @@ fn selection_fill_and_cursor_outline_stand_apart_in_both_themes() {
         let table = egui::Color32::from_gray(table);
         let (fill, ink) = (selected_fill(light), cursor_ink(light));
         assert!(contrast(fill, table) > 1.25, "selected, light: {light}");
-        assert!(contrast(ink, table) >= 3., "cursor, light: {light}");
-        assert!(contrast(ink, fill) >= 3., "both, light: {light}");
+        // The outline is see-through, so judge what shows over each.
+        let over = |back: egui::Color32| back.blend(ink);
+        assert!(contrast(over(table), table) >= 3., "cursor, light: {light}");
+        assert!(contrast(over(fill), fill) >= 3., "both, light: {light}");
     }
 }
 

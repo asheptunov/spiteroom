@@ -3,7 +3,6 @@
 use super::*;
 use crate::ui_versions::thumbs::Size;
 use egui::{Color32, Id, Rect, Response, Ui};
-use tiles::Collection;
 
 pub(crate) fn selected(app: &RpeApp) -> usize {
     app.session.selection_len()
@@ -62,116 +61,6 @@ pub(super) fn opens(ui: &Ui, response: &Response, id: AssetId, collection: bool)
         d.insert_temp(Id::new("gallery activation rect"), response.rect);
     });
     open
-}
-
-pub(super) fn select_groups(
-    app: &mut RpeApp,
-    groups: &[Collection],
-    current: &Collection,
-    shift: bool,
-    toggle: bool,
-) {
-    let anchor = app
-        .review
-        .anchor
-        .and_then(|a| groups.iter().position(|g| g.filter == a));
-    let clicked = groups
-        .iter()
-        .position(|g| g.filter == current.filter)
-        .unwrap_or(0);
-    if let Some(start) = anchor.filter(|_| shift) {
-        app.session.select(
-            groups[start.min(clicked)..=start.max(clicked)]
-                .iter()
-                .flat_map(|g| g.ids.iter().copied()),
-        );
-        return;
-    }
-    app.review.anchor = Some(current.filter);
-    if toggle {
-        let mut ids: std::collections::HashSet<_> =
-            app.session.selection().iter().copied().collect();
-        let add = !ids.contains(&current.ids[0]);
-        for id in &current.ids {
-            if add {
-                ids.insert(*id);
-            } else {
-                ids.remove(id);
-            }
-        }
-        app.session.select(
-            groups
-                .iter()
-                .flat_map(|g| g.ids.iter().copied())
-                .filter(|id| ids.contains(id)),
-        );
-    } else {
-        app.session.select(current.ids.iter().copied());
-    }
-}
-
-pub(super) fn collection(
-    app: &mut RpeApp,
-    ui: &Ui,
-    groups: &[Collection],
-    group: &Collection,
-    response: &Response,
-) {
-    let mut open = false;
-    if sweep::activate(
-        app,
-        ui,
-        response,
-        group.ids[0],
-        sweep::Items::Collections(groups),
-    ) {
-        let m = ui.input(|i| i.modifiers);
-        select_groups(app, groups, group, m.shift, m.command);
-        // Two collections can share a cover photo.
-        open = opens(ui, response, response.id.value() as i64, true);
-        crate::cull_toast::action(ui.ctx(), || {
-            if open {
-                "Open collection"
-            } else {
-                "Select collection"
-            }
-            .into()
-        });
-    }
-    response.context_menu(|ui| {
-        crate::v2::menu(ui);
-        if ui.button("Open collection").clicked() {
-            open = true;
-            ui.close();
-        }
-        if ui.button("Rename collection…").clicked() {
-            app.review.add = Some(albums::Dialog::Name(
-                Some(group.filter),
-                group.name.clone(),
-                vec![],
-            ));
-            ui.close();
-        }
-        let targets = if app.session.is_selected(group.ids[0]) {
-            app.session.selection()
-        } else {
-            group.ids.as_slice()
-        };
-        let count = targets.len();
-        if ui.button(format!("Review {count} photos")).clicked() {
-            let ids = targets.to_vec();
-            review::start(app, ids);
-            ui.close();
-        } else if ui.button(format!("Export {count} photos…")).clicked() {
-            app.open_export_dialog_for(targets.to_vec());
-            ui.close();
-        }
-    });
-    if open {
-        ui.data_mut(|d| d.insert_temp(Id::new("gallery activation rect"), response.rect));
-        app.session.select_single(group.ids[0]);
-        albums::open(app, group);
-    }
 }
 
 pub(crate) fn compare_button(app: &mut RpeApp, ui: &mut Ui) {
