@@ -6,6 +6,8 @@
 
 use super::*;
 use crate::v2::toggle;
+#[path = "ui_mask_frame.rs"]
+pub(crate) mod frame;
 #[path = "ui_mask_tools.rs"]
 mod tools;
 
@@ -154,6 +156,7 @@ impl RpeApp {
     ) -> bool {
         let mut changed = false;
         if ci < ncomp {
+            frame::notice(self, ui, (idx, ci));
             if ci > 0 && !crate::v2::enabled(ui.ctx()) {
                 let mut op = self.develop.working().masks[idx].components[ci].op;
                 crate::v2::labeled_dropdown("Combine")

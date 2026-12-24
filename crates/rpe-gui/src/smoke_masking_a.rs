@@ -114,6 +114,7 @@ fn mask_before_hold_switches_rendered_output_without_mutating_the_session() {
         height: 1,
         data: vec![255],
         source: None,
+        frame: None,
     });
     active.adjustments.exposure = 2.0;
     app.develop.working_mut().exposure = 0.5;

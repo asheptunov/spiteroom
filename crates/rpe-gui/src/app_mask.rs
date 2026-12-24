@@ -199,7 +199,7 @@ impl RpeApp {
             ctx,
             (path, frame),
             self.session.catalog.path(),
-            self.develop.working().clone(),
+            crate::ui_masking_component::frame::seen(self.develop.working(), kind),
             subject_select::SubjectTarget {
                 asset,
                 kind,
@@ -247,6 +247,10 @@ impl RpeApp {
                             edit.overlay = None;
                         }
                         self.stage_working(DevelopAction::Mask);
+                    }
+                    subject_select::SubjectTargetKind::Replace { mask, component } => {
+                        let at = (mask, component);
+                        crate::ui_masking_component::frame::replace(self, geometry, &target, at);
                     }
                     // Target mask deleted mid-flight: land the result as a
                     // fresh mask rather than dropping ~a minute of work. Still

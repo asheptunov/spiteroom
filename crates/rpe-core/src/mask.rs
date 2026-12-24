@@ -313,7 +313,7 @@ fn geometry_coverage(
             width,
             height,
             data,
-            source: _,
+            ..
         } => fill_raster(&mut cov, *width, *height, data, frame),
     }
     cov
