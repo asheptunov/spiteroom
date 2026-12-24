@@ -79,6 +79,7 @@ SemVer with `vX.Y.Z` Git tags.
 - Develop: Previews refresh when you return to a previous slider value or zoom position, and AI Denoise stays with the intended photo when you switch photos.
 - Develop: Photos with a long edit history open without freezing the window.
 - Develop: Small RAW (sRAW, mRAW) and linear DNG files, which can’t be edited or exported, now show the camera’s preview instead of a pink, doubled picture.
+- Develop: On Windows PCs with NVIDIA cards, accelerated AI Denoise in two Spiteroom windows no longer risks freezing the PC; the second waits for the first.
 - Export: JPEG exports now include AI Denoise when it’s enabled for a photo.
 - Import: Importing burst frames as separate DNGs now keeps the original RAW file unless you choose to move it to the Trash/Recycle Bin.
 - Installation: On Windows, the Start menu and File Explorer show the Spiteroom icon instead of a placeholder.

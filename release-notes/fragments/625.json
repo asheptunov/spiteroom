@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "id": "625",
+  "section": "Fixed",
+  "area": "Develop",
+  "surface": "app",
+  "platforms": [
+    "windows"
+  ],
+  "summary": "On Windows PCs with NVIDIA cards, accelerated AI Denoise in two Spiteroom windows no longer risks freezing the PC; the second waits for the first."
+}
