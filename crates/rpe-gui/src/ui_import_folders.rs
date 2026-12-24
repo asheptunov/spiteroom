@@ -10,7 +10,7 @@ pub(super) fn path_row(ui: &mut Ui, path: &mut String, hint: &str) -> (bool, egu
             let pick = ui.button("Browse…").on_hover_text(hint).clicked();
             // TextEdit includes its own horizontal margins in desired_width.
             let width = ui.available_width().max(30.);
-            let response = ui.add(v2::field(path).hint_text(hint).desired_width(width));
+            let response = ui.add(v2::field(ui, path).hint_text(hint).desired_width(width));
             (pick, response)
         })
         .inner

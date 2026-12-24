@@ -2,7 +2,7 @@
 //! (#276): create/select/rename/delete an alternative version, the active
 //! (selected) version mapping, and the retargeted `ASSET_FROM` join it drives.
 
-mod common;
+use super::common;
 
 use rpe_catalog::{Catalog, CatalogError, DevelopAction, NewAsset};
 use rpe_core::DevelopSettings;

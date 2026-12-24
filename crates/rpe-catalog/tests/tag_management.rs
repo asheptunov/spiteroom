@@ -4,7 +4,7 @@
 //! rename into an already-existing name can't be a plain `UPDATE`; it must
 //! repoint `asset_tags` rows and drop the source tag instead.
 
-mod common;
+use super::common;
 
 use rpe_catalog::{Catalog, CatalogError, NewAsset};
 

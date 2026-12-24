@@ -558,6 +558,226 @@ run_or_fail() {
 	"$@" || ci_fail "$job" "$*"
 }
 
+# Format an integer duration in seconds as `Xs`, `Xm YYs`, or `Xh YYm ZZs`.
+ci_format_duration() {
+	local secs="${1:-0}"
+	if ((secs >= 3600)); then
+		printf '%dh %02dm %02ds' $((secs / 3600)) $(((secs % 3600) / 60)) $((secs % 60))
+	elif ((secs >= 60)); then
+		printf '%dm %02ds' $((secs / 60)) $((secs % 60))
+	else
+		printf '%ds' "$secs"
+	fi
+}
+
+# Append a tab-separated timing record when ci-local.sh is collecting timings.
+# Format: <kind>\t<job>\t<label>\t<seconds>\t<status>
+ci_record_timing() {
+	[[ -n "${RPE_CI_TIMING_FILE:-}" ]] || return 0
+	printf '%s\t%s\t%s\t%s\t%s\n' "$1" "$2" "$3" "$4" "$5" >>"$RPE_CI_TIMING_FILE"
+}
+
+# Run a single named step inside a job, record its wall-clock seconds, and fail
+# (or block, on exit 3) if it does not succeed.
+ci_step() {
+	local job="$1" label="$2"
+	shift 2
+	local t0="$SECONDS" status=0
+	"$@" || status=$?
+	local dt=$((SECONDS - t0))
+	local outcome="PASS"
+	if [[ $status -eq 3 ]]; then
+		outcome="BLOCKED"
+	elif [[ $status -ne 0 ]]; then
+		outcome="FAIL"
+	fi
+	ci_record_timing step "$job" "$label" "$dt" "$outcome"
+	if [[ $status -ne 0 ]]; then
+		if [[ $status -eq 3 ]]; then
+			exit 3
+		fi
+		ci_fail "$job" "$label ($*)"
+	fi
+}
+
+# Print the collected job + step timing table at the end of ci-local.sh.
+ci_print_timing_summary() {
+	local file="$1" total_secs="$2"
+	[[ -f "$file" && -s "$file" ]] || return 0
+	printf '\n\033[1;34m=== timing summary ===\033[0m\n'
+	printf '%-48s %10s  %s\n' "Job / Step" "Time" "Status"
+	printf '%-48s %10s  %s\n' "------------------------------------------------" "----------" "-------"
+	local kind job label secs status display
+	while IFS=$'\t' read -r kind job label secs status; do
+		[[ -n "$kind" ]] || continue
+		if [[ "$kind" == "job" ]]; then
+			display="$job"
+		else
+			display="  $label"
+		fi
+		printf '%-48s %10s  %s\n' "$display" "$(ci_format_duration "$secs")" "$status"
+	done <"$file"
+	printf '%-48s %10s  %s\n' "------------------------------------------------" "----------" "-------"
+	printf '%-48s %10s\n' "Total" "$(ci_format_duration "$total_secs")"
+}
+
+# Return 0 if any workspace library source file contains a doc-test candidate
+# (fenced code block or #[doc = ...]). Lets test.sh avoid compiling a separate
+# uninstrumented copy of the workspace when 0 doc tests exist, while running
+# `cargo test --workspace --doc` automatically as soon as any doc test is added
+# (or when RPE_FORCE_DOCTESTS=1).
+ci_has_doctests() {
+	[[ "${RPE_FORCE_DOCTESTS:-0}" == 1 ]] && return 0
+	grep -rnE '^[[:space:]]*(///|//!).*```|^[[:space:]]*#\[doc[[:space:]]*=' \
+		"$RPE_REPO_ROOT"/crates/*/src >/dev/null 2>&1
+}
+
+# Verify the pinned SCUNet denoise model files in $1 against the hashes in
+# crates/rpe-ai/src/denoise.rs without compiling/running the Rust installer
+# example when the model is already cached and intact.
+ci_verify_denoise_model() {
+	local dir="$1"
+	local src="$RPE_REPO_ROOT/crates/rpe-ai/src/denoise.rs"
+	[[ -d "$dir" && -f "$src" ]] || return 1
+	local files=() expected=()
+	local cur_name="" line val
+	while IFS= read -r line; do
+		case "$line" in
+		*'name: "'*'"'*)
+			val="${line#*name: \"}"
+			cur_name="${val%%\"*}"
+			;;
+		*'sha256: "'*'"'*)
+			if [[ -n "$cur_name" ]]; then
+				val="${line#*sha256: \"}"
+				val="${val%%\"*}"
+				files+=("$dir/$cur_name")
+				expected+=("$val")
+				cur_name=""
+			fi
+			;;
+		esac
+	done <"$src"
+	[[ ${#files[@]} -ge 2 ]] || return 1
+	local f
+	for f in "${files[@]}"; do
+		[[ -f "$f" ]] || return 1
+	done
+	local out
+	if command -v sha256sum >/dev/null 2>&1; then
+		out="$(sha256sum "${files[@]}" 2>/dev/null)" || return 1
+	elif command -v shasum >/dev/null 2>&1; then
+		out="$(shasum -a 256 "${files[@]}" 2>/dev/null)" || return 1
+	else
+		return 1
+	fi
+	local i=0 actual_hash _rest
+	while read -r actual_hash _rest; do
+		actual_hash="${actual_hash#\\}"
+		[[ "$actual_hash" == "${expected[$i]}" ]] || return 1
+		i=$((i + 1))
+	done <<EOF
+$out
+EOF
+	[[ $i -eq ${#expected[@]} ]]
+}
+
+# Start a set of independent shell test scripts in parallel in the background.
+# Stores state under $RPE_BG_SHELL_DIR so ci_wait_shell_tests can collect
+# deterministic output, timings, and exit status later in the same job.
+#
+# POSIX shells set SIGINT to SIG_IGN for non-interactive background jobs (`&`),
+# which breaks scripts that test SIGINT traps (such as test_cpu_semaphore.sh).
+# When a Python interpreter is available we reset SIGINT back to SIG_DFL inside
+# the background launcher; otherwise any script that needs SIGINT runs after
+# the background batch in the foreground.
+ci_start_shell_tests() {
+	local job="$1"
+	shift
+	RPE_BG_SHELL_JOB="$job"
+	RPE_BG_SHELL_DIR="$(mktemp -d)"
+	RPE_BG_SHELL_SCRIPTS=()
+	RPE_BG_SHELL_PIDS=()
+	RPE_FG_SHELL_SCRIPTS=()
+	local py_bin="${PY:-}"
+	if [[ -z "$py_bin" ]]; then
+		py_bin="$(resolve_python 3 8 2>/dev/null || true)"
+	fi
+	local i=0 script
+	for script in "$@"; do
+		if [[ "$(basename "$script")" == "test_cpu_semaphore.sh" && -z "$py_bin" ]]; then
+			RPE_FG_SHELL_SCRIPTS+=("$script")
+			continue
+		fi
+		RPE_BG_SHELL_SCRIPTS+=("$script")
+		(
+			local t0="$SECONDS" rc=0
+			if [[ "$(basename "$script")" == "test_cpu_semaphore.sh" ]]; then
+				"$py_bin" -c 'import signal, subprocess, sys; signal.signal(signal.SIGINT, signal.SIG_DFL); raise SystemExit(subprocess.call(sys.argv[1:]))' \
+					bash "$script" >"$RPE_BG_SHELL_DIR/$i.out" 2>&1 || rc=$?
+			else
+				bash "$script" >"$RPE_BG_SHELL_DIR/$i.out" 2>&1 || rc=$?
+			fi
+			printf '%s\t%s\n' "$((SECONDS - t0))" "$rc" >"$RPE_BG_SHELL_DIR/$i.meta"
+			exit "$rc"
+		) &
+		RPE_BG_SHELL_PIDS+=("$!")
+		i=$((i + 1))
+	done
+}
+
+ci_cleanup_shell_tests() {
+	local pid
+	for pid in ${RPE_BG_SHELL_PIDS[@]+"${RPE_BG_SHELL_PIDS[@]}"}; do
+		kill "$pid" 2>/dev/null || true
+	done
+	if [[ -n "${RPE_BG_SHELL_DIR:-}" && -d "$RPE_BG_SHELL_DIR" ]]; then
+		rm -rf "$RPE_BG_SHELL_DIR"
+	fi
+}
+
+ci_wait_shell_tests() {
+	local failed=() i=0 script pid dt rc outcome
+	for script in ${RPE_FG_SHELL_SCRIPTS[@]+"${RPE_FG_SHELL_SCRIPTS[@]}"}; do
+		local t0="$SECONDS"
+		rc=0
+		bash "$script" || rc=$?
+		dt=$((SECONDS - t0))
+		outcome="PASS"
+		if [[ "$rc" -ne 0 ]]; then
+			outcome="FAIL"
+			failed+=("$script")
+		fi
+		ci_record_timing step "$RPE_BG_SHELL_JOB" "shell: $(basename "$script")" "$dt" "$outcome"
+	done
+	for script in ${RPE_BG_SHELL_SCRIPTS[@]+"${RPE_BG_SHELL_SCRIPTS[@]}"}; do
+		pid="${RPE_BG_SHELL_PIDS[$i]}"
+		wait "$pid" || true
+		dt=0
+		rc=1
+		if [[ -f "$RPE_BG_SHELL_DIR/$i.meta" ]]; then
+			IFS=$'\t' read -r dt rc <"$RPE_BG_SHELL_DIR/$i.meta"
+		fi
+		if [[ -s "$RPE_BG_SHELL_DIR/$i.out" ]]; then
+			cat "$RPE_BG_SHELL_DIR/$i.out"
+		fi
+		outcome="PASS"
+		if [[ "$rc" -ne 0 ]]; then
+			outcome="FAIL"
+			failed+=("$script")
+		fi
+		ci_record_timing step "$RPE_BG_SHELL_JOB" "shell: $(basename "$script") (parallel)" "$dt" "$outcome"
+		i=$((i + 1))
+	done
+	rm -rf "$RPE_BG_SHELL_DIR"
+	RPE_BG_SHELL_DIR=""
+	RPE_BG_SHELL_PIDS=()
+	RPE_FG_SHELL_SCRIPTS=()
+	if [[ ${#failed[@]} -gt 0 ]]; then
+		ci_fail "$RPE_BG_SHELL_JOB" "shell tests failed: ${failed[*]}"
+	fi
+}
+
 require_python() {
 	local job="$1"
 	require_python_floor "$job" 3 8

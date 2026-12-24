@@ -90,8 +90,32 @@ SH
   chmod +x "$T_BIN/git" "$T_BIN/gh" "$T_BIN/launchctl"
 }
 
+# Build one template fixture git repo once and copy it for each scenario so
+# Windows Git Bash avoids spawning ~10 git.exe processes per fixture (~160 spawns).
+TEMPLATE_REPO=""
+ensure_template_repo() {
+  [[ -n "$TEMPLATE_REPO" && -d "$TEMPLATE_REPO" ]] && return 0
+  TEMPLATE_REPO="$tmp/_template_repo"
+  mkdir -p "$TEMPLATE_REPO/scripts"
+  "$real_git" -C "$TEMPLATE_REPO" init -q
+  "$real_git" -C "$TEMPLATE_REPO" checkout -q -b main
+  "$real_git" -C "$TEMPLATE_REPO" config user.email reaper-test@example.invalid
+  "$real_git" -C "$TEMPLATE_REPO" config user.name 'Reaper Test'
+  "$real_git" -C "$TEMPLATE_REPO" config core.autocrlf false
+  printf '# Agent Guidance\n' >"$TEMPLATE_REPO/AGENTS.md"
+  printf 'fixture\n' >"$TEMPLATE_REPO/README.md"
+  printf '/.cargo/\n' >"$TEMPLATE_REPO/.gitignore"
+  cp "$core" "$TEMPLATE_REPO/scripts/reap-lanes.sh"
+  cp "$manager" "$TEMPLATE_REPO/scripts/reap-lanes-macos.sh"
+  chmod +x "$TEMPLATE_REPO/scripts/reap-lanes.sh" "$TEMPLATE_REPO/scripts/reap-lanes-macos.sh"
+  "$real_git" -C "$TEMPLATE_REPO" add .gitignore AGENTS.md README.md scripts
+  "$real_git" -C "$TEMPLATE_REPO" -c core.hooksPath="$TEMPLATE_REPO/.git/no-hooks" commit -q -m initial
+  "$real_git" -C "$TEMPLATE_REPO" remote add origin git@github.com:asheptunov/spiteroom.git
+}
+
 new_fixture() {
   local name="$1" custom_repo="${2:-}"
+  ensure_template_repo
   T_ROOT="$tmp/$name"
   T_HOME="$T_ROOT/home"
   T_REPO="${custom_repo:-$T_ROOT/repo}"
@@ -103,28 +127,14 @@ new_fixture() {
   T_PR="$T_ROOT/pr.tsv"
   T_LAUNCH="$T_ROOT/launch.log"
   T_LOADED="$T_ROOT/loaded"
-  mkdir -p "$T_HOME" "$T_REPO" "$T_CACHE" "$T_LOG" "$T_BIN"
+  mkdir -p "$T_HOME" "$(dirname "$T_REPO")" "$T_CACHE" "$T_LOG" "$T_BIN"
   : >"$T_ACTION"; : >"$T_FETCH"; : >"$T_PR"; : >"$T_LAUNCH"
-  "$real_git" -C "$T_REPO" init -q
-  "$real_git" -C "$T_REPO" checkout -q -b main
-  "$real_git" -C "$T_REPO" config user.email reaper-test@example.invalid
-  "$real_git" -C "$T_REPO" config user.name 'Reaper Test'
-  "$real_git" -C "$T_REPO" config core.autocrlf false
+  cp -R "$TEMPLATE_REPO" "$T_REPO"
   # This checkout sets core.hooksPath to an absolute path, which a fixture repo
   # would otherwise inherit -- the commit-msg hook then rejects the fixture's
-  # own "initial" commit and every reaper test fails. The fixture is not the
-  # repo under test, so it gets no hooks at all.
-  "$real_git" -C "$T_REPO" config core.hooksPath "$T_REPO/.git/no-hooks"
-  printf '# Agent Guidance\n' >"$T_REPO/AGENTS.md"
-  printf 'fixture\n' >"$T_REPO/README.md"
-  printf '/.cargo/\n' >"$T_REPO/.gitignore"
-  mkdir -p "$T_REPO/scripts"
-  cp "$core" "$T_REPO/scripts/reap-lanes.sh"
-  cp "$manager" "$T_REPO/scripts/reap-lanes-macos.sh"
-  chmod +x "$T_REPO/scripts/reap-lanes.sh" "$T_REPO/scripts/reap-lanes-macos.sh"
-  "$real_git" -C "$T_REPO" add .gitignore AGENTS.md README.md scripts
-  "$real_git" -C "$T_REPO" commit -q -m initial
-  "$real_git" -C "$T_REPO" remote add origin git@github.com:asheptunov/spiteroom.git
+  # own commits and every reaper test fails. Point hooksPath at an empty path
+  # inside this copy.
+  printf '\thooksPath = %s/.git/no-hooks\n' "$T_REPO" >>"$T_REPO/.git/config"
   make_fakes
 }
 

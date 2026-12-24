@@ -1,6 +1,6 @@
 //! #526: importing never costs an original, and never overwrites a file.
 
-mod burst_support;
+use super::burst_support;
 
 use std::fs;
 use std::io::{Error, ErrorKind};

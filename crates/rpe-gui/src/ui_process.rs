@@ -197,12 +197,10 @@ pub(crate) fn dialog(app: &mut RpeApp, ctx: &Context) {
     }
     let mut confirm = false;
     let mut cancel = false;
-    let mut frame = egui::Frame::window(&ctx.global_style())
+    let frame = egui::Frame::window(&ctx.global_style())
         .inner_margin(18)
-        .corner_radius(22);
-    if v2::enabled(ctx) {
-        frame = frame.fill(v2::glass_color(ctx, 247));
-    }
+        .corner_radius(v2::rounding(ctx, 22))
+        .fill(v2::glass_color(ctx, 247));
     let modal = egui::Modal::new(Id::new("process upgrade"))
         .frame(frame)
         .show(ctx, |ui| {

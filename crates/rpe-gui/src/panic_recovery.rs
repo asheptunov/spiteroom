@@ -241,11 +241,7 @@ impl PanicRecoveryFlow {
                         review = ui.button("Review…").clicked();
 
                         delete = ui
-                            .add_enabled(
-                                !self.busy,
-                                egui::Button::new(crate::v2::destructive(ui, "Delete"))
-                                    .stroke((1., egui::Color32::LIGHT_RED)),
-                            )
+                            .add_enabled(!self.busy, crate::v2::destructive_button(ui, "Delete"))
                             .clicked();
                     });
                     if self.pending.len() > 1 {
@@ -326,11 +322,7 @@ impl PanicRecoveryFlow {
                     }
                 }
                 delete = ui
-                    .add_enabled(
-                        !self.busy,
-                        egui::Button::new(crate::v2::destructive(ui, "Delete"))
-                            .stroke((1., egui::Color32::LIGHT_RED)),
-                    )
+                    .add_enabled(!self.busy, crate::v2::destructive_button(ui, "Delete"))
                     .clicked();
             });
         });

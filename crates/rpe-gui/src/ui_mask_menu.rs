@@ -82,7 +82,7 @@ pub(super) fn rename_field(app: &mut RpeApp, ui: &mut Ui, index: usize) {
     let width = (ui.available_width() - 74.).max(36.);
     let response = ui.add_sized(
         [width, 34.],
-        crate::v2::field(draft)
+        crate::v2::field(ui, draft)
             .hint_text("Mask name")
             .char_limit(80)
             .desired_width((width - 32.).max(1.)),

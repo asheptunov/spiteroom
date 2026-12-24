@@ -1,6 +1,6 @@
 //! Durable per-version Develop History integration and hazard coverage (#160).
 
-mod common;
+use super::common;
 
 use std::time::Instant;
 

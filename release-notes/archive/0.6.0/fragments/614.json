@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "id": "614",
+  "section": "Fixed",
+  "area": "Installation",
+  "surface": "app",
+  "platforms": [
+    "windows"
+  ],
+  "summary": "On Windows, the Start menu and File Explorer show the Spiteroom icon instead of a placeholder."
+}

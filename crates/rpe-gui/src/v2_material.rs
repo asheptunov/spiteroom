@@ -7,7 +7,9 @@ pub(crate) fn light(ctx: &Context) -> bool {
     ctx.theme() == Theme::Light
 }
 pub(crate) fn glass_color(ctx: &Context, alpha: u8) -> Color32 {
-    if light(ctx) {
+    if !super::enabled(ctx) {
+        ctx.global_style().visuals.window_fill
+    } else if light(ctx) {
         Color32::from_rgba_unmultiplied(248, 248, 250, alpha)
     } else {
         Color32::from_rgba_unmultiplied(36, 36, 39, alpha)

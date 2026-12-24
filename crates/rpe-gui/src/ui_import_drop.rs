@@ -39,10 +39,11 @@ pub(crate) fn drop_files(app: &mut RpeApp, ctx: &Context) {
     if hover {
         let painter = ctx.layer_painter(egui::LayerId::new(egui::Order::Tooltip, key()));
         let rect = ctx.content_rect().shrink(8.);
-        painter.rect_filled(rect, 16, egui::Color32::from_black_alpha(174));
+        let radius = v2::rounding(ctx, 16);
+        painter.rect_filled(rect, radius, egui::Color32::from_black_alpha(174));
         painter.rect_stroke(
             rect,
-            16,
+            radius,
             (2., egui::Color32::WHITE),
             egui::StrokeKind::Inside,
         );

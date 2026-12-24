@@ -22,7 +22,7 @@ pub(super) fn field(ui: &mut egui::Ui, row: &mut KeybindingEdit, width: f32) {
     if active.is_some() {
         ui.painter().rect_stroke(
             r.rect,
-            9,
+            v2::rounding(ui.ctx(), 9),
             (1.5, ui.visuals().selection.stroke.color),
             egui::StrokeKind::Inside,
         );

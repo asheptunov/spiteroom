@@ -180,8 +180,10 @@ and reproduce the full hosted CI locally before you touch a PR:
   .git/pr-body.md` — the quick local jobs, no fixtures or coverage.
 - **Before opening or updating a PR:** `scripts/ci/bootstrap-tools.sh` once,
   then the full `scripts/ci-local.sh --pr-body-file .git/pr-body.md` (no job
-  args). It mirrors every `.github/workflows/{ci,pr-gate}.yml` job, so green
-  here is green hosted — run it *before* pushing, not after.
+  args). It mirrors every `.github/workflows/{ci,pr-gate}.yml` job (skipping
+  the local-only `quick-test` duplicate, since `test` already runs the full
+  workspace, doc, and shell suites) and prints a per-job and per-step timing
+  table — run it *before* pushing, not after.
 - **Targeted re-runs:** `scripts/ci-local.sh <job> ...`; `--list` names them.
 
 `ci-local.sh` is bash (Git Bash on Windows) and needs authenticated `gh` for the

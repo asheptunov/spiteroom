@@ -64,11 +64,12 @@ impl RpeApp {
                         ui.label("JPEG");
                         ui.end_row();
                     });
-                crate::v2_develop::adjustment_row(
-                    ui,
-                    "Quality",
-                    egui::Slider::new(&mut dialog.quality, 1..=100),
-                );
+                let quality = egui::Slider::new(&mut dialog.quality, 1..=100);
+                if v2::enabled(ctx) {
+                    crate::v2_develop::adjustment_row(ui, "Quality", quality);
+                } else {
+                    ui.add(quality.text("Quality"));
+                }
                 // A combo can close while painting. This Escape belongs to it.
                 let popup_open = egui::Popup::is_any_open(ctx);
                 dialog.output.controls(
@@ -236,8 +237,13 @@ fn diagnostic_section(
             false,
             |ui| {
                 let width = (ui.available_width() - 32.).max(44.);
+                let row = if v2::enabled(ui.ctx()) {
+                    34.
+                } else {
+                    ui.spacing().interact_size.y
+                };
                 ui.allocate_ui_with_layout(
-                    egui::vec2(width, 34.),
+                    egui::vec2(width, row),
                     egui::Layout::right_to_left(egui::Align::Center),
                     |ui| {
                         crate::v2::switch(ui, included, &format!("Include {name}"))

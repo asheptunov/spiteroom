@@ -48,6 +48,7 @@ No user-facing changes yet.
 - Export: JPEG exports now include AI Denoise when it’s enabled for a photo.
 - Export: Exports can no longer overwrite an original photo, or a file added to the folder while a batch export is running.
 - Import: Importing burst frames as separate DNGs now keeps the original RAW file unless you choose to move it to the Trash/Recycle Bin.
+- Installation: On Windows, the Start menu and File Explorer show the Spiteroom icon instead of a placeholder.
 - Library: Spiteroom no longer crashes when you open a photo with an unusually large preview.
 - Library: Keyboard shortcuts no longer change the photo behind an open dialog, and Undo in Classic UI’s Library now reverses tag changes.
 - Library: Undo now reverses every rating, flag and label change, one step at a time, including while a photo is open.

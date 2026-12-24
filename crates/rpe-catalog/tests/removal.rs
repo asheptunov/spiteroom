@@ -1,6 +1,6 @@
 //! #526: what may be sent to the Trash, and what happens when it refuses.
 
-mod burst_support;
+use super::burst_support;
 
 use std::fs;
 use std::path::{Path, PathBuf};

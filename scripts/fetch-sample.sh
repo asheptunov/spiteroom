@@ -131,6 +131,7 @@ report_fetch_result() {
 }
 
 manifest_names=()
+manifest_hashes=()
 fetched=0
 missing=()
 mismatched_hard=()
@@ -143,33 +144,71 @@ while IFS= read -r line; do
   expected_hash="${line%%  *}"
   name="${line#*  }"
   manifest_names+=("$name")
+  manifest_hashes+=("$expected_hash")
+done <"$MANIFEST"
+
+# Batch-hash every already-present fixture in a single sha256sum/shasum call
+# instead of spawning sha256sum+awk per file (77x2 forks on Windows Git Bash).
+present_indices=()
+present_paths=()
+i=0
+while [[ $i -lt ${#manifest_names[@]} ]]; do
+  dest="$DEST_DIR/${manifest_names[$i]}"
+  if [[ -f "$dest" ]]; then
+    present_indices+=("$i")
+    present_paths+=("$dest")
+  fi
+  i=$((i + 1))
+done
+
+present_actual=()
+if [[ ${#present_paths[@]} -gt 0 ]]; then
+  if command -v sha256sum >/dev/null 2>&1; then
+    hash_out="$(sha256sum "${present_paths[@]}")"
+  else
+    hash_out="$(shasum -a 256 "${present_paths[@]}")"
+  fi
+  while read -r actual_hash _rest; do
+    actual_hash="${actual_hash#\\}"
+    present_actual+=("$actual_hash")
+  done <<EOF
+$hash_out
+EOF
+fi
+
+p_idx=0
+i=0
+while [[ $i -lt ${#manifest_names[@]} ]]; do
+  name="${manifest_names[$i]}"
+  expected_hash="${manifest_hashes[$i]}"
   dest="$DEST_DIR/$name"
 
-  if [[ ! -f "$dest" ]]; then
+  if [[ $p_idx -lt ${#present_indices[@]} && ${present_indices[$p_idx]} -eq $i ]]; then
+    actual_hash="${present_actual[$p_idx]}"
+    p_idx=$((p_idx + 1))
+    if [[ "$actual_hash" == "$expected_hash" ]]; then
+      i=$((i + 1))
+      continue
+    fi
+    echo "checksum mismatch for cached '$name', re-fetching" >&2
+    rm -f "$dest"
+    if download_asset "$name"; then
+      report_fetch_result "$name" "$dest" "$expected_hash" " (after re-fetch)" || true
+    else
+      echo "error: checksum mismatch for '$name' persisted after re-fetch (re-download failed)" >&2
+      echo "  expected: $expected_hash" >&2
+      mismatched_hard+=("$name")
+    fi
+  else
     if download_asset "$name"; then
       report_fetch_result "$name" "$dest" "$expected_hash" " (freshly downloaded)" || true
     else
       missing+=("$name")
       echo "WARNING: no fixture '$name' (its tests will skip)" >&2
     fi
-    continue
   fi
-
-  actual_hash="$(sha256_of "$dest")"
-  if [[ "$actual_hash" == "$expected_hash" ]]; then
-    continue
-  fi
-
-  echo "checksum mismatch for cached '$name', re-fetching" >&2
-  rm -f "$dest"
-  if download_asset "$name"; then
-    report_fetch_result "$name" "$dest" "$expected_hash" " (after re-fetch)" || true
-  else
-    echo "error: checksum mismatch for '$name' persisted after re-fetch (re-download failed)" >&2
-    echo "  expected: $expected_hash" >&2
-    mismatched_hard+=("$name")
-  fi
-done <"$MANIFEST"
+  i=$((i + 1))
+done
 
 if [[ ${#mismatched_hard[@]} -gt 0 ]]; then
   echo "error: unresolved checksum mismatches: ${mismatched_hard[*]}" >&2
@@ -178,39 +217,43 @@ fi
 
 # Per-format presence, derived from the manifest (not a directory glob) so a
 # personal same-extension file in samples/ no longer masks the canonical
-# fixture failing to fetch.
+# fixture failing to fetch. Lowercase all present extensions in one `tr` call
+# instead of spawning `tr` inside the FORMATS x manifest_names nested loop.
+present_exts=$'\n'
+for name in "${manifest_names[@]}"; do
+  if [[ -f "$DEST_DIR/$name" ]]; then
+    present_exts+="${name##*.}"$'\n'
+  fi
+done
+present_exts_lc=$'\n'"$(printf '%s' "$present_exts" | tr '[:upper:]' '[:lower:]')"$'\n'
+formats_lc="$(printf '%s\n' "${FORMATS[@]}" | tr '[:upper:]' '[:lower:]')"
 present_formats=0
 missing_formats=()
-for ext in "${FORMATS[@]}"; do
-  found=0
-  for name in "${manifest_names[@]}"; do
-    name_ext="${name##*.}"
-    if [[ "$(lc "$name_ext")" == "$(lc "$ext")" && -f "$DEST_DIR/$name" ]]; then
-      found=1
-      break
-    fi
-  done
-  if [[ $found -eq 1 ]]; then
-    present_formats=$((present_formats + 1))
-  else
-    missing_formats+=("$ext")
-  fi
+fmt_i=0
+while IFS= read -r ext_lc; do
+  [[ -n "$ext_lc" ]] || continue
+  case "$present_exts_lc" in
+    *$'\n'"$ext_lc"$'\n'*) present_formats=$((present_formats + 1)) ;;
+    *) missing_formats+=("${FORMATS[$fmt_i]}") ;;
+  esac
+  fmt_i=$((fmt_i + 1))
+done <<EOF
+$formats_lc
+EOF
+
+manifest_set=$'\n'
+for name in "${manifest_names[@]}"; do
+  manifest_set+="$name"$'\n'
 done
 
 unmanaged=0
 for path in "$DEST_DIR"/*; do
   [[ -e "$path" ]] || continue
-  base="$(basename "$path")"
-  managed=0
-  for name in "${manifest_names[@]}"; do
-    if [[ "$base" == "$name" ]]; then
-      managed=1
-      break
-    fi
-  done
-  if [[ $managed -eq 0 ]]; then
-    unmanaged=$((unmanaged + 1))
-  fi
+  base="${path##*/}"
+  case "$manifest_set" in
+    *$'\n'"$base"$'\n'*) ;;
+    *) unmanaged=$((unmanaged + 1)) ;;
+  esac
 done
 
 verified=$((${#manifest_names[@]} - ${#missing[@]}))

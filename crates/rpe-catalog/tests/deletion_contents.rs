@@ -1,7 +1,7 @@
 //! #526: Delete from Disk sends a file to the Trash only if it holds the bytes
 //! that the catalog recorded, however the photo was catalogued.
 
-mod burst_support;
+use super::burst_support;
 
 use std::fs;
 use std::path::{Path, PathBuf};

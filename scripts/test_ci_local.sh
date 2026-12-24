@@ -108,6 +108,8 @@ run_ci() {
 	shift
 	(
 		cd "$dir"
+		unset PY
+		export RPE_DISK_CHECK=0
 		export PATH="$dir/bin:$PATH"
 		bash scripts/ci-local.sh "$@"
 	)
@@ -117,6 +119,8 @@ run_ci_command() {
 	local dir="$1" command="$2"
 	(
 		cd "$dir"
+		unset PY
+		export RPE_DISK_CHECK=0
 		export PATH="$dir/bin:$PATH"
 		bash -c "$command"
 	)
@@ -188,6 +192,17 @@ new_repo "$r"
 )
 check "explicit base used" 0 run_ci "$r" --base other-base --pr-body-file body.md gate
 check_contains "explicit base changed file" "$r/gate-env.txt" "CHANGED=crates/rpe-core/src/lib.rs"
+check_contains "timing summary header" "$tmp/out" "=== timing summary ==="
+check_contains "timing summary lists job" "$tmp/out" "gate"
+check_contains "timing summary lists step" "$tmp/out" "pr_gate.py"
+check_contains "timing summary prints total" "$tmp/out" "Total"
+
+r="$tmp/repo-transcripts-dedup"
+new_repo "$r"
+check "transcripts skips duplicate trycmd when done" 0 run_ci_command "$r" 'RPE_CLI_TRYCMD_DONE=1 CARGO_TEST_STATUS=1 bash scripts/ci-local.sh transcripts'
+check_contains "transcripts notes skipped trycmd" "$tmp/out" "skipping duplicate run"
+check "help documents solo mode" 0 run_ci "$r" --help
+check_contains "help mentions solo" "$tmp/out" "--solo"
 
 if [[ ${#failures[@]} -gt 0 ]]; then
 	printf 'FAILED:\n' >&2

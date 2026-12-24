@@ -15,11 +15,12 @@ while [[ $# -gt 0 ]]; do
 done
 ci_section "PR gate (description + tests-or-justify)"
 require_python gate
-run_or_fail gate "$PY" scripts/test_pr_gate.py
+ci_step gate "test_pr_gate.py" "$PY" scripts/test_pr_gate.py
 branch="$(git rev-parse --abbrev-ref HEAD)"
 base="$(merge_base gate "$base_ref")"
-run_or_fail gate "$PY" scripts/test_release_notes.py
-run_or_fail gate "$PY" scripts/test_check_git_sha.py
+ci_step gate "test_release_notes.py" "$PY" scripts/test_release_notes.py
+ci_step gate "test_check_git_sha.py" "$PY" scripts/test_check_git_sha.py
+ci_step gate "test_run_cov_tests.py" "$PY" scripts/test_run_cov_tests.py
 if [[ -n "$pr_body_file" ]]; then
 	body_path="$pr_body_file"
 	if [[ "$body_path" == .git/* && ! -d .git ]]; then
@@ -54,4 +55,4 @@ for d in crates/*/; do
 	test_hits+="${d%/}=$hits"$'\n'
 done
 PR_TITLE="$title" PR_BODY="$body" CHANGED_FILES="$changed" TEST_DIFF_HITS="$test_hits" \
-	run_or_fail gate "$PY" scripts/pr_gate.py
+	ci_step gate "pr_gate.py" "$PY" scripts/pr_gate.py
