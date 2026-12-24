@@ -26,6 +26,9 @@ pub(super) struct Options {
     /// Sharpen before rounding output pixels in V2.
     #[arg(long)]
     precision_sharpening: Option<bool>,
+    /// Apply embedded DNG lens distortion, CA, and vignette opcodes in V2.
+    #[arg(long)]
+    dng_lens_correction: Option<bool>,
     /// Luminance Detail for V2 manual noise reduction, 0-100.
     #[arg(long, value_parser = amount)]
     luma_detail: Option<f32>,
@@ -92,6 +95,7 @@ impl Options {
             rpe_core::develop::set_spatial_dehaze(d, enabled);
         }
         d.float_sharpen = self.precision_sharpening.unwrap_or(d.float_sharpen);
+        d.dng_lens_correction = self.dng_lens_correction.unwrap_or(d.dng_lens_correction);
         if let Some(value) = self.luma_detail {
             d.set_slider("luma_detail", value);
         }
@@ -134,6 +138,9 @@ pub(super) fn show(d: &DevelopSettings) {
         if enabled {
             println!("  {name} on");
         }
+    }
+    if !d.dng_lens_correction {
+        println!("  DNG lens correction off");
     }
     let defaults = DevelopSettings::default();
     if d.uses_local_tone() {

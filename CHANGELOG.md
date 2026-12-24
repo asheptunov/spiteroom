@@ -23,6 +23,7 @@ SemVer with `vX.Y.Z` Git tags.
 - Develop: In V2, turn on Blend Local Noise to increase noise reduction gradually without fading the mask’s other adjustments.
 - Develop: With the V2 Camera profile, turn on Smooth Vibrance for gentler color boosts across the photo or inside a mask.
 - Develop: Turn on Preserve hue to keep an imported camera profile’s hues when applying Camera tone.
+- Develop: In V2, DNG photos with embedded lens profiles automatically correct distortion, color fringing, and corner darkening.
 - Library: Choose Try Spiteroom 2.0 from the File menu to rate photos and adjust them in the same view.
 - Library: Use Rename photo in a photo’s right-click menu to rename the file with its matching XMP sidecar, and undo it from the Library.
 

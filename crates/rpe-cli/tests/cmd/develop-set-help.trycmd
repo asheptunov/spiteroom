@@ -38,6 +38,8 @@ Options:
           Vary Dehaze across the photo in V2 [possible values: true, false]
       --precision-sharpening <PRECISION_SHARPENING>
           Sharpen before rounding output pixels in V2 [possible values: true, false]
+      --dng-lens-correction <DNG_LENS_CORRECTION>
+          Apply embedded DNG lens distortion, CA, and vignette opcodes in V2 [possible values: true, false]
       --luma-detail <LUMA_DETAIL>
           Luminance Detail for V2 manual noise reduction, 0-100
       --luma-contrast <LUMA_CONTRAST>

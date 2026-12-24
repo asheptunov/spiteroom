@@ -265,6 +265,7 @@ fn develop_v2_requires_consent_and_round_trips_detail_settings() {
     assert!(settings().smooth_halo_guard);
     assert!(settings().normalize_short_neutral);
     assert!(settings().profile_xy_white);
+    assert!(settings().dng_lens_correction);
     assert_eq!(settings(), expected);
     rpe(&db)
         .args(["develop", "show", &id.to_string()])
@@ -274,6 +275,17 @@ fn develop_v2_requires_consent_and_round_trips_detail_settings() {
         .stdout(predicate::str::contains("Recover fine detail on"))
         .stdout(predicate::str::contains("Luminance Contrast 12.5"))
         .stdout(predicate::str::contains("Color Smoothness 100"));
+    set()
+        .args(["--dng-lens-correction", "false"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("DNG lens correction off"));
+    assert!(!settings().dng_lens_correction);
+    set()
+        .args(["--dng-lens-correction", "true"])
+        .assert()
+        .success();
+    assert_eq!(settings(), expected);
     set()
         .args(["--reduce-highlight-casts", "true"])
         .assert()

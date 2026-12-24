@@ -14,6 +14,7 @@ pub mod dcp;
 mod denoise;
 pub mod denoise_color;
 pub mod develop;
+pub mod dng_opcodes;
 pub mod error;
 pub mod export;
 pub mod geometry;
