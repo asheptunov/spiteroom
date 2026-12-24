@@ -80,6 +80,7 @@ SemVer with `vX.Y.Z` Git tags.
 - Develop: Photos with a long edit history open without freezing the window.
 - Develop: Small RAW (sRAW, mRAW) and linear DNG files, which can’t be edited or exported, now show the camera’s preview instead of a pink, doubled picture.
 - Develop: On Windows PCs with NVIDIA cards, accelerated AI Denoise in two Spiteroom windows no longer risks freezing the PC; the second waits for the first.
+- Develop: In V2, strong Color noise reduction keeps vivid subjects from bleeding color into neutral edges of similar brightness.
 - Develop: On later frames of a burst file, use Update mask to correct AI masks that an earlier version based on the first frame, keeping your adjustments.
 - Export: JPEG exports now include AI Denoise when it’s enabled for a photo.
 - Import: Importing burst frames as separate DNGs now keeps the original RAW file unless you choose to move it to the Trash/Recycle Bin.
@@ -94,7 +95,6 @@ SemVer with `vX.Y.Z` Git tags.
 - Library: Rating, flagging, labeling or tagging thousands of photos at once no longer freezes the window for many seconds.
 - Library: Undo now reverses every rating, flag and label change, one step at a time, including while a photo is open.
 - Performance: Spiteroom no longer redraws continuously while idle, and damaged photos that crash preview loading no longer stop other thumbnails from appearing.
-
 ## 0.5.0 - 2026-12-05
 
 ### Added

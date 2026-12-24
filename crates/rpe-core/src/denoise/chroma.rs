@@ -26,7 +26,6 @@ pub(crate) struct Tuning {
     pub filter: ColorFilter,
     limit_edge_tint: bool,
     smooth_edge_support: bool,
-    pub(super) smooth_halo_guard: bool,
     protect_fringes: bool,
     protect_points: bool,
 }
@@ -47,13 +46,14 @@ impl Tuning {
             smoothness: normalize(settings.color_smoothness),
             limit_edge_tint: settings.limit_edge_tint,
             smooth_edge_support: settings.smooth_edge_support,
-            smooth_halo_guard: settings.smooth_halo_guard,
             filter: ColorFilter {
                 limit_spread: settings.process_version == ProcessVersion::V2
                     && settings.limit_color_spread,
                 smooth: settings.process_version == ProcessVersion::V2
                     && settings.smooth_color_steps,
                 chroma_pyramid: settings.process_version == ProcessVersion::V2
+                    && settings.balance_xtrans_guide
+                    && settings.limit_color_spread
                     && settings.smooth_color_steps
                     && settings.smooth_edge_support
                     && settings.smooth_halo_guard,
@@ -178,7 +178,7 @@ impl DenoiseApply<'_> {
             guard.protect_points = tuning.protect_points;
             if tuning.filter.smooth {
                 guard.smooth_edge_support = tuning.smooth_edge_support;
-                guard.smooth_halo_guard = tuning.smooth_edge_support && tuning.smooth_halo_guard;
+                guard.smooth_halo_guard = tuning.filter.chroma_pyramid;
                 // Transition over approximately one default radius step.
                 guard.fade = ((pass.color_amount - 25.) / 8.).clamp(0., 1.);
                 if tuning.limit_edge_tint {

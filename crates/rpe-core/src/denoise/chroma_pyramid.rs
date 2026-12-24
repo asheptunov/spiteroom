@@ -79,7 +79,7 @@ pub(super) fn filter(
                     let b0 = cb[k];
                     let var = chroma_variance(sensitivity, lp);
                     let var_lvl = var * noise_decay;
-                    let y_scale = ((0.12 * lp + 0.012).powi(2) + 12.0 * var_lvl).recip();
+                    let y_scale = ((0.10 * lp + 0.004).powi(2) + 0.5 * var_lvl).recip();
                     let c_floor = (0.022 + 0.085 * lp) * floor_decay;
                     let c_scale = ((c_floor * c_floor + 24.0 * var_lvl) * detail_scale)
                         .max(1e-12)
@@ -131,29 +131,38 @@ pub(super) fn attach(
     cancel: Option<&AtomicBool>,
 ) -> Option<()> {
     let scale = (pass.color_amount / 25.).max(1.);
-    let base = calib.chroma_nr_radius * tuning.smoothness.exp2();
-    let radius = tuning.filter.reach(base, scale);
+    let primary_radius = tuning.filter.reach(calib.chroma_nr_radius, scale);
     let sensitivity = chroma_sensitivity(iso);
-    let scope = super::stronger::Scope {
-        retain: pass.retain_stronger && tuning.smoothness == 0.,
-        rows: pass.target_rows,
-    };
-    pass.stronger = Some(if scope.retain {
-        super::stronger::cached_pyramid(
+    let retain_primary =
+        pass.retain_stronger && (tuning.smoothness == 0. || pass.stronger.is_none());
+    let primary = if tuning.smoothness == 0. || retain_primary {
+        let primary_scope = super::stronger::Scope {
+            retain: retain_primary,
+            rows: pass.target_rows,
+        };
+        Some(super::stronger::cached_pyramid(
             pass.planes,
-            radius,
+            primary_radius,
             sensitivity,
             tuning.variance,
-            scope,
+            primary_scope,
             cancel,
-        )?
+        )?)
     } else {
+        None
+    };
+    pass.stronger = Some(if tuning.smoothness == 0. {
+        primary.unwrap()
+    } else {
+        let radius = tuning
+            .filter
+            .reach(calib.chroma_nr_radius * tuning.smoothness.exp2(), scale);
         std::sync::Arc::new(filter(
             pass.planes,
             radius,
             sensitivity,
             tuning.variance,
-            scope.rows,
+            pass.target_rows,
             cancel,
         )?)
     });
@@ -182,7 +191,7 @@ pub(super) fn sample_bilateral(
         j1 * p.qw + i1,
     ];
     let lp = l.max(0.0);
-    let y_lim = (0.14 * lp + 0.012).powi(2) + 12.0 * var;
+    let y_lim = (0.10 * lp + 0.004).powi(2) + 0.5 * var;
     let c_lim = (0.018 + 0.075 * lp).powi(2) + 24.0 * var;
     let (r0, b0) = (planes[0][idx[0]], planes[1][idx[0]]);
     let y0 = p.y[idx[0]];
