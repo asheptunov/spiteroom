@@ -54,6 +54,7 @@ SemVer with `vX.Y.Z` Git tags.
 - Develop: When you enable Adaptive tone in V2 and raise Shadows, stripes vary less in brightness as they shift slightly between shots.
 - Develop: When you enable Adaptive tone in V2, raising Shadows brings out more detail in backlit subjects.
 - Develop: In V2, high Color noise reduction leaves smoother skies and backgrounds along sunlit or diagonal edges without blocky patches or detached halos.
+- Develop: On photos newly upgraded to V2, Saturation and Vibrance preserve subject brightness more naturally, moderate skin tones with Smooth Vibrance, and soften negative Vibrance.
 - Library: Spiteroom 2.0 uses larger text and controls across the library, editing panels and menus.
 - Library: In Spiteroom 2.0, double-click photos and collections to open them, compare two selections, and check brightness with the waveform.
 - Library: Spiteroom 2.0 remembers your theme and interface size when you reopen the app.

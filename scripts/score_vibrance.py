@@ -82,11 +82,9 @@ def compare(lr0, out0, lr, out):
 def measure(root, engine, split, ids=None, *, slider="vibrance", amount=50, dng_geometry=False):
     if slider not in SLIDER_CASES:
         raise ValueError("choose vibrance or saturation")
-    if slider == "saturation" and amount != 50:
-        raise ValueError("use --amount 50 for saturation")
     if amount not in (50, 100):
-        raise ValueError("use --amount 50 or 100 for vibrance")
-    cases = SLIDER_CASES[slider] if amount == 50 else ("vibrance-100", "vibrance+100")
+        raise ValueError("use --amount 50 or 100")
+    cases = SLIDER_CASES[slider] if amount == 50 else (f"{slider}-100", f"{slider}+100")
     records = read_manifest(root / "manifest.csv")
     available = {key for key, data in records.items() if data["split"] == split}
     selected = set(ids or available)
@@ -132,7 +130,7 @@ def main():
     parser.add_argument("--slider", choices=tuple(SLIDER_CASES), default="vibrance",
                         help="score both signs of one slider (default: vibrance)")
     parser.add_argument("--amount", type=int, choices=(50, 100), default=50,
-                        help="score both signs at 50 (default) or 100 (Vibrance only)")
+                        help="score both signs at 50 (default) or 100")
     parser.add_argument("--dng-geometry", action="store_true",
                         help="try a validated DNG lens map if default registration fails")
     parser.add_argument("--split", choices=("train", "holdout"), default="train")

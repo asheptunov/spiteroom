@@ -61,6 +61,7 @@ mod camera_white;
 mod chroma;
 pub use chroma::render_chroma_working;
 mod blend_cache;
+mod color_adjust;
 pub mod demosaic;
 mod float_sharpen;
 mod xtrans_guide;
@@ -1260,6 +1261,8 @@ struct ColorAdjust {
     chroma_gain: f32,
     /// Base-profile chroma-by-luma gains ([`Calibration::chroma_by_luma`]).
     chroma_by_luma: [f32; 4],
+    /// V2 linear-light Saturation/Vibrance pass when `linear_color_adjust` is active.
+    linear: Option<color_adjust::LinearColor>,
 }
 
 impl ColorAdjust {
@@ -1276,6 +1279,7 @@ impl ColorAdjust {
             chroma_by_luma,
             s.process_version,
             s.smooth_vibrance && crate::develop::supports_smooth_vibrance(s),
+            s.process_version == ProcessVersion::V2 && s.linear_color_adjust,
             calib,
         )
     }
@@ -1285,6 +1289,7 @@ impl ColorAdjust {
     /// chroma terms) and per-mask local adjustments (which pass the neutral
     /// `1.0` / `[1.0; 4]`), so local color can never fork from the calibrated
     /// global math. `None` when everything is neutral.
+    #[allow(clippy::too_many_arguments)]
     fn from_sliders(
         saturation: f32,
         vibrance: f32,
@@ -1292,6 +1297,7 @@ impl ColorAdjust {
         chroma_by_luma: [f32; 4],
         version: ProcessVersion,
         smooth: bool,
+        linear_adjust: bool,
         calib: &Calibration,
     ) -> Option<ColorAdjust> {
         (saturation != 0.0 || vibrance != 0.0 || chroma_gain != 1.0 || chroma_by_luma != [1.0; 4])
@@ -1317,6 +1323,9 @@ impl ColorAdjust {
                         * sat
                             .abs()
                             .powf(Calibration::signed(calib.saturation_gamma, sat));
+                let linear = linear_adjust
+                    .then(|| color_adjust::LinearColor::new(saturation, vibrance, smooth))
+                    .flatten();
                 // Both fitted factors can go negative near their lower stops.
                 // In V2 a fully desaturated pixel must stay gray even where
                 // negative Vibrance would make the product positive again.
@@ -1335,6 +1344,7 @@ impl ColorAdjust {
                     }),
                     chroma_gain,
                     chroma_by_luma,
+                    linear,
                 }
             })
     }
@@ -1366,6 +1376,15 @@ impl ColorAdjust {
         let (i, f) = (t as usize, t - t.floor());
         let by_luma =
             self.chroma_by_luma[i] + (self.chroma_by_luma[i + 1] - self.chroma_by_luma[i]) * f;
+        if let Some(linear) = &self.linear {
+            let base_f = (self.chroma_gain * by_luma).max(0.0);
+            let base = if base_f != 1.0 {
+                std::array::from_fn(|i| (luma + (rgb[i] - luma) * base_f).clamp(0.0, 1.0))
+            } else {
+                rgb
+            };
+            return linear.apply(base);
+        }
         let vib_f = if self.vibrance_coeff != 0.0 {
             let mx = rgb[0].max(rgb[1]).max(rgb[2]);
             let mn = rgb[0].min(rgb[1]).min(rgb[2]);
@@ -1680,6 +1699,7 @@ impl<'a> LocalPass<'a> {
             [1.0; 4],
             settings.process_version,
             a.smooth_vibrance && crate::develop::supports_smooth_vibrance(settings),
+            settings.process_version == ProcessVersion::V2 && settings.linear_color_adjust,
             calib,
         );
         let sharpen = if settings.uses_float_sharpen() {

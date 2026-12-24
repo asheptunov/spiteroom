@@ -1115,6 +1115,9 @@ pub struct DevelopSettings {
     /// Gentler positive Vibrance on V2 Camera. Omitted on older edits.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub smooth_vibrance: bool,
+    /// V2 opt-in for linear-light Saturation and Vibrance (#496). Omitted on older edits.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub linear_color_adjust: bool,
     pub saturation: f32,
 
     /// Dehaze, -100..=100 (+ cuts haze, − adds it). `#[serde(default)]` so
@@ -1290,6 +1293,7 @@ impl Default for DevelopSettings {
             blacks: 0.0,
             vibrance: 0.0,
             smooth_vibrance: false,
+            linear_color_adjust: false,
             saturation: 0.0,
             dehaze: 0.0,
             color_grade: ColorGrade::default(),
@@ -1384,6 +1388,7 @@ pub fn reset_defaults(edit: &DevelopSettings) -> DevelopSettings {
         profile_xy_white: edit.profile_xy_white,
         smooth_camera_highlights: edit.smooth_camera_highlights,
         smooth_linear_highlights: edit.smooth_linear_highlights,
+        linear_color_adjust: edit.linear_color_adjust,
         normalize_short_neutral: edit.normalize_short_neutral,
         protect_color_fringes: edit.protect_color_fringes,
         preserve_point_colors: edit.preserve_point_colors,
@@ -1522,6 +1527,7 @@ impl DevelopSettings {
                 self.profile_xy_white = true;
                 self.smooth_camera_highlights = true;
                 self.smooth_linear_highlights = true;
+                self.linear_color_adjust = true;
                 self.normalize_short_neutral = true;
                 self.bounded_sharpen = true;
                 self.smooth_low_bit_edges = true;
