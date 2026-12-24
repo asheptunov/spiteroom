@@ -4,7 +4,7 @@
   "subject": {
     "kind": "changelog",
     "id": "0.6.0",
-    "sha256": "fdfbabdcf85a6231a3fd6e5d6483160d85bfebfd1cff4118908de715e79c48c4"
+    "sha256": "94f20306b29e85002e32c0ea84cd6d8e521012f656662ce755ba13f816ce77f3"
   },
   "reviewed_entries": [
     "0.6.0/added/1",
@@ -52,11 +52,11 @@
     "0.6.0/fixed/23",
     "0.6.0/fixed/24",
     "0.6.0/fixed/25",
+    "0.6.0/fixed/26",
     "0.6.0/known-limitations/1",
     "0.6.0/known-limitations/2",
     "0.6.0/known-limitations/3",
-    "0.6.0/known-limitations/4",
-    "0.6.0/known-limitations/5"
+    "0.6.0/known-limitations/4"
   ],
   "verdict": "pass",
   "findings": []

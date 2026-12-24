@@ -47,6 +47,7 @@ No user-facing changes yet.
 - Develop: Photos with a long edit history open without freezing the window.
 - Develop: Small RAW (sRAW, mRAW) and linear DNG files, which can’t be edited or exported, now show the camera’s preview instead of a pink, doubled picture.
 - Develop: On Windows PCs with NVIDIA cards, accelerated AI Denoise in two Spiteroom windows no longer risks freezing the PC; the second waits for the first.
+- Develop: On later frames of a burst file, use Update mask to correct AI masks that an earlier version based on the first frame, keeping your adjustments.
 - Export: JPEG exports now include AI Denoise when it’s enabled for a photo.
 - Export: Exports can no longer overwrite an original photo, or a file added to the folder while a batch export is running.
 - Import: Importing burst frames as separate DNGs now keeps the original RAW file unless you choose to move it to the Trash/Recycle Bin.
@@ -68,7 +69,6 @@ No user-facing changes yet.
 
 - Compatibility: macOS builds support Apple Silicon only.
 - Compatibility: Spiteroom 0.5.0 can’t open a catalog once this version has opened it, but it can open the backup made just before the upgrade.
-- Develop: On later frames of a burst file, AI masks saved in an earlier version keep the first frame’s selection until you delete and recreate them.
 - Installation: If macOS blocks the first launch, you can allow the app to open in System Settings under Privacy & Security.
 - Installation: Windows may show an unknown-publisher warning during installation.
 
