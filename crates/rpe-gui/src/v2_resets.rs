@@ -268,15 +268,12 @@ pub(super) fn confirm(app: &mut RpeApp, ctx: &Context) {
 
 pub(super) fn reset(app: &mut RpeApp, side: Option<Side>, local: Option<usize>) {
     if side == Some(Side::Bottom) {
-        if let Some((id, old)) = app
-            .session
-            .active_id()
-            .and_then(|id| app.asset(id).map(|a| (id, a.cull.clone())))
-        {
-            app.set_rating(id, 0);
-            app.set_flag(id, Flag::Unflagged);
-            app.set_label(id, ColorLabel::None);
-            crate::v2_library::record(app, vec![(id, old)]);
+        if let Some(id) = app.session.active_id() {
+            crate::v2_library::change_photos(app, &[id], |app| {
+                app.set_rating(id, 0);
+                app.set_flag(id, Flag::Unflagged);
+                app.set_label(id, ColorLabel::None);
+            });
         }
         return;
     }

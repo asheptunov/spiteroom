@@ -77,6 +77,7 @@ mod platform;
 mod preview_state;
 mod repaint;
 mod settings;
+mod slider_run;
 mod snapshot;
 #[cfg(feature = "stress-harness")]
 mod stress_harness;
@@ -89,6 +90,7 @@ mod thumb_cache;
 mod thumb_names;
 mod thumb_pool;
 mod thumbs;
+mod timeline;
 mod transfer;
 mod ui_about;
 mod ui_catalog;
@@ -303,6 +305,12 @@ mod a11y_keyboard_tests;
 #[cfg(test)]
 #[path = "a11y_names_tests.rs"]
 mod a11y_names_tests;
+#[cfg(test)]
+#[path = "a11y_slider_run_tests.rs"]
+mod a11y_slider_run_tests;
+#[cfg(test)]
+#[path = "a11y_timeline_tests.rs"]
+mod a11y_timeline_tests;
 #[cfg(test)]
 #[path = "a11y_undo_tests.rs"]
 mod a11y_undo_tests;

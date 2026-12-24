@@ -21,7 +21,7 @@ impl RpeApp {
     pub(crate) fn toggle_rating(&mut self, id: AssetId, stars: u8) {
         let cur = self.asset(id).map(|a| a.cull.rating).unwrap_or(0);
         let new = if cur == stars { 0 } else { stars };
-        self.set_rating(id, new);
+        v2_library::mark_photos(self, &[id], Action::Rate(new));
     }
 
     pub(crate) fn set_flag(&mut self, id: AssetId, flag: Flag) {
@@ -88,29 +88,25 @@ impl RpeApp {
         let Some(tag) = self.canonical_tag(raw) else {
             return;
         };
-        let before = v2_library::capture(self);
-        crate::bulk::save(self, |app| {
+        v2_library::change_photos(self, &self.cull_targets(), |app| {
             for id in app.cull_targets() {
                 if app.session.catalog.add_tag(id, &tag).is_ok() {
                     app.resync_tags(id);
                 }
             }
         });
-        v2_library::record(self, before);
     }
 
     /// Removes `tag` (the exact stored spelling, e.g. from a chip) from every
     /// photo in [`Self::cull_targets`], mirroring [`Self::add_tag_to_targets`].
     pub(crate) fn remove_tag_from_targets(&mut self, tag: &str) {
-        let before = v2_library::capture(self);
-        crate::bulk::save(self, |app| {
+        v2_library::change_photos(self, &self.cull_targets(), |app| {
             for id in app.cull_targets() {
                 if app.session.catalog.remove_tag(id, tag).is_ok() {
                     app.resync_tags(id);
                 }
             }
         });
-        v2_library::record(self, before);
     }
 
     /// Refreshes `id`'s in-memory `cull.tags` from the catalog's own

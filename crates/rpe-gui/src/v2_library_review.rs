@@ -142,13 +142,10 @@ fn review_action(app: &mut RpeApp, action: Action) -> bool {
 }
 
 fn undo(app: &mut RpeApp) {
-    if let Some((id, previous)) = app.review.undo.pop() {
+    if let Some(&(id, previous)) = app.review.undo.last() {
         app.session.select_single(id);
-        match previous {
-            Action::Rate(n) => app.set_rating(id, n),
-            Action::Flag(f) => app.set_flag(id, f),
-            Action::Label(l) => app.set_label(id, l),
-            _ => unreachable!(),
+        if history::take_back(app, id, previous) || history::mark_photos(app, &[id], previous) {
+            app.review.undo.pop();
         }
     }
 }
@@ -199,6 +196,8 @@ mod tests {
         assert_eq!(app.session.active_id(), Some(ids[0]));
         assert_eq!(app.asset(ids[0]).unwrap().cull.rating, 0);
         assert_eq!(app.visible_asset_ids().len(), 3);
+        // Undoing each decision here leaves nothing for Undo to repeat.
+        assert!(!super::super::gallery_actions(&app)[0]);
         app.review.finish();
         assert!(!step(&mut app, 1));
         assert!(!review_action(&mut app, Action::Rate(1)));
