@@ -26,7 +26,7 @@ pub(crate) struct Tuning {
     pub filter: ColorFilter,
     limit_edge_tint: bool,
     smooth_edge_support: bool,
-    smooth_halo_guard: bool,
+    pub(super) smooth_halo_guard: bool,
     protect_fringes: bool,
     protect_points: bool,
 }
@@ -53,6 +53,10 @@ impl Tuning {
                     && settings.limit_color_spread,
                 smooth: settings.process_version == ProcessVersion::V2
                     && settings.smooth_color_steps,
+                chroma_pyramid: settings.process_version == ProcessVersion::V2
+                    && settings.smooth_color_steps
+                    && settings.smooth_edge_support
+                    && settings.smooth_halo_guard,
             },
             protect_fringes: settings.process_version == ProcessVersion::V2
                 && settings.protect_color_fringes,
@@ -130,6 +134,7 @@ impl Tuning {
     }
 }
 
+#[derive(Default)]
 pub(super) struct EdgeGuard {
     ranges: Option<Box<light_ranges::LightRanges>>,
     pub(super) xtrans_grid: Option<super::xtrans::Grid>,
@@ -138,7 +143,7 @@ pub(super) struct EdgeGuard {
     fade: f32,
     tint_strength: f32,
     smooth_edge_support: bool,
-    smooth_halo_guard: bool,
+    pub(super) smooth_halo_guard: bool,
     // Only non-neutral Smoothness needs another pair for the Color 25 anchor.
     anchor: Option<Pair>,
     protect_fringes: bool,
@@ -198,6 +203,14 @@ impl DenoiseApply<'_> {
                 }
             }
         }
+        if pass
+            .edge_guard
+            .as_ref()
+            .is_some_and(|g| g.smooth_halo_guard)
+        {
+            super::chroma_pyramid::attach(&mut pass, iso, &tuning, calib, cancel)?;
+            return Some(pass);
+        }
         if tuning.smoothness == 0. {
             return Some(pass);
         }
@@ -215,19 +228,9 @@ impl DenoiseApply<'_> {
     /// Joint guidance is opt-in. The original process keeps its exact guided
     /// targets, bilinear reconstruction and arithmetic.
     pub(crate) fn protect_color_edges(mut self, iso: Option<u32>) -> Self {
-        let sensitivity = chroma_sensitivity(iso);
         self.edge_guard = Some(EdgeGuard {
-            ranges: None,
-            xtrans_grid: None,
-            sensitivity,
-            replacement_floor: 0.,
-            fade: 0.,
-            tint_strength: 0.,
-            smooth_edge_support: false,
-            smooth_halo_guard: false,
-            anchor: None,
-            protect_fringes: false,
-            protect_points: false,
+            sensitivity: chroma_sensitivity(iso),
+            ..Default::default()
         });
         self
     }

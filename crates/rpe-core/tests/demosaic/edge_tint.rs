@@ -50,6 +50,7 @@ fn strong_color_keeps_the_hue_of_the_darker_surface() {
         let raw = chart(pattern);
         for fine in [false, true] {
             let mut s = selected();
+            s.smooth_halo_guard = false;
             s.edge_demosaic = fine;
             s.sharpen.amount = 0.;
             s.luma_nr = 35.;
@@ -132,6 +133,7 @@ fn cached_mask_blend_follows_the_saved_tint_revision() {
     let raw = chart("RGGB");
     let cpu = CpuRenderer::default();
     let mut edit = selected();
+    edit.smooth_halo_guard = false;
     edit.color_nr = 0.;
     let mut mask = Mask::from_geometry(MaskGeometry::Rect {
         min: [0.; 2],
@@ -268,5 +270,69 @@ fn smooth_halo_guard_eliminates_detached_diagonal_bar_halo_and_matches_crops() {
     for (row, pixels) in crop.rgba.chunks_exact(67 * 4).enumerate() {
         let i = ((45 + row) * W + 31) * 4;
         assert_eq!(pixels, &img_new.rgba[i..i + 67 * 4]);
+    }
+}
+
+#[test]
+fn chroma_pyramid_stops_isoluminant_orange_bleed_into_neutral_perch_and_matches_crops() {
+    // Vivid orange (left) meeting an equal-luminance neutral grey perch (right).
+    // With unit WB: orange [0.35, 0.20, 0.05] has Y=(0.35+0.40+0.05)/4=0.20,
+    // matching neutral grey [0.20, 0.20, 0.20] with zero luminance step.
+    let mut raw = mosaic("RGGB", |x, _| {
+        if x < W / 2 {
+            [0.35, 0.20, 0.05]
+        } else {
+            [0.20, 0.20, 0.20]
+        }
+    });
+    raw.metadata.color_matrix = color::invert3(&color::SRGB_TO_XYZ_D65).unwrap();
+    raw.metadata.iso = Some(800);
+    let cpu = CpuRenderer::default();
+    let mut current = selected();
+    current.sharpen.amount = 0.;
+    current.color_nr = 60.;
+    let mut legacy = current.clone();
+    legacy.smooth_halo_guard = false;
+
+    let mut off = current.clone();
+    off.color_nr = 0.;
+    let head = cpu
+        .working_image_for_settings(&raw, &RenderParams::full(), &current, None)
+        .unwrap();
+    let img_off = cpu.render_working(&head, &raw, &off, None).unwrap();
+    let img_old = cpu.render_working(&head, &raw, &legacy, None).unwrap();
+    let img_new = cpu.render_working(&head, &raw, &current, None).unwrap();
+
+    // Measure orange bleed (R - B relative to Color 0) on the neutral grey side.
+    let bleed = |im: &RenderedImage| {
+        let mut sum = 0.0_f32;
+        let mut peak = 0.0_f32;
+        let mut n = 0usize;
+        for y in 24..H - 24 {
+            for x in W / 2 + 6..W / 2 + 32 {
+                let j = 4 * (y * W + x);
+                let rb = |img: &RenderedImage| f32::from(img.rgba[j]) - f32::from(img.rgba[j + 2]);
+                let shift = (rb(im) - rb(&img_off)).max(0.);
+                sum += shift;
+                peak = peak.max(shift);
+                n += 1;
+            }
+        }
+        (sum / n as f32, peak)
+    };
+    let (old_mean, old_peak) = bleed(&img_old);
+    let (new_mean, new_peak) = bleed(&img_new);
+    assert!(
+        old_peak > 12.0 && new_peak <= 1.0 && new_mean < 0.5,
+        "expected chroma pyramid to stop isoluminant bleed: old=({old_mean:.2}, {old_peak:.2}) new=({new_mean:.2}, {new_peak:.2})"
+    );
+    // 1:1 cropped region matches full-frame export bit-for-bit.
+    let crop = cpu
+        .render(&raw, &current, &RenderParams::for_region(36, 20, 64, 64))
+        .unwrap()
+        .image;
+    for (row, pixels) in crop.rgba.chunks_exact(64 * 4).enumerate() {
+        let i = ((20 + row) * W + 36) * 4;
+        assert_eq!(pixels, &img_new.rgba[i..i + 64 * 4]);
     }
 }
