@@ -21,6 +21,19 @@ This flow covers Rust panics only. It does not claim coverage for native access
 violations, aborts, GPU or driver exits, operating-system termination, hangs, or
 power loss.
 
+## Losing the graphics device
+
+New UI draws with wgpu. A driver update or fault can take its device away, and
+egui then panics while drawing. That panic is written to `app.log` without a
+crash report. Spiteroom saves the unfinished edit, closes, and opens the same
+catalog in a new window with a message. If the device is lost again within 60
+seconds of reopening, a dialog explains the problem and Spiteroom closes. See
+`crates/rpe-gui/src/graphics_loss.rs`.
+
+A driver that stops answering without giving up the device cannot be recovered
+from inside the app. The window freezes until the driver answers or resets. A
+start during that time shows no window until then, and opens by itself after.
+
 ## Hosted Windows packaged-app QA
 
 This slice enables the recovery notice on Windows and is verified on Windows

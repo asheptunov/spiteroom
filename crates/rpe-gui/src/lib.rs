@@ -234,6 +234,7 @@ pub fn run() -> eframe::Result<()> {
         Ok((catalog, report)) => {
             let mut app = RpeApp::new_with_report(catalog, report).enable_panic_recovery();
             catalog_lifecycle::remember(&mut app);
+            graphics::loss::greet(&mut app);
             if created {
                 app.status = "Created a new catalog.".into();
                 app.catalog_flow.settings_open = true;
@@ -261,21 +262,17 @@ pub fn run() -> eframe::Result<()> {
         ..Default::default()
     };
 
-    eframe::run_native(
-        branding::APP_NAME,
-        options,
-        Box::new(move |cc| {
-            configure_egui(&cc.egui_ctx);
-            v2::enable(&cc.egui_ctx, gallery);
-            if gallery && matches!(&state, RpeAppState::Recovery(_)) {
-                settings::appearance::restore_startup(
-                    &cc.egui_ctx,
-                    &settings::Settings::load().appearance,
-                );
-            }
-            Ok(Box::new(state))
-        }),
-    )
+    graphics::loss::run(options, move |cc| {
+        configure_egui(&cc.egui_ctx);
+        v2::enable(&cc.egui_ctx, gallery);
+        if gallery && matches!(&state, RpeAppState::Recovery(_)) {
+            settings::appearance::restore_startup(
+                &cc.egui_ctx,
+                &settings::Settings::load().appearance,
+            );
+        }
+        state
+    })
 }
 
 /// At startup, show recovery over an empty workspace until a catalog opens.

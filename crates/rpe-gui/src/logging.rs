@@ -70,6 +70,14 @@ fn install_panic_hook() {
             .location()
             .map(|l| format!("{}:{}", l.file(), l.line()))
             .unwrap_or_else(|| "unknown location".into());
+        // Not a crash to report: `graphics::loss` closes and reopens the window.
+        if crate::graphics::loss::lost() && std::thread::current().name() == Some("main") {
+            log(
+                Level::Error,
+                format!("drawing stopped at {location}: {message}"),
+            );
+            return;
+        }
         let backtrace = Backtrace::force_capture().to_string();
 
         if let Some(dir) = LOG_DIR.get() {
