@@ -87,8 +87,8 @@ open = "5"
 # Benchmarking (dev-only)
 criterion = "0.8"
 
-# Build profiles: optimize even in dev for the pixel-heavy paths so test runs
-# against real 50MP files stay snappy, without paying full release link times.
+# Build profiles: optimize even in dev for the pixel-heavy and UI-test paths so
+# test runs stay snappy, without paying full release link times.
 # Debug info is line-tables-only: backtraces keep file:line, but artifacts are
 # far smaller and link faster. Override locally (debug = true) for stepping
 # through with full variable info in a debugger.
@@ -103,3 +103,17 @@ opt-level = 3
 opt-level = 3
 lto = "thin"
 codegen-units = 1
+
+# Keep benchmark runtime at opt-level = 3 without paying single-CGU ThinLTO
+# compile times on every local CI pass (shipped releases keep [profile.release]).
+[profile.bench]
+lto = false
+codegen-units = 16
+
+# Fast-linking optimized profile for parity/micro regression gates: keeps the
+# exact opt-level = 3 math of release while avoiding single-CGU ThinLTO link
+# times across repeated local CI runs.
+[profile.ci-release]
+inherits = "release"
+lto = false
+codegen-units = 16

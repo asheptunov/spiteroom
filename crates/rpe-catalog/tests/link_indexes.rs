@@ -1,7 +1,7 @@
 //! Deleting a row makes SQLite look for rows that refer to it. A link without an
 //! index turns that into a read of the whole table for every deleted row (#529).
 
-mod common;
+use super::common;
 
 use rpe_catalog::{Catalog, DevelopAction, NewAsset};
 use rpe_core::DevelopSettings;

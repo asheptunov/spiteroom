@@ -1,6 +1,6 @@
 //! One save for many small changes (#529).
 
-mod common;
+use super::common;
 
 use rpe_catalog::{batch, Catalog, Flag, NewAsset};
 use rpe_core::DevelopSettings;

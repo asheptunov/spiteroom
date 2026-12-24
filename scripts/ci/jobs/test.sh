@@ -10,32 +10,76 @@ while [[ $# -gt 0 ]]; do
 	esac
 done
 ci_section "test + coverage"
-run_or_fail test bash scripts/test_reap_lanes.sh
-run_or_fail test bash scripts/test_check_hooks.sh
-run_or_fail test bash scripts/test_make_macos_bundle.sh
-run_or_fail test bash scripts/test_cpu_semaphore.sh
 require_cargo_tool test llvm-cov cargo-llvm-cov "$CARGO_LLVM_COV_VERSION"
 if [[ "${RPE_DIFF_COVERAGE_REQUIRED:-1}" != 0 ]]; then
 	require_diff_cover test
 fi
 artifact_dir="${RPE_CI_ARTIFACT_DIR:-$RPE_REPO_ROOT}"
 mkdir -p "$artifact_dir"
-fetch_fixtures test
+ci_step test "fetch fixtures" fetch_fixtures test
+
+# Run hermetic shell script suites in parallel alongside the Rust build & tests
+# so their process-spawn latency overlaps with compilation rather than adding
+# 2-3 minutes of serial wall time on Windows.
+trap 'ci_cleanup_shell_tests' EXIT HUP INT TERM
+ci_start_shell_tests test \
+	scripts/test_reap_lanes.sh \
+	scripts/test_check_hooks.sh \
+	scripts/test_make_macos_bundle.sh \
+	scripts/test_cpu_semaphore.sh
+
 # Coverage must execute the real pinned model, rather than the optional-test skip.
 # A configured directory supports offline reruns; otherwise use lane-local storage.
 export RPE_DENOISE_MODELS_DIR="${RPE_DENOISE_MODELS_DIR:-$(python_path "$RPE_REPO_ROOT/.cargo/denoise-model")}"
-run_or_fail test cargo run -p rpe-ai --example install_denoise_model -- "$RPE_DENOISE_MODELS_DIR"
+if ci_verify_denoise_model "$RPE_DENOISE_MODELS_DIR"; then
+	ci_record_timing step test "verify denoise model (cached)" 0 PASS
+else
+	ci_step test "install denoise model" \
+		cargo run -p rpe-ai --example install_denoise_model -- "$RPE_DENOISE_MODELS_DIR"
+fi
 export RPE_DENOISE_REQUIRE_MODEL=1
+
 # Match both path separators: cargo-llvm-cov emits backslash paths on native
 # Windows (`crates\rpe-gui\...`), so a `/`-only regex would fail to exclude the
 # binary crates there and diff-cover would (wrongly) score their changed lines.
-RPE_REQUIRE_SAMPLES=1 run_or_fail test cargo llvm-cov --workspace \
-	--ignore-filename-regex 'crates[/\\]rpe-(cli|gui)[/\\]' \
-	--cobertura --output-path "$artifact_dir/cobertura.xml"
+# By default, run instrumented binaries across parallel 1-thread OS processes
+# (scripts/ci/run_cov_tests.py) to eliminate cross-core cache-line contention on
+# rustc's atomic `lock incq` coverage counters (set RPE_COV_PARALLEL=0 to fall
+# back to plain `cargo llvm-cov --workspace`).
+if [[ "${RPE_COV_PARALLEL:-1}" != 0 ]]; then
+	require_python test
+	cov_timing_args=()
+	if [[ -n "${RPE_CI_TIMING_FILE:-}" ]]; then
+		cov_timing_args+=(--timing-file "$(python_path "$RPE_CI_TIMING_FILE")")
+	fi
+	RPE_REQUIRE_SAMPLES=1 run_or_fail test "$PY" "$RPE_REPO_ROOT/scripts/ci/run_cov_tests.py" \
+		--repo-root "$(python_path "$RPE_REPO_ROOT")" \
+		--cobertura-out "$(python_path "$artifact_dir/cobertura.xml")" \
+		--ignore-filename-regex 'crates[/\\]rpe-(cli|gui)[/\\]' \
+		${cov_timing_args[@]+"${cov_timing_args[@]}"}
+else
+	RPE_REQUIRE_SAMPLES=1 ci_step test "cargo llvm-cov --workspace" \
+		cargo llvm-cov --workspace --no-fail-fast \
+		--ignore-filename-regex 'crates[/\\]rpe-(cli|gui)[/\\]' \
+		--cobertura --output-path "$artifact_dir/cobertura.xml"
+fi
+
+# Preserve doc-test execution in full runs without needing quick-test. When no
+# crate source contains doc-test blocks, skip the redundant uninstrumented
+# compile pass (`RPE_FORCE_DOCTESTS=1` overrides).
+if ci_has_doctests; then
+	RPE_REQUIRE_SAMPLES=1 ci_step test "cargo test --workspace --doc" \
+		cargo test --workspace --doc
+else
+	printf '[test] no doc-test blocks in crates/*/src; skipping cargo test --doc (0 doc tests)\n'
+	ci_record_timing step test "doc tests (none in src)" 0 PASS
+fi
 if [[ "${RPE_DIFF_COVERAGE_REQUIRED:-1}" != 0 ]]; then
 	base="$(merge_base test "$base_ref")"
 	cobertura_path="$(python_path "$artifact_dir/cobertura.xml")"
 	diff_cover_path="$(python_path "$artifact_dir/diff-cover.md")"
-	run_or_fail test "$PY" -m diff_cover.diff_cover_tool "$cobertura_path" \
+	ci_step test "diff-cover (>= 80%)" \
+		"$PY" -m diff_cover.diff_cover_tool "$cobertura_path" \
 		--compare-branch "$base" --fail-under 80 --format "markdown:$diff_cover_path"
 fi
+ci_wait_shell_tests

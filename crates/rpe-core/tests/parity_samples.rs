@@ -28,6 +28,7 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
+use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 
 use rpe_core::render::Renderer;
@@ -84,20 +85,36 @@ fn parity_does_not_regress() {
     println!("defaults (full-res): {report:?}");
     results.push(("DSC00121".to_string(), report));
 
-    // Slider sweeps: preview renders vs the prepared references.
+    // Slider sweeps: preview renders vs the prepared references. All sweep cases
+    // share the same RAW + 1024px standard demosaic head, so compute it once
+    // and run the settings-dependent tail per case (byte-identical to calling
+    // `render`, without re-demosaicking the 50MP sensor ~60 times).
     let sweep_params = RenderParams::for_max_dim(&decoded, 1024);
+    let sweep_head = renderer
+        .working_image(&decoded, &sweep_params, None)
+        .expect("build sweep working image");
     let mut missing: Vec<String> = Vec::new();
+    let mut present_cases: Vec<(String, PathBuf, DevelopSettings)> = Vec::new();
     for (file, settings) in lr_sweep_cases(None) {
         let Some(ref_path) = resolve_reference(&file) else {
             missing.push(file);
             continue;
         };
         let stem = file.trim_end_matches(".jpg").to_string();
-        let out = renderer
-            .render(&decoded, &settings, &sweep_params)
-            .expect("render sweep case");
-        let ref_img = image::open(&ref_path).expect("load reference").to_rgb8();
-        let report = rpe_core::parity::compare(&out.image, &ref_img, &opts);
+        present_cases.push((stem, ref_path, settings));
+    }
+    let sweep_results: Vec<(String, rpe_core::ParityReport)> = present_cases
+        .into_par_iter()
+        .map(|(stem, ref_path, settings)| {
+            let out = renderer
+                .render_working(&sweep_head, &decoded, &settings, None)
+                .expect("render sweep case");
+            let ref_img = image::open(&ref_path).expect("load reference").to_rgb8();
+            let report = rpe_core::parity::compare(&out, &ref_img, &opts);
+            (stem, report)
+        })
+        .collect();
+    for (stem, report) in sweep_results {
         println!(
             "{stem}: ΔE mean {:.3} tone {:.3} chroma {:.3}",
             report.delta_e_mean, report.luma_rms, report.chroma_rms

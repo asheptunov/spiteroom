@@ -5,6 +5,7 @@ edition.workspace = true
 license.workspace = true
 authors.workspace = true
 description = "Engine core for Spiteroom: RAW decode, metadata, edit model, render pipeline."
+autotests = false
 
 [dependencies]
 rawler.workspace = true
@@ -29,6 +30,34 @@ tempfile = "3"
 criterion = { workspace = true }
 # Process working-set samples for the manual preview probe.
 memory-stats = "1"
+
+[[test]]
+name = "core_suite"
+path = "tests/core_suite.rs"
+
+[[test]]
+name = "dcp_transform"
+path = "tests/dcp_transform.rs"
+
+[[test]]
+name = "demosaic"
+path = "tests/demosaic.rs"
+
+[[test]]
+name = "viewport"
+path = "tests/viewport.rs"
+
+[[test]]
+name = "xtrans_highlights"
+path = "tests/xtrans_highlights.rs"
+
+[[test]]
+name = "parity_samples"
+path = "tests/parity_samples.rs"
+
+[[test]]
+name = "micro_samples"
+path = "tests/micro_samples.rs"
 
 [[bench]]
 name = "pipeline"

@@ -5,6 +5,7 @@ edition.workspace = true
 license.workspace = true
 authors.workspace = true
 description = "Command-line driver for the Spiteroom engine (our headless test surface)."
+autotests = false
 
 [[bin]]
 name = "rpe"
@@ -42,6 +43,18 @@ sha2.workspace = true
 # Golden CLI transcripts (tests/cmd/*.trycmd) — the owner-facing, readable
 # record of the command surface. Regenerate with `TRYCMD=overwrite`.
 trycmd = "1"
+
+[[test]]
+name = "cli_suite"
+path = "tests/cli_suite.rs"
+
+[[test]]
+name = "cli_trycmd"
+path = "tests/cli_trycmd.rs"
+
+[[test]]
+name = "dcp"
+path = "tests/dcp.rs"
 
 [lints]
 workspace = true

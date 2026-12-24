@@ -33,9 +33,9 @@ base="$(merge_base arch "$base_ref")"
 # most needs linting.
 if ! git diff --quiet "$base"...HEAD -- tools/arch-budget ||
 	[[ -n "$(git status --porcelain -- tools/arch-budget)" ]]; then
-	run_or_fail arch cargo fmt --manifest-path "$manifest" --all --check
-	run_or_fail arch cargo clippy --locked --manifest-path "$manifest" --all-targets -- -D warnings
-	run_or_fail arch cargo test --locked --manifest-path "$manifest" --quiet
+	ci_step arch "arch-budget fmt" cargo fmt --manifest-path "$manifest" --all --check
+	ci_step arch "arch-budget clippy" cargo clippy --locked --manifest-path "$manifest" --all-targets -- -D warnings
+	ci_step arch "arch-budget test" cargo test --locked --manifest-path "$manifest" --quiet
 else
 	printf '[arch] tools/arch-budget unchanged since %s; skipping its fmt/clippy/test\n' "$base_ref"
 fi
@@ -55,7 +55,7 @@ fi
 
 # Paths are converted for the same reason test.sh converts them: this is a
 # native binary, and an MSYS-style /c/... path does not resolve for it.
-run_or_fail arch cargo run --locked --quiet --manifest-path "$manifest" -- \
+ci_step arch "arch-budget check" cargo run --locked --quiet --manifest-path "$manifest" -- \
 	--root "$(python_path "$RPE_REPO_ROOT")" \
 	--manifest "$(python_path "$RPE_REPO_ROOT/arch-budget.toml")" \
 	${args[@]+"${args[@]}"}

@@ -2,7 +2,7 @@
 //! engine, pre-migration/scheduled backup triggers, retention pruning, the
 //! quick/deep integrity checks, and the corrupt-aside + restore flow.
 
-mod common;
+use super::common;
 
 use common::{build_v0_catalog, build_v1_catalog};
 use rpe_catalog::{list_backups, prune_backups, restore_backup, BackupReason, Catalog};

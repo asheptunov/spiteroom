@@ -60,72 +60,79 @@ fn red(image: &RenderedImage, x: usize, y: usize) -> u8 {
     image.rgba[(y * image.width + x) * 4]
 }
 
-#[test]
-fn moving_stripes_cannot_change_either_flat_target() {
+fn assert_moving_stripes_cannot_change_flat_target(cfa: &str) {
     let cpu = CpuRenderer::default();
-    for cfa in ["RGGB", XTRANS] {
-        for (columns, pitch) in [
-            (128, 18),
-            (128, 24),
-            (128, 36),
-            (192, 18),
-            (192, 24),
-            (192, 36),
-        ] {
-            for transpose in [false, true] {
-                let probe = |phase| {
-                    let raw = stripes(cfa, columns, pitch, transpose, phase);
-                    // Probe at row 12, where even the coarsest local guide
-                    // interpolates only the unchanged rows above the stripes.
-                    let window = if transpose {
-                        (0, 12, 24, 168)
-                    } else {
-                        (12, 0, 168, 24)
-                    };
-                    let mut s = adaptive();
-                    let p = viewport::params(&raw, &s, window).unwrap();
-                    let head = cpu.working_image_for_settings(&raw, &p, &s, None).unwrap();
-                    let sample = |e: &DevelopSettings| {
-                        let out = viewport::render_checked(&cpu, &head, &raw, e, window, None)
-                            .unwrap()
-                            .unwrap();
-                        let bright = if transpose {
-                            red(&out, 12, 132)
-                        } else {
-                            red(&out, 132, 12)
-                        };
-                        [red(&out, 12, 12), bright]
-                    };
-                    let mut results = Vec::new();
-                    for fixed in [false, true] {
-                        assert!(s.set_fixed_recovery(fixed));
-                        for (h, b) in [
-                            (0., 0.),
-                            (0., 100.),
-                            (-100., 0.),
-                            (-100., 100.),
-                            (50., -50.),
-                        ] {
-                            s.highlights = h;
-                            s.shadows = b;
-                            results.push(sample(&s));
-                        }
-                    }
-                    results
+    for (columns, pitch) in [
+        (128, 18),
+        (128, 24),
+        (128, 36),
+        (192, 18),
+        (192, 24),
+        (192, 36),
+    ] {
+        for transpose in [false, true] {
+            let probe = |phase| {
+                let raw = stripes(cfa, columns, pitch, transpose, phase);
+                // Probe at row 12, where even the coarsest local guide
+                // interpolates only the unchanged rows above the stripes.
+                let window = if transpose {
+                    (0, 12, 24, 168)
+                } else {
+                    (12, 0, 168, 24)
                 };
-                let reference = probe(-3);
-                assert!(reference[1][0] > reference[0][0] + 20);
-                assert!(reference[2][1] < reference[0][1] - 20);
-                for phase in [0, 3, 6] {
-                    assert_eq!(
-                        probe(phase),
-                        reference,
-                        "{cfa} {columns} {pitch} {transpose} {phase}"
-                    );
+                let mut s = adaptive();
+                let p = viewport::params(&raw, &s, window).unwrap();
+                let head = cpu.working_image_for_settings(&raw, &p, &s, None).unwrap();
+                let sample = |e: &DevelopSettings| {
+                    let out = viewport::render_checked(&cpu, &head, &raw, e, window, None)
+                        .unwrap()
+                        .unwrap();
+                    let bright = if transpose {
+                        red(&out, 12, 132)
+                    } else {
+                        red(&out, 132, 12)
+                    };
+                    [red(&out, 12, 12), bright]
+                };
+                let mut results = Vec::new();
+                for fixed in [false, true] {
+                    assert!(s.set_fixed_recovery(fixed));
+                    for (h, b) in [
+                        (0., 0.),
+                        (0., 100.),
+                        (-100., 0.),
+                        (-100., 100.),
+                        (50., -50.),
+                    ] {
+                        s.highlights = h;
+                        s.shadows = b;
+                        results.push(sample(&s));
+                    }
                 }
+                results
+            };
+            let reference = probe(-3);
+            assert!(reference[1][0] > reference[0][0] + 20);
+            assert!(reference[2][1] < reference[0][1] - 20);
+            for phase in [0, 3, 6] {
+                assert_eq!(
+                    probe(phase),
+                    reference,
+                    "{cfa} {columns} {pitch} {transpose} {phase}"
+                );
             }
         }
     }
+}
+
+#[test]
+fn moving_stripes_cannot_change_either_flat_target_rggb() {
+    assert_moving_stripes_cannot_change_flat_target("RGGB");
+}
+
+#[test]
+fn moving_stripes_cannot_change_either_flat_target_xtrans() {
+    assert_moving_stripes_cannot_change_flat_target(XTRANS);
 }
 
 #[test]

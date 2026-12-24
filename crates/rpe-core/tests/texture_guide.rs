@@ -39,52 +39,58 @@ fn adaptive() -> DevelopSettings {
     s
 }
 
-#[test]
-fn strong_diagonal_edges_keep_the_original_tone_at_every_xtrans_phase() {
+fn assert_strong_diagonal_edges_keep_tone(direction: i32) {
     let cpu = CpuRenderer::default();
-    for direction in [-1, 1] {
-        let mut raw = frame(XTRANS, 96, |x, y| {
-            let offset = x as i32 / 96 % 16 - 8;
-            let distance = x as i32 % 96 - 36 + direction * (y as i32 - 36) - offset;
-            if distance >= 0 {
-                8192
-            } else {
-                128
-            }
-        });
-        // Vary each intersection independently and compare the central
-        // field cell, away from the joins between the 96-pixel wedges.
-        for ox in 0..6 {
-            for oy in 0..6 {
-                raw.metadata.cfa_pattern = (0..36)
-                    .map(|i| XTRANS.as_bytes()[(i / 6 + oy) % 6 * 6 + (i % 6 + ox) % 6] as char)
-                    .collect();
-                let mut s = adaptive();
-                // Isolate the V12 guide from later changes to shadow lift.
-                s.adaptive_tone_version = Rev::LocalContrastV12;
-                s.exposure = 2.5;
-                let p = RenderParams::for_region(0, 24, 16 * 96, 24);
-                let head = cpu.working_image_for_settings(&raw, &p, &s, None).unwrap();
-                let mut old = s.clone();
-                old.adaptive_tone_version = Rev::LocalContrastV11;
-                let render =
-                    |e: &DevelopSettings| cpu.render_working(&head, &raw, e, None).unwrap();
-                let before = render(&old);
-                let after = render(&s);
-                for (a, b) in before
-                    .rgba
-                    .chunks_exact(4 * 96)
-                    .zip(after.rgba.chunks_exact(4 * 96))
-                {
-                    assert_eq!(
-                        &a[4 * 24..4 * 48],
-                        &b[4 * 24..4 * 48],
-                        "{ox} {oy} {direction}"
-                    );
-                }
+    let mut raw = frame(XTRANS, 96, |x, y| {
+        let offset = x as i32 / 96 % 16 - 8;
+        let distance = x as i32 % 96 - 36 + direction * (y as i32 - 36) - offset;
+        if distance >= 0 {
+            8192
+        } else {
+            128
+        }
+    });
+    // Vary each intersection independently and compare the central
+    // field cell, away from the joins between the 96-pixel wedges.
+    for ox in 0..6 {
+        for oy in 0..6 {
+            raw.metadata.cfa_pattern = (0..36)
+                .map(|i| XTRANS.as_bytes()[(i / 6 + oy) % 6 * 6 + (i % 6 + ox) % 6] as char)
+                .collect();
+            let mut s = adaptive();
+            // Isolate the V12 guide from later changes to shadow lift.
+            s.adaptive_tone_version = Rev::LocalContrastV12;
+            s.exposure = 2.5;
+            let p = RenderParams::for_region(0, 24, 16 * 96, 24);
+            let head = cpu.working_image_for_settings(&raw, &p, &s, None).unwrap();
+            let mut old = s.clone();
+            old.adaptive_tone_version = Rev::LocalContrastV11;
+            let render = |e: &DevelopSettings| cpu.render_working(&head, &raw, e, None).unwrap();
+            let before = render(&old);
+            let after = render(&s);
+            for (a, b) in before
+                .rgba
+                .chunks_exact(4 * 96)
+                .zip(after.rgba.chunks_exact(4 * 96))
+            {
+                assert_eq!(
+                    &a[4 * 24..4 * 48],
+                    &b[4 * 24..4 * 48],
+                    "{ox} {oy} {direction}"
+                );
             }
         }
     }
+}
+
+#[test]
+fn strong_diagonal_edges_keep_the_original_tone_at_every_xtrans_phase_neg() {
+    assert_strong_diagonal_edges_keep_tone(-1);
+}
+
+#[test]
+fn strong_diagonal_edges_keep_the_original_tone_at_every_xtrans_phase_pos() {
+    assert_strong_diagonal_edges_keep_tone(1);
 }
 
 fn stripes(cfa: &str, shift: usize) -> DecodedRaw {
