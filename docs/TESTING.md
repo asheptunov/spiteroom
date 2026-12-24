@@ -201,7 +201,9 @@ operating system's graphics settings. The adapter actually used is recorded.
 The first run saves the catalog as `stress-start.rpedb` beside it. Later runs
 start from that copy, so earlier edits and imports do not skew them.
 
-Results are `samples.csv`, `app.log` and `verdict.txt`. The run fails on a
+Results are `samples.csv`, `app.csv`, `app.log` and `verdict.txt`. `app.csv`
+holds every row the app wrote; `samples.csv` adds the process and PC figures but
+misses rows when the PC is busy. The run fails on a
 crash, a hang, queues or CPU that stay busy while idle, a phase that was never
 sampled, a window that barely painted (keep the screen unlocked and the window
 visible), a window that froze for about two seconds or more, or memory that
@@ -210,6 +212,12 @@ to judge, so `smoke` does not check it. `input_p95_ms` is the time from syntheti
 input to the next frame starting, and `first_thumb_ms` from a wheel jump to the
 next newly decoded thumbnail. On macOS the GPU columns describe the whole
 device. Compare a run with a recorded one from the same machine by hand.
+
+A freeze fails the run whatever caused it. To help find the cause, the `pc_`
+columns record the whole PC: `pc_stall_s` is how late a thread that only sleeps
+woke up, so a value of a second or more means programs other than Spiteroom were
+held up too. CPU, free memory and graphics memory for the whole PC are recorded
+on Windows only. Repeat a failed run with nothing else running.
 
 A locked session does not paint normally. `run.py` then reports
 `not measured: screen locked` and exits with 2: at the start it launches

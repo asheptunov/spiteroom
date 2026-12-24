@@ -28,6 +28,8 @@ MIN_ACTIVE_FPS = 15
 # The app reports once a second, so a jump this long between two reports means
 # the window stood still for about a second less.
 FREEZE_SECONDS = 3
+# A program that only sleeps, delayed this long, means the whole PC stood still.
+PC_STALL_SECONDS = 1
 # A locked session does not paint normally, so anything timed by frames means
 # nothing. Exit code 2: not measured, which is neither a pass nor a failure.
 LOCKED = "not measured: screen locked"
@@ -107,8 +109,26 @@ def throttled(rows):
     return []
 
 
-def frozen(rows):
-    """Seconds when the app painted nothing, shorter than a hang."""
+def pc_stalls(freezes, samples):
+    """How many freezes happened while an unrelated program was held up too, or
+    None for a run that did not record it."""
+    stalls = [(number(s.get("sampled_unix_s")), number(s.get("pc_stall_s"))) for s in samples]
+    stalls = [(at, late) for at, late in stalls if at is not None and late is not None]
+    if not stalls:
+        return None
+    count = 0
+    for gap, row in freezes:
+        start = float(row["unix_s"])
+        # A stall is recorded by the first sample after it, about a second later.
+        count += any(
+            late >= PC_STALL_SECONDS and start <= at <= start + gap + 2 for at, late in stalls
+        )
+    return count
+
+
+def frozen(rows, samples=()):
+    """Seconds when the app painted nothing, shorter than a hang. A freeze fails
+    the run whatever caused it; the PC's own stalls only help explain it."""
     freezes = []
     for before, after in zip(rows, rows[1:]):
         gap = (number(after["elapsed_s"]) or 0) - (number(before["elapsed_s"]) or 0)
@@ -117,13 +137,16 @@ def frozen(rows):
     if not freezes:
         return []
     gap, row = max(freezes, key=lambda freeze: freeze[0])
+    stalled = pc_stalls(freezes, samples)
+    cause = "" if stalled is None else f"; the whole PC stalled during {stalled} of them"
     return [
         f"the window froze {len(freezes)} times, for up to {gap:.0f} seconds "
-        f"(cycle {row['cycle']}, {row['phase']}, at {float(row['elapsed_s']):.0f} s)"
+        f"(cycle {row['cycle']}, {row['phase']}, at {float(row['elapsed_s']):.0f} s){cause}"
     ]
 
 
-def judge(outcome, rows):
+def judge(outcome, rows, painted=None):
+    """`rows` are the driver's samples, `painted` every row the app wrote."""
     failures = []
     if outcome.get("hung"):
         failures.append("the app stopped painting (hang)")
@@ -140,14 +163,15 @@ def judge(outcome, rows):
     if not outcome.get("screen_locked"):
         if not any(number(r["first_thumb_ms"]) is not None for r in rows):
             failures.append("no thumbnail appeared after any jump")
-        failures += throttled(rows) + frozen(rows)
+        failures += throttled(rows) + frozen(painted or rows, rows)
     return failures + drained(tails) + growth(tails)
 
 
 def summary(rows, locked=False):
     lines = []
     columns = MEMORY + ["gpu_percent", "cpu_percent", "textures", "thumbs_pending",
-                        "thumbs_in_flight", "input_p95_ms", "first_thumb_ms"]
+                        "thumbs_in_flight", "input_p95_ms", "first_thumb_ms",
+                           "pc_gpu_dedicated_mib", "pc_cpu_percent", "pc_stall_s"]
     for column in columns:
         if locked and column in FRAME_TIMED:
             lines.append(f"  {column}: {LOCKED}")
@@ -162,12 +186,20 @@ def summary(rows, locked=False):
     return lines
 
 
+def app_rows(path):
+    """Every row the app wrote, without its `done` line or a row cut short."""
+    if not path.is_file():
+        return None
+    lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
+    return [r for r in csv.DictReader(lines) if None not in r.values()]
+
+
 def report(folder):
     folder = Path(folder)
     outcome = json.loads((folder / "run.json").read_text(encoding="utf-8"))
     with open(folder / "samples.csv", newline="") as samples:
         rows = list(csv.DictReader(samples))
-    failures = judge(outcome, rows)
+    failures = judge(outcome, rows, app_rows(folder / "app.csv"))
     verdict = [f"{len(rows)} samples, mode {outcome['mode']}, ui {outcome['ui']}"]
     locked = bool(outcome.get("screen_locked"))
     verdict += summary(rows, locked)
