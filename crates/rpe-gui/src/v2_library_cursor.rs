@@ -42,6 +42,48 @@ impl Grid {
     }
 }
 
+/// Whether the New UI has drawn its photos, so there is a cursor to see.
+/// Classic UI has none, and switching interfaces resets this.
+fn in_use(app: &RpeApp) -> bool {
+    !app.review.grid.shown.is_empty()
+}
+
+/// The gallery's cursor photo, unless a filter or an overview hides it.
+pub(crate) fn visible(app: &RpeApp) -> Option<AssetId> {
+    let id = app.session.cursor()?;
+    let asset = app.asset(id)?;
+    let browse = &app.browse;
+    let shown = in_use(app)
+        && !marks_blocked(app)
+        && browse.library_filter().is_none_or(|f| f.matches(asset))
+        && browse.cull_filter().matches(asset);
+    shown.then_some(id)
+}
+
+/// The photo that Properties, Tags and Copy edits describe.
+pub(crate) fn photo(app: &RpeApp) -> Option<AssetId> {
+    app.session.active_id().or_else(|| visible(app))
+}
+
+/// Show a photo without selecting it.
+pub(crate) fn show(app: &mut RpeApp, id: AssetId) {
+    app.session.set_cursor(Some(id));
+    app.session.set_primary(Some(id));
+}
+
+/// Go from the open photo to another. A lone selected photo is just the one
+/// being looked at, so the selection goes along. Any other selection stays.
+pub(crate) fn switch(app: &mut RpeApp, id: AssetId) {
+    let only = app.session.active_id().map(|id| vec![id]);
+    if only.is_some_and(|only| app.session.selection() == only) {
+        app.session.select_single(id);
+    } else if in_use(app) {
+        show(app, id);
+    } else {
+        app.session.set_active(id);
+    }
+}
+
 /// The survivor closest to `gone` in the old order, looking ahead first.
 pub(super) fn nearest(
     old: &[(String, Vec<AssetId>)],
@@ -66,7 +108,7 @@ pub(super) fn nearest(
 /// leave the selection, and nothing new becomes selected. The cursor moves to
 /// the nearest survivor when the gallery next draws.
 pub(crate) fn refilter(app: &mut RpeApp, visible: &[AssetId]) -> bool {
-    if app.session.module() != Module::Library || app.review.grid.shown.is_empty() {
+    if app.session.module() != Module::Library || !in_use(app) {
         return false;
     }
     let visible: std::collections::HashSet<_> = visible.iter().copied().collect();
@@ -89,7 +131,7 @@ pub(crate) fn refilter(app: &mut RpeApp, visible: &[AssetId]) -> bool {
 /// Removed photos leave the selection and the cursor takes the nearest
 /// survivor. A photo on screen that was removed gives way to that one.
 pub(crate) fn removed(app: &mut RpeApp, visible: &[AssetId]) -> bool {
-    if app.review.grid.shown.is_empty() {
+    if !in_use(app) {
         return false;
     }
     let present: std::collections::HashSet<_> = visible.iter().copied().collect();
@@ -111,10 +153,8 @@ pub(crate) fn removed(app: &mut RpeApp, visible: &[AssetId]) -> bool {
     app.session.select(kept);
     app.session.set_cursor(cursor);
     if app.session.module() == Module::Develop {
-        match shown.or(cursor).or_else(|| visible.first().copied()) {
-            Some(id) if app.session.selection_len() == 0 => app.session.select_single(id),
-            id => app.session.set_primary(id),
-        }
+        let next = shown.or(cursor).or_else(|| visible.first().copied());
+        app.session.set_primary(next);
     }
     app.review.grid.reveal = true;
     true
@@ -151,6 +191,37 @@ pub(super) fn sync_focus(app: &mut RpeApp, ui: &Ui, response: &Response, id: Ass
     }
 }
 
+/// A click on a photo. With Ctrl or Cmd and Shift it adds or removes a run.
+pub(super) fn clicked(app: &mut RpeApp, ui: &Ui, id: AssetId, order: &[AssetId], open: bool) {
+    let shown = app.session.active_id();
+    if ui.input(|i| i.modifiers.command && i.modifiers.shift) {
+        app.session.extend_range(order, id);
+    } else {
+        app.on_thumb_click(ui, id, order, open);
+    }
+    // Deselecting everything does not close the open photo.
+    if app.session.module() == Module::Develop && app.session.active_id().is_none() {
+        app.session.set_primary(shown);
+    }
+}
+
+/// Outline the open photo in the Photos lens when it is neither selected nor
+/// at the cursor. Returns the words for a screen reader.
+pub(super) fn open_mark(app: &RpeApp, ui: &Ui, rect: Rect, id: AssetId) -> &'static str {
+    let session = &app.session;
+    if session.module() != Module::Develop || session.active_id() != Some(id) {
+        return "";
+    }
+    if session.is_selected(id) || session.cursor() == Some(id) {
+        return ", open";
+    }
+    let ink = Color32::from_gray(if crate::v2::light(ui.ctx()) { 95 } else { 150 });
+    let stroke = Stroke::new(1., ink);
+    ui.painter_at(rect)
+        .rect_stroke(rect.shrink(1.), 9, stroke, StrokeKind::Inside);
+    ", open"
+}
+
 /// Selected photos are filled. The cursor is an outline with no fill.
 pub(crate) fn marks(ui: &Ui, rect: Rect, selection: f32, hover: f32, cursor: bool) {
     let light = crate::v2::light(ui.ctx());
@@ -178,9 +249,9 @@ pub(crate) fn marks(ui: &Ui, rect: Rect, selection: f32, hover: f32, cursor: boo
 
 fn selected_fill(light: bool) -> Color32 {
     if light {
-        Color32::from_rgb(166, 196, 242)
+        Color32::from_gray(190)
     } else {
-        Color32::from_rgb(48, 80, 132)
+        Color32::from_gray(70)
     }
 }
 

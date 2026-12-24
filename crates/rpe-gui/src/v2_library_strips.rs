@@ -27,7 +27,7 @@ pub(crate) fn photo_action(app: &mut RpeApp, side: Side) {
     if matches!(side, Side::Next | Side::Previous) {
         let delta = if side == Side::Previous { -1 } else { 1 };
         if let Some(id) = neighbor(&app.review.order(app), active, delta) {
-            app.session.select_single(id);
+            cursor::switch(app, id);
         }
         return;
     }

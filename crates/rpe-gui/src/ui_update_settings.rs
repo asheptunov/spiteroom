@@ -150,12 +150,12 @@ impl RpeApp {
     /// removes apply to the whole multi-selection via
     /// [`Self::add_tag_to_targets`]/[`Self::remove_tag_from_targets`], which
     /// both target [`Self::cull_targets`] rather than `id` directly -
-    /// `id` **must** be the active photo, or the displayed chips and the
+    /// `id` **must** be `cursor::photo`, or the displayed chips and the
     /// photos actually mutated by Add/Remove would silently disagree.
     pub(crate) fn tag_editor(&mut self, ui: &mut egui::Ui, id: AssetId) {
         debug_assert_eq!(
             Some(id),
-            self.session.active_id(),
+            v2_library::cursor::photo(self),
             "tag_editor's chips must reflect the same photo cull_targets() mutates"
         );
         let gallery = v2::enabled(ui.ctx());

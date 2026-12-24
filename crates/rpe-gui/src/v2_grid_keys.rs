@@ -120,6 +120,8 @@ fn keys(app: &mut RpeApp, ctx: &Context, rows: &[Row<'_>], cols: usize) {
     let text = match cmd {
         GridAction::All => {
             app.session.select_all(&order);
+            // The next range starts at the cursor.
+            app.session.set_cursor(app.session.cursor());
             return;
         }
         GridAction::Move { to, extend, keep } => {
@@ -146,8 +148,8 @@ fn keys(app: &mut RpeApp, ctx: &Context, rows: &[Row<'_>], cols: usize) {
     crate::cull_toast::action(ctx, || text.into());
 }
 
-/// Arrows move and select, Shift extends from the anchor, and Ctrl or Cmd
-/// moves the cursor alone.
+/// Moving never selects by itself. Shift selects from where the cursor was,
+/// and with Ctrl or Cmd it adds or removes that run instead.
 fn travel(
     app: &mut RpeApp,
     order: &[AssetId],
@@ -155,31 +157,36 @@ fn travel(
     extend: bool,
     keep: bool,
 ) -> &'static str {
-    if extend {
-        let before = keep.then(|| app.session.selection().to_vec());
-        app.session.select_range(order, id);
-        if let Some(before) = before {
-            app.session.also_select(&before);
+    match (extend, keep) {
+        (true, false) => {
+            app.session.select_range(order, id);
+            "Extend selection"
         }
-        "Extend selection"
-    } else if keep {
-        app.session.set_cursor(Some(id));
-        "Move"
-    } else {
-        app.session.select_single(id);
-        "Select photo"
+        (true, true) => {
+            app.session.extend_range(order, id);
+            if app.session.is_selected(id) {
+                "Add to selection"
+            } else {
+                "Remove from selection"
+            }
+        }
+        (false, _) => {
+            app.session.set_cursor(Some(id));
+            "Move"
+        }
     }
 }
 
-/// Show `id`, keeping a selection it is part of.
+/// Show `id`. The selection is still there on the way back.
 fn open(app: &mut RpeApp, id: AssetId) {
-    app.session.set_active(id);
+    cursor::show(app, id);
     app.session.enter_module(Module::Develop);
 }
 
 /// The Photos lens follows the gallery's rules in one column. Runs ahead of
-/// the keymap and takes the keys it uses. Left, Right and Space keep their
-/// photo meanings until the keyboard is in the lens or Ctrl or Shift is held.
+/// the keymap and takes the keys it uses. Selecting never changes the open
+/// photo. Left and Right alone always step it, and Space keeps its photo
+/// meaning until the keyboard is in the lens or Ctrl or Shift is held.
 pub(crate) fn strip(app: &mut RpeApp, ctx: &Context) {
     if !app.review.grid.strip_shown(ctx) {
         // Without the lens there is no position apart from the photo shown.
@@ -220,11 +227,25 @@ pub(crate) fn strip(app: &mut RpeApp, ctx: &Context) {
         GridAction::All => return,
         GridAction::Toggle if !held && !on_tile => return,
         GridAction::Activate if !on_tile => return,
+        GridAction::Move {
+            to: Step::By { dx, dy: 0 },
+            extend: false,
+            keep: false,
+        } => {
+            focus = on_tile;
+            app.navigate(dx);
+            let shown = app.session.active_id();
+            app.session.set_cursor(shown);
+            at = order.iter().position(|&x| Some(x) == shown).unwrap_or(at);
+            "Switch photo"
+        }
         GridAction::Move { to, extend, keep } => {
             focus = on_tile || held || !matches!(to, Step::By { dy: 0, .. });
             let page = app.review.grid.page.max(1);
             at = grid::step(current, order.len(), 1, page, to);
-            travel(app, &order, order[at], extend, keep)
+            let text = travel(app, &order, order[at], extend, keep);
+            app.session.set_primary(shown);
+            text
         }
         GridAction::Toggle => {
             app.session.toggle_selected(order[at]);
@@ -232,7 +253,7 @@ pub(crate) fn strip(app: &mut RpeApp, ctx: &Context) {
             "Toggle selection"
         }
         GridAction::Activate => {
-            app.session.set_active(order[at]);
+            cursor::switch(app, order[at]);
             "Switch photo"
         }
     };
@@ -243,9 +264,12 @@ pub(crate) fn strip(app: &mut RpeApp, ctx: &Context) {
     crate::cull_toast::action(ctx, || text.into());
 }
 
-/// Escape drops a multiple selection in the Photos lens before closing it.
+/// Escape drops a selection in the Photos lens before closing it. The open
+/// photo selected by itself does not count as one.
 pub(crate) fn strip_escape(app: &mut RpeApp, ctx: &Context) -> bool {
-    let many = app.session.selection_len() > 1;
+    let shown = app.session.active_id();
+    let only = shown.is_some_and(|id| app.session.is_selected(id));
+    let many = app.session.selection_len() > usize::from(only);
     if app.session.module() != Module::Develop
         || !many
         || !app.review.grid.strip_shown(ctx)
@@ -254,7 +278,6 @@ pub(crate) fn strip_escape(app: &mut RpeApp, ctx: &Context) -> bool {
     {
         return false;
     }
-    let shown = app.session.active_id();
     app.session.select([]);
     app.session.set_primary(shown);
     true

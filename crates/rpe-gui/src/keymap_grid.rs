@@ -34,8 +34,8 @@ pub(crate) enum Step {
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum GridAction {
-    /// `extend` is Shift. `keep` is Ctrl (Cmd on macOS): alone it moves the
-    /// cursor only, with Shift it adds the range to the selection.
+    /// `extend` is Shift. `keep` is Ctrl (Cmd on macOS), which with Shift adds
+    /// or removes a run and leaves the rest of the selection as it is.
     Move {
         to: Step,
         extend: bool,

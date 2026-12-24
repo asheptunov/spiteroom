@@ -57,20 +57,24 @@ Use one material and motion system for lenses, toolbars, buttons, menus and pane
 
 **Input and accessibility.** Every action must work without hover. On touch, tapping the matte can reveal controls and tapping a lens opens it. Preserve canvas gestures for the current tool. Pencil hover is optional. Provide generous hit areas, visible keyboard focus, accessible names, predictable traversal, numeric entry and text or shape cues alongside color. Support reduced motion and reduced transparency. At narrow widths move controls below the work or use a scrollable surface so the subject and active value remain visible. Verify with keyboard alone, Narrator, VoiceOver and direct touch.
 
-**Keyboard position and selection.** The Gallery, the Photos lens and the Import grid follow Windows Explorer and Finder. An outline marks the keyboard position (the cursor). A fill marks selected photos. In the Gallery and the Photos lens the cursor is also the focused tile. Cmd replaces Ctrl on macOS.
+**Keyboard position and selection.** In the Gallery and the Photos lens, moving the cursor never changes the selection. This differs from Lightroom, Windows Explorer and Finder on purpose (#617). An outline marks the keyboard position (the cursor). A fill marks selected photos. In the Gallery and the Photos lens the cursor is also the focused tile. Cmd replaces Ctrl on macOS.
 
 | Keys | Result |
 | --- | --- |
-| Arrows, Home, End, Page Up, Page Down | Move and select that photo alone |
-| Shift + those | Select from the anchor to the cursor |
-| Ctrl + those | Move the cursor and keep the selection |
-| Ctrl + Shift + those | Add the range to the selection |
-| Space, Ctrl + Space | Add or remove the cursor photo |
-| Enter | Open the cursor photo, keeping a selection that holds it |
+| Arrows, Home, End, Page Up, Page Down, alone or with Ctrl | Move the cursor only |
+| Shift + those, Shift + click or drag | Select from where the cursor was, replacing the selection |
+| Ctrl + Shift + those, or with a click or drag | Add or remove another run of photos and keep the rest |
+| Space, Ctrl + Space, Ctrl + click | Add or remove one photo |
+| Click | Select that photo alone |
+| Enter | Open the cursor photo and keep the selection |
 | Escape | Clear the selection and keep the cursor |
 | Ctrl + A | Select everything and keep the cursor |
 
-Rating, flag and label keys act on the selection, or on the cursor photo when nothing is selected. They work with a button or lens focused, and not while typing or with a menu open. With a photo open, Left, Right and Space keep stepping and zooming until you use another of these keys in the Photos lens or Tab into it. In Import, Enter checks or unchecks the highlighted photos and there is no rating.
+A run adds photos when it starts on an unselected one and removes them when it starts on a selected one. Straight after Space, Ctrl + click or a drag, it repeats what that did.
+
+Ratings, flags, labels, tags, Delete and Export act on the selection, or on the cursor photo when nothing is selected. An open photo that is not selected is always acted on alone. When the open photo is the only one selected, stepping to another selects that one instead. Rating, flag and label keys work with a button or lens focused, and not while typing or with a menu open. With a photo open, Left and Right always step it. Space zooms until you Tab into the Photos lens or use another of these keys there. In the Photos lens a thin outline marks the open photo when it is neither selected nor at the cursor, and only Enter, a click or Left and Right change which photo is open.
+
+The Import grid keeps its own rules: arrows highlight one photo, Shift extends and Ctrl moves alone. Enter checks or unchecks the highlighted photos and there is no rating.
 
 ## Behavior by task
 
