@@ -21,23 +21,25 @@ pub(super) fn list(
         .data(|d| d.get_temp::<egui::Id>(egui::Id::new("mask-add-anchor")))
         .and_then(|id| ui.ctx().read_response(id))
     {
-        egui::Popup::menu(&add).show(|ui| {
-            use crate::app_mask::{choices, Choice};
-            match choices(ui, subject.is_some(), app.subject.is_busy()) {
-                Some(Choice::Geometry(geometry)) => {
-                    *action = Some(MaskAction::AddGeometry(geometry))
-                }
-                Some(Choice::Ai(ai)) => {
-                    if let Some((asset, path)) = subject {
-                        app.enter_mask_mode();
-                        let kind = subject_select::SubjectTargetKind::NewMask;
-                        let photo = (*asset, path.clone());
-                        app.start_subject(ui.ctx(), photo, kind, CombineOp::Add, ai);
+        egui::Popup::menu(&add)
+            .sense(crate::v2_focus::SURFACE)
+            .show(|ui| {
+                use crate::app_mask::{choices, Choice};
+                match choices(ui, subject.is_some(), app.subject.is_busy()) {
+                    Some(Choice::Geometry(geometry)) => {
+                        *action = Some(MaskAction::AddGeometry(geometry))
                     }
+                    Some(Choice::Ai(ai)) => {
+                        if let Some((asset, path)) = subject {
+                            app.enter_mask_mode();
+                            let kind = subject_select::SubjectTargetKind::NewMask;
+                            let photo = (*asset, path.clone());
+                            app.start_subject(ui.ctx(), photo, kind, CombineOp::Add, ai);
+                        }
+                    }
+                    None => {}
                 }
-                None => {}
-            }
-        });
+            });
     }
     if let Some(err) = &app.subject_error {
         ui.colored_label(ui.visuals().error_fg_color, err);

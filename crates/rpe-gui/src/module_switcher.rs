@@ -155,6 +155,14 @@ fn tab_ui(
     if is_active {
         underline(ui, &response);
     }
+    if response.has_focus() {
+        ui.painter().rect_stroke(
+            response.rect,
+            4,
+            egui::Stroke::new(2., ui.visuals().strong_text_color()),
+            egui::StrokeKind::Inside,
+        );
+    }
 
     (response.clicked() && !is_active).then_some(module)
 }

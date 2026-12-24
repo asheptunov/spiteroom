@@ -107,6 +107,7 @@ impl RpeApp {
         else {
             return;
         };
+        crate::thumbs::presence::observe(self, ctx, &path, !original_missing);
         if original_missing {
             ui.centered_and_justified(|ui| {
                 ui.vertical_centered(|ui| {

@@ -8,58 +8,28 @@ use super::*;
 
 // The asset may have been relinked or the profile removed since the edit.
 // Never prevent clearing a broken profile or undoing unrelated adjustments.
-fn profile_error(app: &RpeApp, next: &DevelopSettings) -> Option<String> {
+pub(crate) fn profile_error(app: &RpeApp, next: &DevelopSettings) -> Option<String> {
     if app.develop.working().profile == next.profile {
         return None;
     }
     crate::ui_dcp::check(app, app.develop.working_id?, next).err()
 }
-
 impl RpeApp {
-    /// Commit a settled edit once the user stops dragging (no pointer held).
+    /// Commit a settled edit once the user stops dragging (no pointer held),
+    /// or once a run of keyboard changes to one slider is over.
     pub(crate) fn record_history(&mut self, ctx: &egui::Context) {
-        if !ctx.input(|i| i.pointer.any_down()) {
+        crate::slider_run::observe(self, ctx);
+        if !ctx.input(|i| i.pointer.any_down()) && self.develop.history.run.is_none() {
             self.commit_edit();
         }
     }
 
     pub(crate) fn undo(&mut self) {
-        let Some(previous) = self.develop.history.undo.last().cloned() else {
-            return;
-        };
-        if let Some(error) = profile_error(self, &previous) {
-            self.status = error;
-            return;
-        }
-        let current = self.develop.working().clone();
-        self.develop
-            .replace_working(previous.clone(), &mut self.canvas);
-        self.develop.history.pending_action = DevelopAction::Undo;
-        if self.persist_working(DevelopAction::Undo) {
-            self.develop.history.undo.pop();
-            self.develop.history.redo.push(current);
-            self.develop.history.settled = previous;
-            self.develop.history.pending_action = DevelopAction::Auto;
-        }
+        crate::timeline::travel(self, true);
     }
 
     pub(crate) fn redo(&mut self) {
-        let Some(next) = self.develop.history.redo.last().cloned() else {
-            return;
-        };
-        if let Some(error) = profile_error(self, &next) {
-            self.status = error;
-            return;
-        }
-        let current = self.develop.working().clone();
-        self.develop.replace_working(next.clone(), &mut self.canvas);
-        self.develop.history.pending_action = DevelopAction::Redo;
-        if self.persist_working(DevelopAction::Redo) {
-            self.develop.history.redo.pop();
-            self.develop.history.undo.push(current);
-            self.develop.history.settled = next;
-            self.develop.history.pending_action = DevelopAction::Auto;
-        }
+        crate::timeline::travel(self, false);
     }
 
     pub(crate) fn create_develop_snapshot(&mut self, source: SnapshotSource) {
@@ -148,8 +118,7 @@ impl RpeApp {
         self.develop
             .replace_working(entry.develop.clone(), &mut self.canvas);
         if self.develop.working() != &previous {
-            self.develop.history.undo.push(previous);
-            self.develop.history.redo.clear();
+            crate::timeline::push_edit(self, previous);
         }
         self.develop.history.settled = self.develop.working().clone();
         self.develop.history.pending_action = DevelopAction::Auto;

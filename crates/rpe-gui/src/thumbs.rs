@@ -68,6 +68,8 @@ const LIVE_CAP: usize = 1024;
 
 #[path = "thumb_key.rs"]
 mod key;
+#[path = "thumb_presence.rs"]
+pub(crate) mod presence;
 pub(crate) use key::ThumbKey;
 
 /// Thumbnail textures, the decode pool feeding them, and the disk cache under
@@ -81,6 +83,7 @@ pub struct ThumbStore {
     textures: HashMap<ThumbKey, Option<TextureHandle>>,
     pub(crate) samples: HashMap<egui::TextureId, crate::v2_glass::Tile>,
     recent: HashMap<ThumbKey, u64>,
+    pub(crate) presence: presence::Presence,
     pool: Option<Pool>,
     /// Keys handed to a worker and not yet answered.
     in_flight: HashSet<ThumbKey>,

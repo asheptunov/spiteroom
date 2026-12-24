@@ -62,7 +62,8 @@ impl RpeApp {
         let sense = if tool_owns_pointer || popup {
             egui::Sense::hover()
         } else {
-            egui::Sense::click_and_drag()
+            // Zoom and pan have keys of their own, so no Tab stop.
+            egui::Sense::CLICK | egui::Sense::DRAG
         };
         let (inner, _) = ui.allocate_exact_size(avail, egui::Sense::hover());
         let expand = gallery

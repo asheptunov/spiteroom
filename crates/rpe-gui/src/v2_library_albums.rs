@@ -209,11 +209,7 @@ pub(crate) fn menu(app: &mut RpeApp, ui: &mut Ui, targets: &[AssetId]) {
             });
         if let Some(tag) = chosen {
             if let Some(tag) = app.canonical_tag(&tag) {
-                let before = targets
-                    .iter()
-                    .filter_map(|&id| Some((id, app.asset(id)?.cull.clone())))
-                    .collect();
-                crate::bulk::save(app, |app| {
+                super::change_photos(app, targets, |app| {
                     for &id in targets {
                         match app.session.catalog.add_tag(id, &tag) {
                             Ok(()) => app.resync_tags(id),
@@ -221,9 +217,6 @@ pub(crate) fn menu(app: &mut RpeApp, ui: &mut Ui, targets: &[AssetId]) {
                         }
                     }
                 });
-                if app.session.module() == Module::Library {
-                    record(app, before);
-                }
                 ui.data_mut(|d| d.remove::<String>(id));
                 ui.close();
             }

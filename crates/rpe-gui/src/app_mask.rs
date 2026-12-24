@@ -154,7 +154,9 @@ impl RpeApp {
             |ui: &mut egui::Ui| choice = picker::choices(ui, subject_input.is_some(), subject_busy);
         if venn {
             let button = picker::operation_button(ui, op);
-            egui::Popup::menu(&button).show(choices);
+            egui::Popup::menu(&button)
+                .sense(crate::v2_focus::SURFACE)
+                .show(choices);
             button.on_hover_text(hint);
         } else {
             ui.menu_button(label, choices).response.on_hover_text(hint);
@@ -226,6 +228,8 @@ impl RpeApp {
                         "Select Subject finished after the photo changed; discarded.".to_string();
                     return;
                 }
+                // Keep a slider value still pending as its own step.
+                self.commit_edit();
                 match target.kind {
                     subject_select::SubjectTargetKind::AddToMask(mi)
                         if mi < self.develop.working().masks.len() =>

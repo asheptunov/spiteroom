@@ -50,6 +50,10 @@ No user-facing changes yet.
 - Import: Importing burst frames as separate DNGs now keeps the original RAW file unless you choose to move it to the Trash/Recycle Bin.
 - Library: Spiteroom no longer crashes when you open a photo with an unusually large preview.
 - Library: Keyboard shortcuts no longer change the photo behind an open dialog, and Undo in Classic UI’s Library now reverses tag changes.
+- Library: Undo now reverses every rating, flag and label change, one step at a time, including while a photo is open.
+- Library: If some photos can’t be copied to a folder, a list now shows which ones and why.
+- Library: Thumbnails now show when a photo’s file is missing, and update without a restart when the file returns.
+- Library: Screen readers now announce a photo’s name, rating, label and selection, and read slider values as numbers instead of percentages.
 - Library: Thumbnails now show your edits, and every frame in a burst file opens and exports correctly.
 - Library: Delete from Disk now keeps a photo file if its contents have changed since you imported it, including when another photo has taken its filename.
 - Library: In Classic UI, folder arrows, mask order buttons and the badge on edited photos no longer appear as empty boxes.

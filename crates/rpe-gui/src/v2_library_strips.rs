@@ -8,9 +8,10 @@ pub(crate) fn photo_actions(app: &RpeApp) -> [bool; 4] {
     }
     let ready =
         app.develop.working_id.is_some() && app.develop.working_id == app.session.active_id();
+    let history = crate::timeline::available(app);
     [
-        ready && !app.develop.history.undo.is_empty(),
-        ready && !app.develop.history.redo.is_empty(),
+        ready && history[0],
+        ready && history[1],
         app.review.can_step(app, -1),
         app.review.can_step(app, 1),
     ]

@@ -7,7 +7,7 @@ pub(crate) fn page(ctx: &egui::Context, title: &str, body: impl FnOnce(&mut Ui))
     let bounds = ctx.content_rect();
     let mut back = false;
     let popup = egui::Popup::is_any_open(ctx);
-    egui::Area::new(Id::new(("gallery page", title == "Settings")))
+    let shown = egui::Area::new(Id::new(("gallery page", title == "Settings")))
         .order(egui::Order::Middle)
         .fixed_pos(bounds.min)
         .constrain(false)
@@ -53,11 +53,15 @@ pub(crate) fn page(ctx: &egui::Context, title: &str, body: impl FnOnce(&mut Ui))
             let mut page = ui.new_child(UiBuilder::new().max_rect(content));
             body(&mut page);
         });
+    // Settings is modal over toasts and notices. Import has lenses of its own.
+    if title == "Settings" {
+        crate::v2_focus::hold(&Some(shown));
+    }
     // Escape belongs to the innermost dialog, then the current page.
     let mouse_back = ctx.input(|i| i.pointer.button_pressed(egui::PointerButton::Extra1));
     back || (!popup
         && !ctx.any_popup_open()
-        && ctx.memory(|m| m.top_modal_layer().is_none())
+        && !crate::v2_focus::foreign_modal(ctx)
         && (mouse_back
             || ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape))))
 }
@@ -133,8 +137,17 @@ pub(super) fn crash_reports(
     error: &mut Option<String>,
 ) {
     ui.add_space(18.);
-    heading(ui, "Crash reports");
+    heading(ui, "Logs and crash reports");
     let path = crate::app_paths::logs_dir();
+    let log = crate::logging::log_file(&path);
+    ui.horizontal(|ui| {
+        ui.label("App log");
+        if action(ui, log.exists(), "Open log") {
+            if let Err(e) = open::that(&log) {
+                *error = Some(format!("Could not open the log. {e}"));
+            }
+        }
+    });
     ui.horizontal(|ui| {
         ui.add(egui::Label::new(path.display().to_string()).truncate());
         if action(ui, true, crate::ui_catalog::folder()) {

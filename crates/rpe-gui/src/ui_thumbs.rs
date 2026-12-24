@@ -301,7 +301,9 @@ impl RpeApp {
                 // workers stay on the viewport. It still *shows* a ready
                 // texture, so scrolling back does not flash placeholders.
                 let tile = crate::edited_thumb::tile(ui, self, id, cell_visible);
-                let state = crate::thumb_names::state(&tile);
+                let gone = crate::edited_thumb::gone(ui, self, id, cell_visible);
+                let state = crate::thumb_names::state(&tile, gone);
+                let picture = matches!(tile, Tile::Image(_));
                 let response = match tile {
                     Tile::Image(tex) => {
                         let size = fit_size(tex.size_vec2(), egui::vec2(cell_w, 150.0));
@@ -314,6 +316,7 @@ impl RpeApp {
                     }
                     missing => {
                         let text = match missing {
+                            _ if gone => crate::thumbs::presence::GONE,
                             Tile::Unavailable { edited: true } => crate::edited_thumb::UNAVAILABLE,
                             Tile::Unavailable { edited: false } => "(no preview)",
                             _ => "…",
@@ -325,6 +328,9 @@ impl RpeApp {
                     }
                 };
                 paint_thumb_border(ui, response.rect, border);
+                if gone && picture {
+                    crate::thumbs::presence::badge(ui, response.rect);
+                }
                 let response = match &asset_info {
                     Some((flag, label, rating, _, name, _)) => {
                         let words = crate::thumb_names::describe(name, *label, *rating, *flag);

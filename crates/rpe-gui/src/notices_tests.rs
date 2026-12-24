@@ -1,0 +1,90 @@
+use super::*;
+use crate::a11y_harness::{click, launch, settle, App};
+use crate::smoke_helpers::app_with_photos;
+use egui_kittest::kittest::Queryable;
+
+const LONG: &str = "Removed 0 photos from the catalog; could not move nikon_d2h.NEF: \
+    the Recycle Bin is turned off for this drive, so the file was kept (and 12 more)";
+
+fn say(h: &mut App, message: &str) {
+    h.state_mut().status = message.into();
+    settle(h);
+}
+
+fn shown(h: &App, message: &str) -> bool {
+    h.query_by_label(message).is_some()
+}
+
+fn wait(h: &mut App, seconds: f64) {
+    let now = h.ctx.input(|i| i.time);
+    h.input_mut().time = Some(now + seconds);
+    h.step();
+    h.input_mut().time = None;
+    settle(h);
+}
+
+#[test]
+fn a_problem_is_shown_whole_until_dismissed_and_again_if_it_returns() {
+    let mut h = launch(app_with_photos(3).0, true);
+    h.set_size(egui::vec2(720., 480.));
+    settle(&mut h);
+    say(&mut h, LONG);
+    let text = h.get_by_label(LONG).rect();
+    assert!(text.height() > 40., "wrapped, not cut off: {text}");
+    assert!(h.ctx.content_rect().contains_rect(text), "{text}");
+    wait(&mut h, 600.);
+    assert!(shown(&h, LONG), "a problem waits for the person");
+    click(&mut h, "Dismiss message");
+    assert!(!shown(&h, LONG));
+    say(&mut h, LONG);
+    assert!(shown(&h, LONG));
+}
+
+#[test]
+fn ordinary_messages_leave_by_themselves_and_startup_is_quiet() {
+    let mut h = launch(app_with_photos(3).0, true);
+    let start = h.state().status.clone();
+    assert!(!start.is_empty() && !shown(&h, &start));
+    say(&mut h, "Copied 3 files to D:/out");
+    assert!(shown(&h, "Copied 3 files to D:/out"));
+    wait(&mut h, 20.);
+    assert!(!shown(&h, "Copied 3 files to D:/out"));
+}
+
+#[test]
+fn cards_stack_instead_of_overlapping() {
+    let mut h = launch(app_with_photos(3).0, true);
+    let (exporter, _results) = crate::export::hand_driven();
+    h.state_mut().export_flow.exporter = exporter;
+    let release = rpe_update::test_support::sample_release("v999.0.0");
+    h.state_mut().update_flow.last_check =
+        Some(crate::update_check::UpdateCheckOutcome::Available {
+            version: rpe_update::Version::parse_tag("v999.0.0").unwrap(),
+            release,
+        });
+    say(&mut h, LONG);
+    let rect = |id: &str| h.ctx.memory(|m| m.area_rect(Id::new(id))).unwrap();
+    let (update, work, message) = (rect("update_toast"), rect("background work"), rect(AREA));
+    assert!(!update.intersects(work), "{update} {work}");
+    assert!(!work.intersects(message), "{work} {message}");
+    assert!(!update.intersects(message), "{update} {message}");
+}
+
+#[test]
+fn wording_decides_what_is_a_problem() {
+    for text in [
+        LONG,
+        "Couldn\u{2019}t save the undo. Try again.",
+        "import failed: disk full",
+        "Backup is not usable: too new",
+    ] {
+        assert!(is_problem(text), "{text}");
+    }
+    for text in [
+        "Copied 3 files to D:/out",
+        "Develop edit saved.",
+        "6 asset(s)",
+    ] {
+        assert!(!is_problem(text), "{text}");
+    }
+}

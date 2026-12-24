@@ -34,6 +34,8 @@ pub struct CopyReport {
     pub cancelled: Vec<PathBuf>,
 }
 
+const GONE: &str = "the destination folder is not available. Check that its drive is connected";
+
 /// Copy `files` into the existing folder `dir`. A taken name gets a suffix,
 /// `photo-1.arw`, even if it is taken at the last moment. Nothing is
 /// overwritten, and a file that fails or is cancelled leaves no partial copy.
@@ -59,6 +61,8 @@ pub fn copy_files(
         match copy {
             Ok(copy) => report.copied.push(copy),
             Err(_) if cancel.load(Ordering::Relaxed) => report.cancelled.push(src.clone()),
+            // An unplugged drive gives a different system error at each step.
+            Err(_) if !dir.is_dir() => report.failed.push((src.clone(), GONE.into())),
             Err(reason) => report.failed.push((src.clone(), reason)),
         }
         progress(n + 1);
@@ -162,6 +166,27 @@ mod tests {
         assert_eq!(fs::read(copy).unwrap(), b"ours");
         assert_eq!(fs::read(&taken).unwrap(), b"theirs");
         assert_eq!(entries(dir.path()), 2);
+    }
+
+    #[test]
+    fn a_destination_that_disappears_is_the_reason_for_every_file_left() {
+        let parent = tempfile::tempdir().unwrap();
+        let dir = parent.path().join("stick");
+        fs::create_dir(&dir).unwrap();
+        let (stick, opened) = (dir.clone(), std::cell::Cell::new(0));
+        let open = move |_: &Path| {
+            if opened.replace(opened.get() + 1) == 1 {
+                fs::remove_dir_all(&stick)?;
+            }
+            meanwhile(|| Ok(()))
+        };
+        let names = files(&["a.arw", "b.arw", "c.arw"]);
+        let cancel = AtomicBool::new(false);
+        let report = copy_files(&names, &dir, &open, &cancel, &|_| {});
+        assert_eq!(report.copied, [dir.join("a.arw")]);
+        let failed = names[1..].iter().map(|n| (n.clone(), GONE.to_string()));
+        assert_eq!(report.failed, failed.collect::<Vec<_>>());
+        assert!(!dir.exists(), "not created again");
     }
 
     #[test]

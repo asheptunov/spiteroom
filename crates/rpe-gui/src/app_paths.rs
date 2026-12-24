@@ -18,6 +18,36 @@ const LEGACY_APP_DIR: &str = "RawPhotoEditor";
 #[cfg(all(not(target_os = "windows"), not(target_os = "macos")))]
 const LEGACY_UNIX_APP_DIR: &str = "raw-photo-editor";
 
+/// Tests get a throwaway folder per thread. The app builds, loads and saves
+/// through these paths, so a test run must never see a real profile.
+#[cfg(test)]
+pub fn data_dir() -> PathBuf {
+    scratch().join("local")
+}
+
+#[cfg(test)]
+pub fn config_dir() -> Option<PathBuf> {
+    Some(scratch().join("roaming"))
+}
+
+#[cfg(test)]
+fn scratch() -> PathBuf {
+    thread_local! {
+        static DIR: tempfile::TempDir = tempfile::tempdir().expect("a temporary folder");
+    }
+    DIR.with(|dir| dir.path().to_owned())
+}
+
+/// Where AI Denoise keeps its model.
+pub fn denoise_models_dir() -> PathBuf {
+    if cfg!(test) {
+        data_dir().join("models")
+    } else {
+        rpe_ai::denoise_store::models_dir()
+    }
+}
+
+#[cfg(not(test))]
 pub fn data_dir() -> PathBuf {
     data_dir_from(
         std::env::var_os("LOCALAPPDATA"),
@@ -26,6 +56,7 @@ pub fn data_dir() -> PathBuf {
     )
 }
 
+#[cfg(not(test))]
 pub fn config_dir() -> Option<PathBuf> {
     config_dir_from(
         std::env::var_os("APPDATA"),
@@ -200,6 +231,45 @@ pub fn config_dir_from(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Test runs once wrote a light theme and a made-up skipped version, which
+    /// hides every update notice, into the developer's own profile.
+    #[test]
+    fn tests_never_use_the_real_profile() {
+        let env = std::env::var_os;
+        let home = || env("HOME");
+        let real = [
+            Some(data_dir_from(
+                env("LOCALAPPDATA"),
+                env("XDG_DATA_HOME"),
+                home(),
+            )),
+            config_dir_from(env("APPDATA"), env("XDG_CONFIG_HOME"), home()),
+        ];
+        let catalog = rpe_catalog::Catalog::open_in_memory().unwrap();
+        let app = crate::RpeApp::new(catalog);
+        app.settings_flow.persist().unwrap();
+        app.update_flow.state.save().unwrap();
+        for path in [
+            app.settings_flow.settings_path.clone().unwrap(),
+            app.catalog_flow.preferences_path.clone().unwrap(),
+            data_dir().join("update_state.json"),
+            denoise_models_dir(),
+            logs_dir(),
+            catalog_path(),
+        ] {
+            assert!(path.starts_with(scratch()), "{}", path.display());
+            for real in real.iter().flatten() {
+                assert!(!path.starts_with(real), "{}", path.display());
+            }
+        }
+        assert!(data_dir().join("update_state.json").exists());
+        assert!(config_dir().unwrap().join("settings.json").exists());
+        // Nor may an update check that a test starts by accident leave the PC.
+        assert!(app.update_flow.feed_base_url.is_some());
+        let other = std::thread::spawn(data_dir).join().unwrap();
+        assert_ne!(other, data_dir(), "tests do not share a profile");
+    }
 
     #[cfg(target_os = "windows")]
     #[test]

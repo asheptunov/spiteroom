@@ -283,6 +283,7 @@ impl DevelopVersionState {
             settled: self.working.clone(),
             undo: Vec::new(),
             redo: Vec::new(),
+            run: None,
             pending_action: DevelopAction::Auto,
         };
     }

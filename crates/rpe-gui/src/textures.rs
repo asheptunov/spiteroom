@@ -98,10 +98,10 @@ pub(crate) fn decode_thumb(path: &Path, frame: u32) -> Option<PreviewImage> {
         // render a proxy from the raw sensor data rather than show "(no preview)".
         Ok(None) => render_from_raw(path, frame),
         Err(e) => {
-            crate::logging::log_line(format!(
-                "embedded preview failed for {}: {e}",
-                path.display()
-            ));
+            crate::logging::log(
+                crate::logging::Level::Warn,
+                format!("embedded preview failed for {}: {e}", path.display()),
+            );
             render_from_raw(path, frame)
         }
     }
@@ -111,7 +111,10 @@ fn render_from_raw(path: &Path, frame: u32) -> Option<PreviewImage> {
     match rpe_core::render_preview_frame(path, frame as usize, RENDER_PREVIEW_MAX_DIM) {
         Ok(p) => Some(p),
         Err(e) => {
-            crate::logging::log_line(format!("preview render failed for {}: {e}", path.display()));
+            crate::logging::log(
+                crate::logging::Level::Warn,
+                format!("preview render failed for {}: {e}", path.display()),
+            );
             None
         }
     }

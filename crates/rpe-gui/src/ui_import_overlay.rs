@@ -209,13 +209,14 @@ impl RpeApp {
             }
         };
         {
-            egui::Window::new("Import")
+            let window = egui::Window::new("Import")
                 .collapsible(false)
                 .resizable(true)
                 .default_size(ctx.content_rect().size() * 0.85)
                 .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
                 .open(&mut keep_open)
                 .show(ctx, body);
+            crate::v2_focus::hold(&window);
         }
 
         if pick {

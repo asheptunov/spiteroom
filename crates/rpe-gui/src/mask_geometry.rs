@@ -295,8 +295,12 @@ pub(crate) struct EditHistory {
     pub(crate) version: Option<DevelopVersionId>,
     /// The last settled state — what the next edit is diffed against.
     pub(crate) settled: DevelopSettings,
-    pub(crate) undo: Vec<DevelopSettings>,
-    pub(crate) redo: Vec<DevelopSettings>,
+    /// Each with the time order of its change, shared with library changes
+    /// (see [`crate::timeline`]).
+    pub(crate) undo: Vec<(u64, DevelopSettings)>,
+    pub(crate) redo: Vec<(u64, DevelopSettings)>,
+    /// Keyboard changes to one slider that are not saved yet.
+    pub(crate) run: Option<crate::slider_run::Run>,
     /// Explicit action classification wins over Auto until the edit settles.
     pub(crate) pending_action: DevelopAction,
 }
@@ -309,6 +313,7 @@ impl Default for EditHistory {
             settled: DevelopSettings::default(),
             undo: Vec::new(),
             redo: Vec::new(),
+            run: None,
             pending_action: DevelopAction::Auto,
         }
     }

@@ -153,6 +153,34 @@ fn restore(app: &mut RpeApp, edit: &Edit, undo: bool) -> bool {
     true
 }
 
+/// What an undo or redo from the editor changed: the photo may not be the one
+/// on screen.
+pub(super) fn summary(app: &RpeApp, step: &Step, undo: bool) -> Option<String> {
+    let Step::Cull(batch) = step else {
+        return None;
+    };
+    let kinds = [
+        ("rating", batch.iter().any(|(_, a, b)| a.rating != b.rating)),
+        ("flag", batch.iter().any(|(_, a, b)| a.flag != b.flag)),
+        (
+            "color label",
+            batch.iter().any(|(_, a, b)| a.label != b.label),
+        ),
+        ("tag", batch.iter().any(|(_, a, b)| a.tags != b.tags)),
+    ];
+    let mut changed = kinds.iter().filter(|(_, c)| *c).map(|(name, _)| *name);
+    let what = match (changed.next(), changed.next()) {
+        (Some(only), None) => format!("the {only} change"),
+        _ => "the changes".into(),
+    };
+    let photos = match batch.as_slice() {
+        [(id, ..)] => app.asset(*id)?.display_name(),
+        _ => format!("{} photos", batch.len()),
+    };
+    let verb = if undo { "Undid" } else { "Redid" };
+    Some(format!("{verb} {what} to {photos}."))
+}
+
 pub(super) fn report(app: &RpeApp, kept: &[AssetId], undo: bool) -> String {
     let verb = if undo { "undo" } else { "redo" };
     let mut names: Vec<String> = kept

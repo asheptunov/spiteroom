@@ -212,7 +212,7 @@ Track each row through implementation, automated verification and hands-on check
 
 | Area | Regression check |
 | --- | --- |
-| Gallery and Import | Change thumbnail size in the top lens. Try arrows, Shift range expansion and contraction, Space and Ctrl/Command+A. Enter opens a photo or toggles the highlighted import group. Clear an offscreen selection, scroll back and check for flashes. |
+| Gallery and Import | Change thumbnail size in the top lens. Try the keys under “Keyboard position and selection” in the README: arrows, Home, End, Page Up and Page Down, alone and with Shift or Ctrl/Command, then Space, Escape and Ctrl/Command+A. Rate with number keys. Enter opens a photo or toggles the highlighted import group. Leave a photo with Back by mouse and by keyboard. Clear an offscreen selection, scroll back and check for flashes. |
 | Browsing | Hold Right across many RAWs, then jump deep into a large grid. Check bounded preview memory and that visible thumbnail requests overtake queued work. |
 | Edits | Compare two edited photos from the context menu. Hold backslash to see originals. Check edited thumbnails in Gallery and Photos. Resize Photos along each axis. |
 | Properties and rename | Check multi-selection title and tag button. Try the editor pencil and gallery rename on disposable copies. Check extension retention, shared frames and collision refusal. |
