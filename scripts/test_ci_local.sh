@@ -29,26 +29,51 @@ check_contains() {
 	fi
 }
 
+check_not_contains() {
+	local name="$1" file="$2" needle="$3"
+	if [[ -f "$file" ]] && grep -Fq -- "$needle" "$file"; then
+		failures+=("$name: unexpected '$needle'")
+	fi
+}
+
 new_repo() {
 	local dir="$1"
-	mkdir -p "$dir/scripts/ci/jobs" "$dir/bin" "$dir/crates/rpe-core/src" "$dir/.github/workflows"
+	mkdir -p "$dir/scripts/ci/jobs" "$dir/bin" \
+		"$dir/crates/rpe-core/src" "$dir/crates/rpe-catalog/src" \
+		"$dir/crates/rpe-gui/src" "$dir/crates/rpe-cli/src" \
+		"$dir/.github/workflows"
 	cp "$repo_root/scripts/ci-local.sh" "$dir/scripts/ci-local.sh"
 	cp "$repo_root/scripts/ci/tool-versions.env" "$dir/scripts/ci/tool-versions.env"
 	cp "$repo_root/scripts/ci/lib.sh" "$dir/scripts/ci/lib.sh"
 	cp "$repo_root/scripts/ci/python.sh" "$dir/scripts/ci/python.sh"
 	cp "$repo_root/scripts/ci/jobs/"*.sh "$dir/scripts/ci/jobs/"
-	cat >"$dir/scripts/fetch-sample.sh" <<'SH'
+	touch "$dir/scripts/ci/run_cov_tests.py"
+	local stub_script
+	for stub_script in \
+		fetch-sample.sh test_fetch_sample.sh \
+		test_reap_lanes.sh test_check_hooks.sh \
+		test_make_macos_bundle.sh test_cpu_semaphore.sh; do
+		cat >"$dir/scripts/$stub_script" <<'SH'
 #!/usr/bin/env bash
 exit 0
 SH
-	cat >"$dir/scripts/test_fetch_sample.sh" <<'SH'
-#!/usr/bin/env bash
-exit 0
-SH
-	chmod +x "$dir/scripts/ci-local.sh" "$dir/scripts/fetch-sample.sh" "$dir/scripts/test_fetch_sample.sh" "$dir/scripts/ci/jobs/"*.sh
+		chmod +x "$dir/scripts/$stub_script"
+	done
+	chmod +x "$dir/scripts/ci-local.sh" "$dir/scripts/ci/jobs/"*.sh
 	cat >"$dir/bin/python" <<'SH'
 #!/usr/bin/env bash
 if [[ "${1:-}" == "-c" ]]; then exit 0; fi
+if [[ "${1:-}" == "-m" && "${2:-}" == "diff_cover.diff_cover_tool" ]]; then
+	echo "diff_cover" >> test-calls.log
+	exit 0
+fi
+if [[ "${1:-}" == *run_cov_tests.py ]]; then
+	case " $* " in
+	*" --no-coverage "*) echo "run_cov_tests --no-coverage" >> test-calls.log ;;
+	*) echo "run_cov_tests --with-coverage" >> test-calls.log ;;
+	esac
+	exit 0
+fi
 if [[ "${1:-}" == "scripts/test_pr_gate.py" ]]; then exit 0; fi
 if [[ "${1:-}" == "scripts/pr_gate.py" ]]; then
 	{
@@ -73,8 +98,19 @@ SH
 case "$1" in
 fmt) exit "${CARGO_FMT_STATUS:-0}" ;;
 clippy) exit "${CARGO_CLIPPY_STATUS:-0}" ;;
-test) exit "${CARGO_TEST_STATUS:-0}" ;;
-llvm-cov) [[ "${2:-}" == "--version" ]] && { echo "cargo-llvm-cov ${CARGO_LLVM_COV_VERSION_STUB:-0.8.7}"; exit 0; }; exit "${CARGO_TEST_STATUS:-0}" ;;
+test)
+	echo "cargo $*" >> test-calls.log
+	exit "${CARGO_TEST_STATUS:-0}"
+	;;
+llvm-cov)
+	if [[ "${2:-}" == "--version" ]]; then
+		[[ "${CARGO_LLVM_COV_MISSING:-0}" == 1 ]] && exit 1
+		echo "cargo-llvm-cov ${CARGO_LLVM_COV_VERSION_STUB:-0.8.7}"
+		exit 0
+	fi
+	echo "cargo $*" >> test-calls.log
+	exit "${CARGO_TEST_STATUS:-0}"
+	;;
 deny) [[ "${2:-}" == "--version" ]] && { [[ "${CARGO_DENY_MISSING:-0}" == 1 ]] && exit 1; echo "cargo-deny ${CARGO_DENY_VERSION_STUB:-0.20.2}"; exit 0; }; exit "${CARGO_DENY_STATUS:-0}" ;;
 bench) exit "${CARGO_BENCH_STATUS:-0}" ;;
 *) exit 0 ;;
@@ -203,6 +239,97 @@ check "transcripts skips duplicate trycmd when done" 0 run_ci_command "$r" 'RPE_
 check_contains "transcripts notes skipped trycmd" "$tmp/out" "skipping duplicate run"
 check "help documents solo mode" 0 run_ci "$r" --help
 check_contains "help mentions solo" "$tmp/out" "--solo"
+check_contains "help mentions coverage" "$tmp/out" "--coverage"
+
+# Diff-scoped coverage: GUI-only change skips LLVM coverage and removes stale reports.
+r="$tmp/repo-diff-cov-gui"
+new_repo "$r"
+(
+	cd "$r"
+	printf 'fn ui() {}\n' > crates/rpe-gui/src/app.rs
+	git add crates/rpe-gui/src/app.rs
+	git commit -q -m 'gui change'
+	printf 'stale\n' > cobertura.xml
+	printf 'stale\n' > diff-cover.md
+)
+check "gui-only change skips coverage" 0 run_ci_command "$r" 'GH_TOKEN=fake CARGO_LLVM_COV_MISSING=1 bash scripts/ci-local.sh --base main test'
+check_contains "gui-only runs parallel uninstrumented runner" "$r/test-calls.log" "run_cov_tests --no-coverage"
+check_not_contains "gui-only skips instrumented runner" "$r/test-calls.log" "run_cov_tests --with-coverage"
+check_not_contains "gui-only skips diff_cover" "$r/test-calls.log" "diff_cover"
+check_contains "gui-only logs skip reason" "$tmp/out" "skipping LLVM coverage"
+if [[ -e "$r/cobertura.xml" || -e "$r/diff-cover.md" ]]; then
+	failures+=("gui-only did not remove stale coverage artifacts")
+fi
+
+# RPE_COV_PARALLEL=0 on a GUI-only branch falls back to plain cargo test.
+rm -f "$r/test-calls.log"
+check "gui-only parallel=0 falls back to cargo test" 0 run_ci_command "$r" 'GH_TOKEN=fake RPE_COV_PARALLEL=0 CARGO_LLVM_COV_MISSING=1 bash scripts/ci-local.sh --base main test'
+check_contains "gui-only parallel=0 runs plain cargo test" "$r/test-calls.log" "cargo test --workspace --no-fail-fast"
+check_not_contains "gui-only parallel=0 skips run_cov_tests" "$r/test-calls.log" "run_cov_tests"
+
+# --coverage forces LLVM coverage + diff-cover even on a GUI-only branch.
+rm -f "$r/test-calls.log"
+check "force coverage flag overrides skip" 0 run_ci_command "$r" 'GH_TOKEN=fake bash scripts/ci-local.sh --coverage --base main test'
+check_contains "force coverage runs instrumented runner" "$r/test-calls.log" "run_cov_tests --with-coverage"
+check_contains "force coverage runs diff_cover" "$r/test-calls.log" "diff_cover"
+
+# CLI-only change also skips coverage.
+r="$tmp/repo-diff-cov-cli"
+new_repo "$r"
+(
+	cd "$r"
+	printf 'fn main() {}\n' > crates/rpe-cli/src/main.rs
+	git add crates/rpe-cli/src/main.rs
+	git commit -q -m 'cli change'
+)
+check "cli-only change skips coverage" 0 run_ci_command "$r" 'GH_TOKEN=fake bash scripts/ci-local.sh --base main test'
+check_contains "cli-only runs parallel uninstrumented runner" "$r/test-calls.log" "run_cov_tests --no-coverage"
+check_not_contains "cli-only skips instrumented runner" "$r/test-calls.log" "run_cov_tests --with-coverage"
+
+# Covered crate committed change runs coverage + diff-cover.
+r="$tmp/repo-diff-cov-core"
+new_repo "$r"
+(
+	cd "$r"
+	printf 'pub fn f() {}\n' >> crates/rpe-core/src/lib.rs
+	git add crates/rpe-core/src/lib.rs
+	git commit -q -m 'core change'
+)
+check "core change runs coverage" 0 run_ci_command "$r" 'GH_TOKEN=fake bash scripts/ci-local.sh --base main test'
+check_contains "core change runs instrumented runner" "$r/test-calls.log" "run_cov_tests --with-coverage"
+check_contains "core change runs diff_cover" "$r/test-calls.log" "diff_cover"
+
+# RPE_DIFF_COVERAGE_REQUIRED=0 skips coverage even when a covered crate changed.
+rm -f "$r/test-calls.log"
+check "diff coverage not required skips instrumentation" 0 run_ci_command "$r" 'GH_TOKEN=fake RPE_DIFF_COVERAGE_REQUIRED=0 bash scripts/ci-local.sh --base main test'
+check_contains "not required runs parallel uninstrumented runner" "$r/test-calls.log" "run_cov_tests --no-coverage"
+check_not_contains "not required skips instrumented runner" "$r/test-calls.log" "run_cov_tests --with-coverage"
+
+# Unstaged working-tree edit in a covered crate still triggers coverage.
+r="$tmp/repo-diff-cov-dirty"
+new_repo "$r"
+printf 'pub fn dirty() {}\n' >> "$r/crates/rpe-core/src/lib.rs"
+check "unstaged core edit triggers coverage" 0 run_ci_command "$r" 'GH_TOKEN=fake bash scripts/ci-local.sh --base main test'
+check_contains "unstaged core runs instrumented runner" "$r/test-calls.log" "run_cov_tests --with-coverage"
+
+# Untracked new .rs file in a covered crate still triggers coverage.
+r="$tmp/repo-diff-cov-untracked"
+new_repo "$r"
+printf 'pub fn untracked() {}\n' > "$r/crates/rpe-catalog/src/new_mod.rs"
+check "untracked catalog file triggers coverage" 0 run_ci_command "$r" 'GH_TOKEN=fake bash scripts/ci-local.sh --base main test'
+check_contains "untracked catalog runs instrumented runner" "$r/test-calls.log" "run_cov_tests --with-coverage"
+
+# Changing coverage harness files still triggers coverage.
+r="$tmp/repo-diff-cov-infra"
+new_repo "$r"
+(
+	cd "$r"
+	printf '# comment\n' >> scripts/ci/jobs/test.sh
+	git add scripts/ci/jobs/test.sh
+	git commit -q -m 'touch test.sh'
+)
+check "test.sh change triggers coverage" 0 run_ci_command "$r" 'GH_TOKEN=fake bash scripts/ci-local.sh --base main test'
+check_contains "test.sh change runs instrumented runner" "$r/test-calls.log" "run_cov_tests --with-coverage"
 
 if [[ ${#failures[@]} -gt 0 ]]; then
 	printf 'FAILED:\n' >&2

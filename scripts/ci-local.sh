@@ -3,12 +3,13 @@
 # Run the GitHub Actions CI checks locally.
 #
 # Usage:
-#   scripts/ci-local.sh [--fast] [--solo] [--list] [--base REF]
+#   scripts/ci-local.sh [--fast] [--solo] [--coverage] [--list] [--base REF]
 #                       [--pr-body-file PATH] [--pr-title TITLE] [JOB ...]
 #
 #   (no args)   run the full CI parity jobs: lint arch test parity bench transcripts deny gate
 #   --fast      run local-only checkpoint jobs: lint arch quick-test transcripts deny gate
 #   --solo      raise per-run CPU cap (RPE_CPU_MAX_SLICE=8) for faster runs on an idle PC
+#   --coverage  force LLVM coverage + diff-cover even when no covered crate changed
 #   --list      print all selectable job names and exit
 #   --base REF  compare branch/ref for changed files and diff coverage [default: main]
 #   JOB ...     run only the named jobs, in the given order
@@ -47,6 +48,7 @@ while [[ $# -gt 0 ]]; do
 	case "$1" in
 	--fast) jobs+=("${FAST_JOBS[@]}"); shift ;;
 	--solo) export RPE_CPU_MAX_SLICE="${RPE_CPU_SOLO_SLICE:-8}"; shift ;;
+	--coverage) export RPE_FORCE_COVERAGE=1; shift ;;
 	--list) printf '%s\n' "${ALL_JOBS[@]}"; exit 0 ;;
 	--base) [[ $# -ge 2 && -n "$2" ]] || { echo "--base requires a ref" >&2; exit 2; }; base_ref="$2"; shift 2 ;;
 	--pr-body-file) [[ $# -ge 2 && -n "$2" ]] || { echo "--pr-body-file requires a path" >&2; exit 2; }; pr_body_file="$2"; shift 2 ;;

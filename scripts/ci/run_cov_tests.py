@@ -41,12 +41,14 @@ MAX_CMDLINE_CHARS = 14000
 PRIORITY_WEIGHT = {
     "rpe_catalog": 105,
     "core_suite": 100,
+    "denoise_worker_process": 98,
     "xtrans_highlights": 95,
     "demosaic": 90,
     "rpe_core": 85,
     "rpe_gui": 80,
+    "catalog_suite": 78,
+    "cli_suite": 75,
     "viewport": 60,
-    "catalog_suite": 55,
     "denoise_real_model": 50,
     "dcp_transform": 45,
 }
@@ -226,9 +228,11 @@ def build_shards(
     base_env: dict[str, str],
     max_workers: int,
     tmp_dir: str,
+    set_llvm_profile: bool = True,
 ) -> list[TestShard]:
     list_env = dict(base_env)
-    list_env["LLVM_PROFILE_FILE"] = os.path.join(tmp_dir, "list-%p.profraw")
+    if set_llvm_profile:
+        list_env["LLVM_PROFILE_FILE"] = os.path.join(tmp_dir, "list-%p.profraw")
     list_env["RUST_TEST_THREADS"] = "1"
     list_env["RAYON_NUM_THREADS"] = "1"
 
@@ -386,14 +390,22 @@ def record_timing(timing_file: str | None, label: str, secs: float, status: str)
         fh.write(f"step\ttest\t{label}\t{int(round(secs))}\t{status}\n")
 
 
-def main() -> int:
+def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--repo-root", required=True)
-    parser.add_argument("--cobertura-out", required=True)
-    parser.add_argument("--ignore-filename-regex", required=True)
+    parser.add_argument("--no-coverage", action="store_true")
+    parser.add_argument("--cobertura-out", default="")
+    parser.add_argument("--ignore-filename-regex", default="")
     parser.add_argument("--timing-file", default="")
     parser.add_argument("--jobs", type=int, default=0)
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
+    if not args.no_coverage and (not args.cobertura_out or not args.ignore_filename_regex):
+        parser.error("--cobertura-out and --ignore-filename-regex are required unless --no-coverage is set")
+    return args
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = parse_args(argv)
     timing_file = args.timing_file or None
 
     repo_root = Path(args.repo_root).resolve()
@@ -403,57 +415,72 @@ def main() -> int:
     jobs = max(1, jobs)
 
     base_env = dict(os.environ)
-    cov_target = resolve_cov_target_dir(repo_root, base_env)
-    base_env["CARGO_TARGET_DIR"] = cov_target
+    if args.no_coverage:
+        run_env = base_env
+        build_label = "cargo test build (no cov)"
+        tests_label = f"cargo test ({jobs}x1T, no cov)"
+        runner_tag = "test-runner"
+    else:
+        cov_target = resolve_cov_target_dir(repo_root, base_env)
+        base_env["CARGO_TARGET_DIR"] = cov_target
 
-    show = subprocess.run(
-        ["cargo", "llvm-cov", "show-env"],
-        cwd=str(repo_root),
-        env=base_env,
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-    )
-    if show.returncode != 0:
-        sys.stderr.write(show.stderr)
-        return show.returncode
+        show = subprocess.run(
+            ["cargo", "llvm-cov", "show-env"],
+            cwd=str(repo_root),
+            env=base_env,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+        )
+        if show.returncode != 0:
+            sys.stderr.write(show.stderr)
+            return show.returncode
 
-    cov_env = dict(base_env)
-    cov_env.update(parse_show_env(show.stdout))
-    cov_env["CARGO_TARGET_DIR"] = cov_target
+        run_env = dict(base_env)
+        run_env.update(parse_show_env(show.stdout))
+        run_env["CARGO_TARGET_DIR"] = cov_target
 
-    # Clear stale .profraw files while keeping compiled artifacts intact.
-    clean = subprocess.run(
-        ["cargo", "llvm-cov", "clean", "--profraw-only"],
-        cwd=str(repo_root),
-        env=cov_env,
-    )
-    if clean.returncode != 0:
-        return clean.returncode
+        # Clear stale .profraw files while keeping compiled artifacts intact.
+        clean = subprocess.run(
+            ["cargo", "llvm-cov", "clean", "--profraw-only"],
+            cwd=str(repo_root),
+            env=run_env,
+        )
+        if clean.returncode != 0:
+            return clean.returncode
+        build_label = "llvm-cov build"
+        tests_label = f"llvm-cov tests ({jobs}x1T)"
+        runner_tag = "cov-runner"
 
     t_build = time.monotonic()
     try:
-        binaries, bin_exes = discover_binaries(repo_root, cov_env)
+        binaries, bin_exes = discover_binaries(repo_root, run_env)
     except RuntimeError as exc:
-        record_timing(timing_file, "llvm-cov build", time.monotonic() - t_build, "FAIL")
+        record_timing(timing_file, build_label, time.monotonic() - t_build, "FAIL")
         sys.stderr.write(f"{exc}\n")
         return 1
     build_secs = time.monotonic() - t_build
-    record_timing(timing_file, "llvm-cov build", build_secs, "PASS")
+    record_timing(timing_file, build_label, build_secs, "PASS")
     print(
-        f"[cov-runner] built {len(binaries)} test binaries in {build_secs:.1f}s; "
+        f"[{runner_tag}] built {len(binaries)} test binaries in {build_secs:.1f}s; "
         f"running across {jobs} single-threaded worker processes",
         flush=True,
     )
 
     with tempfile.TemporaryDirectory(prefix="rpe-cov-list-") as list_tmp:
-        shards = build_shards(binaries, cov_env, max_workers=jobs, tmp_dir=list_tmp)
+        shards = build_shards(
+            binaries,
+            run_env,
+            max_workers=jobs,
+            tmp_dir=list_tmp,
+            set_llvm_profile=not args.no_coverage,
+        )
 
     t_run = time.monotonic()
     results: list[ShardResult] = []
     with concurrent.futures.ThreadPoolExecutor(max_workers=jobs) as pool:
-        futs = [pool.submit(run_shard, s, cov_env, bin_exes) for s in shards]
+        futs = [pool.submit(run_shard, s, run_env, bin_exes) for s in shards]
         for fut in concurrent.futures.as_completed(futs):
             res = fut.result()
             results.append(res)
@@ -486,19 +513,19 @@ def main() -> int:
             sys.stderr.write("\n")
 
     print(
-        f"[cov-runner] test result: {'ok' if not failed_shards else 'FAILED'}. "
+        f"[{runner_tag}] test result: {'ok' if not failed_shards else 'FAILED'}. "
         f"{total_passed} passed; {total_failed} failed; {total_ignored} ignored; "
         f"wall {run_secs:.2f}s ({len(shards)} shards across {jobs} workers)",
         flush=True,
     )
     record_timing(
         timing_file,
-        f"llvm-cov tests ({jobs}x1T)",
+        tests_label,
         run_secs,
         "PASS" if not failed_shards else "FAIL",
     )
-    if failed_shards:
-        return 1
+    if failed_shards or args.no_coverage:
+        return 1 if failed_shards else 0
 
     t_rep = time.monotonic()
     rep = subprocess.run(
@@ -513,7 +540,7 @@ def main() -> int:
             args.cobertura_out,
         ],
         cwd=str(repo_root),
-        env=cov_env,
+        env=run_env,
     )
     rep_secs = time.monotonic() - t_rep
     record_timing(

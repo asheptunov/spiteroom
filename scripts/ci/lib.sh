@@ -632,6 +632,36 @@ ci_has_doctests() {
 		"$RPE_REPO_ROOT"/crates/*/src >/dev/null 2>&1
 }
 
+# Return 0 if the diff against $1 (committed, staged, unstaged, or untracked)
+# touches any covered crate's Rust sources or the coverage harness itself.
+# Matches test.sh's `--ignore-filename-regex 'crates[/\\]rpe-(cli|gui)[/\\]'`:
+# all crates under crates/ except rpe-cli and rpe-gui are covered. Fails safe
+# (returns 0) if git cannot inspect the diff.
+ci_diff_needs_coverage() {
+	local base="$1"
+	local changed untracked path
+	changed="$(git diff --name-only --no-renames "$base" 2>/dev/null)" || return 0
+	untracked="$(git ls-files --others --exclude-standard 2>/dev/null)" || return 0
+	while IFS= read -r path; do
+		path="${path%$'\r'}"
+		[[ -n "$path" ]] || continue
+		case "$path" in
+		crates/rpe-cli/* | crates/rpe-gui/*)
+			;;
+		crates/*.rs)
+			return 0
+			;;
+		scripts/ci/jobs/test.sh | scripts/ci/run_cov_tests.py | scripts/ci/tool-versions.env | rust-toolchain.toml)
+			return 0
+			;;
+		esac
+	done <<EOF
+$changed
+$untracked
+EOF
+	return 1
+}
+
 # Verify the pinned SCUNet denoise model files in $1 against the hashes in
 # crates/rpe-ai/src/denoise.rs without compiling/running the Rust installer
 # example when the model is already cached and intact.
