@@ -8,30 +8,47 @@
 //! a real launch can catch that, and the environment is process-global, so it
 //! has to be a child process with `Command::env` rather than an in-process test.
 
-use std::{fs, path::Path, process::Command, time::Duration};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    process::Command,
+};
 
-/// Launch the GUI binary with an isolated per-user environment, give it time to
-/// run startup, then kill it — there is no display to close, and the migration
-/// is finished long before the window would appear.
+/// Run the GUI binary with an isolated per-user environment, up to the point
+/// just after the migration and the start of logging. `--test-panic` stops it
+/// there, so no window opens on the desktop of whoever runs the tests.
 fn launch_with_env(local_app_data: &Path, app_data: &Path, home: &Path) {
-    let exe = env!("CARGO_BIN_EXE_rpe-gui");
-    let mut child = Command::new(exe)
+    let run = Command::new(env!("CARGO_BIN_EXE_rpe-gui"))
+        .arg("--test-panic")
         .env("LOCALAPPDATA", local_app_data)
         .env("APPDATA", app_data)
         .env("HOME", home)
         .env("XDG_DATA_HOME", local_app_data)
         .env("XDG_CONFIG_HOME", app_data)
-        .spawn()
+        .output()
         .expect("launch rpe-gui");
+    assert!(!run.status.success(), "--test-panic should stop the app");
+    // Without this, a launch that failed earlier would look like "left alone".
+    let root = local_app_data.parent().unwrap();
+    let log = find(root, "app.log").expect("startup reached logging");
+    let log = fs::read_to_string(log).unwrap();
+    assert!(log.contains("Spiteroom starting"), "{log}");
+    assert!(log.contains("panic log written"), "{log}");
+}
 
-    // Startup work (including the migration) happens before the event loop.
-    std::thread::sleep(Duration::from_secs(8));
-    let _ = child.kill();
-    let _ = child.wait();
+fn find(dir: &Path, name: &str) -> Option<PathBuf> {
+    fs::read_dir(dir).ok()?.flatten().find_map(|entry| {
+        let path = entry.path();
+        if path.is_dir() {
+            find(&path, name)
+        } else {
+            (entry.file_name() == name).then_some(path)
+        }
+    })
 }
 
 /// The directory the app stores data in, for the platform under test.
-fn data_dir(root: &Path) -> std::path::PathBuf {
+fn data_dir(root: &Path) -> PathBuf {
     if cfg!(target_os = "windows") {
         root.join("Spiteroom")
     } else if cfg!(target_os = "macos") {
@@ -43,7 +60,7 @@ fn data_dir(root: &Path) -> std::path::PathBuf {
     }
 }
 
-fn legacy_dir(root: &Path) -> std::path::PathBuf {
+fn legacy_dir(root: &Path) -> PathBuf {
     if cfg!(target_os = "windows") {
         root.join("RawPhotoEditor")
     } else if cfg!(target_os = "macos") {
