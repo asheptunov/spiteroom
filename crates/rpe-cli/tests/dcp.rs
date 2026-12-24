@@ -188,6 +188,30 @@ fn local_camera_profile_requires_v2_and_never_falls_back_when_missing() {
         .success();
     render().assert().success();
     assert_eq!(fs::read(&output).unwrap(), toned);
+    const SYNTH_LOOK: &str = concat!(
+        r#"<x:xmpmeta xmlns:x="adobe:ns:meta/"><r:RDF xmlns:r="http://www.w3.org/1999/02/22-rdf-syntax-ns#">"#,
+        r#"<r:Description xmlns:c="http://ns.adobe.com/camera-raw-settings/1.0/" r:about="" "#,
+        r#"c:PresetType="Look" c:UUID="0123456789abcdef0123456789abcdef" "#,
+        r#"c:CameraProfile="Adobe Standard" c:SupportsAmount="False" c:SupportsColor="True" "#,
+        r#"c:SupportsMonochrome="False" c:SupportsNormalDynamicRange="True" "#,
+        r#"c:SupportsSceneReferred="True" c:SupportsOutputReferred="False" c:HasSettings="True" "#,
+        r#"c:LookTable="ACCD0147DEBEDA3BD685F6F8A552ABB8" "#,
+        r#"c:Table_ACCD0147DEBEDA3BD685F6F8A552ABB8="z1000KZk$uBRLy1efW)3=X0ezsWAg4hUF71D9e[5P1">"#,
+        r#"<c:Name><r:Alt><r:li xml:lang="x-default">Synthetic Look</r:li></r:Alt></c:Name>"#,
+        r#"<c:ToneCurvePV2012><r:Seq><r:li>0, 0</r:li><r:li>128, 118</r:li><r:li>255, 255</r:li></r:Seq></c:ToneCurvePV2012>"#,
+        r#"</r:Description></r:RDF></x:xmpmeta>"#,
+    );
+    let look_path = dir.path().join("synthetic-look.xmp");
+    fs::write(&look_path, SYNTH_LOOK).unwrap();
+    set().arg("--look").arg(&look_path).assert().success();
+    assert!(settings().creative_look.is_some());
+    render().assert().success();
+    let with_look = fs::read(&output).unwrap();
+    assert_ne!(with_look, toned);
+    set().arg("--clear-look").assert().success();
+    assert!(settings().creative_look.is_none());
+    render().assert().success();
+    assert_eq!(fs::read(&output).unwrap(), toned);
     set().args(["--profile", "camera"]).assert().success();
     assert!(!settings().dcp_camera_tone);
     assert_eq!(settings().profile, Profile::Camera);

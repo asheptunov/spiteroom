@@ -4,6 +4,7 @@
 mod binding;
 mod creative;
 mod directory;
+mod look_binding;
 mod mapping;
 mod tone;
 mod transform;
@@ -11,6 +12,7 @@ mod transform;
 pub(crate) use binding::NormalizedWhite;
 pub use binding::{ProfileId, ResolvedProfile};
 pub use creative::CreativeLook;
+pub use look_binding::{LookId, ResolvedLook};
 pub use mapping::PreparedProfile;
 pub(crate) use transform::short_neutral;
 pub use transform::{CameraInput, CameraTransform, CameraWhite};

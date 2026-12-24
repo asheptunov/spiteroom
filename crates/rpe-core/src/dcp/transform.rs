@@ -1,6 +1,8 @@
 //! DNG chapter 6, three-channel mosaic cameras. Operates on a demosaiced
 //! sensor sample after levels normalization and before white balance.
-use super::{invalid, mapping::mix_matrix, CameraProfile, Matrix, PreparedProfile, Result};
+use super::{
+    invalid, mapping::mix_matrix, CameraProfile, HsvTable, Matrix, PreparedProfile, Result,
+};
 use crate::color::{cct_to_xyz, invert3, mat3_apply, mat3_mul, WorkingSpace};
 use crate::metadata::IDENTITY_COLOR_MATRIX as IDENTITY;
 
@@ -79,6 +81,7 @@ pub struct CameraTransform<'a> {
     matrix: Matrix,
     gain: f32,
     look_range: LookRange,
+    creative_look: Option<&'a HsvTable>,
 }
 
 #[derive(Clone, Copy)]
@@ -149,6 +152,7 @@ impl CameraProfile {
             } else {
                 LookRange::BoundedCamera
             },
+            creative_look: None,
         })
     }
 
@@ -180,7 +184,7 @@ impl CameraProfile {
     }
 }
 
-impl CameraTransform<'_> {
+impl<'a> CameraTransform<'a> {
     /// Pre-WB linear camera RGB → linear ProPhoto RGB. Signed channels and
     /// extended highlights are retained. No exposure, HSV or curve is applied.
     pub fn linear_prophoto(&self, camera: [f32; 3]) -> [f32; 3] {
@@ -211,6 +215,10 @@ impl CameraTransform<'_> {
             };
             shoulder.map_or(range, LookRange::Camera)
         };
+    }
+
+    pub(crate) fn attach_creative_look(&mut self, table: &'a HsvTable) {
+        self.creative_look = Some(table);
     }
 
     #[inline]
@@ -244,6 +252,15 @@ impl CameraTransform<'_> {
                     crate::calibration::roll_highlights(exposed.map(|v| v.max(0.)), shoulder);
                 self.prepared.extended_look(rolled)
             }
+        };
+        let look = match self.creative_look {
+            Some(table) => match self.look_range {
+                LookRange::Sdr => table.apply_sdr(look),
+                LookRange::Extended | LookRange::BoundedCamera | LookRange::Camera(_) => {
+                    table.apply_extended(look)
+                }
+            },
+            None => look,
         };
         self.prepared.apply_tone(look)
     }
