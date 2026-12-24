@@ -901,3 +901,39 @@ fn the_message_says_how_many_photos_a_key_marked() {
     assert_eq!(shown(&h), "5 stars, 3 photos");
     assert_eq!([0, 1, 2, 3].map(|i| rating(&h, ids[i])), [5, 5, 5, 0]);
 }
+
+/// How many general focus rings the last frame drew.
+fn rings(h: &App) -> usize {
+    let blue = [
+        egui::Color32::from_rgb(0, 90, 200),
+        egui::Color32::from_rgb(130, 190, 255),
+    ];
+    let shapes = h.output().shapes.iter();
+    let ring = |s: &&egui::epaint::ClippedShape| matches!(&s.shape, egui::Shape::Rect(r) if blue.contains(&r.stroke.color));
+    shapes.filter(ring).count()
+}
+
+#[test]
+fn a_tile_at_the_cursor_has_no_second_outline() {
+    for theme in [egui::Theme::Light, egui::Theme::Dark] {
+        for in_front in [true, false] {
+            let (mut h, ids) = gallery(6);
+            h.ctx.set_theme(theme);
+            h.input_mut().focused = in_front;
+            press(&mut h, Key::ArrowRight);
+            press(&mut h, Key::ArrowRight);
+            assert!(focused_on(&h, ids[1]));
+            assert_eq!(rings(&h), 0, "{theme:?}, in front: {in_front}");
+        }
+    }
+    // Other controls have the ring.
+    let (mut h, _) = gallery(6);
+    press(&mut h, Key::ArrowRight);
+    press(&mut h, Key::Tab);
+    let mut tabs = 0;
+    while rings(&h) == 0 && tabs < 20 {
+        press(&mut h, Key::Tab);
+        tabs += 1;
+    }
+    assert_eq!(rings(&h), 1);
+}

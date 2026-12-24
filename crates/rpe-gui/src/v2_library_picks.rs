@@ -187,14 +187,16 @@ impl<K: PartialEq> Focus<K> {
             self.want = None;
         }
         let mut arrived = false;
+        // `has_focus` says no while the window is in the background.
+        let focused = |response: &Response| ui.memory(|m| m.has_focus(response.id));
         if self.want.as_ref() == Some(&id) {
             self.want = None;
             self.take(response);
-        } else if response.has_focus() && self.tile != Some(response.id) {
+        } else if focused(response) && self.tile != Some(response.id) {
             self.tile = Some(response.id);
             arrived = true;
         }
-        if response.has_focus() {
+        if focused(response) {
             crate::v2_focus::outlined(ui.ctx(), response.id);
             let filter = egui::EventFilter {
                 tab: false,
