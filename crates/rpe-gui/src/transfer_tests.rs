@@ -223,9 +223,11 @@ fn manual_noise_pastes_tuning_only_between_v2_photos() {
     assert!(dst.limit_color_spread);
     assert!(dst.smooth_color_steps);
     assert!(dst.limit_edge_tint);
+    assert!(dst.smooth_halo_guard);
     dst.limit_color_spread = false;
     dst.smooth_color_steps = false;
     dst.limit_edge_tint = false;
+    dst.smooth_halo_guard = false;
     dst.preserve_point_colors = false;
     dst.signed_color_guide = false;
     dst.align_xtrans_color = false;
@@ -238,6 +240,7 @@ fn manual_noise_pastes_tuning_only_between_v2_photos() {
     assert!(!dst.limit_color_spread);
     assert!(!dst.smooth_color_steps);
     assert!(!dst.limit_edge_tint);
+    assert!(!dst.smooth_halo_guard);
     assert!(dst.preserve_point_colors);
     assert!(dst.signed_color_guide);
     assert!(dst.align_xtrans_color);
@@ -252,10 +255,12 @@ fn manual_noise_pastes_tuning_only_between_v2_photos() {
     Arc::make_mut(&mut recipe.source).limit_color_spread = false;
     Arc::make_mut(&mut recipe.source).smooth_color_steps = false;
     Arc::make_mut(&mut recipe.source).limit_edge_tint = false;
+    Arc::make_mut(&mut recipe.source).smooth_halo_guard = false;
     recipe.apply(&mut dst);
     assert!(dst.limit_color_spread);
     assert!(dst.smooth_color_steps);
     assert!(dst.limit_edge_tint);
+    assert!(dst.smooth_halo_guard);
 }
 
 #[test]
@@ -420,6 +425,7 @@ fn adaptive_tone_paste_preserves_revision_only_within_v2() {
             smooth_color_steps: true,
             smooth_edge_support: true,
             limit_edge_tint: true,
+            smooth_halo_guard: true,
             normalize_short_neutral: true,
             profile_xy_white: true,
             ..legacy
