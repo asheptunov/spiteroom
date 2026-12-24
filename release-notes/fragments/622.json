@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "id": "622",
+  "section": "Changed",
+  "area": "Develop",
+  "surface": "app",
+  "platforms": [
+    "all"
+  ],
+  "summary": "On photos newly upgraded to V2, Saturation and Vibrance preserve subject brightness more naturally, moderate skin tones with Smooth Vibrance, and soften negative Vibrance."
+}
