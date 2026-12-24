@@ -47,6 +47,18 @@ pub(super) fn notice(app: &mut RpeApp, ui: &mut egui::Ui, (mask, component): (us
     }
 }
 
+/// The edit an AI selection looks at. A mask that is being updated is left out,
+/// because its adjustments still sit on the wrong part of the photo.
+pub(crate) fn seen(edit: &DevelopSettings, kind: SubjectTargetKind) -> DevelopSettings {
+    let mut edit = edit.clone();
+    if let SubjectTargetKind::Replace { mask, .. } = kind {
+        if mask < edit.masks.len() {
+            edit.masks.remove(mask);
+        }
+    }
+    edit
+}
+
 /// Put a finished selection in place of the old one. How the component
 /// combines, its range and the mask's adjustments are left as they are.
 pub(crate) fn replace(

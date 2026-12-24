@@ -199,7 +199,7 @@ impl RpeApp {
             ctx,
             (path, frame),
             self.session.catalog.path(),
-            self.develop.working().clone(),
+            crate::ui_masking_component::frame::seen(self.develop.working(), kind),
             subject_select::SubjectTarget {
                 asset,
                 kind,

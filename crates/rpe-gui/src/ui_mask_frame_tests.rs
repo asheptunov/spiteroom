@@ -107,6 +107,19 @@ fn an_update_changes_the_selection_alone_and_is_one_undo_step() {
 }
 
 #[test]
+fn an_update_does_not_look_through_the_mask_it_replaces() {
+    let (mut app, _) = app_with_mask(2, sky(0.));
+    app.add_geometry_mask(default_linear_geometry());
+    let edit = app.develop.working();
+    let replace = |mask| SubjectTargetKind::Replace { mask, component: 0 };
+    assert_eq!(seen(edit, replace(0)).masks, edit.masks[1..]);
+    assert_eq!(seen(edit, replace(9)).masks, edit.masks);
+    for kind in [SubjectTargetKind::NewMask, SubjectTargetKind::AddToMask(0)] {
+        assert_eq!(&seen(edit, kind), edit);
+    }
+}
+
+#[test]
 fn a_mask_that_changed_meanwhile_is_left_alone() {
     let (mut app, id) = app_with_mask(2, default_linear_geometry());
     finish(&mut app, id, sky(1.).with_frame(2));
