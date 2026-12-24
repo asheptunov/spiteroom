@@ -111,7 +111,7 @@ enum Command {
     /// View or change develop settings.
     Develop {
         #[command(subcommand)]
-        action: DevelopAction,
+        action: Box<DevelopAction>,
     },
     /// Show the render plan and histogram, and optionally save a PNG or JPEG.
     Render {
@@ -264,6 +264,12 @@ enum DevelopAction {
         /// Copy a matching local camera profile beside the catalog and use it for this V2 edit.
         #[arg(long, value_name = "FILE", conflicts_with = "profile")]
         dcp: Option<PathBuf>,
+        /// Copy a local creative XMP look beside the catalog and apply it over a V2 DCP.
+        #[arg(long, value_name = "FILE", conflicts_with = "clear_look")]
+        look: Option<PathBuf>,
+        /// Remove the creative XMP look from this edit.
+        #[arg(long, conflicts_with = "look")]
+        clear_look: bool,
         /// Use Camera default brightness and contrast with a V2 local profile that has no tone curve.
         #[arg(long)]
         camera_tone: Option<bool>,
@@ -463,7 +469,7 @@ fn main() -> Result<()> {
             );
             Ok(())
         }
-        Command::Develop { action } => cmd_develop(&catalog, action),
+        Command::Develop { action } => cmd_develop(&catalog, *action),
         Command::Render {
             id,
             bins,
@@ -841,6 +847,8 @@ fn cmd_develop(catalog: &Catalog, action: DevelopAction) -> Result<()> {
             id,
             profile,
             dcp,
+            look,
+            clear_look,
             camera_tone,
             preserve_profile_hue,
             upgrade_v2,
@@ -924,6 +932,14 @@ fn cmd_develop(catalog: &Catalog, action: DevelopAction) -> Result<()> {
             }
             if let Some(enabled) = preserve_profile_hue {
                 d.dcp_preserve_hue = enabled;
+            }
+            if clear_look {
+                d.creative_look = None;
+            } else if let Some(look_path) = look.as_deref() {
+                let catalog_path = catalog
+                    .path()
+                    .context("A creative look needs an on-disk catalog.")?;
+                rpe_catalog::look::LookStore::for_catalog(catalog_path).bind(&mut d, look_path)?;
             }
             if let Some(v) = exposure {
                 d.exposure = v;
@@ -1187,6 +1203,9 @@ fn print_develop(d: &DevelopSettings) {
     }
     if d.profile != Profile::default() {
         println!("  profile       : {}", d.profile);
+        if let Some(look_id) = d.creative_look {
+            println!("  creative look : {look_id}");
+        }
         if d.dcp_camera_tone && matches!(d.profile, Profile::Dcp(_)) {
             println!("  camera tone   : on");
             if d.dcp_preserve_hue {

@@ -1064,6 +1064,11 @@ pub struct DevelopSettings {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub profile_xy_white: bool,
 
+    /// Content-addressed local creative XMP look applied on top of a V2 DCP (#587).
+    /// Separate from the selected DCP; never substitutes a base profile by name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub creative_look: Option<crate::dcp::LookId>,
+
     /// Use Camera default exposure and contrast with a V2 local profile
     /// that does not supply a tone curve. Older edits remain unchanged.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -1277,6 +1282,7 @@ impl Default for DevelopSettings {
             profile: Profile::default(),
             working_space: WorkingSpace::LinearSrgb,
             profile_xy_white: false,
+            creative_look: None,
             dcp_camera_tone: false,
             dcp_preserve_hue: false,
             dcp_highlights: false,
@@ -1422,6 +1428,7 @@ impl DevelopSettings {
     pub fn set_profile(&mut self, profile: Profile) {
         if self.profile != profile {
             self.profile = profile;
+            self.creative_look = None;
             self.dcp_camera_tone = false;
             self.dcp_preserve_hue = false;
             self.dcp_highlights =

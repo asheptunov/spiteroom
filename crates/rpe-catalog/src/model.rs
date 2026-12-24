@@ -227,6 +227,14 @@ fn describe_auto(previous: &DevelopSettings, current: &DevelopSettings) -> (&'st
     float_change!("whites", "Whites", whites);
     float_change!("blacks", "Blacks", blacks);
     float_change!("vibrance", "Vibrance", vibrance);
+    if previous.creative_look != current.creative_look {
+        let label = if current.creative_look.is_some() {
+            "Creative look applied"
+        } else {
+            "Creative look cleared"
+        };
+        changes.push(("creative_look", label.to_string()));
+    }
     if previous.smooth_vibrance != current.smooth_vibrance {
         let state = if current.smooth_vibrance { "on" } else { "off" };
         changes.push(("smooth_vibrance", format!("Smooth Vibrance {state}")));

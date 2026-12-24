@@ -192,6 +192,18 @@ impl PreparedProfile<'_> {
 }
 
 impl HsvTable {
+    pub(super) fn apply_sdr(&self, rgb: [f32; 3]) -> [f32; 3] {
+        self.apply(rgb)
+    }
+
+    pub(super) fn apply_extended(&self, rgb: [f32; 3]) -> [f32; 3] {
+        let peak = rgb.into_iter().fold(1., f32::max);
+        if peak == 1. {
+            return self.apply(rgb);
+        }
+        self.apply(rgb.map(|v| v / peak)).map(|v| v * peak)
+    }
+
     // Calculate once after interpolating the illuminants. A tiny change
     // to one entry must not flip the black response of the entire table.
     // Express hue in sectors so it has the same unit interval as S and V.

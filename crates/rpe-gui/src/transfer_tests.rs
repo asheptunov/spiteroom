@@ -43,6 +43,7 @@ fn profile_paste_copies_the_selected_highlight_mapping() {
     source.set_profile(rpe_core::Profile::Dcp(
         rpe_core::dcp::ProfileId::from_sha256([7; 32]),
     ));
+    source.creative_look = Some(rpe_core::dcp::LookId::from_sha256([9; 32]));
     source.dcp_camera_tone = true;
     assert!(source.dcp_highlights && source.dcp_camera_boundary);
     for (highlights, boundary) in [(true, true), (true, false), (false, false)] {
