@@ -68,7 +68,7 @@ impl RpeApp {
     /// on an unrelated future photo/frame (e.g. pressing the shortcut with
     /// nothing selected in Library, or while Develop is fullscreen).
     pub(crate) fn tag_editor_will_render(&self) -> bool {
-        let Some(id) = self.session.active_id() else {
+        let Some(id) = v2_library::cursor::photo(self) else {
             return false;
         };
         if self.asset(id).is_none() {

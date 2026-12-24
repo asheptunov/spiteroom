@@ -4,7 +4,7 @@ use super::*;
 use crate::a11y_harness::*;
 use crate::smoke_helpers::app_with_photos;
 use egui::{accesskit::Role, Event, Key, Modifiers, PointerButton};
-use egui_kittest::kittest::Queryable;
+use egui_kittest::kittest::{NodeT, Queryable};
 
 const CTRL: Modifiers = Modifiers::COMMAND;
 const SHIFT: Modifiers = Modifiers::SHIFT;
@@ -78,7 +78,14 @@ fn focused_on(h: &App, id: AssetId) -> bool {
 
 #[track_caller]
 fn at(h: &App, id: AssetId, selected: &[AssetId]) {
-    assert_eq!((cursor(h), selection(h)), (Some(id), selected.to_vec()));
+    let sorted = |mut ids: Vec<AssetId>| {
+        ids.sort_unstable();
+        ids
+    };
+    assert_eq!(
+        (cursor(h), sorted(selection(h))),
+        (Some(id), sorted(selected.to_vec()))
+    );
     assert!(focused_on(h, id), "focus is not on {}", file(h, id));
 }
 
@@ -137,6 +144,24 @@ fn number_flag_and_label_keys_act_on_the_selection_or_the_cursor() {
 }
 
 #[test]
+fn delete_and_export_use_the_cursor_photo_when_nothing_is_selected() {
+    let (mut h, ids) = gallery(5);
+    press(&mut h, Key::ArrowRight);
+    press(&mut h, Key::Escape);
+    press_with(&mut h, Key::ArrowRight, CTRL);
+    at(&h, ids[1], &[]);
+    assert_eq!(h.state().cull_targets(), [ids[1]]);
+    press(&mut h, Key::Delete);
+    let prompt = h.state_mut().overlays.delete_prompt.take();
+    assert_eq!(prompt.expect("no confirmation").ids, [ids[1]]);
+
+    // A selection wins over a cursor somewhere else.
+    h.state_mut().session.select(ids[2..4].to_vec());
+    h.state_mut().session.set_cursor(Some(ids[0]));
+    assert_eq!(h.state().cull_targets(), ids[2..4]);
+}
+
+#[test]
 fn keys_stay_out_of_text_fields_and_work_past_a_focused_button() {
     let (mut h, ids) = gallery(3);
     press(&mut h, Key::ArrowRight);
@@ -165,37 +190,114 @@ fn keys_stay_out_of_text_fields_and_work_past_a_focused_button() {
 }
 
 #[test]
-fn arrows_select_one_shift_extends_and_ctrl_moves_only_the_cursor() {
+fn moving_the_cursor_never_changes_the_selection() {
     let (mut h, ids) = gallery(30);
     let cols = columns(&h);
     assert!((2..15).contains(&cols), "{cols} columns");
     press(&mut h, Key::ArrowRight);
-    at(&h, ids[0], &ids[..1]);
+    at(&h, ids[0], &[]);
     press(&mut h, Key::ArrowRight);
-    at(&h, ids[1], &ids[1..2]);
+    at(&h, ids[1], &[]);
+    // Shift takes the photo it starts from as well.
     press_with(&mut h, Key::ArrowRight, SHIFT);
     press_with(&mut h, Key::ArrowRight, SHIFT);
     at(&h, ids[3], &ids[1..4]);
     press_with(&mut h, Key::ArrowLeft, SHIFT);
     at(&h, ids[2], &ids[1..3]);
 
-    press_with(&mut h, Key::ArrowRight, CTRL);
-    press_with(&mut h, Key::ArrowRight, CTRL);
-    press_with(&mut h, Key::ArrowRight, CTRL);
-    at(&h, ids[5], &ids[1..3]);
-    press(&mut h, Key::Space);
-    at(&h, ids[5], &[ids[1], ids[2], ids[5]]);
-    press_with(&mut h, Key::ArrowRight, CTRL);
-    press_with(&mut h, Key::ArrowRight, CTRL);
-    press_with(&mut h, Key::Space, CTRL);
-    at(&h, ids[7], &[ids[1], ids[2], ids[5], ids[7]]);
-    press_with(&mut h, Key::Space, CTRL);
-    at(&h, ids[7], &[ids[1], ids[2], ids[5]]);
-    // The toggled photo is the anchor, and Ctrl+Shift keeps the rest.
-    press_with(&mut h, Key::ArrowRight, CTRL | SHIFT);
-    at(&h, ids[8], &[ids[1], ids[2], ids[5], ids[7], ids[8]]);
+    // Off the selection, back onto it and through it, with and without Ctrl.
+    for held in [Modifiers::NONE, CTRL] {
+        for (key, to) in [
+            (Key::ArrowRight, 3),
+            (Key::ArrowRight, 4),
+            (Key::ArrowLeft, 3),
+            (Key::ArrowLeft, 2),
+            (Key::ArrowLeft, 1),
+            (Key::ArrowLeft, 0),
+            (Key::ArrowDown, cols),
+            (Key::ArrowUp, 0),
+            (Key::End, 29),
+            (Key::Home, 0),
+            (Key::ArrowRight, 1),
+            (Key::ArrowRight, 2),
+        ] {
+            press_with(&mut h, key, held);
+            at(&h, ids[to], &ids[1..3]);
+        }
+    }
+    // A new Shift range starts at the cursor and replaces the old one.
+    for _ in 0..4 {
+        press(&mut h, Key::ArrowRight);
+    }
+    press_with(&mut h, Key::ArrowRight, SHIFT);
+    at(&h, ids[7], &ids[6..8]);
+}
+
+#[test]
+fn space_adds_and_removes_one_photo_at_a_time() {
+    for held in [Modifiers::NONE, CTRL] {
+        let (mut h, ids) = gallery(12);
+        for i in 0..6 {
+            press(&mut h, Key::ArrowRight);
+            if i % 2 == 0 {
+                press_with(&mut h, Key::Space, held);
+            }
+        }
+        at(&h, ids[5], &[ids[0], ids[2], ids[4]]);
+        for _ in 0..3 {
+            press(&mut h, Key::ArrowLeft);
+        }
+        press_with(&mut h, Key::Space, held);
+        at(&h, ids[2], &[ids[0], ids[4]]);
+        press_with(&mut h, Key::Space, held);
+        at(&h, ids[2], &[ids[0], ids[4], ids[2]]);
+    }
+}
+
+#[test]
+fn ctrl_shift_arrows_add_and_remove_separate_runs() {
+    let (mut h, ids) = gallery(30);
     press(&mut h, Key::ArrowRight);
-    at(&h, ids[9], &ids[9..10]);
+    press_with(&mut h, Key::ArrowRight, SHIFT);
+    for _ in 0..3 {
+        press(&mut h, Key::ArrowRight);
+    }
+    // Starting on an unselected photo adds, and can be taken back.
+    for _ in 0..3 {
+        press_with(&mut h, Key::ArrowRight, CTRL | SHIFT);
+    }
+    at(
+        &h,
+        ids[7],
+        &[ids[0], ids[1], ids[4], ids[5], ids[6], ids[7]],
+    );
+    press_with(&mut h, Key::ArrowLeft, CTRL | SHIFT);
+    at(&h, ids[6], &[ids[0], ids[1], ids[4], ids[5], ids[6]]);
+    // A run that grows back over other selected photos leaves them selected.
+    press_with(&mut h, Key::Home, CTRL | SHIFT);
+    at(&h, ids[0], &[ids[0], ids[1], ids[2], ids[3], ids[4]]);
+    press_with(&mut h, Key::ArrowRight, CTRL | SHIFT);
+    press_with(&mut h, Key::ArrowRight, CTRL | SHIFT);
+    press_with(&mut h, Key::ArrowRight, CTRL | SHIFT);
+    at(&h, ids[3], &[ids[0], ids[1], ids[3], ids[4]]);
+
+    // Starting on a selected photo removes.
+    press_with(&mut h, Key::A, CTRL);
+    press_with(&mut h, Key::ArrowRight, CTRL | SHIFT);
+    press_with(&mut h, Key::ArrowRight, CTRL | SHIFT);
+    let mut left = ids.clone();
+    left.drain(3..6);
+    at(&h, ids[5], &left);
+    press_with(&mut h, Key::ArrowLeft, CTRL | SHIFT);
+    let mut left = ids.clone();
+    left.drain(3..5);
+    at(&h, ids[4], &left);
+    // Space then a run does the same thing Space did.
+    press_with(&mut h, Key::Home, Modifiers::NONE);
+    press(&mut h, Key::Space);
+    press_with(&mut h, Key::ArrowRight, CTRL | SHIFT);
+    left.drain(..2);
+    at(&h, ids[1], &left);
 }
 
 #[test]
@@ -203,13 +305,13 @@ fn home_end_and_page_keys_follow_the_same_modifiers() {
     let (mut h, ids) = gallery(200);
     let cols = columns(&h);
     press(&mut h, Key::End);
-    at(&h, ids[199], &ids[199..]);
+    at(&h, ids[199], &[]);
     press(&mut h, Key::Home);
-    at(&h, ids[0], &ids[..1]);
+    at(&h, ids[0], &[]);
     press(&mut h, Key::PageDown);
     let page = h.state().review.grid.page;
     assert!(page > 1);
-    at(&h, ids[page * cols], &ids[page * cols..page * cols + 1]);
+    at(&h, ids[page * cols], &[]);
     press_with(&mut h, Key::PageUp, SHIFT);
     at(&h, ids[0], &ids[..page * cols + 1]);
     press_with(&mut h, Key::End, CTRL);
@@ -227,18 +329,20 @@ fn short_last_rows_and_tiny_galleries_stay_in_bounds() {
         press(&mut h, Key::ArrowRight);
     }
     press(&mut h, Key::ArrowDown);
-    at(&h, short[n - 1], &short[n - 1..]);
+    at(&h, short[n - 1], &[]);
     press(&mut h, Key::ArrowDown);
     press(&mut h, Key::ArrowRight);
-    at(&h, short[n - 1], &short[n - 1..]);
+    at(&h, short[n - 1], &[]);
 
     let (mut one, ids) = gallery(1);
     for key in [Key::ArrowDown, Key::End, Key::PageDown, Key::ArrowLeft] {
         press(&mut one, key);
-        at(&one, ids[0], &ids);
+        at(&one, ids[0], &[]);
     }
+    press_with(&mut one, Key::ArrowUp, SHIFT);
+    at(&one, ids[0], &ids);
     press(&mut one, Key::Escape);
-    press(&mut one, Key::ArrowUp);
+    press_with(&mut one, Key::ArrowUp, CTRL | SHIFT);
     at(&one, ids[0], &ids);
 
     let (mut none, _) = gallery(0);
@@ -256,29 +360,34 @@ fn escape_and_select_all_keep_the_cursor() {
     for _ in 0..3 {
         press(&mut h, Key::ArrowRight);
     }
+    press(&mut h, Key::Space);
+    at(&h, ids[2], &ids[2..3]);
     press(&mut h, Key::Escape);
     at(&h, ids[2], &[]);
-    press(&mut h, Key::ArrowRight);
-    at(&h, ids[3], &ids[3..4]);
-    press(&mut h, Key::Space);
-    at(&h, ids[3], &[]);
-    press(&mut h, Key::Space);
-    at(&h, ids[3], &ids[3..4]);
     press_with(&mut h, Key::A, CTRL);
+    at(&h, ids[2], &ids);
+    assert_eq!(h.state().session.active_id(), Some(ids[2]));
+    press(&mut h, Key::ArrowRight);
     at(&h, ids[3], &ids);
-    assert_eq!(h.state().session.active_id(), Some(ids[3]));
+    press(&mut h, Key::Escape);
+    at(&h, ids[3], &[]);
+    press_with(&mut h, Key::ArrowRight, SHIFT);
+    at(&h, ids[4], &ids[3..5]);
 }
 
 #[test]
 fn tab_focus_and_the_cursor_are_one_position() {
     let (mut h, ids) = gallery(6);
     press(&mut h, Key::ArrowRight);
+    press(&mut h, Key::Space);
     press(&mut h, Key::Tab);
     at(&h, ids[1], &ids[..1]);
     press(&mut h, Key::Space);
     at(&h, ids[1], &ids[..2]);
-    press(&mut h, Key::ArrowRight);
-    at(&h, ids[2], &ids[2..3]);
+    // Tab moves the start of the next range too.
+    press(&mut h, Key::Tab);
+    press_with(&mut h, Key::ArrowRight, SHIFT);
+    at(&h, ids[3], &ids[2..4]);
 }
 
 #[test]
@@ -297,12 +406,105 @@ fn enter_keeps_a_selection_that_holds_the_cursor() {
 
     click(&mut h, "Back");
     at(&h, ids[2], &ids[..3]);
-    // Outside the selection, Enter opens that photo alone.
-    press_with(&mut h, Key::ArrowRight, CTRL);
-    press_with(&mut h, Key::ArrowRight, CTRL);
+}
+
+#[test]
+fn a_photo_opened_outside_the_selection_is_marked_alone_and_keeps_it() {
+    let (mut h, ids) = gallery(8);
+    press(&mut h, Key::ArrowRight);
+    press_with(&mut h, Key::ArrowRight, SHIFT);
+    press_with(&mut h, Key::ArrowRight, SHIFT);
+    press(&mut h, Key::ArrowRight);
+    press(&mut h, Key::ArrowRight);
     press(&mut h, Key::Enter);
-    assert_eq!(h.state().session.active_id(), Some(ids[4]));
-    assert_eq!(selection(&h), ids[4..5]);
+    let app = h.state();
+    assert_eq!(app.session.module(), Module::Develop);
+    assert_eq!(app.session.active_id(), Some(ids[4]));
+    assert_eq!(selection(&h), ids[..3]);
+    // Marks, Delete and Export all mean the photo on screen.
+    assert_eq!(app.cull_targets(), [ids[4]]);
+    press(&mut h, Key::Num2);
+    press(&mut h, Key::ArrowRight);
+    assert_eq!(shown(&h), Some(ids[5]));
+    press(&mut h, Key::Num3);
+    let rated = |h: &App| ids.iter().map(|&id| rating(h, id)).collect::<Vec<_>>();
+    assert_eq!(rated(&h), [0, 0, 0, 0, 2, 3, 0, 0]);
+    click(&mut h, "Back");
+    at(&h, ids[5], &ids[..3]);
+    // Back in the gallery the selection counts, wherever the cursor is.
+    press(&mut h, Key::Num4);
+    assert_eq!(rated(&h), [4, 4, 4, 0, 2, 3, 0, 0]);
+}
+
+#[test]
+fn a_kept_selection_survives_a_restart_with_another_photo_open() {
+    let (mut h, ids) = gallery(6);
+    press(&mut h, Key::ArrowRight);
+    press_with(&mut h, Key::ArrowRight, SHIFT);
+    press(&mut h, Key::End);
+    press(&mut h, Key::Enter);
+    let app = h.state_mut();
+    crate::catalog_flow::save_library(app).unwrap();
+    app.session.enter_module(Module::Library);
+    app.session.select([]);
+    app.session.set_cursor(None);
+    crate::catalog_flow::restore_library(app);
+    assert_eq!((cursor(&h), selection(&h)), (Some(ids[5]), ids[..2].into()));
+    assert!(ids[..2].contains(&shown(&h).unwrap()));
+}
+
+#[test]
+fn classic_ui_has_no_cursor_and_replaces_the_selection_as_before() {
+    let (app, ids) = app_with_photos(4);
+    let mut h = launch(app, false);
+    let app = h.state_mut();
+    app.session.enter_module(Module::Library);
+    app.session.select([]);
+    app.session.toggle_selected(ids[1]);
+    app.session.toggle_selected(ids[1]);
+    settle(&mut h);
+    assert!(h.state().cull_targets().is_empty());
+    press(&mut h, Key::Delete);
+    assert!(h.state().overlays.delete_prompt.is_none());
+
+    // Stepping an open photo out of a selection still replaces it.
+    let app = h.state_mut();
+    app.session.select(ids[..2].to_vec());
+    app.session.enter_module(Module::Develop);
+    app.session.set_active(ids[1]);
+    app.navigate(1);
+    let order = h.state().visible_asset_ids();
+    let next = order.iter().position(|&id| id == ids[1]).unwrap() + 1;
+    assert_eq!(selection(&h), order[next..next + 1]);
+}
+
+#[test]
+fn enter_with_nothing_selected_opens_the_cursor_photo_and_selects_nothing() {
+    let (mut h, ids) = gallery(5);
+    press(&mut h, Key::ArrowRight);
+    press(&mut h, Key::ArrowRight);
+    press(&mut h, Key::Enter);
+    assert_eq!((shown(&h), selection(&h)), (Some(ids[1]), vec![]));
+    press(&mut h, Key::Num5);
+    press(&mut h, Key::ArrowRight);
+    press(&mut h, Key::Num4);
+    assert_eq!([1, 2, 3].map(|i| rating(&h, ids[i])), [5, 4, 0]);
+    click(&mut h, "Back");
+    at(&h, ids[2], &[]);
+}
+
+#[test]
+fn a_lone_selected_photo_follows_the_one_on_screen() {
+    // Opened with a double-click, then stepped: a rating back in the gallery
+    // must not land on the photo from before.
+    let (mut h, ids) = gallery(5);
+    h.state_mut().session.select_single(ids[1]);
+    h.state_mut().session.enter_module(Module::Develop);
+    settle(&mut h);
+    press(&mut h, Key::ArrowRight);
+    press(&mut h, Key::ArrowRight);
+    click(&mut h, "Back");
+    at(&h, ids[3], &ids[3..4]);
 }
 
 #[test]
@@ -326,12 +528,12 @@ fn leaving_a_photo_by_mouse_or_keyboard_gives_the_same_state() {
         press(&mut h, Key::ArrowRight);
         leave(&mut h);
         assert_eq!(h.state().session.module(), Module::Library, "way {i}");
-        at(&h, ids[2], &ids[2..3]);
-        press(&mut h, Key::Space);
         at(&h, ids[2], &[]);
+        press(&mut h, Key::Space);
+        at(&h, ids[2], &ids[2..3]);
         assert_eq!(h.state().session.module(), Module::Library);
         press(&mut h, Key::ArrowRight);
-        at(&h, ids[3], &ids[3..4]);
+        at(&h, ids[3], &ids[2..3]);
     }
 }
 
@@ -351,6 +553,90 @@ fn clicks_set_the_cursor_and_the_anchor() {
     at(&h, ids[0], &ids[2..6]);
     press_with(&mut h, Key::ArrowRight, SHIFT);
     at(&h, ids[1], &ids[..2]);
+    // Shift+click starts from wherever the arrows left the cursor.
+    press(&mut h, Key::ArrowRight);
+    press(&mut h, Key::ArrowRight);
+    click_with(&mut h, pos[5], SHIFT);
+    at(&h, ids[5], &ids[3..6]);
+    // A plain click leaves just that photo.
+    click_with(&mut h, pos[4], Modifiers::NONE);
+    at(&h, ids[4], &ids[4..5]);
+}
+
+#[test]
+fn ctrl_shift_clicks_add_and_remove_runs() {
+    let (mut h, ids) = gallery(8);
+    let pos: Vec<_> = ids.iter().map(|&id| tile(&h, id)).collect();
+    click_with(&mut h, pos[0], Modifiers::NONE);
+    click_with(&mut h, pos[3], CTRL);
+    click_with(&mut h, pos[5], CTRL | SHIFT);
+    at(&h, ids[5], &[ids[0], ids[3], ids[4], ids[5]]);
+    click_with(&mut h, pos[4], CTRL);
+    click_with(&mut h, pos[3], CTRL | SHIFT);
+    at(&h, ids[3], &[ids[0], ids[5]]);
+    // From a cursor moved by the arrows, which is not selected: add.
+    press(&mut h, Key::ArrowLeft);
+    click_with(&mut h, pos[1], CTRL | SHIFT);
+    at(&h, ids[1], &[ids[0], ids[5], ids[1], ids[2]]);
+}
+
+/// Press on one photo, cross the others in order and let go on the last.
+fn drag(h: &mut App, through: &[egui::Pos2], held: Modifiers) {
+    let button = |pos, pressed| egui::Event::PointerButton {
+        pos,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: held,
+    };
+    h.input_mut().modifiers = held;
+    h.input_mut()
+        .events
+        .push(egui::Event::PointerMoved(through[0]));
+    h.step();
+    h.input_mut().events.push(button(through[0], true));
+    h.step();
+    for &pos in &through[1..] {
+        h.input_mut().events.push(egui::Event::PointerMoved(pos));
+        h.step();
+    }
+    let last = through[through.len() - 1];
+    h.input_mut().events.push(button(last, false));
+    h.step();
+    h.input_mut().modifiers = Modifiers::NONE;
+    settle(h);
+}
+
+#[test]
+fn drags_follow_the_same_modifiers_and_the_keys_continue_them() {
+    let (mut h, ids) = gallery(8);
+    let pos: Vec<_> = ids.iter().map(|&id| tile(&h, id)).collect();
+    drag(&mut h, &[pos[1], pos[2], pos[3]], Modifiers::NONE);
+    at(&h, ids[3], &ids[1..4]);
+    press_with(&mut h, Key::ArrowRight, SHIFT);
+    at(&h, ids[4], &ids[1..5]);
+    press_with(&mut h, Key::ArrowLeft, SHIFT);
+
+    for held in [CTRL, CTRL | SHIFT] {
+        // Add a run, going too far and coming back.
+        drag(&mut h, &[pos[5], pos[6], pos[7], pos[6]], held);
+        at(&h, ids[6], &[ids[1], ids[2], ids[3], ids[5], ids[6]]);
+        press_with(&mut h, Key::ArrowRight, CTRL | SHIFT);
+        at(
+            &h,
+            ids[7],
+            &[ids[1], ids[2], ids[3], ids[5], ids[6], ids[7]],
+        );
+        // Starting on a selected photo removes a run.
+        drag(&mut h, &[pos[7], pos[6], pos[5]], held);
+        at(&h, ids[5], &ids[1..4]);
+    }
+    // Shift alone runs from the cursor and replaces.
+    press(&mut h, Key::ArrowLeft);
+    drag(&mut h, &[pos[5], pos[6]], SHIFT);
+    at(&h, ids[6], &ids[4..7]);
+    // Pressing on a photo that is already selected makes no difference.
+    drag(&mut h, &[pos[5], pos[6], pos[7]], SHIFT);
+    at(&h, ids[7], &ids[4..8]);
 }
 
 #[test]
@@ -378,6 +664,7 @@ fn filters_hide_selected_photos_and_move_the_cursor_to_a_survivor() {
     assert_eq!(selection(&h), ids[1..2]);
     press(&mut h, Key::Num3);
     assert_eq!((rating(&h, ids[1]), rating(&h, ids[3])), (3, 0));
+    assert_eq!(rating(&h, ids[5]), 0, "the cursor photo is not selected");
 
     h.state_mut().set_cull_filter(CullFilter::default());
     h.state_mut().set_sort(SortKey::Filename, SortOrder::Desc);
@@ -409,8 +696,8 @@ fn removing_the_cursor_photo_takes_the_nearest_survivor() {
         press(&mut h, Key::End);
         press(&mut h, Key::ArrowLeft);
         press(&mut h, Key::ArrowLeft);
-        if !select {
-            press(&mut h, Key::Escape);
+        if select {
+            press(&mut h, Key::Space);
         }
         let app = h.state_mut();
         app.session.catalog.remove_asset(ids[3]).unwrap();
@@ -419,7 +706,7 @@ fn removing_the_cursor_photo_takes_the_nearest_survivor() {
         settle(&mut h);
         assert_eq!((cursor(&h), selection(&h)), (Some(ids[4]), vec![]));
         press(&mut h, Key::ArrowLeft);
-        at(&h, ids[2], &ids[2..3]);
+        at(&h, ids[2], &[]);
     }
 }
 
@@ -428,14 +715,19 @@ fn ten_thousand_photos_only_load_what_is_on_screen() {
     let (mut h, ids) = gallery(10_000);
     press(&mut h, Key::End);
     h.run_steps(30);
-    at(&h, ids[9_999], &ids[9_999..]);
+    at(&h, ids[9_999], &[]);
     press(&mut h, Key::PageUp);
     h.run_steps(30);
     assert!(focused_on(&h, cursor(&h).unwrap()));
     press(&mut h, Key::Home);
     h.run_steps(30);
-    at(&h, ids[0], &ids[..1]);
-    assert!(h.state().thumbs.requested_keys() < 600);
+    at(&h, ids[0], &[]);
+    press_with(&mut h, Key::End, CTRL | SHIFT);
+    h.run_steps(30);
+    at(&h, ids[9_999], &ids);
+    press_with(&mut h, Key::ArrowLeft, CTRL | SHIFT);
+    at(&h, ids[9_998], &ids[..9_999]);
+    assert!(h.state().thumbs.requested_keys() < 900);
 }
 
 /// A photo open with the Photos lens pinned.
@@ -460,54 +752,103 @@ fn shown(h: &App) -> Option<AssetId> {
 }
 
 #[test]
-fn photos_lens_extends_moves_and_toggles_like_the_gallery() {
+fn photos_lens_moves_and_selects_like_the_gallery() {
     let (mut h, ids) = photos_lens(8);
-    press(&mut h, Key::ArrowRight);
-    assert_eq!((shown(&h), selection(&h)), (Some(ids[1]), vec![ids[1]]));
+    press(&mut h, Key::ArrowDown);
+    press(&mut h, Key::ArrowDown);
+    at(&h, ids[2], &[]);
+    assert_eq!(shown(&h), Some(ids[0]), "moving keeps the photo open");
+    let open = h.query_all_by_label_contains(", open");
+    let open: Vec<_> = open.filter_map(|n| n.accesskit_node().label()).collect();
+    assert_eq!(open.len(), 1, "{open:?}");
+    assert!(open[0].starts_with(&file(&h, ids[0])), "{open:?}");
     press_with(&mut h, Key::ArrowDown, SHIFT);
-    press_with(&mut h, Key::ArrowRight, SHIFT);
-    at(&h, ids[3], &ids[1..4]);
-    assert_eq!(shown(&h), Some(ids[3]));
+    at(&h, ids[3], &ids[2..4]);
+    assert_eq!(shown(&h), Some(ids[0]), "selecting keeps the photo open");
     press(&mut h, Key::Num4);
-    for (i, &id) in ids.iter().enumerate() {
-        assert_eq!(rating(&h, id), if (1..4).contains(&i) { 4 } else { 0 });
-    }
-
-    press_with(&mut h, Key::ArrowDown, CTRL);
-    press_with(&mut h, Key::ArrowDown, CTRL);
-    at(&h, ids[5], &ids[1..4]);
-    assert_eq!(shown(&h), Some(ids[3]), "Ctrl moves the cursor only");
-    press(&mut h, Key::Space);
-    at(&h, ids[5], &[ids[1], ids[2], ids[3], ids[5]]);
-    assert_eq!(shown(&h), Some(ids[3]), "toggling keeps the photo open");
-    press_with(&mut h, Key::Space, CTRL);
-    at(&h, ids[5], &ids[1..4]);
+    let rated = |h: &App| ids.iter().map(|&id| rating(h, id)).collect::<Vec<_>>();
+    assert_eq!(rated(&h), [4, 0, 0, 0, 0, 0, 0, 0]);
+    // Open one of them, and a rating is for them all.
     press(&mut h, Key::Enter);
-    assert_eq!((shown(&h), selection(&h)), (Some(ids[5]), vec![ids[5]]));
+    assert_eq!((shown(&h), selection(&h)), (Some(ids[3]), ids[2..4].into()));
+    press(&mut h, Key::Num5);
+    assert_eq!(rated(&h), [4, 0, 5, 5, 0, 0, 0, 0]);
 
+    press(&mut h, Key::ArrowDown);
+    press_with(&mut h, Key::ArrowDown, CTRL);
+    press(&mut h, Key::Space);
+    at(&h, ids[5], &[ids[2], ids[3], ids[5]]);
+    press_with(&mut h, Key::ArrowDown, CTRL | SHIFT);
+    at(&h, ids[6], &[ids[2], ids[3], ids[5], ids[6]]);
+    press_with(&mut h, Key::ArrowUp, CTRL | SHIFT);
+    press_with(&mut h, Key::Space, CTRL);
+    at(&h, ids[5], &ids[2..4]);
+    assert_eq!(shown(&h), Some(ids[3]));
     press(&mut h, Key::End);
-    at(&h, ids[7], &ids[7..]);
+    at(&h, ids[7], &ids[2..4]);
+    press(&mut h, Key::Enter);
+    assert_eq!((shown(&h), selection(&h)), (Some(ids[7]), ids[2..4].into()));
     press(&mut h, Key::Home);
-    at(&h, ids[0], &ids[..1]);
+    at(&h, ids[0], &ids[2..4]);
     press_with(&mut h, Key::A, CTRL);
     assert_eq!((cursor(&h), selection(&h)), (Some(ids[0]), ids.clone()));
 }
 
 #[test]
+fn ctrl_clicking_the_open_photo_away_keeps_it_open() {
+    let (mut h, ids) = photos_lens(3);
+    for picked in [true, false] {
+        let at = tile(&h, ids[0]);
+        click_with(&mut h, at, CTRL);
+        assert_eq!(h.state().session.is_selected(ids[0]), picked);
+        assert_eq!(shown(&h), Some(ids[0]));
+        assert_eq!(h.state().session.module(), Module::Develop);
+    }
+}
+
+#[test]
+fn left_and_right_step_the_open_photo_wherever_the_cursor_is() {
+    let (mut h, ids) = photos_lens(8);
+    for _ in 0..5 {
+        press(&mut h, Key::ArrowDown);
+    }
+    at(&h, ids[5], &[]);
+    press(&mut h, Key::ArrowRight);
+    at(&h, ids[1], &[]);
+    assert_eq!(shown(&h), Some(ids[1]));
+    press(&mut h, Key::ArrowLeft);
+    press(&mut h, Key::ArrowLeft);
+    assert_eq!((shown(&h), cursor(&h)), (Some(ids[0]), Some(ids[0])));
+}
+
+#[test]
 fn photos_lens_escape_clears_the_selection_and_leaving_lands_on_the_photo() {
     let (mut h, ids) = photos_lens(6);
-    press_with(&mut h, Key::ArrowDown, SHIFT);
+    press(&mut h, Key::ArrowDown);
+    press(&mut h, Key::Space);
+    // One selected photo that is not the open one is still a selection.
+    press(&mut h, Key::Escape);
+    at(&h, ids[1], &[]);
     press_with(&mut h, Key::ArrowDown, SHIFT);
     press(&mut h, Key::Escape);
-    assert_eq!((cursor(&h), selection(&h)), (Some(ids[2]), vec![]));
-    assert_eq!(shown(&h), Some(ids[2]));
-    press_with(&mut h, Key::ArrowDown, CTRL);
+    at(&h, ids[2], &[]);
+    assert_eq!(shown(&h), Some(ids[0]));
     press(&mut h, Key::Num5);
-    assert_eq!(rating(&h, ids[3]), 5, "nothing selected: the cursor photo");
-    assert_eq!(rating(&h, ids[2]), 0);
+    assert_eq!((rating(&h, ids[0]), rating(&h, ids[2])), (5, 0));
 
     click(&mut h, "Back");
-    at(&h, ids[2], &[]);
+    at(&h, ids[0], &[]);
+}
+
+#[test]
+fn a_collection_overview_never_deletes_the_hidden_cursor_photo() {
+    let (mut h, _) = gallery(3);
+    press(&mut h, Key::ArrowRight);
+    h.state_mut().review.collections = true;
+    settle(&mut h);
+    assert!(h.state().cull_targets().is_empty());
+    press(&mut h, Key::Delete);
+    assert!(h.state().overlays.delete_prompt.is_none());
 }
 
 #[test]
@@ -515,7 +856,7 @@ fn left_and_right_in_an_open_photo_leave_space_to_zoom() {
     let (mut h, ids) = photos_lens(4);
     press(&mut h, Key::ArrowRight);
     press(&mut h, Key::Space);
-    assert_eq!((shown(&h), selection(&h)), (Some(ids[1]), vec![ids[1]]));
+    assert_eq!((shown(&h), selection(&h)), (Some(ids[1]), vec![]));
 }
 
 #[test]

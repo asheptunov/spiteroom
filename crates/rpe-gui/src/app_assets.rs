@@ -7,24 +7,23 @@
 use super::*;
 
 impl RpeApp {
-    /// Which assets a cull keystroke targets: the selection, or the photo at
-    /// the cursor when nothing is selected.
+    /// The photos a mark, Delete or Export acts on: the selection. With nothing
+    /// selected, the photo at the New UI cursor. An open photo outside the
+    /// selection stands alone.
     pub(crate) fn cull_targets(&self) -> Vec<AssetId> {
-        let sel = self.session.selection();
-        if !sel.is_empty() {
-            return sel.to_vec();
+        let selected = self.session.selection();
+        let active = self.session.active_id();
+        if self.session.module() == Module::Develop {
+            if active.is_none_or(|id| self.session.is_selected(id)) {
+                return selected.to_vec();
+            }
+            return active.into_iter().collect();
         }
-        let visible = |id: &AssetId| {
-            self.asset(*id).is_some_and(|a| {
-                self.session.module() == Module::Develop
-                    || self.browse.library_filter().is_none_or(|f| f.matches(a))
-                        && self.browse.cull_filter().matches(a)
-            })
-        };
-        self.session
-            .cursor()
-            .filter(visible)
-            .or_else(|| self.session.active_id())
+        if !selected.is_empty() {
+            return selected.to_vec();
+        }
+        v2_library::cursor::visible(self)
+            .or(active)
             .into_iter()
             .collect()
     }
@@ -39,17 +38,6 @@ impl RpeApp {
             .find(|id| targets.contains(id))
             .or_else(|| targets.first().copied())
             .and_then(|id| self.asset(id))
-    }
-
-    /// The photos a delete acts on: the whole multi-selection, or the active
-    /// photo alone when nothing else is selected.
-    fn delete_targets(&self) -> Vec<AssetId> {
-        let sel = self.session.selection();
-        if !sel.is_empty() {
-            sel.to_vec()
-        } else {
-            self.session.active_id().into_iter().collect()
-        }
     }
 
     /// Batch star rating with toggle semantics decided by
@@ -96,7 +84,7 @@ impl RpeApp {
         if self.session.module() != Module::Library {
             return;
         }
-        let ids = self.delete_targets();
+        let ids = self.cull_targets();
         self.open_delete_prompt_for(ids);
     }
 

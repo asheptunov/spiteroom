@@ -260,7 +260,7 @@ fn options(app: &mut RpeApp, ui: &mut Ui, active: AssetId) {
 }
 
 pub(in crate::v2_library) fn evaluate(app: &mut RpeApp, ui: &mut Ui) {
-    let Some(active) = app.session.active_id() else {
+    let Some(active) = cursor::photo(app) else {
         return;
     };
     let Some(asset) = app.asset(active) else {
@@ -268,7 +268,7 @@ pub(in crate::v2_library) fn evaluate(app: &mut RpeApp, ui: &mut Ui) {
     };
     let (rating, flag, label) = (asset.cull.rating, asset.cull.flag, asset.cull.label);
     let mut action = None;
-    let multi = app.session.selection_len() > 1;
+    let multi = app.cull_targets().len() > 1;
     let library = app.session.module() == Module::Library;
     ui.spacing_mut().item_spacing.x = 0.;
     ui.spacing_mut().button_padding.x = 4.;

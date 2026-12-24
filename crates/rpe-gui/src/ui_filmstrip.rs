@@ -191,7 +191,7 @@ impl RpeApp {
         if let Some(active) = self.session.active_id() {
             let visible = self.visible_asset_ids();
             if let Some(next) = neighbor(&visible, active, delta) {
-                self.session.set_active(next);
+                crate::v2_library::cursor::switch(self, next);
             }
         }
     }

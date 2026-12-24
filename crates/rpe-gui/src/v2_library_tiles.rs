@@ -197,12 +197,8 @@ pub(super) fn gallery(app: &mut RpeApp, ui: &mut egui::Ui, sections: &[(String, 
                                     crate::cull_toast::action(ui.ctx(), || {
                                         if open { "Open photo" } else { "Select photo" }.into()
                                     });
-                                    app.on_thumb_click(
-                                        ui,
-                                        id,
-                                        &dedup_section_order(sections),
-                                        open,
-                                    );
+                                    let order = dedup_section_order(sections);
+                                    cursor::clicked(app, ui, id, &order, open);
                                     // Focus follows the click, as it does the keys.
                                     app.review.grid.focus = Some(response.id);
                                     response.request_focus();
@@ -274,6 +270,7 @@ fn tile(
         hover,
         at_cursor || response.has_focus(),
     );
+    let open = cursor::open_mark(app, ui, rect, id);
 
     let image = Rect::from_min_max(rect.min + vec2(7., 7.), rect.max - vec2(7., 57.));
     if let Some(tex) = tex {
@@ -343,7 +340,7 @@ fn tile(
         if gone {
             words.push_str(", file not found");
         }
-        words
+        words + open
     };
     crate::thumb_names::speak(&response, &words, selected);
     if collection.is_none() {
@@ -381,7 +378,7 @@ pub(crate) fn filmstrip(app: &mut RpeApp, ui: &mut egui::Ui) {
                 // A click leaves Space and the arrows to the photo.
                 response.surrender_focus();
                 crate::cull_toast::action(ui.ctx(), || "Switch photo".into());
-                app.on_thumb_click(ui, id, &ids, false);
+                cursor::clicked(app, ui, id, &ids, false);
             }
         }
     });

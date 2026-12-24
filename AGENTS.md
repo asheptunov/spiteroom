@@ -271,10 +271,13 @@ belongs to the `ci-local.sh` / `gate.sh` wrappers, which set them for you).
 
 - `cargo fmt --check` and `cargo clippy --workspace` (warnings = errors).
 - All `cargo test --workspace` tests pass.
-- Engine crates (`rpe-core`, `rpe-catalog`) need **≥ 80 % line coverage** on
-  the diff (`cargo-llvm-cov` + `diff-cover`). Binary crates (`rpe-cli`,
-  `rpe-gui`) are excluded from line coverage; they rely on smoke tests and the
-  manual repro in `## How to verify`.
+- Covered library crates (`crates/*` except `rpe-cli` and `rpe-gui`) need
+  **≥ 80 % line coverage** on the diff (`cargo-llvm-cov` + `diff-cover`).
+  Coverage instrumentation is diff-scoped: when no covered crate `.rs` file or
+  coverage harness file changed against `--base`, `test` runs the full workspace
+  suite uninstrumented (pass `--coverage` or `RPE_FORCE_COVERAGE=1` to force).
+  Binary crates (`rpe-cli`, `rpe-gui`) are excluded from line coverage; they
+  rely on smoke tests and the manual repro in `## How to verify`.
 
 ### Minimal PR body template
 
