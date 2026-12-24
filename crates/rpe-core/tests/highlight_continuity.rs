@@ -321,6 +321,7 @@ fn standard_sharpening_keeps_a_single_code_step_smooth_near_white() {
         // and the X-Trans sampling change.
         saved.smooth_low_bit_edges = false;
         saved.balance_xtrans_guide = false;
+        saved.smooth_halo_guard = false;
         let json = saved.to_json().unwrap();
         assert!(!json.contains("smooth_low_bit_edges"));
         let mut old = DevelopSettings::from_json(&json).unwrap();
@@ -372,6 +373,7 @@ fn one_code_does_not_switch_the_color_correction_at_a_bright_edge() {
         if common_cap {
             let mut old = s.clone();
             old.smooth_low_bit_edges = false;
+            old.smooth_halo_guard = false;
             old.sharpen.amount = 0.;
             let [a, b] = pair.each_ref().map(|raw| render(raw, &old, 1));
             assert!(a.iter().zip(b).any(|(x, y)| x.abs_diff(y) > 2));
