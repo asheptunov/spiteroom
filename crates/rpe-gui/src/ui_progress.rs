@@ -186,11 +186,18 @@ pub(crate) fn show(app: &mut RpeApp, ctx: &Context) {
                             |phase| format!("Exporting — {phase}"),
                         );
                         ui.push_id("export", |ui| {
-                            task(ui, &label, app.export_flow.exporter.progress(), "")
+                            task(ui, &label, app.export_flow.exporter.progress(), "%")
                         });
                     }
                 });
         });
+}
+
+#[test]
+fn export_progress_is_a_percentage() {
+    use egui_kittest::{kittest::Queryable, Harness};
+    let h = Harness::new_ui(|ui| task(ui, "Exporting", Some((29, 100)), "%"));
+    h.get_by_label("29%");
 }
 
 #[test]

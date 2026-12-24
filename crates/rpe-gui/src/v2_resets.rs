@@ -100,7 +100,14 @@ pub(crate) fn header(ui: &mut Ui, side: Side) {
     ) && ui
         .add_enabled(
             ui.data(|d| d.get_temp::<bool>(key().with(side)).unwrap_or(true)),
-            egui::Button::new(v2::destructive(ui, "Reset")),
+            egui::Button::new(v2::destructive(
+                ui,
+                if side == Side::Versions {
+                    "Reset version"
+                } else {
+                    "Reset"
+                },
+            )),
         )
         .clicked()
     {
