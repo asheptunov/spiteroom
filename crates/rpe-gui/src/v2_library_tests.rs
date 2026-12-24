@@ -241,6 +241,34 @@ fn actions_compare_preserves_selection_on_back() {
 }
 
 #[test]
+fn comparing_two_photos_labels_both_while_before_is_held() {
+    let (mut app, ids) = app_with_photos(2);
+    let ctx = egui::Context::default();
+    crate::v2::enable(&ctx, true);
+    let mut labels = |events: Vec<egui::Event>| {
+        let input = egui::RawInput {
+            events,
+            ..Default::default()
+        };
+        let out = ctx.run_ui(input, |ui| select::compare(&mut app, ui, [ids[0], ids[1]]));
+        out.shapes
+            .iter()
+            .filter(|s| matches!(&s.shape, egui::Shape::Text(t) if t.galley.text() == "Before"))
+            .count()
+    };
+    let key = |pressed| egui::Event::Key {
+        key: egui::Key::Backslash,
+        physical_key: None,
+        pressed,
+        repeat: false,
+        modifiers: Default::default(),
+    };
+    assert_eq!(labels(vec![]), 0);
+    assert_eq!(labels(vec![key(true)]), 2, "one label on each photo");
+    assert_eq!(labels(vec![key(false)]), 0);
+}
+
+#[test]
 fn filtering_cannot_leave_hidden_bulk_targets() {
     let (mut app, ids) = app_with_photos(4);
     app.session.enter_module(Module::Library);

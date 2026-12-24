@@ -111,11 +111,16 @@ pub(crate) fn progress(ui: &mut egui::Ui, completed: u64, total: u64, unit: &str
         d.get_temp_mut_or_default::<Estimate>(key)
             .update(now, completed, total)
     });
-    ui.label(format!(
-        "{:.0} / {:.0} {unit}{eta}",
-        completed as f64 / scale,
-        total as f64 / scale
-    ));
+    ui.label(if unit == "%" {
+        let percent = completed as f64 * 100. / total.max(1) as f64;
+        format!("{percent:.0}%{eta}")
+    } else {
+        format!(
+            "{:.0} / {:.0} {unit}{eta}",
+            completed as f64 / scale,
+            total as f64 / scale
+        )
+    });
     ui.add(egui::ProgressBar::new(completed as f32 / total.max(1) as f32).desired_height(5.));
 }
 pub(crate) fn controls(ui: &mut egui::Ui, status: &DenoiseStatus) {

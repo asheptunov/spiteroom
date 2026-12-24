@@ -1,6 +1,9 @@
 //! One header in the layout. Only its position changes when the body scrolls.
 use egui::{vec2, Align2, Rect, Shape, Stroke, Ui};
 
+/// Space between the last control of an open section and the next divider.
+const END: f32 = 8.;
+
 pub(crate) fn section(ui: &mut Ui, title: &str, open: bool, body: impl FnOnce(&mut Ui)) {
     section_action(ui, title, open, |_| {}, body)
 }
@@ -34,6 +37,8 @@ pub(crate) fn section_action(
         bounds.min.y = bounds.min.y.max(clip.top() + slot.height());
         ui.set_clip_rect(bounds);
         body(ui);
+        // Tall controls at the end would otherwise touch the next divider.
+        ui.add_space(END);
         bottom = ui.min_rect().bottom();
     });
     // show_body_unindented consumes one child slot until the closing
@@ -166,6 +171,35 @@ pub(crate) fn setting_row<T>(
             .inner
     })
     .inner
+}
+
+#[test]
+fn an_open_section_leaves_room_above_the_next_divider() {
+    let ctx = egui::Context::default();
+    super::enable(&ctx, true);
+    let mut last = 0.;
+    let mut out = None;
+    for _ in 0..2 {
+        out = Some(ctx.run_ui(Default::default(), |ui| {
+            ui.set_width(300.);
+            section(ui, "First", true, |ui| {
+                last = ui.button("Last control").rect.bottom();
+            });
+            section(ui, "Next", false, |_| {});
+        }));
+    }
+    let line = out
+        .unwrap()
+        .shapes
+        .iter()
+        .find_map(|shape| match &shape.shape {
+            Shape::LineSegment { points, .. } if points[1].x - points[0].x > 290. => {
+                Some(points[0].y)
+            }
+            _ => None,
+        })
+        .expect("a divider");
+    assert!(line - last >= END, "{} above the divider", line - last);
 }
 
 #[test]

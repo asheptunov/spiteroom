@@ -225,11 +225,7 @@ pub(super) fn compare(app: &mut RpeApp, ui: &mut Ui, pair: [AssetId; 2]) {
             rect.min.y = bounds.center().y + 6.;
         }
         let paint = ui.painter_at(rect);
-        let name = if before {
-            format!("Before · {}", asset.display_name())
-        } else {
-            asset.display_name()
-        };
+        let name = asset.display_name();
         paint.text(
             rect.center_bottom(),
             egui::Align2::CENTER_BOTTOM,
@@ -238,11 +234,13 @@ pub(super) fn compare(app: &mut RpeApp, ui: &mut Ui, pair: [AssetId; 2]) {
             Color32::LIGHT_GRAY,
         );
         rect.max.y -= 28.;
+        let mut shown = rect;
         if let Some(Some(tex)) = texture {
             let size = tex.size_vec2() * zoom::fit_scale(tex.size_vec2(), rect.size());
+            shown = Rect::from_center_size(rect.center(), size);
             paint.image(
                 tex.id(),
-                Rect::from_center_size(rect.center(), size),
+                shown,
                 Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1., 1.)),
                 Color32::WHITE,
             );
@@ -259,12 +257,19 @@ pub(super) fn compare(app: &mut RpeApp, ui: &mut Ui, pair: [AssetId; 2]) {
                 Color32::LIGHT_GRAY,
             );
         }
+        if before {
+            crate::widgets_misc::comparison_badge(ui, shown.left_top(), "Before");
+        }
         let response = ui.interact(rect, ui.id().with(("comparison", id)), egui::Sense::click());
         response.widget_info(|| {
             egui::WidgetInfo::labeled(
                 egui::WidgetType::Button,
                 ui.is_enabled(),
-                format!("Open {name}"),
+                if before {
+                    format!("Open {name}, showing before")
+                } else {
+                    format!("Open {name}")
+                },
             )
         });
         if response.clicked() {
