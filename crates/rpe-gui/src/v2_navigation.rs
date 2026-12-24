@@ -35,7 +35,7 @@ impl Place {
             .pair
             .filter(|pair| pair.iter().all(|id| app.asset(*id).is_some()));
         if let Some(id) = self.photo.filter(|id| app.asset(*id).is_some()) {
-            app.session.select_single(id);
+            app.session.set_active(id);
             app.session.enter_module(Module::Develop);
         } else {
             app.session.enter_module(Module::Library);

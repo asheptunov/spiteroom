@@ -1,7 +1,7 @@
 //! Lay out only rows intersecting the matte, even when grouping by tag.
 use super::*;
 use crate::edited_thumb::Tile;
-use egui::{vec2, Align2, Color32, FontId, Rect, Stroke, StrokeKind};
+use egui::{vec2, Align2, Color32, FontId, Rect};
 
 pub(super) struct Collection {
     pub(super) filter: albums::Key,
@@ -81,7 +81,14 @@ pub(super) fn overviews(app: &mut RpeApp, ui: &mut egui::Ui, groups: &[Collectio
                         }
                         let response = ui
                             .push_id(("collection", &group.name, group.ids[0]), |ui| {
-                                tile(app, ui, group.ids[0], cell, Some((&group.name, &subtitle)))
+                                let key = ui.id().with("collection tile");
+                                tile(
+                                    app,
+                                    ui,
+                                    group.ids[0],
+                                    cell,
+                                    (key, Some((&group.name, &subtitle))),
+                                )
                             })
                             .inner;
                         select::collection(app, ui, groups, group, &response);
@@ -121,6 +128,7 @@ pub(super) fn gallery(app: &mut RpeApp, ui: &mut egui::Ui, sections: &[(String, 
         }
     }
     offsets.push(y);
+    app.review.grid.page = (ui.available_height() / (cell.y + gap)).floor().max(1.) as usize;
     let reveal = grid_keys::gallery(app, ui, &rows, cols);
     sweep::scroll(ui)
         .id_salt("v2-gallery")
@@ -170,8 +178,17 @@ pub(super) fn gallery(app: &mut RpeApp, ui: &mut egui::Ui, sections: &[(String, 
                             }
                         }
                         Row::Tiles(ids) => {
+                            // Named by photo, so keyboard focus stays with it
+                            // as rows move. Only tag groups repeat a photo.
+                            let row = if app.browse.grouping().0.is_some() {
+                                i
+                            } else {
+                                0
+                            };
                             for &id in ids {
-                                let response = tile(app, ui, id, cell, None);
+                                let key = egui::Id::new(("photo tile", row, id));
+                                let response = tile(app, ui, id, cell, (key, None));
+                                cursor::sync_focus(app, ui, &response, id);
                                 if sweep::activate(
                                     app,
                                     ui,
@@ -189,6 +206,9 @@ pub(super) fn gallery(app: &mut RpeApp, ui: &mut egui::Ui, sections: &[(String, 
                                         &dedup_section_order(sections),
                                         open,
                                     );
+                                    // Focus follows the click, as it does the keys.
+                                    app.review.grid.focus = Some(response.id);
+                                    response.request_focus();
                                 }
                             }
                         }
@@ -204,9 +224,10 @@ fn tile(
     ui: &mut egui::Ui,
     id: AssetId,
     size: egui::Vec2,
-    collection: Option<(&str, &str)>,
+    (key, collection): (egui::Id, Option<(&str, &str)>),
 ) -> egui::Response {
-    let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click());
+    let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
+    let response = ui.interact(rect, key, egui::Sense::click());
     let Some(a) = app.asset(id) else {
         return response;
     };
@@ -245,28 +266,16 @@ fn tile(
     };
     let hover = blend("hover", response.hovered());
     let selection = blend("selected", selected);
-    let focused = response.has_focus();
-    let tone = |alpha: u8| {
-        if light {
-            Color32::from_black_alpha(alpha)
-        } else {
-            Color32::from_white_alpha(alpha)
-        }
-    };
-    let focus = f32::from(focused);
-    let edge = selection.max(focus);
-    if edge + hover > 0. {
-        paint.rect_filled(rect, 9, tone((edge * 24. + hover * 14.) as u8));
-        paint.rect_stroke(
-            rect.shrink(0.75),
-            9,
-            Stroke::new(
-                1. + edge,
-                tone((edge * 148. + hover * 45. + focus * 60.) as u8),
-            ),
-            StrokeKind::Inside,
-        );
-    }
+    // Collections have no cursor of their own, only keyboard focus.
+    let at_cursor = collection.is_none() && app.session.cursor() == Some(id);
+    cursor::marks(
+        ui,
+        rect,
+        selection,
+        hover,
+        at_cursor || response.has_focus(),
+    );
+
     let image = Rect::from_min_max(rect.min + vec2(7., 7.), rect.max - vec2(7., 57.));
     if let Some(tex) = tex {
         let fitted = Rect::from_center_size(
@@ -342,12 +351,14 @@ pub(crate) fn filmstrip(app: &mut RpeApp, ui: &mut egui::Ui) {
     sweep::begin(app, ui);
     app.thumbs.pump(ui.ctx());
     let ids = app.review.order(app);
+    app.review.grid.strip_pass = Some(ui.ctx().cumulative_pass_nr());
     let mut scroll = sweep::scroll(ui)
         .id_salt("v2-nearby")
         .max_height(ui.available_height());
     let h = (ui.available_width() * 0.43 + 54.).clamp(120., 320.);
-    let active = app.session.active_id();
+    let active = app.session.cursor().or(app.session.active_id());
     let anchor = ui.id().with("strip-active");
+    app.review.grid.page = (ui.available_height() / h).floor().max(1.) as usize;
     if app.review.sweep.is_none() && ui.data(|d| d.get_temp::<AssetId>(anchor)) != active {
         if let Some((index, &id)) = ids.iter().enumerate().find(|(_, id)| Some(**id) == active) {
             let center = (index as f32 + 0.5) * (h + ui.spacing().item_spacing.y);
@@ -358,13 +369,19 @@ pub(crate) fn filmstrip(app: &mut RpeApp, ui: &mut egui::Ui) {
     scroll.show_rows(ui, h, ids.len(), |ui, range| {
         for &id in &ids[range] {
             let cell = vec2(ui.available_width().max(36.), h);
-            let response = tile(app, ui, id, cell, None);
+            let key = egui::Id::new(("strip tile", id));
+            let response = tile(app, ui, id, cell, (key, None));
+            cursor::sync_focus(app, ui, &response, id);
             if sweep::activate(app, ui, &response, id, sweep::Items::Strip(&ids)) {
+                // A click leaves Space and the arrows to the photo.
+                response.surrender_focus();
                 crate::cull_toast::action(ui.ctx(), || "Switch photo".into());
                 app.on_thumb_click(ui, id, &ids, false);
             }
         }
     });
+    // For the nearest survivor if a photo is removed while one is open.
+    app.review.grid.shown = vec![(String::new(), ids)];
 }
 
 fn padding(ui: &egui::Ui) -> f32 {

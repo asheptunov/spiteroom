@@ -154,6 +154,7 @@ pub(crate) fn workspace(app: &mut RpeApp, ui: &mut Ui) {
             content.set_clip_rect(outer.intersect(ui.clip_rect()));
             let first = ctx.graphics_mut(|g| g.entry(ui.layer_id()).next_idx());
             if photo {
+                v2_library::note_photo(app);
                 v2_develop::canvas(app, &mut content);
                 crate::v2_library::albums::dialog(app, &ctx);
             } else {

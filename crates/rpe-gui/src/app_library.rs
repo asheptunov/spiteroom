@@ -100,7 +100,8 @@ impl RpeApp {
     /// nothing matches.
     fn after_filter_change(&mut self) {
         let visible = self.visible_asset_ids();
-        if visible.is_empty() {
+        if v2_library::cursor::refilter(self, &visible) {
+        } else if visible.is_empty() {
             self.session.select(Vec::new());
         } else if self
             .session

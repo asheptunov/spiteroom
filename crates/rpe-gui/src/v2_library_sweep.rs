@@ -198,6 +198,10 @@ fn apply(app: &mut RpeApp, s: &Sweep, items: Items<'_>) {
         );
         app.session.set_active(s.first);
     }
+    // The position is where the sweep has got to.
+    if !s.collection {
+        app.session.set_cursor(Some(s.last));
+    }
 }
 
 #[cfg(test)]

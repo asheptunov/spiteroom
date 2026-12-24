@@ -2,10 +2,10 @@ use super::*;
 pub(super) fn keyboard(
     h: &mut Highlights,
     ov: &mut ImportOverlay,
-    cols: usize,
+    (cols, page): (usize, usize),
     cmd: crate::keymap::grid::GridAction,
 ) -> Option<usize> {
-    use crate::keymap::grid::{step, GridAction};
+    use crate::keymap::grid::{step, GridAction, Step};
     let eligible: Vec<_> = ov
         .rows
         .iter()
@@ -39,11 +39,17 @@ pub(super) fn keyboard(
                 },
             );
         }
-        GridAction::Move { dx, dy, extend } => {
-            let target = step(cursor, ov.rows.len(), cols, dx, dy);
-            let i = if cursor.is_none() {
+        GridAction::Move { to, extend, keep } => {
+            let target = step(cursor, ov.rows.len(), cols, page, to);
+            let forward = match to {
+                Step::By { dx, dy } => dx + dy > 0,
+                Step::Page(d) => d > 0,
+                Step::Home => true,
+                Step::End => false,
+            };
+            let i = if cursor.is_none() && to != Step::End {
                 first
-            } else if dx + dy > 0 {
+            } else if forward {
                 eligible
                     .iter()
                     .copied()
@@ -57,16 +63,23 @@ pub(super) fn keyboard(
                     .find(|&n| n <= target)
                     .unwrap_or(first)
             };
+            h.cursor = Some(i);
+            h.drag = None;
+            if keep && !extend {
+                return Some(i);
+            }
             if !extend {
                 h.anchor = Some(i);
             }
             let a = *h.anchor.get_or_insert(at);
-            h.ids = eligible
-                .into_iter()
-                .filter(|n| (a.min(i)..=a.max(i)).contains(n))
-                .collect();
-            h.cursor = Some(i);
-            h.drag = None;
+            if !keep {
+                h.ids.clear();
+            }
+            h.ids.extend(
+                eligible
+                    .into_iter()
+                    .filter(|n| (a.min(i)..=a.max(i)).contains(n)),
+            );
             return Some(i);
         }
     }
