@@ -11,6 +11,21 @@ fn adjust(sat: f32, vib: f32, smooth: bool) -> ColorAdjust {
         [1.; 4],
         ProcessVersion::V2,
         smooth,
+        false,
+        &Calibration::default(),
+    )
+    .unwrap()
+}
+
+fn adjust_linear(sat: f32, vib: f32, smooth: bool) -> ColorAdjust {
+    ColorAdjust::from_sliders(
+        sat,
+        vib,
+        1.,
+        [1.; 4],
+        ProcessVersion::V2,
+        smooth,
+        true,
         &Calibration::default(),
     )
     .unwrap()
@@ -212,4 +227,44 @@ fn independent_mask_and_photo_choices_survive_preview_zoom_and_export() {
             }
         }
     }
+}
+
+#[test]
+fn linear_color_preserves_luminance_gray_endpoint_and_skin_protection() {
+    // Saturated red desaturated to -100 stays exact gray at linear Rec.709 luminance (~0.495 sRGB),
+    // avoiding the ~-32 L* darkening of gamma-space luma interpolation.
+    let sat_neg = adjust_linear(-100., 0., false);
+    let red = [1.0, 0.0, 0.0];
+    let gray = sat_neg.apply(red);
+    assert_eq!(gray[0], gray[1]);
+    assert_eq!(gray[1], gray[2]);
+    let expected_y = color::srgb_gamma(0.2126);
+    assert!((gray[0] - expected_y).abs() < 1e-5);
+    // Negative Vibrance combined with Saturation -100 stays gray.
+    assert_eq!(adjust_linear(-100., -100., false).apply(red), gray);
+    // Negative Vibrance preserves chroma on saturated colors better than low-sat colors.
+    let vib_neg = adjust_linear(0., -100., false);
+    let sat_px = vib_neg.apply([0.9, 0.1, 0.1]);
+    let muted_px = vib_neg.apply([0.6, 0.45, 0.45]);
+    assert!(sat_px[0] - sat_px[1] > 0.15);
+    assert!(muted_px[0] - muted_px[1] < 0.03);
+    // Smooth Vibrance protects skin hue (~28 deg) relative to non-skin blue at the same saturation.
+    let vib_pos = adjust_linear(0., 50., true);
+    let skin_in = [0.75, 0.50, 0.30];
+    let blue_in = [0.30, 0.50, 0.75];
+    let skin_out = vib_pos.apply(skin_in);
+    let blue_out = vib_pos.apply(blue_in);
+    let skin_boost = (skin_out[0] - skin_out[2]) - (skin_in[0] - skin_in[2]);
+    let blue_boost = (blue_out[2] - blue_out[0]) - (blue_in[2] - blue_in[0]);
+    assert!(skin_boost > 0.0 && skin_boost < blue_boost * 0.75);
+    // Smooth Vibrance limits single-code jump at [1, 0, 221] -> [1, 1, 221] and preserves order.
+    let a = adjust_linear(0., 50., true);
+    let p0 = a
+        .apply([1. / 255., 0., 221. / 255.])
+        .map(|v| (v * 255.).round() as u8);
+    let p1 = a
+        .apply([1. / 255., 1. / 255., 221. / 255.])
+        .map(|v| (v * 255.).round() as u8);
+    assert!(p1[0] <= p1[1] && p1[1] <= p1[2]);
+    assert!(p1[2].abs_diff(p0[2]) <= 2);
 }

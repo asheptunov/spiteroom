@@ -296,6 +296,7 @@ fn transferring_only_mask_noise_updates_the_native_guide_on_v2() {
     assert!(dst.noise_before_local);
     assert!(!dst.smooth_camera_highlights);
     assert!(!dst.smooth_linear_highlights);
+    assert!(!dst.linear_color_adjust);
     assert!(!dst.bounded_sharpen);
     assert!(!dst.smooth_low_bit_edges);
     assert!(!dst.sharpen_before_output);
@@ -418,6 +419,7 @@ fn adaptive_tone_paste_preserves_revision_only_within_v2() {
         DevelopSettings {
             smooth_camera_highlights: true,
             smooth_linear_highlights: true,
+            linear_color_adjust: true,
             bounded_sharpen: true,
             smooth_low_bit_edges: true,
             sharpen_before_output: true,
@@ -433,6 +435,7 @@ fn adaptive_tone_paste_preserves_revision_only_within_v2() {
     );
     dst.smooth_camera_highlights = false;
     dst.smooth_linear_highlights = false;
+    dst.linear_color_adjust = false;
     dst.bounded_sharpen = false;
     dst.smooth_low_bit_edges = false;
     dst.sharpen_before_output = false;
@@ -442,6 +445,7 @@ fn adaptive_tone_paste_preserves_revision_only_within_v2() {
     assert_eq!(dst.adaptive_tone_version, Rev::LocalContrastV13);
     assert!(!dst.smooth_camera_highlights);
     assert!(!dst.smooth_linear_highlights);
+    assert!(!dst.linear_color_adjust);
     assert!(!dst.bounded_sharpen);
     assert!(!dst.smooth_low_bit_edges);
     assert!(!dst.sharpen_before_output);

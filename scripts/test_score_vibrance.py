@@ -85,8 +85,13 @@ class Vibrance(unittest.TestCase):
         self.assertEqual((left["chroma_rms"], right["chroma_rms"]), (0., 0.))
         with self.assertRaisesRegex(ValueError, "vibrance-50: missing SR001"):
             list(measure(self.root, self.engine, "train"))
-        with self.assertRaisesRegex(ValueError, "use --amount 50 for saturation"):
-            list(measure(self.root, self.engine, "train", slider="saturation", amount=100))
+        sat_cases = ("saturation-100", "saturation+100")
+        for folder in (self.root / "Exports", self.engine):
+            self.save(folder, warm, sat_cases)
+        sat_rows = [r for r in measure(self.root, self.engine, "train", slider="saturation", amount=100)
+                    if r["group"] == "all"]
+        self.assertEqual((sat_rows[0]["case"], sat_rows[1]["case"]), sat_cases)
+        self.assertEqual((sat_rows[0]["chroma_rms"], sat_rows[1]["chroma_rms"]), (0., 0.))
         with self.assertRaisesRegex(ValueError, "use --amount 50 or 100"):
             list(measure(self.root, self.engine, "train", amount=25))
 
