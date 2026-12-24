@@ -210,8 +210,9 @@ impl RpeApp {
         let pointer = ctx.input(|i| i.pointer.latest_pos());
         for action in actions {
             if v2_library::grid_keys::is_mark(action) {
+                let marked = (active, self.cull_targets().len());
                 crate::v2_library::apply_mark(self, action);
-                cull_toast::rating(self, ctx, context, action, active);
+                cull_toast::rating(self, ctx, context, action, marked);
                 continue;
             }
             cull_toast::shortcut(self, ctx, context, action);

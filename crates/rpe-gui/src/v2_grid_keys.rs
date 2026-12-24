@@ -278,8 +278,9 @@ pub(crate) fn marks(app: &mut RpeApp, ctx: &Context) {
             continue;
         }
         if let Some(id) = app.mark_anchor().map(|a| a.id) {
+            let marked = (id, app.cull_targets().len());
             super::apply_mark(app, action);
-            crate::cull_toast::rating(app, ctx, context, action, id);
+            crate::cull_toast::rating(app, ctx, context, action, marked);
         }
     }
 }

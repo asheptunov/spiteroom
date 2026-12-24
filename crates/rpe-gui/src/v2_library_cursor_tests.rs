@@ -537,3 +537,24 @@ fn selection_fill_and_cursor_outline_stand_apart_in_both_themes() {
         assert!(contrast(ink, fill) >= 3., "both, light: {light}");
     }
 }
+
+#[test]
+fn the_message_says_how_many_photos_a_key_marked() {
+    let (mut h, ids) = gallery(4);
+    let shown = |h: &App| {
+        let now = std::time::Instant::now();
+        let message = h.state().cull_toast.visible_at(now);
+        message.map(|m| m.text.clone()).unwrap_or_default()
+    };
+    h.state_mut().session.select_single(ids[0]);
+    settle(&mut h);
+    press(&mut h, Key::Num3);
+    assert_eq!(shown(&h), "3 stars");
+    h.state_mut().session.select(ids[..3].to_vec());
+    settle(&mut h);
+    press(&mut h, Key::Enter);
+    assert_eq!(h.state().session.module(), Module::Develop);
+    press(&mut h, Key::Num5);
+    assert_eq!(shown(&h), "5 stars, 3 photos");
+    assert_eq!([0, 1, 2, 3].map(|i| rating(&h, ids[i])), [5, 5, 5, 0]);
+}
