@@ -49,6 +49,7 @@ pub fn is_supported(path: &Path) -> bool {
 pub struct AsShotEstimate {
     decoder: OnceLock<(f32, f32)>,
     pub(crate) short_white: Option<crate::dcp::NormalizedWhite>,
+    pub(crate) lens_opcodes: Option<crate::dng_opcodes::DngLensOpcodes>,
 }
 
 /// A fully decoded RAW: domain metadata plus the demosaic-able sensor samples.
@@ -68,12 +69,12 @@ pub struct DecodedRaw {
 }
 
 impl DecodedRaw {
-    /// Unit-scale gains for a valid SHORT DNG neutral, independent of the edit.
     pub fn short_neutral_gains(&self) -> Option<[f32; 3]> {
-        self.as_shot_estimate
-            .short_white
-            .as_ref()
-            .map(|white| white.gains)
+        self.as_shot_estimate.short_white.as_ref().map(|w| w.gains)
+    }
+
+    pub fn lens_opcodes(&self) -> Option<&crate::dng_opcodes::DngLensOpcodes> {
+        self.as_shot_estimate.lens_opcodes.as_ref()
     }
 
     /// The `(temperature K, tint)` the as-shot white balance reads as through
@@ -170,18 +171,21 @@ fn decode_inner(path: &Path, frame: usize) -> Result<DecodedRaw> {
         RawImageData::Float(d) => d.iter().map(|&f| (f * u16::MAX as f32) as u16).collect(),
     };
 
-    let short_white = dng::short_gains(decoder.as_ref())
-        .map(|gains| crate::dcp::NormalizedWhite::new(gains, &metadata));
+    let dec = decoder.as_ref();
+    let short_white =
+        dng::short_gains(dec).map(|gains| crate::dcp::NormalizedWhite::new(gains, &metadata));
+    let lens_opcodes = dng::lens_opcodes(dec, metadata.active_area, raw.width, raw.height);
     Ok(DecodedRaw {
         metadata,
         width: raw.width,
         height: raw.height,
         samples,
         // Optional render metadata must never prevent decoding a legacy edit.
-        dng_baseline_ev: dng::baseline_ev(decoder.as_ref()).unwrap_or(None),
+        dng_baseline_ev: dng::baseline_ev(dec).unwrap_or(None),
         as_shot_estimate: AsShotEstimate {
             decoder: OnceLock::new(),
             short_white,
+            lens_opcodes,
         },
     })
 }

@@ -25,6 +25,7 @@ pub struct NativeHeadCache {
 #[derive(PartialEq)]
 struct GuideKey {
     sampling: demosaic::GuideSampling,
+    lens: bool,
     radius: f32,
     epsilon: f32,
 }
@@ -44,6 +45,7 @@ impl GuideKey {
         // block guide. Only these calibration terms enter its preparation.
         Some(Self {
             sampling: demosaic::guide_sampling(raw, params, settings),
+            lens: demosaic::lens_opcodes(raw, settings).is_some(),
             radius: renderer.calibration.chroma_nr_radius,
             epsilon: renderer.calibration.chroma_nr_epsilon,
         })

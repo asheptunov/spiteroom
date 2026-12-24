@@ -65,6 +65,52 @@ pub(super) fn baseline_ev(decoder: &dyn Decoder) -> Result<Option<f32>> {
     })
 }
 
+/// Extract embedded DNG 1.6 `OpcodeList2` (`FixVignetteRadial`) and
+/// `OpcodeList3` (`WarpRectilinear`) from the active RAW IFD (#633).
+/// Returns `None` for non-DNGs or files without supported lens opcodes.
+pub(super) fn lens_opcodes(
+    decoder: &dyn Decoder,
+    active_area: Option<crate::metadata::ActiveArea>,
+    width: usize,
+    height: usize,
+) -> Option<crate::dng_opcodes::DngLensOpcodes> {
+    if !matches!(decoder.format_hint(), FormatHint::DNG) {
+        return None;
+    }
+    let active_area = active_area.unwrap_or([0, 0, width as u32, height as u32]);
+    let ifds = [
+        WellKnownIFD::VirtualDngRawTags,
+        WellKnownIFD::Raw,
+        WellKnownIFD::Root,
+    ];
+    let bytes_of = |tag: DngTag| -> Option<Vec<u8>> {
+        for &kind in &ifds {
+            let Some(ifd) = decoder.ifd(kind).ok().flatten() else {
+                continue;
+            };
+            if let Some(entry) = ifd.get_entry(tag) {
+                match &entry.value {
+                    Value::Undefined(b) | Value::Byte(b) => return Some(b.clone()),
+                    _ => {}
+                }
+            }
+        }
+        None
+    };
+    let vignette =
+        bytes_of(DngTag::OpcodeList2).and_then(|b| crate::dng_opcodes::parse_opcode_list2(&b));
+    let warp =
+        bytes_of(DngTag::OpcodeList3).and_then(|b| crate::dng_opcodes::parse_opcode_list3(&b));
+    if vignette.is_none() && warp.is_none() {
+        return None;
+    }
+    Some(crate::dng_opcodes::DngLensOpcodes {
+        active_area,
+        vignette,
+        warp,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -151,5 +197,41 @@ mod tests {
         ));
         std::fs::write(&path, b"broken DNG").unwrap();
         assert!(dng_baseline_exposure(&path).is_err());
+    }
+
+    #[test]
+    fn lens_opcodes_reads_dng_lists_and_ignores_non_dng() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("opcodes.dng");
+        let mut op2 = Vec::new();
+        op2.extend_from_slice(&1u32.to_be_bytes());
+        op2.extend_from_slice(&3u32.to_be_bytes());
+        op2.extend_from_slice(&0x0103_0000u32.to_be_bytes());
+        op2.extend_from_slice(&1u32.to_be_bytes());
+        op2.extend_from_slice(&56u32.to_be_bytes());
+        for v in [0.4f64, 0.0, 0.0, 0.0, 0.0, 0.5, 0.5] {
+            op2.extend_from_slice(&v.to_be_bytes());
+        }
+        let writer = TiffWriter::new(std::fs::File::create(&path).unwrap()).unwrap();
+        let mut root = writer.new_directory();
+        root.add_tag(DngTag::DNGVersion, Value::Byte(vec![1, 4, 0, 0]));
+        root.add_tag(DngTag::OpcodeList2, Value::Undefined(op2));
+        writer.build(root).unwrap();
+        let src = RawSource::new(&path).unwrap();
+        let dec = rawler::get_decoder(&src).unwrap();
+        let parsed = lens_opcodes(dec.as_ref(), None, 100, 80).unwrap();
+        assert!(parsed.vignette.is_some());
+        assert!(parsed.warp.is_none());
+        assert_eq!(parsed.active_area, [0, 0, 100, 80]);
+
+        let non_dng = dir.path().join("kodak.dng");
+        let w2 = TiffWriter::new(std::fs::File::create(&non_dng).unwrap()).unwrap();
+        let mut root2 = w2.new_directory();
+        root2.add_tag(TiffCommonTag::Make, "KODAK");
+        root2.add_tag(TiffCommonTag::Model, "DCS460D         FILE VERSION 3");
+        w2.build(root2).unwrap();
+        let src2 = RawSource::new(&non_dng).unwrap();
+        let dec2 = rawler::get_decoder(&src2).unwrap();
+        assert!(lens_opcodes(dec2.as_ref(), None, 100, 80).is_none());
     }
 }

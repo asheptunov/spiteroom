@@ -1,6 +1,4 @@
-//! V2 edge-aware CPU demosaic (#497). See docs/demosaic.md for methodology
-//! and limitations. The native diagnostic entry point is independent of edits.
-
+//! V2 edge-aware CPU demosaic (#497). See docs/demosaic.md for methodology.
 use super::{
     build_working, is_cancelled, roi, smoothstep, CpuRenderer, Frame, RenderParams, WorkingImage,
 };
@@ -11,11 +9,9 @@ use std::sync::atomic::AtomicBool;
 mod flat;
 mod selection;
 pub use selection::supported;
-pub(super) use selection::{guide_sampling, matching, reduce, GuideSampling, Head};
+pub(super) use selection::{guide_sampling, lens_opcodes, matching, reduce, GuideSampling, Head};
 
-/// Build a trial head for [CpuRenderer::render_working]. Regions are sensor
-/// coordinates relative to the usual pre-orientation render ROI. Crop edges
-/// never act as image boundaries. Cancellation returns Ok(None).
+/// Build a trial head for [CpuRenderer::render_working] in pre-orientation ROI coords.
 pub fn working_image(
     cpu: &CpuRenderer,
     raw: &DecodedRaw,
@@ -47,8 +43,15 @@ pub fn working_image(
     if w < frame.cfa_w || h < frame.cfa_h {
         return Err(invalid("render area is smaller than one CFA repeat"));
     }
-    let sampling = GuideSampling::Legacy;
-    let working = build_working::<true>(raw, params, cancel, &cpu.calibration, sampling, &mut None);
+    let working = build_working::<true>(
+        raw,
+        params,
+        cancel,
+        &cpu.calibration,
+        GuideSampling::Legacy,
+        None,
+        &mut None,
+    );
     Ok(working.map(|mut head| {
         head.demosaic = Head::Probe;
         head

@@ -15,6 +15,7 @@ pub(in crate::render) enum Head {
         params: RenderParams,
         edge: bool,
         sampling: GuideSampling,
+        lens: bool,
     },
 }
 
@@ -53,6 +54,15 @@ pub fn supported(meta: &ImageMetadata) -> bool {
             || x_trans(meta.cfa_pattern.as_bytes()))
 }
 
+pub(in crate::render) fn lens_opcodes<'a>(
+    raw: &'a DecodedRaw,
+    settings: &DevelopSettings,
+) -> Option<&'a crate::dng_opcodes::DngLensOpcodes> {
+    (settings.process_version == crate::ProcessVersion::V2 && settings.dng_lens_correction)
+        .then(|| raw.lens_opcodes())
+        .flatten()
+}
+
 fn selected(raw: &DecodedRaw, settings: &DevelopSettings) -> bool {
     if !settings.uses_edge_demosaic() || !supported(&raw.metadata) {
         return false;
@@ -74,7 +84,10 @@ impl WorkingImage {
         cancel: Option<&AtomicBool>,
     ) -> Option<(usize, Self)> {
         let Head::Cached {
-            params, edge: true, ..
+            params,
+            edge: true,
+            lens,
+            ..
         } = self.demosaic
         else {
             return None;
@@ -131,6 +144,7 @@ impl WorkingImage {
                     },
                     edge: true,
                     sampling: GuideSampling::Legacy,
+                    lens,
                 },
                 full_dims: (width, height),
                 origin: (0., 0.),
@@ -151,10 +165,12 @@ impl WorkingImage {
                 params,
                 edge,
                 sampling,
+                lens,
             } => {
                 // Active AI only consumes camera RGB. At zero strength
                 // the manual fallback still needs the requested guide.
                 edge == selected(raw, settings)
+                    && lens == lens_opcodes(raw, settings).is_some()
                     && (settings.ai_denoise.requested()
                         || sampling == guide_sampling(raw, &params, settings))
             }
@@ -187,10 +203,27 @@ impl CpuRenderer {
             return None;
         }
         let sampling = guide_sampling(raw, params, settings);
+        let lens = lens_opcodes(raw, settings);
         if selected(raw, settings) {
-            build_working::<true>(raw, params, cancel, &self.calibration, sampling, guide)
+            build_working::<true>(
+                raw,
+                params,
+                cancel,
+                &self.calibration,
+                sampling,
+                lens,
+                guide,
+            )
         } else {
-            build_working::<false>(raw, params, cancel, &self.calibration, sampling, guide)
+            build_working::<false>(
+                raw,
+                params,
+                cancel,
+                &self.calibration,
+                sampling,
+                lens,
+                guide,
+            )
         }
     }
 }
