@@ -17,6 +17,8 @@ Apply the checks below and complete any required PR through merge.
 - Read `CONTRIBUTING.md` and `docs/TESTING.md` before changing behavior.
 - Use `documentation/README.md` as the entry point for architecture and render
   pipeline docs.
+- Check `scripts/` before writing ad-hoc harnesses — offline Lightroom corpus,
+  NR, tone, camera-look, and vibrance scorers are indexed in `docs/TESTING.md`.
 - Before editing, create or enter the dedicated worktree/branch for the active
   issue (see **Parallel work lanes** below and `docs/parallel-lanes.md`).
 

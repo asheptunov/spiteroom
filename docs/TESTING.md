@@ -151,6 +151,22 @@ release targets are macOS/Windows. Until then, `scripts/ci-local.sh` on a Mac is
 the way to catch macOS-only failures (e.g. a `clippy` lint in a
 `#[cfg(target_os = "macos")]` branch the Linux runner never compiles).
 
+## Offline Lightroom corpus scorers
+
+Private-corpus calibration and parity checks live in `scripts/` (each paired
+with a `scripts/test_*.py` suite; keep photos, profiles, and CSV outputs outside
+the repo):
+
+| Script | Purpose | Guide |
+| --- | --- | --- |
+| `scripts/lightroom_corpus.py` | Validate private RAW/export corpus manifests and XMP settings | [`lightroom-corpus.md`](lightroom-corpus.md) |
+| `scripts/score_lightroom_tone.py` | Score resized tone batches via `rpe parity` | [`lightroom-corpus.md`](lightroom-corpus.md) |
+| `scripts/score_scene_tone.py`, `scripts/compare_scene_tone.py` | Native-resolution and preview Highlights/Shadows response, clipping, texture | [`scene-tone.md`](scene-tone.md) |
+| `scripts/score_persistent_halos.py` | Detect persistent edge overshoot on registered native flanks | [`scene-tone.md`](scene-tone.md) |
+| `scripts/score_lightroom_nr.py` | Measure 1:1 manual Luminance and Color NR against Lightroom exports | [`lightroom-nr.md`](lightroom-nr.md) |
+| `scripts/score_camera_looks.py` | Compare camera profiles/looks by color and lightness group against Lightroom | [`camera-looks.md`](camera-looks.md) |
+| `scripts/score_vibrance.py` | Measure signed Vibrance and Saturation response per color group | [`lightroom-corpus.md`](lightroom-corpus.md) |
+
 ## Stress and endurance runs
 
 The standard suite proves the bounds with counts and controlled completions:
