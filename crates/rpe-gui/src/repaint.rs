@@ -42,6 +42,7 @@ pub(crate) fn pump(app: &mut RpeApp, ctx: &egui::Context, gallery: bool) {
         cull_toast::finish_frame(app, ctx);
     }
     crate::input_owner::finish_frame(app, ctx);
+    crate::v2_focus::finish_frame(ctx);
     let now_busy = busy(app);
     ctx.data_mut(|d| d.insert_temp(last, now_busy));
     // Cells queue their thumbnails as they are drawn, after this frame's dispatch.

@@ -24,7 +24,7 @@ const BACKUP_EXT: &str = "bak";
 /// A file's schema tells load which defaults the user has actually seen, so a
 /// default shipped after they saved can yield to their own binding instead of
 /// invalidating the whole file (#420).
-const CONFIG_SCHEMA: u32 = 5;
+const CONFIG_SCHEMA: u32 = 6;
 
 /// Key binding ids that were given a *default key* after a given schema,
 /// newest first. A file at schema `n` has never shown the user any id listed
@@ -35,6 +35,7 @@ const CONFIG_SCHEMA: u32 = 5;
 /// contend for a key, so they do not belong here — `develop.label-purple` and
 /// `develop.label-none` arrived with these but have no default.
 const BINDINGS_SINCE: &[(u32, &[&str])] = &[
+    (6, &["app.back", "app.forward"]),
     (5, &["develop.finish-mask"]),
     (4, &["app.copy-edits", "app.paste-edits"]),
     (
@@ -93,6 +94,8 @@ pub enum Action {
     FinishMask,
     NavigatePrevious,
     NavigateNext,
+    Back,
+    Forward,
     InterfaceLarger,
     InterfaceSmaller,
     ZoomIn,
@@ -147,6 +150,8 @@ impl Action {
             Action::FinishMask => "Finish masking".into(),
             Action::NavigatePrevious => "Previous photo".into(),
             Action::NavigateNext => "Next photo".into(),
+            Action::Back => "Go back".into(),
+            Action::Forward => "Go forward".into(),
             Action::InterfaceLarger => "Increase interface size".into(),
             Action::InterfaceSmaller => "Decrease interface size".into(),
             Action::ZoomIn => "Zoom in".into(),
@@ -196,7 +201,9 @@ impl Action {
             | Action::RotateRight
             | Action::MirrorHorizontal
             | Action::MirrorVertical
-            | Action::FocusTagField => InputContext::App,
+            | Action::FocusTagField
+            | Action::Back
+            | Action::Forward => InputContext::App,
             Action::CropCommit | Action::CropCancel | Action::CropFlipRatio | Action::PanDrag => {
                 InputContext::Crop
             }
@@ -233,6 +240,8 @@ impl fmt::Display for Action {
             Action::ToggleMaskMode => f.write_str("toggle-mask"),
             Action::NavigatePrevious => f.write_str("previous-photo"),
             Action::NavigateNext => f.write_str("next-photo"),
+            Action::Back => f.write_str("back"),
+            Action::Forward => f.write_str("forward"),
             Action::InterfaceLarger => f.write_str("interface-larger"),
             Action::InterfaceSmaller => f.write_str("interface-smaller"),
             Action::ZoomIn => f.write_str("zoom-in"),
@@ -282,6 +291,8 @@ impl FromStr for Action {
             "toggle-mask" => return Ok(Action::ToggleMaskMode),
             "previous-photo" => return Ok(Action::NavigatePrevious),
             "next-photo" => return Ok(Action::NavigateNext),
+            "back" => return Ok(Action::Back),
+            "forward" => return Ok(Action::Forward),
             "interface-larger" => return Ok(Action::InterfaceLarger),
             "interface-smaller" => return Ok(Action::InterfaceSmaller),
             "zoom-in" => return Ok(Action::ZoomIn),
@@ -369,6 +380,14 @@ impl Chord {
     const fn key(key: Key) -> Self {
         Chord {
             modifiers: Modifiers::NONE,
+            key,
+        }
+    }
+
+    /// Option on macOS, where Cmd+[ and Cmd+] already rotate the photo.
+    const fn alt(key: Key) -> Self {
+        Chord {
+            modifiers: Modifiers::ALT,
             key,
         }
     }
@@ -556,6 +575,18 @@ pub struct GestureBindingDef {
 }
 
 const DEFAULT_KEY_BINDINGS: &[KeyBindingDef] = &[
+    KeyBindingDef {
+        id: "app.back",
+        context: InputContext::App,
+        action: Action::Back,
+        default: Some(Chord::alt(Key::ArrowLeft)),
+    },
+    KeyBindingDef {
+        id: "app.forward",
+        context: InputContext::App,
+        action: Action::Forward,
+        default: Some(Chord::alt(Key::ArrowRight)),
+    },
     KeyBindingDef {
         id: "app.undo",
         context: InputContext::App,

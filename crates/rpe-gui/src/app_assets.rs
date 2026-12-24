@@ -280,7 +280,7 @@ impl RpeApp {
         if v2::enabled(ctx) {
             choice = ui_import_overlay::dialog::delete(ctx, n);
         } else {
-            egui::Window::new("Delete photos")
+            let window = egui::Window::new("Delete photos")
                 .collapsible(false)
                 .resizable(false)
                 .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
@@ -307,6 +307,8 @@ impl RpeApp {
                         }
                     });
                 });
+
+            crate::v2_focus::hold(&window);
 
             // Esc or the window's close button cancels.
             if !keep_open || ctx.input(|i| i.key_pressed(egui::Key::Escape)) {

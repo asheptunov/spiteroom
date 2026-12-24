@@ -131,6 +131,33 @@ pub(crate) fn workspace_frame(ctx: &egui::Context) -> egui::Frame {
     })
 }
 
+/// The Back and Forward shortcuts. Classic UI has one place to go back to,
+/// the Library from Develop, and keeps no history to go forward through.
+pub(crate) fn travel(app: &mut RpeApp, ctx: &egui::Context, forward: bool) {
+    if egui::Popup::is_any_open(ctx) || ctx.any_popup_open() {
+        return;
+    }
+    // egui gives Alt+arrows to a focused slider too.
+    ctx.input_mut(|i| {
+        use egui::Key::{ArrowDown, ArrowLeft, ArrowRight, ArrowUp};
+        i.events.retain(|e| {
+            !matches!(e, egui::Event::Key { key, .. }
+                if matches!(key, ArrowLeft | ArrowRight | ArrowUp | ArrowDown))
+        })
+    });
+    if enabled(ctx) {
+        if forward {
+            navigation::forward(app, ctx);
+        } else {
+            navigation::back(app, ctx);
+        }
+    } else if !forward && app.session.module() == Module::Develop {
+        app.set_develop_tool_mode(DevelopToolMode::Edit);
+        app.preview_state.filmstrip_mut().set_fullscreen(false);
+        app.session.enter_module(Module::Library);
+    }
+}
+
 pub(crate) fn workspace(app: &mut RpeApp, ui: &mut Ui) {
     navigation::begin(app, ui.ctx());
     egui::CentralPanel::default()
@@ -240,6 +267,8 @@ fn header(app: &mut RpeApp, ui: &mut Ui, photo: bool) {
         v2_library::title(app, ui.ctx())
     };
     let left = rect.left_top() + vec2(24., 21.);
+    let band = Rect::from_min_size(left, vec2(rect.width() - 48., 38.));
+    crate::v2_glass::hold_header(ui.ctx(), ui.layer_id(), band);
     let width = (rect.width() * 0.5 - 52.).max(58.);
     let mut row = ui.new_child(
         UiBuilder::new()

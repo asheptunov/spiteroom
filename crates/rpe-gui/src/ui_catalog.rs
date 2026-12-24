@@ -63,12 +63,13 @@ impl RpeApp {
             return;
         }
         let mut open = true;
-        egui::Window::new("Catalog Settings")
+        let window = egui::Window::new("Catalog Settings")
             .open(&mut open)
             .resizable(true)
             .show(ctx, |ui| {
                 self.catalog_preferences(ui);
             });
+        crate::v2_focus::hold(&window);
         self.catalog_flow.settings_open = open && !crate::input_owner::escape_dialog(ctx);
     }
 

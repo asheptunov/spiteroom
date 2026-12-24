@@ -91,7 +91,7 @@ pub(super) fn show(
         .fixed_pos(anchor + offset)
         .default_size(vec2(w + 32., h + 32.))
         .constrain_to(bounds)
-        .sense(egui::Sense::click())
+        .sense(crate::v2_focus::SURFACE)
         .fade_in(false)
         .interactable(open);
     area.show(ctx, |ui| {
@@ -143,7 +143,7 @@ pub(super) fn show(
                 if ui
                     .add(
                         egui::Label::new(egui::RichText::new(label).heading().strong())
-                            .sense(egui::Sense::click()),
+                            .sense(crate::v2_focus::SURFACE),
                     )
                     .on_hover_cursor(egui::CursorIcon::PointingHand)
                     .on_hover_text("Collapse panel")
@@ -163,7 +163,13 @@ pub(super) fn show(
                     ctx.data_mut(|d| d.insert_temp(egui::Id::new("mask-add-anchor"), add.id));
                 }
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    if crate::v2::icon(ui, "Close", "close").clicked() {
+                    let close = crate::v2::icon(ui, "Close", "close");
+                    let wanted = key().with("focus panel");
+                    if open && ctx.data(|d| d.get_temp::<Side>(wanted)) == Some(side) {
+                        close.request_focus();
+                        ctx.data_mut(|d| d.remove::<Side>(wanted));
+                    }
+                    if close.clicked() {
                         s.close_by_click(ctx, side);
 
                         ctx.request_repaint();
@@ -278,7 +284,7 @@ fn resize(
             .interact(
                 grip,
                 id.with((horizontal, sign > 0.)),
-                egui::Sense::click_and_drag(),
+                egui::Sense::CLICK | egui::Sense::DRAG,
             )
             .on_hover_cursor(if horizontal {
                 egui::CursorIcon::ResizeHorizontal

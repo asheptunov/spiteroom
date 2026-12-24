@@ -13,7 +13,7 @@ impl RpeApp {
         }
 
         let mut keep_open = true;
-        egui::Window::new(format!("About {}", branding::APP_NAME))
+        let window = egui::Window::new(format!("About {}", branding::APP_NAME))
             .collapsible(false)
             .resizable(false)
             .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
@@ -37,6 +37,7 @@ impl RpeApp {
                 });
             });
 
+        crate::v2_focus::hold(&window);
         if !keep_open || crate::input_owner::escape_dialog(ctx) {
             self.overlays.about = false;
         }

@@ -127,6 +127,7 @@ mod update_install;
 mod update_notice;
 mod v2;
 mod v2_develop;
+mod v2_focus;
 mod v2_glass;
 mod v2_library;
 mod v2_scopes;
@@ -300,6 +301,9 @@ mod a11y_harness;
 #[cfg(test)]
 #[path = "a11y_keyboard_tests.rs"]
 mod a11y_keyboard_tests;
+#[cfg(test)]
+#[path = "a11y_lens_tests.rs"]
+mod a11y_lens_tests;
 #[cfg(test)]
 #[path = "a11y_names_tests.rs"]
 mod a11y_names_tests;

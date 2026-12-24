@@ -22,7 +22,8 @@ pub(crate) fn slider(ui: &mut Ui, import: bool) {
     });
 }
 pub(super) fn gallery(app: &mut RpeApp, ui: &Ui, rows: &[Row<'_>], cols: usize) -> Option<usize> {
-    if app.import_flow.overlay.is_some()
+    if crate::input_owner::dialog_open(app, ui.ctx())
+        || app.import_flow.overlay.is_some()
         || app.overlays.settings.is_some()
         || app.overlays.delete_prompt.is_some()
         || app.overlays.asking_about_originals()

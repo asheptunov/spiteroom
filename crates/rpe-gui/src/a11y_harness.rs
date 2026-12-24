@@ -15,7 +15,20 @@ pub(crate) fn name(preview: bool) -> &'static str {
     }
 }
 
-pub(crate) fn launch(app: RpeApp, preview: bool) -> App {
+/// Point every saved preference at a throwaway folder. `RpeApp::new` reads and
+/// writes the real ones, so a test would change the developer's own settings and
+/// depend on whatever they hold.
+fn isolate(app: &mut RpeApp) {
+    let dir = tempfile::tempdir().unwrap().keep();
+    app.settings_flow.settings = crate::settings::Settings::default();
+    app.settings_flow.settings.auto_check_updates = false;
+    app.settings_flow.settings_path = Some(dir.join("settings.json"));
+    app.catalog_flow.preferences = Default::default();
+    app.catalog_flow.preferences_path = None;
+}
+
+pub(crate) fn launch(mut app: RpeApp, preview: bool) -> App {
+    isolate(&mut app);
     let mut frame = eframe::Frame::_new_kittest();
     let mut h = Harness::new_ui_state(move |ui, app: &mut RpeApp| app.ui(ui, &mut frame), app);
     h.ctx.options_mut(|o| o.zoom_with_keyboard = false);
