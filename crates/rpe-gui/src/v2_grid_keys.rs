@@ -89,9 +89,7 @@ pub(super) fn gallery(app: &mut RpeApp, ui: &Ui, rows: &[Row<'_>], cols: usize) 
     if std::mem::replace(&mut app.review.grid.cols, cols) != cols {
         app.review.grid.reveal = true;
     }
-    let blocked = app.import_flow.overlay.is_some()
-        || app.overlays.settings.is_some()
-        || app.overlays.delete_prompt.is_some()
+    let blocked = crate::input_owner::dialog_open(app, ui.ctx())
         || app.overlays.asking_about_originals()
         || app.review.add.is_some()
         || crate::transfer::open(ui.ctx())
@@ -269,7 +267,10 @@ pub(crate) fn is_mark(action: Action) -> bool {
 /// The gallery takes rating, flag and label keys too. They are bound under
 /// Develop, which is where the rest of that context stays.
 pub(crate) fn marks(app: &mut RpeApp, ctx: &Context) {
-    if egui::Popup::is_any_open(ctx) || ctx.any_popup_open() {
+    if crate::input_owner::dialog_open(app, ctx)
+        || egui::Popup::is_any_open(ctx)
+        || ctx.any_popup_open()
+    {
         return;
     }
     let context = InputContext::Develop;

@@ -107,6 +107,7 @@ pub(crate) fn escape(ctx: &Context) -> bool {
 #[path = "v2_reveal.rs"]
 mod reveal;
 pub(crate) use arc::Mode;
+pub(crate) use reveal::hold_header;
 pub(crate) fn reset_import(ctx: &Context) {
     ctx.data_mut(|d| d.remove::<Reveal>(key().with("import")));
 }
@@ -169,6 +170,7 @@ pub(crate) fn show(
     } else if ctx.input(|i| i.pointer.delta() != Vec2::ZERO && i.pointer.hover_pos().is_some()) {
         s.direct = false;
     }
+    s.keyboard(&ctx, outer.center(), now);
     let last = s.moved.get_or_insert((outer.center(), now)).1;
     let awake = !elapsed(&ctx, last + 2.1 - now);
     let reveal = arc_progress(&ctx, photo);
@@ -186,7 +188,7 @@ pub(crate) fn show(
         );
         if !enabled(side) {
             // A disabled lens should still shield the image from click-to-zoom.
-            let r = ui.interact(hit, mode.widget(side), egui::Sense::click());
+            let r = ui.interact(hit, mode.widget(side), crate::v2_focus::SURFACE);
             if r.hovered() {
                 focus_side = Some(side);
             }
@@ -201,7 +203,13 @@ pub(crate) fn show(
             clicked = Some(side);
             // Opened from the keyboard or a screen reader: there is no pointer
             // to hold the panel open while Tab reaches its controls (#527).
-            s.direct |= !ctx.input(|i| i.pointer.any_click());
+            if !ctx.input(|i| i.pointer.any_click()) {
+                s.direct = true;
+                // This lens button makes way for its panel. Follow with focus.
+                if matches!(side, Side::Top | Side::Bottom | Side::Add) {
+                    ctx.data_mut(|d| d.insert_temp(key().with("focus panel"), side));
+                }
+            }
         }
         if r.hovered() && !touch && !down {
             if side.tooltip_only(opts.hover_open, cropping, masking) {
@@ -259,6 +267,8 @@ pub(crate) fn show(
         import
             || crate::v2::rename::open(&ctx)
             || awake
+            || popup
+            || reveal::header_focused(&ctx)
             || focus_side.is_some()
             || s.active.is_some()
             || s.pinned.contains(&true),

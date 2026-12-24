@@ -310,6 +310,7 @@ impl RpeApp {
             ui.data_mut(|d| d.insert_temp(egui::Id::new("file center"), file.rect.center()));
             egui::Popup::menu(&file)
                 .id(egui::Id::new("gallery file"))
+                .sense(crate::v2_focus::SURFACE)
                 .show(|ui| {
                     egui::ScrollArea::vertical()
                         .max_height((ui.ctx().content_rect().height() - 85.).max(96.))

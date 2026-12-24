@@ -7,7 +7,7 @@ pub(crate) fn page(ctx: &egui::Context, title: &str, body: impl FnOnce(&mut Ui))
     let bounds = ctx.content_rect();
     let mut back = false;
     let popup = egui::Popup::is_any_open(ctx);
-    egui::Area::new(Id::new(("gallery page", title == "Settings")))
+    let shown = egui::Area::new(Id::new(("gallery page", title == "Settings")))
         .order(egui::Order::Middle)
         .fixed_pos(bounds.min)
         .constrain(false)
@@ -53,11 +53,15 @@ pub(crate) fn page(ctx: &egui::Context, title: &str, body: impl FnOnce(&mut Ui))
             let mut page = ui.new_child(UiBuilder::new().max_rect(content));
             body(&mut page);
         });
+    // Settings is modal over toasts and notices. Import has lenses of its own.
+    if title == "Settings" {
+        crate::v2_focus::hold(&Some(shown));
+    }
     // Escape belongs to the innermost dialog, then the current page.
     let mouse_back = ctx.input(|i| i.pointer.button_pressed(egui::PointerButton::Extra1));
     back || (!popup
         && !ctx.any_popup_open()
-        && ctx.memory(|m| m.top_modal_layer().is_none())
+        && !crate::v2_focus::foreign_modal(ctx)
         && (mouse_back
             || ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape))))
 }

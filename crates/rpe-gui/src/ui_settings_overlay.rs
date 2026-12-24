@@ -273,13 +273,14 @@ impl RpeApp {
                 }
             }
         } else {
-            egui::Window::new("Settings")
+            let window = egui::Window::new("Settings")
                 .collapsible(false)
                 .resizable(true)
                 .default_size(egui::vec2(860.0, 560.0))
                 .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
                 .open(&mut keep_open)
                 .show(ctx, body);
+            crate::v2_focus::hold(&window);
             if crate::input_owner::escape_dialog(ctx) {
                 match &mut overlay.confirm {
                     Some(_) => overlay.confirm = None,
@@ -347,34 +348,36 @@ impl RpeApp {
                     "Discard",
                 ),
             };
-            egui::Window::new(egui::RichText::new(title).color(egui::Color32::LIGHT_RED))
-                .frame(
-                    egui::Frame::window(&ctx.global_style())
-                        .stroke(egui::Stroke::new(1., egui::Color32::LIGHT_RED)),
-                )
-                .collapsible(false)
-                .resizable(false)
-                .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
-                .show(ctx, |ui| {
-                    ui.label(message);
-                    ui.separator();
-                    ui.horizontal(|ui| {
-                        if ui.button("Cancel").clicked() {
-                            overlay.confirm = None;
-                        }
-                        if ui.button(v2::destructive(ui, action)).clicked() {
-                            match confirm {
-                                SettingsConfirm::ResetDefaults => {
-                                    overlay.reset_defaults();
-                                    overlay.confirm = None;
-                                }
-                                SettingsConfirm::DiscardChanges => {
-                                    close_overlay = true;
+            let window =
+                egui::Window::new(egui::RichText::new(title).color(egui::Color32::LIGHT_RED))
+                    .frame(
+                        egui::Frame::window(&ctx.global_style())
+                            .stroke(egui::Stroke::new(1., egui::Color32::LIGHT_RED)),
+                    )
+                    .collapsible(false)
+                    .resizable(false)
+                    .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+                    .show(ctx, |ui| {
+                        ui.label(message);
+                        ui.separator();
+                        ui.horizontal(|ui| {
+                            if ui.button("Cancel").clicked() {
+                                overlay.confirm = None;
+                            }
+                            if ui.button(v2::destructive(ui, action)).clicked() {
+                                match confirm {
+                                    SettingsConfirm::ResetDefaults => {
+                                        overlay.reset_defaults();
+                                        overlay.confirm = None;
+                                    }
+                                    SettingsConfirm::DiscardChanges => {
+                                        close_overlay = true;
+                                    }
                                 }
                             }
-                        }
+                        });
                     });
-                });
+            crate::v2_focus::hold(&window);
         }
 
         if close_overlay {

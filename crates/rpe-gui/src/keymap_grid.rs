@@ -10,6 +10,7 @@ pub(crate) fn unowned(map: &Keymap, context: InputContext, ctx: &Context) -> Vec
         map.actions_for(context, i.modifiers, |key| {
             let owned = focused
                 && !i.modifiers.command
+                && !i.modifiers.alt
                 && matches!(
                     key,
                     Key::ArrowLeft

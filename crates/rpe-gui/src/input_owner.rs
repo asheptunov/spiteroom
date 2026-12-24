@@ -19,7 +19,7 @@ fn last(ctx: &Context) -> Last {
     ctx.data(|d| d.get_temp(key())).unwrap_or_default()
 }
 
-fn dialog_open(app: &RpeApp, ctx: &Context) -> bool {
+pub(crate) fn dialog_open(app: &RpeApp, ctx: &Context) -> bool {
     let o = &app.overlays;
     o.settings.is_some()
         || o.about
@@ -64,7 +64,7 @@ pub(crate) fn blocks_shortcuts(app: &mut RpeApp, ctx: &Context) -> bool {
 pub(crate) fn escape_dialog(ctx: &Context) -> bool {
     !popup_open(ctx)
         && !last(ctx).typing
-        && ctx.memory(|m| m.top_modal_layer().is_none())
+        && !crate::v2_focus::foreign_modal(ctx)
         && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Escape))
 }
 

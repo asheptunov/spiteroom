@@ -142,6 +142,9 @@ impl RpeApp {
                     },
                 );
             }
+            if matches!(action, Action::Back | Action::Forward) {
+                v2::travel(self, ctx, action == Action::Forward);
+            }
             if action == Action::ToggleDebugOverlay {
                 self.debug_overlay = !self.debug_overlay;
             }
@@ -282,6 +285,8 @@ impl RpeApp {
                     self.preview_state.zoom_mut().zoom_by(zoom::KEY_STEP, None)
                 }
                 Action::ToggleDebugOverlay
+                | Action::Back
+                | Action::Forward
                 | Action::InterfaceLarger
                 | Action::InterfaceSmaller
                 | Action::OpenImport
