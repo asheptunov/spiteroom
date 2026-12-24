@@ -234,7 +234,7 @@ pub(super) fn show(app: &mut RpeApp, ctx: &Context) {
                 })
             });
         } else {
-            let cmd = if pending.is_none() && ctx.memory(|m| m.focused().is_none()) {
+            let cmd = if pending.is_none() && tiles::owns_keys(ctx) {
                 crate::keymap::grid::read(ctx, &app.settings_flow.keymap)
             } else {
                 None
@@ -286,7 +286,7 @@ pub(super) fn show(app: &mut RpeApp, ctx: &Context) {
             }
         });
     } else if back {
-        if esc && tiles::clear(ctx) {
+        if esc && tiles::release(ctx) {
             ctx.request_repaint();
             return;
         }

@@ -57,7 +57,7 @@ Use one material and motion system for lenses, toolbars, buttons, menus and pane
 
 **Input and accessibility.** Every action must work without hover. On touch, tapping the matte can reveal controls and tapping a lens opens it. Preserve canvas gestures for the current tool. Pencil hover is optional. Provide generous hit areas, visible keyboard focus, accessible names, predictable traversal, numeric entry and text or shape cues alongside color. Support reduced motion and reduced transparency. At narrow widths move controls below the work or use a scrollable surface so the subject and active value remain visible. Verify with keyboard alone, Narrator, VoiceOver and direct touch.
 
-**Keyboard position and selection.** In the Gallery and the Photos lens, moving the cursor never changes the selection. This differs from Lightroom, Windows Explorer and Finder on purpose (#617). An outline marks the keyboard position (the cursor). A fill marks selected photos. In the Gallery and the Photos lens the cursor is also the focused tile. Cmd replaces Ctrl on macOS.
+**Keyboard position and selection.** In the Gallery, the Photos lens, Collections and Import, moving the cursor never changes the selection. This differs from Lightroom, Windows Explorer and Finder on purpose (#617). One soft outline marks the keyboard position (the cursor). It is see-through, catches the pointer's light like a lens edge and keeps at least 3:1 contrast. A fill marks selected photos. The cursor is also the focused tile, so a tile never gets the general focus ring as well. Cmd replaces Ctrl on macOS.
 
 | Keys | Result |
 | --- | --- |
@@ -74,7 +74,9 @@ A run adds photos when it starts on an unselected one and removes them when it s
 
 Ratings, flags, labels, tags, Delete and Export act on the selection, or on the cursor photo when nothing is selected. An open photo that is not selected is always acted on alone. When the open photo is the only one selected, stepping to another selects that one instead. Rating, flag and label keys work with a button or lens focused, and not while typing or with a menu open. With a photo open, Left and Right always step it. Space zooms until you Tab into the Photos lens or use another of these keys there. In the Photos lens a thin outline marks the open photo when it is neither selected nor at the cursor, and only Enter, a click or Left and Right change which photo is open.
 
-The Import grid keeps its own rules: arrows highlight one photo, Shift extends and Ctrl moves alone. Enter checks or unchecks the highlighted photos and there is no rating.
+In Collections, selecting a card selects every photo in it, and a card is filled when all its photos are selected. Enter or a double-click opens the collection with nothing selected and the cursor on its first photo. Back returns to its card. Rating keys act on selected photos only, never on the card at the cursor.
+
+In Import, the same keys highlight photos, and only checks decide what is imported. Enter works like a click on the checkbox at the cursor: it checks or unchecks that photo, or the whole highlighted group when the photo is in it. The cursor passes over photos that are already in the catalog. There is no rating.
 
 ## Behavior by task
 

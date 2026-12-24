@@ -1,53 +1,56 @@
 //! Import highlights describe the next action. Checks alone drive the importer.
 use super::*;
+use crate::v2_library::picks::{Focus, Item, Pick, Picks};
 use egui::{vec2, Color32, Id, Rect, Response, Sense, Stroke, StrokeKind, Ui};
-use std::collections::BTreeSet;
 
 #[derive(Clone, Default)]
 struct Highlights {
-    ids: BTreeSet<usize>,
-    anchor: Option<usize>,
-    cursor: Option<usize>,
+    ids: Vec<usize>,
+    picks: Picks<usize, usize>,
+    focus: Focus<usize>,
     drag: Option<Drag>,
 }
 #[derive(Clone)]
 struct Drag {
-    start: usize,
-    initial: BTreeSet<usize>,
-    remove: bool,
-    end: Option<usize>,
+    how: Pick,
+    end: usize,
+}
+/// The photos that can still be imported. The rest cannot be highlighted.
+fn eligible(ov: &ImportOverlay) -> Vec<usize> {
+    let rows = ov.rows.iter().enumerate();
+    rows.filter_map(|(i, (c, _))| (!c.already_imported).then_some(i))
+        .collect()
 }
 impl Highlights {
-    fn begin(&mut self, i: usize, m: egui::Modifiers) {
-        let start = if m.shift { self.anchor.unwrap_or(i) } else { i };
-        self.anchor = Some(start);
-        self.drag = Some(Drag {
-            start,
-            initial: if m.command {
-                self.ids.clone()
-            } else {
-                BTreeSet::new()
-            },
-            remove: m.command && self.ids.contains(&i),
-            end: None,
-        });
-        self.extend(i);
+    fn pick(&mut self, how: Pick, order: &[usize], i: usize) {
+        let items: Vec<Item<'_, usize, usize>> = order
+            .iter()
+            .map(|n| (*n, std::slice::from_ref(n)))
+            .collect();
+        self.ids = self.picks.pick(how, &self.ids, &items, i);
     }
-    fn extend(&mut self, i: usize) {
+    fn begin(&mut self, ov: &ImportOverlay, i: usize, m: egui::Modifiers) {
+        let how = Pick::clicked(m);
+        self.pick(how, &eligible(ov), i);
+        self.drag = Some(Drag {
+            how: how.dragged(),
+            end: i,
+        });
+    }
+    fn extend(&mut self, ov: &ImportOverlay, i: usize) {
         let Some(drag) = &mut self.drag else { return };
-        if drag.end == Some(i) {
+        if drag.end == i {
             return;
         }
-        self.cursor = Some(i);
-        drag.end = Some(i);
-        self.ids.clone_from(&drag.initial);
-        for n in drag.start.min(i)..=drag.start.max(i) {
-            if drag.remove {
-                self.ids.remove(&n);
-            } else {
-                self.ids.insert(n);
-            }
-        }
+        drag.end = i;
+        let how = drag.how;
+        self.pick(how, &eligible(ov), i);
+    }
+    /// Drop the highlight and keep the position.
+    fn release(&mut self) -> bool {
+        self.drag = None;
+        self.picks.set_cursor(self.picks.cursor());
+        !std::mem::take(&mut self.ids).is_empty()
     }
     fn toggle(&self, ov: &mut ImportOverlay, i: usize) {
         let value = !ov.rows[i].1;
@@ -68,11 +71,18 @@ use keys::keyboard;
 fn key() -> Id {
     Id::new("import highlights")
 }
-pub(super) fn clear(ctx: &egui::Context) -> bool {
-    ctx.data_mut(|d| {
-        d.remove_temp::<Highlights>(key())
-            .is_some_and(|h| !h.ids.is_empty())
-    })
+/// Forget everything, for a new list of files.
+pub(super) fn clear(ctx: &egui::Context) {
+    ctx.data_mut(|d| d.remove::<Highlights>(key()));
+}
+/// Escape. False when nothing was highlighted.
+pub(super) fn release(ctx: &egui::Context) -> bool {
+    ctx.data_mut(|d| d.get_temp_mut_or_default::<Highlights>(key()).release())
+}
+/// Whether the keyboard is free for the grid.
+pub(super) fn owns_keys(ctx: &egui::Context) -> bool {
+    let h = ctx.data(|d| d.get_temp::<Highlights>(key()));
+    h.unwrap_or_default().focus.owns_keys(ctx)
 }
 
 pub(super) fn grid(
@@ -113,6 +123,9 @@ pub(super) fn grid(
         crate::keymap::grid::consume(&ctx);
         keyboard(&mut h, ov, (cols, page), cmd)
     });
+    if target.is_some() {
+        h.focus.want = target;
+    }
     let mut hit = false;
     let stride = cell.y + gap;
     let rows = ov.rows.len().div_ceil(cols);
@@ -141,12 +154,12 @@ pub(super) fn grid(
                     for i in (row * cols)..((row + 1) * cols).min(ov.rows.len()) {
                         let (c, checked) = &ov.rows[i];
                         let dup = c.already_imported;
-                        let (tile, check) = ui
-                            .push_id(i, |ui| {
-                                let marks = (h.ids.contains(&i), h.cursor == Some(i));
-                                paint(ui, thumbs, c, *checked, marks, cell)
-                            })
-                            .inner;
+                        let marks = (h.ids.contains(&i), h.picks.cursor() == Some(i));
+                        let (tile, check) = paint(ui, thumbs, (i, c), *checked, marks, cell);
+                        if h.focus.sync(ui, &tile, i) {
+                            h.picks.set_cursor(Some(i));
+                            ctx.request_repaint();
+                        }
                         let over = ui.rect_contains_pointer(tile.rect);
                         hit |= over;
                         if check.clicked() && !dup {
@@ -159,11 +172,15 @@ pub(super) fn grid(
                                 && !ui.rect_contains_pointer(check.rect)
                                 || tile.clicked() && h.drag.is_none())
                         {
-                            h.begin(i, mods);
+                            h.begin(ov, i, mods);
                             ctx.request_repaint();
                         }
                         if over && (down || release) && h.drag.is_some() {
-                            h.extend(i);
+                            h.extend(ov, i);
+                            // Focus follows the click, as it does the keys.
+                            if release && h.picks.cursor() == Some(i) {
+                                h.focus.take(&tile);
+                            }
                         }
                     }
                 });
@@ -175,21 +192,29 @@ pub(super) fn grid(
         h.drag = None;
     }
     if press && !hit && ui.rect_contains_pointer(bounds.shrink2(vec2(12., 0.))) {
-        h = Highlights::default();
+        h.release();
     }
     ctx.data_mut(|d| d.insert_temp(key(), h));
 }
 fn paint(
     ui: &mut Ui,
     thumbs: &mut ThumbStore,
-    c: &rpe_catalog::ScanCandidate,
+    (i, c): (usize, &rpe_catalog::ScanCandidate),
     checked: bool,
     (selected, cursor): (bool, bool),
     size: egui::Vec2,
 ) -> (Response, Response) {
-    let (rect, r) = ui.allocate_exact_size(size, Sense::click());
+    let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
     let name = c.path.file_name().unwrap_or_default().to_string_lossy();
     let enabled = !c.already_imported;
+    // Named by file, so keyboard focus stays with it as rows scroll. Photos
+    // already in the catalog are passed over.
+    let sense = if enabled {
+        Sense::click()
+    } else {
+        Sense::hover()
+    };
+    let r = ui.interact(rect, Id::new(("import tile", i)), sense);
     r.widget_info(|| {
         egui::WidgetInfo::selected(
             egui::WidgetType::Button,
@@ -318,56 +343,6 @@ fn paint(
     )
 }
 
-#[test]
-fn import_navigation_keeps_checks_independent() {
-    use crate::keymap::grid::{GridAction, Step};
-    let mut flow = crate::import_flow::ImportFlow::new();
-    flow.open();
-    let ov = flow.overlay.as_mut().unwrap();
-    ov.rows = (0..6)
-        .map(|i| {
-            (
-                rpe_catalog::ScanCandidate {
-                    path: format!("{i}.ARW").into(),
-                    file_size: 1,
-                    already_imported: i == 3,
-                },
-                false,
-            )
-        })
-        .collect();
-    let mut h = Highlights::default();
-    for extend in [false, true] {
-        keyboard(
-            &mut h,
-            ov,
-            (3, 2),
-            GridAction::Move {
-                to: Step::By { dx: 1, dy: 0 },
-                extend,
-                keep: false,
-            },
-        );
-    }
-    assert_eq!(h.ids.len(), 2);
-    assert!(!ov.rows.iter().any(|r| r.1));
-    keyboard(&mut h, ov, (3, 2), GridAction::Activate);
-    assert_eq!(ov.rows.iter().filter(|r| r.1).count(), 2);
-    // Ctrl moves the cursor alone, and Ctrl+Shift adds to the highlight.
-    let keys = |to, extend| GridAction::Move {
-        to,
-        extend,
-        keep: true,
-    };
-    keyboard(&mut h, ov, (3, 2), keys(Step::End, false));
-    assert_eq!((h.cursor, h.ids.len()), (Some(5), 2));
-    keyboard(&mut h, ov, (3, 2), GridAction::Toggle);
-    keyboard(&mut h, ov, (3, 2), keys(Step::Home, false));
-    assert_eq!((h.cursor, h.ids.len()), (Some(0), 3));
-    keyboard(&mut h, ov, (3, 2), keys(Step::By { dx: 1, dy: 0 }, true));
-    assert!(h.ids.contains(&5) && h.ids.contains(&1));
-    keyboard(&mut h, ov, (3, 2), GridAction::All);
-    assert_eq!(h.ids.len(), 5);
-    keyboard(&mut h, ov, (3, 2), GridAction::Activate);
-    assert!(!ov.rows.iter().any(|r| r.1));
-}
+#[cfg(test)]
+#[path = "ui_import_tiles_tests.rs"]
+mod tests;
