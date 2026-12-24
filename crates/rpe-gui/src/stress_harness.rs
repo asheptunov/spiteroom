@@ -84,6 +84,7 @@ pub(crate) fn input(app: &mut RpeApp, ctx: &egui::Context, raw: &mut egui::RawIn
         return;
     };
     if h.entered != Some((cycle, phase)) {
+        h.metrics.phase_ended();
         h.leave(app);
         h.enter(app, ctx, cycle, phase);
         h.entered = Some((cycle, phase));

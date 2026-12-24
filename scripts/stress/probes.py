@@ -4,11 +4,15 @@ Windows reads the process counters and the per-process "GPU Process Memory" and
 "GPU Engine" performance counters. macOS reads `ps`, and the whole device's GPU
 figures from `ioreg`, because it offers no per-process ones. A value that cannot
 be read is left empty, never reported as zero.
+
+`Stalls` and `pc_load` describe the whole PC, so a frozen window can be told
+apart from a PC on which nothing ran.
 """
 
 import re
 import subprocess
 import sys
+import threading
 import time
 
 MIB = 1024 * 1024
@@ -64,6 +68,82 @@ def windows_locked():
         wts.WTSFreeMemory(buffer)
 
 
+class Stalls:
+    """How late a thread that only sleeps wakes up. It touches neither the app
+    nor the GPU, so a long delay means other programs were held up too."""
+
+    BEAT_SECONDS = 0.1
+
+    def __init__(self, clock=time.monotonic):
+        self.clock = clock
+        self.lock = threading.Lock()
+        self.last = clock()
+        self.worst = 0.0
+        self.closed = threading.Event()
+
+    def start(self):
+        threading.Thread(target=self.watch, daemon=True).start()
+        return self
+
+    def watch(self):
+        while not self.closed.wait(self.BEAT_SECONDS):
+            self.beat()
+
+    def beat(self):
+        with self.lock:
+            now = self.clock()
+            self.worst = max(self.worst, now - self.last - self.BEAT_SECONDS)
+            self.last = now
+
+    def take(self):
+        """The longest delay since the last call, in seconds."""
+        with self.lock:
+            worst, self.worst = self.worst, 0.0
+        return round(worst, 1)
+
+    def close(self):
+        self.closed.set()
+
+
+def pc_load():
+    """A function returning the whole PC's CPU use since its last call and its
+    free memory. Both are empty outside Windows."""
+    if sys.platform != "win32":
+        return lambda: {"pc_cpu_percent": "", "pc_free_mib": ""}
+    import ctypes
+    from ctypes import wintypes
+
+    class Memory(ctypes.Structure):
+        _fields_ = [("length", wintypes.DWORD), ("load", wintypes.DWORD)] + [
+            (name, ctypes.c_uint64)
+            for name in "total free page_total page_free virtual_total virtual_free extra".split()
+        ]
+
+    kernel = ctypes.WinDLL("kernel32")
+    kernel.GetSystemTimes.argtypes = [ctypes.POINTER(wintypes.FILETIME)] * 3
+    kernel.GlobalMemoryStatusEx.argtypes = [ctypes.POINTER(Memory)]
+    previous = None
+
+    def load():
+        nonlocal previous
+        percent = free = None
+        times = [wintypes.FILETIME() for _ in range(3)]
+        if kernel.GetSystemTimes(*(ctypes.byref(t) for t in times)):
+            # Kernel time includes idle time.
+            idle, system, user = ((t.dwHighDateTime << 32) + t.dwLowDateTime for t in times)
+            if previous and system + user > previous[1]:
+                spent = system + user - previous[1]
+                percent = 100 * (1 - (idle - previous[0]) / spent)
+            previous = (idle, system + user)
+        memory = Memory()
+        memory.length = ctypes.sizeof(memory)
+        if kernel.GlobalMemoryStatusEx(ctypes.byref(memory)):
+            free = memory.free / MIB
+        return {"pc_cpu_percent": rounded(percent), "pc_free_mib": rounded(free)}
+
+    return load
+
+
 class MacProbe:
     def __init__(self, pid):
         self.pid = pid
@@ -95,6 +175,7 @@ class MacProbe:
             "gpu_shared_mib": rounded(memory),
             "gpu_percent": rounded(percent),
             "gpu_adapters": "whole device",
+            "pc_gpu_dedicated_mib": "",
         }
 
     def close(self):
@@ -215,6 +296,8 @@ def windows_probe(pid):
             dedicated = self.array(prefix + r"\Dedicated Usage")
             shared = self.array(prefix + r"\Shared Usage")
             engines = self.array(rf"\GPU Engine(pid_{pid}_*)\Utilization Percentage")
+            # Every program's use, to show when another one fills the card.
+            everyone = self.array(r"\GPU Adapter Memory(*)\Dedicated Usage")
             adapters = {
                 match.group(1)
                 for name, value in dedicated + shared
@@ -229,6 +312,7 @@ def windows_probe(pid):
                 "gpu_shared_mib": rounded(total(shared)),
                 "gpu_percent": rounded(max((v for _, v in engines), default=None)),
                 "gpu_adapters": " ".join(sorted(adapters)),
+                "pc_gpu_dedicated_mib": rounded(total(everyone)),
             }
 
         def close(self):
