@@ -1198,6 +1198,10 @@ pub struct DevelopSettings {
     /// a brightness edge. Older continuous Color edits opt in on adjustment.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub limit_edge_tint: bool,
+    /// Use full box luminance extrema and smooth chroma-aware edge gating
+    /// during native Color NR to eliminate block-grid halo artifacts (#480).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub smooth_halo_guard: bool,
 
     /// V2 protection for small color transitions under Color NR, 0..=100.
     #[serde(
@@ -1306,6 +1310,7 @@ impl Default for DevelopSettings {
             smooth_color_steps: false,
             smooth_edge_support: false,
             limit_edge_tint: false,
+            smooth_halo_guard: false,
             color_detail: default_nr_midpoint(),
             color_smoothness: default_nr_midpoint(),
             luma_nr: 0.0,
@@ -1390,6 +1395,7 @@ pub fn reset_defaults(edit: &DevelopSettings) -> DevelopSettings {
         smooth_color_steps: edit.smooth_color_steps,
         smooth_edge_support: edit.smooth_edge_support,
         limit_edge_tint: edit.limit_edge_tint,
+        smooth_halo_guard: edit.smooth_halo_guard,
         smooth_mottling: edit.smooth_mottling,
         smooth_bayer_shadows: edit.smooth_bayer_shadows,
         bounded_sharpen: edit.bounded_sharpen,
@@ -1547,6 +1553,9 @@ impl DevelopSettings {
         if self.process_version == ProcessVersion::V2 {
             if self.smooth_color_steps {
                 self.limit_edge_tint = true;
+                if self.smooth_edge_support {
+                    self.smooth_halo_guard = true;
+                }
             }
             self.protect_color_fringes = true;
             self.preserve_point_colors = true;

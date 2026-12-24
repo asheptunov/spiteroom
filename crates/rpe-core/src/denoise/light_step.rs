@@ -4,6 +4,52 @@
 use super::{DenoisePlanes, EdgeGuard, SCALE};
 use crate::render::smoothstep;
 
+#[inline]
+fn d2(u: f32, v: f32) -> f32 {
+    (u - v).powi(2)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn local_support(
+    p: &DenoisePlanes,
+    (x, y): (usize, usize),
+    (ix, iy): (usize, usize),
+    [l, cr, cb]: [f32; 3],
+    threshold: f32,
+    noise: f32,
+    smooth_halo: bool,
+    need_power: bool,
+) -> (f32, [f32; 2], f32, f32) {
+    let u = (x as f32 - 1.5) / SCALE as f32;
+    let v = (y as f32 - 1.5) / SCALE as f32;
+    let mut support = 0.;
+    let mut sum = [0.; 2];
+    let mut power = 0.;
+    let mut different = 0.;
+    for j in iy.saturating_sub(2)..=(iy + 2).min(p.qh - 1) {
+        let wy = (1. - d2(j as f32, v) / 6.25).max(0.);
+        for i in ix.saturating_sub(2)..=(ix + 2).min(p.qw - 1) {
+            let k = j * p.qw + i;
+            let spatial = wy * (1. - d2(i as f32, u) / 6.25).max(0.);
+            let error = d2(p.y[k], l) / threshold;
+            different += spatial * (error - 1.).clamp(0., 1.);
+            let chroma_err = if smooth_halo {
+                (d2(p.raw_cr[k], cr) + d2(p.raw_cb[k], cb)) / (36. * noise)
+            } else {
+                0.
+            };
+            let w = spatial * (1. - error * 3.).max(0.).powi(2) * (1. - chroma_err).max(0.);
+            support += w;
+            if need_power {
+                power += w * (p.raw_cr[k].powi(2) + p.raw_cb[k].powi(2));
+            }
+            sum[0] += w * p.raw_cr[k];
+            sum[1] += w * p.raw_cb[k];
+        }
+    }
+    (support, sum, power, different)
+}
+
 impl EdgeGuard {
     /// At a brightness step, a quarter-resolution block can sample more
     /// of the bright surface at red sites than at blue sites. Use nearby
@@ -21,7 +67,6 @@ impl EdgeGuard {
         let (ix, iy) = (x / SCALE, y / SCALE);
         let k = iy * p.qw + ix;
         let threshold = (0.16 * l.max(0.) + 0.01).powi(2) + 36. * noise;
-        let d2 = |u: f32, v: f32| (u - v).powi(2);
         let drift = d2(p.raw_cr[k], target[0]) + d2(p.raw_cb[k], target[1]);
         // Broad chroma drift is reliable on clean captures. For a noisy
         // source, require stronger evidence before replacing its denoised
@@ -30,47 +75,43 @@ impl EdgeGuard {
         let light = d2(p.y[k], l);
         let same_light = light < threshold;
         let smooth = self.smooth_edge_support;
+        let smooth_halo = smooth && self.smooth_halo_guard;
         let anchored = !smooth && self.fade > 0. && self.fade < 1.;
-        // Either a drifting color prediction or a block on the other side
-        // of the step can justify a correction. A tiny sensor change must
-        // not switch the entire correction on. Tint has its own evidence.
-        if smooth {
-            if self.tint_strength == 0. && drift <= 0.15 * floor && light <= 0.35 * threshold {
+        // Legacy edits keep the single-cell early exit; revised edits check
+        // the O(1) supercell luminance extrema first so 4×4 noise never punches
+        // holes inside a fading halo.
+        if !smooth_halo {
+            if smooth {
+                if self.tint_strength == 0. && drift <= 0.15 * floor && light <= 0.35 * threshold {
+                    return None;
+                }
+            } else if self.fade == 0. && drift < floor && same_light {
                 return None;
             }
-        } else if self.fade == 0. && drift < floor && same_light {
-            return None;
         }
-        // A strong Color amount can spread a cast well beyond the
-        // immediate transition. Check coarse luminance around each scale.
-        let peak =
-            super::light_ranges::peak_distance(self.ranges.as_deref(), p, ix, iy, l, threshold);
+        let peak = super::light_ranges::peak_distance(
+            self.ranges.as_deref(),
+            p,
+            ix,
+            iy,
+            l,
+            threshold,
+            smooth_halo,
+        );
         let full = peak > threshold;
         if !full && (!smooth || peak <= 0.5 * threshold) {
             return None;
         }
-        let u = (x as f32 - 1.5) / SCALE as f32;
-        let v = (y as f32 - 1.5) / SCALE as f32;
-        let mut support = 0.;
-        let mut sum = [0.; 2];
-        let mut power = 0.;
-        let mut different = 0.;
-        for j in iy.saturating_sub(2)..=(iy + 2).min(p.qh - 1) {
-            let wy = (1. - d2(j as f32, v) / 6.25).max(0.);
-            for i in ix.saturating_sub(2)..=(ix + 2).min(p.qw - 1) {
-                let k = j * p.qw + i;
-                let spatial = wy * (1. - d2(i as f32, u) / 6.25).max(0.);
-                let error = d2(p.y[k], l) / threshold;
-                different += spatial * (error - 1.).clamp(0., 1.);
-                let w = spatial * (1. - error * 3.).max(0.).powi(2);
-                support += w;
-                if self.tint_strength > 0. {
-                    power += w * (p.raw_cr[k].powi(2) + p.raw_cb[k].powi(2));
-                }
-                sum[0] += w * p.raw_cr[k];
-                sum[1] += w * p.raw_cb[k];
-            }
-        }
+        let (support, sum, power, different) = local_support(
+            p,
+            (x, y),
+            (ix, iy),
+            [l, cr, cb],
+            threshold,
+            noise,
+            smooth_halo,
+            self.tint_strength > 0.,
+        );
         if support <= 1. {
             return None;
         }
@@ -91,7 +132,14 @@ impl EdgeGuard {
             let delta = [sum[0] / support - target[0], sum[1] / support - target[1]];
             let motion = delta[0] * delta[0] + delta[1] * delta[1];
             let dot = (cr - target[0]) * delta[0] + (cb - target[1]) * delta[1];
-            let strength = ((motion - floor) / (noise + floor)).clamp(0., 1.);
+            let strength = if smooth_halo {
+                // The 5×5 same-side neighborhood averages ~10 quarter-res cells,
+                // so a coherent halo well below single-cell `floor` is still real
+                // and must not rebound as a detached ghost band farther out.
+                ((motion - 0.15 * floor) / (0.35 * noise + 0.85 * floor)).clamp(0., 1.)
+            } else {
+                ((motion - floor) / (noise + floor)).clamp(0., 1.)
+            };
             // A one-code change can turn a tiny replacement around. Limit
             // how much that can suppress a larger ordinary Color correction.
             let mut denom = motion + floor;
@@ -117,11 +165,10 @@ impl EdgeGuard {
         // threshold. A block can straddle a saturated stripe and match
         // the diluted target even when its same-side neighbors agree.
         let gate = if smooth {
-            // A larger replacement also needs proportionally stronger
-            // evidence before the drift alone can fully enable it.
             let motion = delta[0].powi(2) + delta[1].powi(2);
             let upper = floor.max(0.5 * scale * motion);
-            smoothstep(0.15 * floor, upper, drift).max(smoothstep(
+            let evidence = if smooth_halo { motion } else { drift };
+            smoothstep(0.15 * floor, upper, evidence).max(smoothstep(
                 0.35 * threshold,
                 threshold,
                 light,
