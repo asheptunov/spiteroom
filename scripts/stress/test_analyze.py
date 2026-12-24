@@ -62,6 +62,45 @@ class Judge(unittest.TestCase):
         # A locked session paints rarely, so its gaps say nothing.
         self.assertEqual(analyze.judge({**DONE, "screen_locked": True}, rows), [])
 
+    def test_freezes_are_read_from_the_apps_own_rows(self):
+        # The driver missed eight seconds of a window that kept painting.
+        painted = run()
+        samples = painted[:23] + painted[31:]
+        self.assertIn("froze", analyze.judge(DONE, samples)[0])
+        self.assertEqual(analyze.judge(DONE, samples, painted), [])
+
+    def test_a_freeze_says_whether_the_whole_pc_stalled(self):
+        def judge(stall):
+            painted, samples = run(), run()
+            for row in painted + samples:
+                late = 5 if float(row["elapsed_s"]) >= 30 else 0
+                row["elapsed_s"] = str(float(row["elapsed_s"]) + late)
+                row["unix_s"] = str(1000 + float(row["elapsed_s"]))
+                row["sampled_unix_s"], row["pc_stall_s"] = row["unix_s"], "0.0"
+            samples[30]["pc_stall_s"] = stall
+            return analyze.judge(DONE, samples, painted)
+
+        # Either way the run fails.
+        self.assertIn("the whole PC stalled during 1 of them", judge("4.8")[0])
+        self.assertIn("the whole PC stalled during 0 of them", judge("0.2")[0])
+
+    def test_app_rows_leave_out_the_done_line_and_a_cut_row(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder, "app.csv")
+            self.assertIsNone(analyze.app_rows(path))
+            for end in ("done", "3"):
+                path.write_text(f"elapsed_s,phase\n1,idle\n2,idle\n{end}\n", encoding="utf-8")
+                self.assertEqual([r["elapsed_s"] for r in analyze.app_rows(path)], ["1", "2"])
+
+    def test_a_stall_is_the_delay_beyond_the_sleep_and_is_reported_once(self):
+        now = [0.0]
+        stalls = probes.Stalls(clock=lambda: now[0])
+        for step in (0.1, 4.1, 0.1):
+            now[0] += step
+            stalls.beat()
+        self.assertEqual(stalls.take(), 4.0)
+        self.assertEqual(stalls.take(), 0.0)
+
     def test_every_run_starts_from_the_first_catalog(self):
         with tempfile.TemporaryDirectory() as folder:
             database = Path(folder, "catalog.rpedb")

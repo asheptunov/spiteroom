@@ -64,6 +64,12 @@ impl Metrics {
         self.waiting = Some((Instant::now(), crate::thumbs::decoded(ctx)));
     }
 
+    /// A jump to thumbnails that were already there never gets a new one, so
+    /// the next phase's work must not end its wait.
+    pub(super) fn phase_ended(&mut self) {
+        self.waiting = None;
+    }
+
     pub(super) fn sample(
         &mut self,
         app: &RpeApp,

@@ -33,6 +33,12 @@ SYSTEM_COLUMNS = [
     "gpu_shared_mib",
     "gpu_percent",
     "gpu_adapters",
+    # The whole PC, to explain a freeze.
+    "pc_gpu_dedicated_mib",
+    "pc_cpu_percent",
+    "pc_free_mib",
+    "pc_stall_s",
+    "sampled_unix_s",
 ]
 
 
@@ -132,6 +138,7 @@ def main():
         print(f"started pid {process.pid}; results in {out}", flush=True)
         writer = None
         probe = probes.Probe(process.pid)
+        load, stalls = probes.pc_load(), probes.Stalls().start()
         try:
             while process.poll() is None:
                 time.sleep(1)
@@ -149,7 +156,8 @@ def main():
                 if writer is None:
                     writer = csv.DictWriter(samples, list(row) + SYSTEM_COLUMNS)
                     writer.writeheader()
-                writer.writerow({**row, **system})
+                pc = {**load(), "pc_stall_s": stalls.take(), "sampled_unix_s": round(time.time(), 1)}
+                writer.writerow({**row, **system, **pc})
                 samples.flush()
         finally:
             # Only the process started above.
@@ -157,7 +165,11 @@ def main():
                 process.kill()
             process.wait()
             probe.close()
+            stalls.close()
     _, finished = last_row(app_csv)
+    if app_csv.exists():
+        # Every row the app wrote; `samples.csv` misses some when the PC is busy.
+        shutil.copyfile(app_csv, out / "app.csv")
     outcome = {
         "mode": args.mode,
         "ui": args.ui,
