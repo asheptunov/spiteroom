@@ -19,6 +19,16 @@ pub struct FolderCopy {
     /// How originals are opened. Tests replace it to be slow.
     pub open: Arc<OpenFn>,
     running: Option<Job>,
+    /// The last copy, while its list of files that failed is on screen.
+    pub(crate) problems: Option<Problems>,
+}
+
+/// A finished copy that left files out because of an error.
+pub(crate) struct Problems {
+    copied: usize,
+    total: usize,
+    dir: PathBuf,
+    failed: Vec<(PathBuf, String)>,
 }
 
 impl Default for FolderCopy {
@@ -26,6 +36,7 @@ impl Default for FolderCopy {
         Self {
             open: Arc::new(Source::open),
             running: None,
+            problems: None,
         }
     }
 }
@@ -61,6 +72,7 @@ impl FolderCopy {
             let progress = |n| count.store(n, Ordering::Relaxed);
             rpe_catalog::copy_files(&files, &out, &*open, &stop, &progress)
         });
+        self.problems = None;
         self.running = Some(Job {
             worker: Some(worker),
             cancel,
@@ -105,7 +117,16 @@ impl FolderCopy {
         let finished = |job: &mut Job| job.worker.as_ref().is_some_and(JoinHandle::is_finished);
         let mut job = self.running.take_if(finished)?;
         Some(match job.worker.take()?.join() {
-            Ok(report) => copy_status(&report, &job.dir),
+            Ok(report) => {
+                let status = copy_status(&report, &job.dir);
+                self.problems = (!report.failed.is_empty()).then_some(Problems {
+                    copied: report.copied.len(),
+                    total: job.total,
+                    dir: std::mem::take(&mut job.dir),
+                    failed: report.failed,
+                });
+                status
+            }
             Err(_) => format!("Could not finish copying to {}", job.dir.display()),
         })
     }
@@ -115,6 +136,56 @@ impl FolderCopy {
 pub(crate) fn pump(app: &mut RpeApp) {
     if let Some(status) = app.overlays.copy.poll() {
         app.status = status;
+    }
+}
+
+/// Name every file that failed. The status line has room for one, and New UI
+/// hides it after a few seconds.
+pub(crate) fn show_problems(app: &mut RpeApp, ctx: &egui::Context) {
+    let Some(problems) = &app.overlays.copy.problems else {
+        return;
+    };
+    let mut done = false;
+    let closed = crate::ui_rename::modal(
+        ctx,
+        "Some photos were not copied",
+        |ui| problems.show(ui),
+        |ui| done = ui.button("Close").clicked(),
+    );
+    if done || closed {
+        app.overlays.copy.problems = None;
+    }
+}
+
+impl Problems {
+    fn show(&self, ui: &mut egui::Ui) {
+        let files = count(self.total, "file");
+        ui.label(format!(
+            "Copied {} of {files} to {}.",
+            self.copied,
+            self.dir.display()
+        ));
+        ui.label("Your originals were not changed.");
+        // An unplugged drive fails every file for one reason. Say it once.
+        let mut reasons: Vec<(&str, Vec<&Path>)> = Vec::new();
+        for (path, reason) in &self.failed {
+            match reasons.iter_mut().find(|(known, _)| known == reason) {
+                Some((_, paths)) => paths.push(path),
+                None => reasons.push((reason, vec![path])),
+            }
+        }
+        for (reason, paths) in reasons {
+            ui.add_space(8.);
+            ui.strong(format!(
+                "{} not copied: {reason}",
+                count(paths.len(), "file")
+            ));
+            for path in paths {
+                let name = path.file_name().unwrap_or_default().display().to_string();
+                ui.add(egui::Label::new(name).truncate())
+                    .on_hover_text(path.display().to_string());
+            }
+        }
     }
 }
 
