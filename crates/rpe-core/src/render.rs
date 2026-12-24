@@ -574,6 +574,8 @@ pub struct CpuRenderer {
     pub histogram_bins: usize,
     /// Verified local profile for this decoded RAW. Ignored for built-in looks.
     pub dcp: Option<std::sync::Arc<crate::dcp::ResolvedProfile>>,
+    /// Verified local creative XMP look for a V2 DCP edit. Ignored otherwise.
+    pub creative_look: Option<std::sync::Arc<crate::dcp::ResolvedLook>>,
     /// The look/slider-response constants the pipeline renders with. The
     /// default is the committed Lightroom-parity fit; only the calibration
     /// fitter (`examples/calibrate.rs`) supplies anything else.
@@ -585,6 +587,7 @@ impl Default for CpuRenderer {
         CpuRenderer {
             histogram_bins: 256,
             dcp: None,
+            creative_look: None,
             calibration: Calibration::default(),
         }
     }
@@ -2541,6 +2544,36 @@ impl<'a> DisplayPipeline<'a> {
         } else {
             None
         };
+        let creative = if let Some(look_id) = settings.creative_look {
+            if settings.process_version != ProcessVersion::V2
+                || !matches!(settings.profile, Profile::Dcp(_))
+            {
+                return Err(CoreError::Profile(
+                    "A creative look requires V2 and a local camera profile.".into(),
+                ));
+            }
+            let resolved = renderer
+                .creative_look
+                .as_deref()
+                .filter(|r| r.id() == look_id)
+                .ok_or_else(|| {
+                    CoreError::Profile(
+                        "The selected creative look is unavailable. Select it again.".into(),
+                    )
+                })?;
+            Some(resolved.look())
+        } else {
+            None
+        };
+        let mut dcp = dcp;
+        if let (Some(transform), Some(cl)) = (dcp.as_mut(), creative) {
+            transform.attach_creative_look(&cl.table);
+        }
+        let creative_curve = creative.map(|cl| {
+            let xs: Vec<f32> = cl.tone_curve.iter().map(|p| p[0]).collect();
+            let ys: Vec<f32> = cl.tone_curve.iter().map(|p| p[1]).collect();
+            MonotoneSpline::new(&xs, &ys)
+        });
         // The profile's own curve always wins, even for a hand-edited recipe.
         let camera_tone =
             settings.dcp_camera_tone && dcp.as_ref().is_some_and(|p| !p.prepared.has_tone_curve());
@@ -2587,8 +2620,11 @@ impl<'a> DisplayPipeline<'a> {
             cam2rgb = color::mat3_mul(&[weights, weights, weights], &cam2rgb);
         }
         let slider_tone = ToneCurve::from_settings(settings, calib);
-        let has_sliders = slider_tone.is_some() || dehaze_amount != 0.;
+        let has_sliders = creative_curve.is_some() || slider_tone.is_some() || dehaze_amount != 0.;
         let adjust = |mut value: f32| {
+            if let Some(curve) = &creative_curve {
+                value = curve.eval(value).clamp(0.0, 1.0);
+            }
             if dehaze_amount != 0.0 {
                 value = if dehaze_amount > 0.0 {
                     ((value - dehaze_amount) / (1.0 - dehaze_amount)).clamp(0.0, 1.0)

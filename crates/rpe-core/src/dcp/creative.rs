@@ -5,6 +5,8 @@ use super::{validate_curve, HsvTable};
 use crate::{CoreError, Result};
 use roxmltree::{Document, Node, ParsingOptions};
 use std::collections::HashSet;
+use std::io::Read;
+use std::path::Path;
 
 const META: &str = "adobe:ns:meta/";
 const RDF: &str = "http://www.w3.org/1999/02/22-rdf-syntax-ns#";
@@ -33,6 +35,26 @@ pub struct CreativeLook {
 impl CreativeLook {
     /// Callers reading a file can stop at one byte past this limit.
     pub const MAX_BYTES: usize = 4 * 1024 * 1024;
+
+    /// Read one explicitly selected XMP look, capped even if the file grows.
+    pub fn read(path: &Path) -> Result<Self> {
+        Self::parse(&Self::read_bytes(path)?)
+    }
+
+    /// Read one snapshot for hashing, validation and local registration.
+    pub fn read_bytes(path: &Path) -> Result<Vec<u8>> {
+        let file = std::fs::File::open(path)?;
+        if !file.metadata()?.is_file() {
+            return Err(invalid("expected a regular file"));
+        }
+        let mut bytes = Vec::new();
+        file.take(Self::MAX_BYTES as u64 + 1)
+            .read_to_end(&mut bytes)?;
+        if bytes.len() > Self::MAX_BYTES {
+            return Err(invalid("look exceeds 4 MiB"));
+        }
+        Ok(bytes)
+    }
 
     /// Parse a standalone UTF-8 look without resolving files or external entities.
     pub fn parse(bytes: &[u8]) -> Result<Self> {

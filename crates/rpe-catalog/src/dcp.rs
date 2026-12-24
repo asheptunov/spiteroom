@@ -41,6 +41,8 @@ pub enum ProfileError {
     Io(#[from] io::Error),
     #[error("Unable to use the camera profile. {0}")]
     Invalid(#[from] CoreError),
+    #[error("{0}")]
+    Look(#[from] crate::look::LookError),
 }
 
 type Result<T> = std::result::Result<T, ProfileError>;
@@ -60,8 +62,19 @@ pub fn renderer_for(
         }
         _ => None,
     };
+    let creative_look = if settings.creative_look.is_some() {
+        let catalog_path = catalog.ok_or_else(|| {
+            ProfileError::Look(crate::look::LookError::Missing(
+                settings.creative_look.unwrap(),
+            ))
+        })?;
+        crate::look::LookStore::for_catalog(catalog_path).resolve(settings)?
+    } else {
+        None
+    };
     Ok(CpuRenderer {
         dcp,
+        creative_look,
         ..Default::default()
     })
 }

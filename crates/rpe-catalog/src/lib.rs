@@ -18,6 +18,7 @@ pub mod file_ops;
 pub mod history;
 pub mod import;
 pub mod integrity;
+pub mod look;
 pub mod management;
 mod migration;
 pub mod model;

@@ -344,6 +344,71 @@ fn profile_survives_reopen_on_its_own_version() {
     assert!(out.image.rgba[0] > 0);
 }
 
+#[test]
+fn look_store_binds_verifies_detects_tamper_and_renders_over_dcp() {
+    use rpe_catalog::look::{LookError, LookStore};
+    const SYNTH_LOOK: &str = concat!(
+        r#"<x:xmpmeta xmlns:x="adobe:ns:meta/"><r:RDF xmlns:r="http://www.w3.org/1999/02/22-rdf-syntax-ns#">"#,
+        r#"<r:Description xmlns:c="http://ns.adobe.com/camera-raw-settings/1.0/" r:about="" "#,
+        r#"c:PresetType="Look" c:UUID="0123456789abcdef0123456789abcdef" "#,
+        r#"c:CameraProfile="Adobe Standard" c:SupportsAmount="False" c:SupportsColor="True" "#,
+        r#"c:SupportsMonochrome="False" c:SupportsNormalDynamicRange="True" "#,
+        r#"c:SupportsSceneReferred="True" c:SupportsOutputReferred="False" c:HasSettings="True" "#,
+        r#"c:LookTable="ACCD0147DEBEDA3BD685F6F8A552ABB8" "#,
+        r#"c:Table_ACCD0147DEBEDA3BD685F6F8A552ABB8="z1000KZk$uBRLy1efW)3=X0ezsWAg4hUF71D9e[5P1">"#,
+        r#"<c:Name><r:Alt><r:li xml:lang="x-default">Synthetic Look</r:li></r:Alt></c:Name>"#,
+        r#"<c:ToneCurvePV2012><r:Seq><r:li>0, 0</r:li><r:li>128, 118</r:li><r:li>255, 255</r:li></r:Seq></c:ToneCurvePV2012>"#,
+        r#"</r:Description></r:RDF></x:xmpmeta>"#,
+    );
+
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("catalog.rpedb");
+    let look_src = dir.path().join("look.xmp");
+    fs::write(&look_src, SYNTH_LOOK).unwrap();
+    let dcp_src = dir.path().join("base.dcp");
+    fs::write(&dcp_src, fixture(true, "Test Camera")).unwrap();
+
+    let look_store = LookStore::for_catalog(&db);
+    let mut settings = DevelopSettings::default();
+    assert!(matches!(
+        look_store.bind(&mut settings, &look_src),
+        Err(LookError::RequiresV2)
+    ));
+    settings.upgrade_process();
+    assert!(matches!(
+        look_store.bind(&mut settings, &look_src),
+        Err(LookError::RequiresDcp)
+    ));
+    ProfileStore::for_catalog(&db)
+        .bind(&mut settings, &input(), &dcp_src)
+        .unwrap();
+    let id = look_store.bind(&mut settings, &look_src).unwrap();
+    assert_eq!(settings.creative_look, Some(id));
+    assert_eq!(look_store.name(id).unwrap(), "Synthetic Look");
+    assert_eq!(
+        look_store.available().unwrap(),
+        vec![(id, "Synthetic Look".into())]
+    );
+    assert!(look_store.resolve(&settings).unwrap().is_some());
+
+    // Tampered file fails closed with LookError::Changed.
+    let stored = dir.path().join("xmp-looks").join(format!("{id}.xmp"));
+    let mut bytes = fs::read(&stored).unwrap();
+    bytes.push(b' ');
+    fs::write(&stored, &bytes).unwrap();
+    assert!(matches!(
+        look_store.resolve(&settings),
+        Err(LookError::Changed(bad)) if bad == id
+    ));
+
+    // Missing file fails closed with LookError::Missing.
+    fs::remove_file(&stored).unwrap();
+    assert!(matches!(
+        look_store.resolve(&settings),
+        Err(LookError::Missing(missing)) if missing == id
+    ));
+}
+
 #[cfg(unix)]
 #[test]
 fn reject_symlinked_store_and_entries() {
