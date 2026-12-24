@@ -57,6 +57,21 @@ Use one material and motion system for lenses, toolbars, buttons, menus and pane
 
 **Input and accessibility.** Every action must work without hover. On touch, tapping the matte can reveal controls and tapping a lens opens it. Preserve canvas gestures for the current tool. Pencil hover is optional. Provide generous hit areas, visible keyboard focus, accessible names, predictable traversal, numeric entry and text or shape cues alongside color. Support reduced motion and reduced transparency. At narrow widths move controls below the work or use a scrollable surface so the subject and active value remain visible. Verify with keyboard alone, Narrator, VoiceOver and direct touch.
 
+**Keyboard position and selection.** The Gallery, the Photos lens and the Import grid follow Windows Explorer and Finder. An outline marks the keyboard position (the cursor). A fill marks selected photos. In the Gallery and the Photos lens the cursor is also the focused tile. Cmd replaces Ctrl on macOS.
+
+| Keys | Result |
+| --- | --- |
+| Arrows, Home, End, Page Up, Page Down | Move and select that photo alone |
+| Shift + those | Select from the anchor to the cursor |
+| Ctrl + those | Move the cursor and keep the selection |
+| Ctrl + Shift + those | Add the range to the selection |
+| Space, Ctrl + Space | Add or remove the cursor photo |
+| Enter | Open the cursor photo, keeping a selection that holds it |
+| Escape | Clear the selection and keep the cursor |
+| Ctrl + A | Select everything and keep the cursor |
+
+Rating, flag and label keys act on the selection, or on the cursor photo when nothing is selected. They work with a button or lens focused, and not while typing or with a menu open. With a photo open, Left, Right and Space keep stepping and zooming until you use another of these keys in the Photos lens or Tab into it. In Import, Enter checks or unchecks the highlighted photos and there is no rating.
+
 ## Behavior by task
 
 ### Browse, compare and cull

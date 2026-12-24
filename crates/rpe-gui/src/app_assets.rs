@@ -7,17 +7,38 @@
 use super::*;
 
 impl RpeApp {
-    /// Which assets a cull keystroke targets: the whole multi-selection when
-    /// there is one, otherwise just the active photo. Keeps single-select
-    /// behavior identical to before while letting a Shift/Cmd selection be
-    /// rated or flagged in one keystroke.
+    /// Which assets a cull keystroke targets: the selection, or the photo at
+    /// the cursor when nothing is selected.
     pub(crate) fn cull_targets(&self) -> Vec<AssetId> {
         let sel = self.session.selection();
-        if sel.len() > 1 {
-            sel.to_vec()
-        } else {
-            self.session.active_id().into_iter().collect()
+        if !sel.is_empty() {
+            return sel.to_vec();
         }
+        let visible = |id: &AssetId| {
+            self.asset(*id).is_some_and(|a| {
+                self.session.module() == Module::Develop
+                    || self.browse.library_filter().is_none_or(|f| f.matches(a))
+                        && self.browse.cull_filter().matches(a)
+            })
+        };
+        self.session
+            .cursor()
+            .filter(visible)
+            .or_else(|| self.session.active_id())
+            .into_iter()
+            .collect()
+    }
+
+    /// The photo that decides whether a repeated mark clears: the cursor's if
+    /// it is a target, else the active one.
+    pub(crate) fn mark_anchor(&self) -> Option<&Asset> {
+        let targets = self.cull_targets();
+        [self.session.cursor(), self.session.active_id()]
+            .into_iter()
+            .flatten()
+            .find(|id| targets.contains(id))
+            .or_else(|| targets.first().copied())
+            .and_then(|id| self.asset(id))
     }
 
     /// The photos a delete acts on: the whole multi-selection, or the active
@@ -31,25 +52,14 @@ impl RpeApp {
         }
     }
 
-    /// Batch star rating with toggle semantics decided by the active (primary)
-    /// photo: pressing the value it already has clears the whole selection to
+    /// Batch star rating with toggle semantics decided by
+    /// [`Self::mark_anchor`]: pressing the value it already has clears the whole selection to
     /// 0, otherwise every selected photo gets `stars` (Lightroom behavior).
     /// Returns the rating actually applied, for the caller's feedback toast.
     pub(crate) fn rate_selection(&mut self, stars: u8) -> u8 {
-        let before = v2_library::capture(self);
-        let anchor = self
-            .session
-            .active_id()
-            .and_then(|id| self.asset(id))
-            .map(|a| a.cull.rating)
-            .unwrap_or(0);
+        let anchor = self.mark_anchor().map(|a| a.cull.rating).unwrap_or(0);
         let new = if anchor == stars { 0 } else { stars };
-        crate::bulk::save(self, |app| {
-            for id in app.cull_targets() {
-                app.set_rating(id, new);
-            }
-        });
-        v2_library::record(self, before);
+        v2_library::mark_photos(self, &self.cull_targets(), Action::Rate(new));
         new
     }
 
@@ -59,11 +69,8 @@ impl RpeApp {
     /// Independent of the star rating — neither field reads or writes the other.
     /// Returns the label actually applied, for the caller's feedback toast.
     pub(crate) fn label_selection(&mut self, label: ColorLabel) -> ColorLabel {
-        let before = v2_library::capture(self);
         let anchor = self
-            .session
-            .active_id()
-            .and_then(|id| self.asset(id))
+            .mark_anchor()
             .map(|a| a.cull.label)
             .unwrap_or(ColorLabel::None);
         let new = if anchor == label {
@@ -71,25 +78,14 @@ impl RpeApp {
         } else {
             label
         };
-        crate::bulk::save(self, |app| {
-            for id in app.cull_targets() {
-                app.set_label(id, new);
-            }
-        });
-        v2_library::record(self, before);
+        v2_library::mark_photos(self, &self.cull_targets(), Action::Label(new));
         new
     }
 
     /// Apply a flag to every selected photo (or the active one when there is no
     /// multi-selection).
     pub(crate) fn flag_selection(&mut self, flag: Flag) {
-        let before = v2_library::capture(self);
-        crate::bulk::save(self, |app| {
-            for id in app.cull_targets() {
-                app.set_flag(id, flag);
-            }
-        });
-        v2_library::record(self, before);
+        v2_library::mark_photos(self, &self.cull_targets(), Action::Flag(flag));
     }
 
     /// Open the delete confirmation for the current selection. Library-only and
@@ -252,6 +248,9 @@ impl RpeApp {
     /// re-point the active photo at a surviving visible asset (or clear it).
     pub(crate) fn fixup_selection_after_delete(&mut self) {
         let visible = self.visible_asset_ids();
+        if v2_library::cursor::removed(self, &visible) {
+            return;
+        }
         let surviving: Vec<AssetId> = self
             .session
             .selection()
@@ -280,7 +279,7 @@ impl RpeApp {
         if v2::enabled(ctx) {
             choice = ui_import_overlay::dialog::delete(ctx, n);
         } else {
-            egui::Window::new("Delete photos")
+            let window = egui::Window::new("Delete photos")
                 .collapsible(false)
                 .resizable(false)
                 .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
@@ -307,6 +306,8 @@ impl RpeApp {
                         }
                     });
                 });
+
+            crate::v2_focus::hold(&window);
 
             // Esc or the window's close button cancels.
             if !keep_open || ctx.input(|i| i.key_pressed(egui::Key::Escape)) {

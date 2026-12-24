@@ -87,6 +87,7 @@ SemVer with `vX.Y.Z` Git tags.
 - Library: Large catalogs now open much sooner on the first launch each day, when Spiteroom backs them up.
 - Library: Removing photos from a large catalog with many saved edits no longer freezes the window.
 - Library: Rating, flagging, labeling or tagging thousands of photos at once no longer freezes the window for many seconds.
+- Library: Undo now reverses every rating, flag and label change, one step at a time, including while a photo is open.
 - Performance: Spiteroom no longer redraws continuously while idle, and damaged photos that crash preview loading no longer stop other thumbnails from appearing.
 
 ## 0.5.0 - 2026-12-05

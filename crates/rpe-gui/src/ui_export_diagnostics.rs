@@ -33,7 +33,7 @@ impl RpeApp {
         let mut keep_open = true;
         let mut do_export = false;
         let mut cancel = false;
-        egui::Window::new("Export")
+        let window = egui::Window::new("Export")
             .title_bar(false)
             .collapsible(false)
             .resizable(false)
@@ -107,6 +107,8 @@ impl RpeApp {
                     ui.label(rename_flow::BUSY);
                 }
             });
+
+        crate::v2_focus::hold(&window);
 
         // The dialog borrow ends here; `start_export` needs all of `self`.
         // `assets` is cloned only on the frame the user actually clicks

@@ -17,7 +17,7 @@ pub(super) fn show(app: &mut RpeApp, ui: &mut egui::Ui, fine: bool) -> (DenoiseS
 
         let gallery = crate::v2::enabled(ui.ctx());
         let installed =
-            !gallery || rpe_ai::denoise_store::present(&rpe_ai::denoise_store::models_dir());
+            !gallery || rpe_ai::denoise_store::present(&crate::app_paths::denoise_models_dir());
 
         let response = if gallery {
             let bytes = rpe_ai::denoise::GRAPH.bytes + rpe_ai::denoise::WEIGHTS.bytes;
@@ -210,6 +210,9 @@ pub(crate) fn settle(app: &mut RpeApp, ctx: &egui::Context) {
         DenoiseStatus::Canceled | DenoiseStatus::Unavailable(_)
     ) {
         ctx.data_mut(|d| d.insert_temp(attempt(app), status));
+        if app.develop.history.run.is_some() {
+            app.commit_edit();
+        }
         app.develop.working_mut().ai_denoise.enabled = false;
         app.stage_working(DevelopAction::Auto);
         ctx.request_repaint();

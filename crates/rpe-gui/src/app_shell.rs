@@ -3,6 +3,13 @@
 use super::*;
 
 impl eframe::App for RpeAppState {
+    /// The last chance to save a change that is still pending.
+    fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        if let RpeAppState::Open(app) = self {
+            app.commit_edit();
+        }
+    }
+
     #[cfg(feature = "stress-harness")]
     fn raw_input_hook(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput) {
         if let RpeAppState::Open(app) = self {

@@ -1,4 +1,17 @@
 use super::*;
+
+/// Back, Forward, File and the title share the lenses' fade.
+pub(crate) fn hold_header(ctx: &Context, layer: egui::LayerId, header: Rect) {
+    let held = ctx
+        .memory(|m| m.focused())
+        .and_then(|id| ctx.read_response(id))
+        .is_some_and(|r| r.layer_id == layer && header.contains(r.rect.center()));
+    ctx.data_mut(|d| d.insert_temp(key().with("header"), held));
+}
+pub(super) fn header_focused(ctx: &Context) -> bool {
+    ctx.data(|d| d.get_temp(key().with("header")).unwrap_or(false))
+}
+
 impl Reveal {
     pub(super) fn dismiss(&mut self, side: Side) {
         if let Some(pin) = self.pinned.get_mut(side as usize) {
@@ -10,6 +23,15 @@ impl Reveal {
         self.hover = None;
         self.leave = None;
         self.blocked = Some(side);
+    }
+    /// A key press restarts the idle fade as pointer movement does, and keeps
+    /// a panel open that the pointer is nowhere near.
+    pub(super) fn keyboard(&mut self, ctx: &Context, center: Pos2, now: f64) {
+        if ctx.input(crate::v2_focus::typed) {
+            let at = self.moved.map_or(center, |m| m.0);
+            self.moved = Some((at, now));
+            self.direct = true;
+        }
     }
     pub(super) fn open(&self, side: Side) -> bool {
         self.active == Some(side) || self.pinned.get(side as usize) == Some(&true)

@@ -97,6 +97,7 @@ impl RpeApp {
             self.status = rename_flow::BUSY.into();
             return false;
         }
+        self.commit_edit();
         let jobs = self.export_jobs(ids, format, |destination| match destination {
             Destination::File(name) => platform::pick_save_file(name),
             Destination::Folder => platform::pick_folder(),

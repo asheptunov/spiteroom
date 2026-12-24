@@ -144,11 +144,11 @@ pub(crate) fn rating(
     ctx: &egui::Context,
     context: InputContext,
     action: Action,
-    id: crate::AssetId,
+    (id, count): (crate::AssetId, usize),
 ) {
     let Some(asset) = app.asset(id) else { return };
     let feedback = enabled(ctx);
-    let message = match action {
+    let mut message = match action {
         Action::Rate(_) => rating_message(asset.cull.rating),
         Action::Label(_) => label_message(asset.cull.label),
         Action::Flag(_) if feedback => ToastMessage {
@@ -157,6 +157,10 @@ pub(crate) fn rating(
         },
         _ => return,
     };
+    // A selection made earlier may be off screen while a photo is open.
+    if count > 1 {
+        message.text.push_str(&format!(", {count} photos"));
+    }
     app.cull_toast.show(message, Instant::now());
     if feedback {
         app.cull_toast.shortcut =

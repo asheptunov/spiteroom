@@ -14,6 +14,7 @@ pub(crate) struct Review {
     pub(super) sweep: Option<sweep::Sweep>,
     queue: Vec<AssetId>,
     advance: bool,
+    pub(crate) grid: super::cursor::Grid,
     bounds: std::cell::RefCell<Option<Bounds>>,
     undo: Vec<(AssetId, Action)>,
 }
@@ -94,16 +95,23 @@ pub(crate) fn step(app: &mut RpeApp, delta: isize) -> bool {
 pub(crate) fn apply_mark(app: &mut RpeApp, action: Action) {
     if !review_action(app, action) {
         apply(app, action);
+        // A mark can move a photo out of a filtered gallery.
+        if app.session.module() == Module::Library && app.browse.cull_filter().is_active() {
+            super::keep_visible(app);
+        }
     }
 }
 
 fn review_action(app: &mut RpeApp, action: Action) -> bool {
-    if app.review.queue.is_empty() || app.session.selection_len() > 1 {
+    if app.review.queue.is_empty() {
         return false;
     }
     let Some(id) = app.session.active_id() else {
         return false;
     };
+    if app.cull_targets() != [id] {
+        return false;
+    }
     let Some(asset) = app.asset(id) else {
         return false;
     };
@@ -142,13 +150,10 @@ fn review_action(app: &mut RpeApp, action: Action) -> bool {
 }
 
 fn undo(app: &mut RpeApp) {
-    if let Some((id, previous)) = app.review.undo.pop() {
+    if let Some(&(id, previous)) = app.review.undo.last() {
         app.session.select_single(id);
-        match previous {
-            Action::Rate(n) => app.set_rating(id, n),
-            Action::Flag(f) => app.set_flag(id, f),
-            Action::Label(l) => app.set_label(id, l),
-            _ => unreachable!(),
+        if history::take_back(app, id, previous) || history::mark_photos(app, &[id], previous) {
+            app.review.undo.pop();
         }
     }
 }
@@ -199,6 +204,8 @@ mod tests {
         assert_eq!(app.session.active_id(), Some(ids[0]));
         assert_eq!(app.asset(ids[0]).unwrap().cull.rating, 0);
         assert_eq!(app.visible_asset_ids().len(), 3);
+        // Undoing each decision here leaves nothing for Undo to repeat.
+        assert!(!super::super::gallery_actions(&app)[0]);
         app.review.finish();
         assert!(!step(&mut app, 1));
         assert!(!review_action(&mut app, Action::Rate(1)));

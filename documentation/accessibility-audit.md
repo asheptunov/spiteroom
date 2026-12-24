@@ -55,7 +55,10 @@ after the action keeps the newer value, and the status line names it.
 | Dialogs keep shortcuts from the photo behind | Supported | Supported | `focus::an_open_dialog_keeps_photo_shortcuts_from_the_photo_behind_it` (opens each dialog directly) |
 | Escape closes only the dialog | Supported | Supported | `focus::escape_closes_only_the_dialog_over_an_open_crop` (opens each dialog directly) |
 | Focus returns after a dialog closes | State only | State only | `focus::closing_a_dialog_returns_focus_to_the_control_that_had_it` opens and closes the dialog directly |
-| Tab stays inside a dialog | Defect (#538) | Defect (#538) | none |
+| Tab stays inside Settings and Export | Supported | Supported | `lens::settings_keeps_tab_to_itself_and_reaches_its_subsections`, `lens::export_keeps_the_keyboard_and_returns_it_to_the_file_button` (New UI) |
+| Back and Forward with Alt+Left and Alt+Right (Option on macOS) | Back from Develop only | Supported | `lens::alt_arrows_go_back_and_forward`, `lens::alt_left_is_ignored_while_typing_and_behind_a_dialog` |
+| Lenses stay up while keys arrive, and Tab reaches all of them | No lenses | Supported | `lens::tab_and_shift_tab_reach_every_lens_from_a_faded_gallery`, `lens::tab_reaches_back_and_file_in_develop_and_the_controls_of_a_pinned_lens` |
+| Keyboard focus is outlined | Toolkit default | Supported | `lens::keyboard_focus_is_ringed_on_painted_and_standard_controls_in_both_themes` (walks Settings) |
 | Escape closes only the menu | Supported | Supported | `focus::escape_closes_a_menu_and_leaves_crop_mode_open` |
 | Escape closes a panel opened from the keyboard | No panels | Supported | `keyboard::open_select_edit_undo_export_and_return_without_a_pointer` |
 | Escape closes several panels in order | No panels | State only | `escape_closes_edit_before_pinned_scopes` |

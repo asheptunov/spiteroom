@@ -76,6 +76,7 @@ pub(crate) fn info(ui: &mut Ui, text: &str) {
     if open {
         egui::Popup::from_response(&r)
             .open_bool(&mut open)
+            .sense(crate::v2_focus::SURFACE)
             .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
             .show(|ui| {
                 ui.set_max_width(290.);

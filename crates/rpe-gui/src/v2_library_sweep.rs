@@ -41,7 +41,8 @@ pub(super) fn background(app: &mut RpeApp, ui: &Ui) {
     let clicked = ui.interact(
         ui.clip_rect(),
         ui.id().with("empty gallery"),
-        egui::Sense::click(),
+        // A Tab stop here had no outline and let the lenses fade.
+        crate::v2_focus::SURFACE,
     );
     clicked.context_menu(|ui| albums::background_menu(app, ui));
     if clicked.clicked() {
@@ -197,6 +198,10 @@ fn apply(app: &mut RpeApp, s: &Sweep, items: Items<'_>) {
                 .filter(|id| seen.insert(*id)),
         );
         app.session.set_active(s.first);
+    }
+    // The position is where the sweep has got to.
+    if !s.collection {
+        app.session.set_cursor(Some(s.last));
     }
 }
 

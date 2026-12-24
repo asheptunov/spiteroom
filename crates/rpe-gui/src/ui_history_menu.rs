@@ -5,13 +5,10 @@ use super::*;
 pub(super) fn history_menu(app: &mut RpeApp, ui: &mut egui::Ui) {
     let edit = app.session.module() == Module::Develop;
     let gallery = v2_library::gallery_actions(app);
+    let photo = crate::timeline::available(app);
     if ui
         .add_enabled(
-            if edit {
-                !app.develop.history.undo.is_empty()
-            } else {
-                gallery[0]
-            },
+            if edit { photo[0] } else { gallery[0] },
             egui::Button::new("Undo"),
         )
         .clicked()
@@ -24,11 +21,7 @@ pub(super) fn history_menu(app: &mut RpeApp, ui: &mut egui::Ui) {
     }
     if ui
         .add_enabled(
-            if edit {
-                !app.develop.history.redo.is_empty()
-            } else {
-                gallery[1]
-            },
+            if edit { photo[1] } else { gallery[1] },
             egui::Button::new("Redo"),
         )
         .clicked()

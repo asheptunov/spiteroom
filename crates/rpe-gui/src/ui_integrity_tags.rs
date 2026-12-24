@@ -138,6 +138,7 @@ impl RpeApp {
                 });
             });
 
+        crate::v2_focus::hold(&window);
         if v2::enabled(ctx) {
             if let (Some(w), Some(p)) = (window, ctx.pointer_hover_pos()) {
                 let mut shapes = Vec::new();

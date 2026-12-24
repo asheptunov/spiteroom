@@ -1,0 +1,9 @@
+{
+  "schema_version": 1,
+  "id": "610",
+  "section": "Fixed",
+  "area": "Library",
+  "surface": "app",
+  "platforms": ["all"],
+  "summary": "Undo now reverses every rating, flag and label change, one step at a time, including while a photo is open."
+}

@@ -93,6 +93,7 @@ fn explain<'a>(problem: &Problem, paths: impl IntoIterator<Item = &'a Path>) -> 
 
 /// Show the open dialog, if any.
 pub(crate) fn show(app: &mut RpeApp, ctx: &Context) {
+    crate::copy_flow::show_problems(app, ctx);
     if app.overlays.rename.is_busy() {
         return;
     }
@@ -182,7 +183,7 @@ fn unfinished(app: &mut RpeApp, ctx: &Context) {
 
 /// A dialog with its actions below the scrolling content. In a window too short
 /// for both, the actions scroll too. Returns whether the user closed it.
-fn modal(
+pub(crate) fn modal(
     ctx: &Context,
     title: &str,
     body: impl FnOnce(&mut Ui),

@@ -55,10 +55,13 @@ mod edit_fidelity_fixture;
 #[path = "edit_fidelity_tests.rs"]
 mod edit_fidelity_tests;
 mod edited_thumb;
+mod egui_setup;
 mod export;
 mod export_jobs;
 mod export_publish;
 mod filmstrip_view;
+mod focus_guard;
+mod focus_reveal;
 mod import;
 mod import_flow;
 mod input_owner;
@@ -68,6 +71,7 @@ mod library_filter;
 mod logging;
 mod mask_geometry;
 mod mask_types;
+mod menu_keys;
 mod module_switcher;
 mod originals_flow;
 mod overlays;
@@ -77,7 +81,9 @@ mod platform;
 mod preview_state;
 mod repaint;
 mod settings;
+mod slider_run;
 mod snapshot;
+mod spoken_values;
 #[cfg(feature = "stress-harness")]
 mod stress_harness;
 mod subject_select;
@@ -89,6 +95,7 @@ mod thumb_cache;
 mod thumb_names;
 mod thumb_pool;
 mod thumbs;
+mod timeline;
 mod transfer;
 mod ui_about;
 mod ui_catalog;
@@ -127,6 +134,7 @@ mod update_install;
 mod update_notice;
 mod v2;
 mod v2_develop;
+mod v2_focus;
 mod v2_glass;
 mod v2_library;
 mod v2_scopes;
@@ -162,6 +170,7 @@ use rpe_core::{
 use color_wheel::color_wheel;
 use develop_preview::PreviewOptions;
 use develop_state::DevelopVersionState;
+use egui_setup::{configure_egui, MIN_WINDOW};
 use export::ExportJob;
 use import::ImportOutcome;
 use import_flow::{ImportFlow, ImportOverlay};
@@ -246,6 +255,7 @@ pub fn run() -> eframe::Result<()> {
         wgpu_options: graphics::options(),
         viewport: egui::ViewportBuilder::default()
             .with_inner_size([1280.0, 820.0])
+            .with_min_inner_size(MIN_WINDOW)
             .with_title(branding::APP_NAME)
             .with_icon(branding::window_icon()),
         ..Default::default()
@@ -266,16 +276,6 @@ pub fn run() -> eframe::Result<()> {
             Ok(Box::new(state))
         }),
     )
-}
-
-fn configure_egui(ctx: &egui::Context) {
-    // Let the app keymap handle image and interface zoom independently.
-    ctx.options_mut(|o| o.zoom_with_keyboard = false);
-    // egui paints unclipped red boxes when different IDs occupy the same
-    // rectangle on consecutive passes. Animated panels and reflowing lists
-    // do this by design. Keep same-frame ID clash checks enabled.
-    #[cfg(debug_assertions)]
-    ctx.all_styles_mut(|s| s.debug.warn_if_rect_changes_id = false);
 }
 
 /// At startup, show recovery over an empty workspace until a catalog opens.
@@ -301,8 +301,20 @@ mod a11y_harness;
 #[path = "a11y_keyboard_tests.rs"]
 mod a11y_keyboard_tests;
 #[cfg(test)]
+#[path = "a11y_lens_tests.rs"]
+mod a11y_lens_tests;
+#[cfg(test)]
 #[path = "a11y_names_tests.rs"]
 mod a11y_names_tests;
+#[cfg(test)]
+#[path = "a11y_reading_tests.rs"]
+mod a11y_reading_tests;
+#[cfg(test)]
+#[path = "a11y_slider_run_tests.rs"]
+mod a11y_slider_run_tests;
+#[cfg(test)]
+#[path = "a11y_timeline_tests.rs"]
+mod a11y_timeline_tests;
 #[cfg(test)]
 #[path = "a11y_undo_tests.rs"]
 mod a11y_undo_tests;

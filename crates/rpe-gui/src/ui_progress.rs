@@ -43,11 +43,13 @@ pub(crate) fn show(app: &mut RpeApp, ctx: &Context) {
     let mini = ctx.data(|d| d.get_temp::<bool>(key).unwrap_or(false));
     let t = ctx.animate_bool_with_time(key, mini, if v2::motion(ctx) { 0.18 } else { 0. });
     let quiet = !ai && !export && mask.is_none() && copy.is_none() && rename.is_none();
+    crate::overlays::notices::show(app, ctx);
     if quiet && import.is_none() {
         return;
     }
+    let top = crate::overlays::notices::below(ctx, 74., &["update_toast"]);
     egui::Area::new("background work".into())
-        .anchor(egui::Align2::RIGHT_TOP, [-20., 74.])
+        .anchor(egui::Align2::RIGHT_TOP, [-20., top])
         .order(egui::Order::Foreground)
         .show(ctx, |ui| {
             egui::Frame::popup(ui.style())

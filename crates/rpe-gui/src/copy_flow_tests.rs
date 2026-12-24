@@ -201,3 +201,57 @@ fn the_status_names_files_that_failed() {
         "Copied 1 file to out; could not copy b.arw: disk full"
     );
 }
+
+#[test]
+fn a_copy_that_loses_its_drive_lists_every_file_until_closed() {
+    use crate::a11y_harness::{launch, press, settle, UIS};
+    for preview in UIS {
+        let Scene { dir, app, ids, go } = copying();
+        drop(go);
+        let mut h = launch(app, preview);
+        let start = std::time::Instant::now();
+        while !idle(h.state()) {
+            assert!(start.elapsed().as_secs() < 60);
+            h.step();
+        }
+        assert!(h.state().overlays.copy.problems.is_none(), "all copied");
+
+        // Classic UI also names photos in the Library behind.
+        let shown = h.query_all_by_label("1.arw").count();
+        // The first file opens, and then the drive is gone.
+        let opened = AtomicUsize::new(0);
+        h.state_mut().overlays.copy.open =
+            Arc::new(move |path| match opened.fetch_add(1, Ordering::Relaxed) {
+                0 => Source::open(path),
+                _ => Err(io::Error::other("The drive is not connected")),
+            });
+        let again = dir.path().join("again");
+        std::fs::create_dir(&again).unwrap();
+        h.state_mut().copy_assets_to_folder(&ids, &again);
+        while !idle(h.state()) {
+            assert!(start.elapsed().as_secs() < 60);
+            h.step();
+        }
+        // Longer than New UI keeps a status message.
+        h.run_steps(60);
+        h.get_by_label("Some photos were not copied");
+        h.get_by_label(&format!("Copied 1 of 3 files to {}.", again.display()));
+        h.get_by_label("2 files not copied: The drive is not connected");
+        assert_eq!(h.query_all_by_label("1.arw").count(), shown + 1);
+        assert_eq!(h.query_all_by_label("2.arw").count(), shown + 1);
+
+        // The photo behind keeps its rating while the list is open.
+        let ratings = |h: &crate::a11y_harness::App| -> Vec<u8> {
+            ids.iter()
+                .map(|&id| h.state().asset(id).unwrap().cull.rating)
+                .collect()
+        };
+        let before = ratings(&h);
+        press(&mut h, egui::Key::Num5);
+        assert_eq!(ratings(&h), before);
+        press(&mut h, egui::Key::Escape);
+        settle(&mut h);
+        assert!(h.query_by_label("Some photos were not copied").is_none());
+        assert!(h.state().overlays.copy.problems.is_none());
+    }
+}
