@@ -190,3 +190,83 @@ fn tint_revision_preserves_default_coarse_noisy_and_ai_pixels() {
     raw.metadata.iso = Some(6400);
     unchanged(&raw, &edit, 1);
 }
+
+#[test]
+fn smooth_halo_guard_eliminates_detached_diagonal_bar_halo_and_matches_crops() {
+    let cpu = CpuRenderer::default();
+    // Noisy cool blue sky above a thin isoluminant sunlit beige rim over a
+    // dark branch at ISO 1600: reproduces the #480 branch halo (sparse ring
+    // gaps, isoluminant chroma bleed into local support, and detached ghost
+    // band where single-cell `drift` / `floor` drops out).
+    let mut raw = mosaic("RGGB", |x, y| {
+        let d = (y as f32 - 84.) - 0.35 * (x as f32 - 64.);
+        let hash = ((x as u32).wrapping_mul(374_761_393) ^ (y as u32).wrapping_mul(668_265_263))
+            .wrapping_mul(1_274_126_177);
+        let n = ((hash >> 24) as f32 / 255. - 0.5) * 0.025;
+        if (0.0..10.0).contains(&d) {
+            [0.34, 0.21, 0.07]
+        } else if (10.0..28.0).contains(&d) {
+            [0.03, 0.025, 0.02]
+        } else {
+            [
+                (0.10 + n).max(0.01),
+                (0.20 - 0.5 * n).max(0.01),
+                (0.36 + n).max(0.01),
+            ]
+        }
+    });
+    raw.metadata.color_matrix = color::invert3(&color::SRGB_TO_XYZ_D65).unwrap();
+    raw.metadata.iso = Some(1600);
+
+    let mut current = selected();
+    current.sharpen.amount = 0.;
+    current.luma_nr = 35.;
+    current.color_nr = 60.;
+    let mut legacy = current.clone();
+    legacy.smooth_halo_guard = false;
+    let mut off = current.clone();
+    off.color_nr = 0.;
+
+    let head = cpu
+        .working_image_for_settings(&raw, &RenderParams::full(), &current, None)
+        .unwrap();
+    let img_off = cpu.render_working(&head, &raw, &off, None).unwrap();
+    let img_old = cpu.render_working(&head, &raw, &legacy, None).unwrap();
+    let img_new = cpu.render_working(&head, &raw, &current, None).unwrap();
+
+    let warm_halo = |im: &RenderedImage| {
+        let mut sum = 0.0_f32;
+        let mut worst = 0.0_f32;
+        let mut n = 0usize;
+        for y in 20..H - 20 {
+            for x in 20..W - 20 {
+                let d = (y as f32 - 84.) - 0.35 * (x as f32 - 64.);
+                if (-32.0..-3.0).contains(&d) {
+                    let j = 4 * (y * W + x);
+                    let rb =
+                        |img: &RenderedImage| f32::from(img.rgba[j]) - f32::from(img.rgba[j + 2]);
+                    let shift = (rb(im) - rb(&img_off)).max(0.);
+                    sum += shift;
+                    worst = worst.max(shift);
+                    n += 1;
+                }
+            }
+        }
+        (sum / n as f32, worst)
+    };
+    let (old_mean, old_peak) = warm_halo(&img_old);
+    let (new_mean, new_peak) = warm_halo(&img_new);
+    assert!(
+        old_peak > 10.0 && new_peak < old_peak * 0.5 && new_mean < old_mean * 0.5,
+        "expected smooth_halo_guard to suppress warm sky halo: old=({old_mean:.2}, {old_peak:.2}) new=({new_mean:.2}, {new_peak:.2})"
+    );
+    // Cropped native viewport must match full-frame export bit-for-bit.
+    let crop = cpu
+        .render(&raw, &current, &RenderParams::for_region(31, 45, 67, 53))
+        .unwrap()
+        .image;
+    for (row, pixels) in crop.rgba.chunks_exact(67 * 4).enumerate() {
+        let i = ((45 + row) * W + 31) * 4;
+        assert_eq!(pixels, &img_new.rgba[i..i + 67 * 4]);
+    }
+}
