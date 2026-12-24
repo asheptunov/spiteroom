@@ -52,7 +52,7 @@ fn rename(ui: &mut Ui, buffer: &mut String, id: Id, name: &str) -> Option<Rename
     let width = space(ui, 2);
     let field = ui.add_sized(
         [width, 34.],
-        v2::field(buffer)
+        v2::field(ui, buffer)
             .id(id)
             .desired_width((width - 32.).max(1.)),
     );
@@ -132,7 +132,7 @@ fn snapshots(app: &mut RpeApp, ui: &mut Ui) {
         let width = space(ui, 1);
         ui.add_sized(
             [width, 34.],
-            v2::field(&mut app.snapshot_name_input)
+            v2::field(ui, &mut app.snapshot_name_input)
                 .desired_width((width - 32.).max(1.))
                 .hint_text("Snapshot name"),
         );

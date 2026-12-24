@@ -27,11 +27,16 @@ fn panel(
     accent: Color32,
     body: impl FnOnce(&mut Ui),
 ) -> bool {
-    let frame = egui::Frame::window(&ctx.global_style())
-        .inner_margin(20)
-        .corner_radius(22)
-        .fill(fill)
-        .stroke(Stroke::new(1.5, accent));
+    let gallery = v2::enabled(ctx);
+    let mut frame = egui::Frame::window(&ctx.global_style()).inner_margin(20);
+    let mut heading = RichText::new(title).heading();
+    if gallery {
+        frame = frame
+            .corner_radius(22)
+            .fill(fill)
+            .stroke(Stroke::new(1.5, accent));
+        heading = heading.strong().color(accent);
+    }
     let key = Id::new(("dialog width", title));
     let width = ctx
         .data(|d| d.get_temp::<f32>(key))
@@ -48,13 +53,16 @@ fn panel(
             let available = ctx.content_rect().shrink(34.).size().max(vec2(180., 140.));
             ui.set_width(available.x.min(width));
             ui.horizontal(|ui| {
-                ui.label(RichText::new(title).heading().strong().color(accent));
+                ui.label(heading);
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     close = v2::icon(ui, "Close dialog", "close").clicked();
                 });
             });
             ui.add_space(9.);
             body(ui);
+            if !gallery {
+                return;
+            }
             let grip = egui::Rect::from_center_size(
                 ui.min_rect().right_bottom() + vec2(6., 6.),
                 vec2(18., 18.),
@@ -79,7 +87,7 @@ fn panel(
                 });
             }
         });
-    if let Some(pointer) = ctx.pointer_hover_pos() {
+    if let Some(pointer) = ctx.pointer_hover_pos().filter(|_| gallery) {
         let mut shapes = Vec::new();
         v2_glass::rim(&mut shapes, modal.response.rect, pointer, 0.5);
         ctx.layer_painter(modal.response.layer_id).extend(shapes);

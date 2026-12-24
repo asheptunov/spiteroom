@@ -31,8 +31,12 @@ pub(crate) fn settings_binding_cell(
         if v2::icon(ui, "Clear binding", "close").clicked() {
             row.chord.clear();
         }
-        if ui
-            .add_sized([64., 32.], egui::Button::new("Reset"))
+        let reset = if v2::enabled(ui.ctx()) {
+            ui.add_sized([64., 32.], egui::Button::new("Reset"))
+        } else {
+            ui.button("Reset")
+        };
+        if reset
             .on_hover_text("Restore this binding to its default")
             .clicked()
         {
@@ -253,6 +257,16 @@ pub(crate) fn keycaps(
     editable: bool,
 ) -> egui::Response {
     use egui::{vec2, Align2, FontId, Rect, Sense, StrokeKind};
+    if !v2::enabled(ui.ctx()) {
+        // Classic UI shows a shortcut as text, on a button when it can change.
+        return if editable {
+            let name = if chord.is_empty() { "Unbound" } else { chord };
+            let height = ui.spacing().interact_size.y;
+            ui.add_sized([width, height], egui::Button::new(name))
+        } else {
+            ui.monospace(chord)
+        };
+    }
     let (rect, response) = ui.allocate_exact_size(
         vec2(width, 34.),
         if editable {

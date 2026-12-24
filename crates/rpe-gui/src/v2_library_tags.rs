@@ -29,7 +29,10 @@ pub(super) fn show(app: &mut RpeApp, ui: &mut egui::Ui) {
                     if let Some((_, Some(text))) =
                         editor.pending.as_mut().filter(|(old, _)| old == name)
                     {
-                        ui.add_sized([width, 36.], crate::v2::field(text).hint_text("Tag name"));
+                        ui.add_sized(
+                            [width, 36.],
+                            crate::v2::field(ui, text).hint_text("Tag name"),
+                        );
                         let valid = !text.trim().is_empty() && text.trim() != name;
                         if ui
                             .add_enabled_ui(valid, |ui| icon(ui, "Confirm rename", "check"))

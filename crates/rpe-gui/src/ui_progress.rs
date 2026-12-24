@@ -9,9 +9,13 @@ use egui::{Context, Ui};
 
 pub(crate) fn mask_menu(ui: &mut Ui, body: impl FnOnce(&mut Ui)) {
     ui.horizontal(|ui|{
-        let label=if v2::enabled(ui.ctx()){"AI Select"}else{"AI Select ⏷"};
-        ui.menu_button(label, body);
-        v2::info(ui,"Spiteroom downloads a model on first use to select areas of your photo on this computer.");
+        const HELP: &str = "Spiteroom downloads a model on first use to select areas of your photo on this computer.";
+        if v2::enabled(ui.ctx()) {
+            ui.menu_button("AI Select", body);
+            v2::info(ui, HELP);
+        } else {
+            v2::help(ui.menu_button("AI Select ⏷", body).response, HELP);
+        }
     });
 }
 
@@ -54,11 +58,12 @@ pub(crate) fn show(app: &mut RpeApp, ctx: &Context) {
         .show(ctx, |ui| {
             egui::Frame::popup(ui.style())
                 .inner_margin(if mini && quiet && t >= 1. { 6 } else { 12 })
-                .corner_radius(if mini && quiet { 24 } else { 16 })
+                .corner_radius(v2::rounding(ctx, if mini && quiet { 24 } else { 16 }))
                 .fill(v2::glass_color(ctx, 241))
                 .show(ui, |ui| {
                     let width = (ctx.content_rect().width() - 70.).clamp(120., 360.);
-                    let alone = import.is_some() && quiet;
+                    let gallery = v2::enabled(ctx);
+                    let alone = import.is_some() && quiet && gallery;
                     ui.set_width(if alone {
                         egui::lerp(width..=36., t)
                     } else {
@@ -128,10 +133,12 @@ pub(crate) fn show(app: &mut RpeApp, ctx: &Context) {
                                             ) * 18.
                                     })
                                     .collect();
-                                ui.painter().add(egui::Shape::line(
-                                    points,
-                                    (2., ui.visuals().selection.stroke.color),
-                                ));
+                                if gallery {
+                                    ui.painter().add(egui::Shape::line(
+                                        points,
+                                        (2., ui.visuals().selection.stroke.color),
+                                    ));
+                                }
                                 if r.on_hover_text(format!("{done} of {total} photos"))
                                     .clicked()
                                 {

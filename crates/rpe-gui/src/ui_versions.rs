@@ -87,16 +87,13 @@ impl RpeApp {
             ui.horizontal_wrapped(|ui| {
                 if self.develop.version_rename.is_renaming(version_id) {
                     ui.add(
-                        crate::v2::field(self.develop.version_rename.buffer_for(version_id))
+                        crate::v2::field(ui, self.develop.version_rename.buffer_for(version_id))
                             .id(egui::Id::new(("version-rename", version_id))),
                     );
                     if ui.button("Save").clicked() {
                         save_rename = Some(version_id);
                     }
-                    if ui
-                        .add(egui::Button::new("Cancel").stroke((1., egui::Color32::LIGHT_RED)))
-                        .clicked()
-                    {
+                    if ui.button("Cancel").clicked() {
                         cancel_rename = Some(());
                     }
                 } else {
@@ -162,7 +159,7 @@ impl RpeApp {
     fn snapshot_create_controls(&mut self, ui: &mut egui::Ui, source: SnapshotSource) {
         ui.horizontal_wrapped(|ui| {
             ui.add(
-                crate::v2::field(&mut self.snapshot_name_input)
+                crate::v2::field(ui, &mut self.snapshot_name_input)
                     .desired_width((ui.available_width() - 54.).max(72.))
                     .hint_text("Snapshot name"),
             );
@@ -272,16 +269,13 @@ impl RpeApp {
             ui.horizontal_wrapped(|ui| {
                 if self.develop.snapshot_rename.is_renaming(snapshot_id) {
                     ui.add(
-                        crate::v2::field(self.develop.snapshot_rename.buffer_for(snapshot_id))
+                        crate::v2::field(ui, self.develop.snapshot_rename.buffer_for(snapshot_id))
                             .id(egui::Id::new(("snapshot-rename", snapshot_id))),
                     );
                     if ui.button("Save").clicked() {
                         self.rename_develop_snapshot(snapshot_id);
                     }
-                    if ui
-                        .add(egui::Button::new("Cancel").stroke((1., egui::Color32::LIGHT_RED)))
-                        .clicked()
-                    {
+                    if ui.button("Cancel").clicked() {
                         self.develop.snapshot_rename.cancel();
                     }
                 } else {

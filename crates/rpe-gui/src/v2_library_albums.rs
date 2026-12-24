@@ -192,7 +192,7 @@ pub(crate) fn menu(app: &mut RpeApp, ui: &mut Ui, targets: &[AssetId]) {
     ui.menu_button("Add tag", |ui| {
         let id = ui.id().with(targets);
         let mut name = ui.data(|d| d.get_temp::<String>(id)).unwrap_or_default();
-        ui.add(crate::v2::field(&mut name).hint_text("New tag"));
+        ui.add(crate::v2::field(ui, &mut name).hint_text("New tag"));
         ui.data_mut(|d| d.insert_temp(id, name.clone()));
         let mut chosen = ui
             .add_enabled(!name.trim().is_empty(), egui::Button::new("Add tag"))
@@ -299,7 +299,7 @@ pub(crate) fn dialog(app: &mut RpeApp, ctx: &Context) {
             }
             Dialog::Name(target, name, ids) => {
                 ui.add(
-                    crate::v2::field(name)
+                    crate::v2::field(ui, name)
                         .hint_text("Collection name")
                         .desired_width(f32::INFINITY),
                 );

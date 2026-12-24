@@ -35,7 +35,7 @@ pub(super) fn focus_hint(r: &egui::Response, text: &str) {
     let bounds = bounds.translate((view.min - bounds.min).max(Vec2::ZERO));
     p.rect(
         bounds,
-        12,
+        super::rounding(ctx, 12),
         super::glass_color(ctx, 244),
         style.visuals.window_stroke,
         egui::StrokeKind::Inside,

@@ -248,10 +248,7 @@ impl RpeApp {
                             self.set_develop_tool_mode(DevelopToolMode::Edit);
                         }
                         if ui
-                            .add(
-                                egui::Button::new("Cancel")
-                                    .stroke(egui::Stroke::new(1.0, egui::Color32::LIGHT_RED)),
-                            )
+                            .button("Cancel")
                             .on_hover_text("Restore the previous crop and exit")
                             .clicked()
                         {

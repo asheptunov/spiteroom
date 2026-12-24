@@ -11,6 +11,9 @@ pub(crate) fn section_action(
     action: impl FnOnce(&mut Ui),
     body: impl FnOnce(&mut Ui),
 ) {
+    if !super::enabled(ui.ctx()) {
+        return super::classic::section(ui, title, open, action, body);
+    }
     // Draw only between peers. A closing body reports its full unanimated
     // bounds, whereas the next header always occupies its actual layout slot.
     let pass = ui.ctx().cumulative_pass_nr();
@@ -168,6 +171,7 @@ pub(crate) fn setting_row<T>(
 #[test]
 fn only_peer_sections_get_a_divider() {
     let ctx = egui::Context::default();
+    super::enable(&ctx, true);
     for _ in 0..2 {
         let out = ctx.run_ui(Default::default(), |ui| {
             ui.set_width(300.);
