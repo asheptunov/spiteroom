@@ -24,6 +24,7 @@ mod float_sharpen;
 mod highlight_continuity;
 mod highlight_recovery;
 mod manual_nr;
+mod mask_frame;
 mod preview_nr;
 mod preview_only;
 mod preview_orientation;
@@ -66,6 +67,7 @@ fn all_integration_test_files_are_wired() {
         "highlight_continuity.rs",
         "highlight_recovery.rs",
         "manual_nr.rs",
+        "mask_frame.rs",
         "preview_nr.rs",
         "preview_only.rs",
         "preview_orientation.rs",

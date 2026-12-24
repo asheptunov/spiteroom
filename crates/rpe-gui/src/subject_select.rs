@@ -137,6 +137,8 @@ pub enum SubjectTargetKind {
     NewMask,
     /// A combine component appended to the mask at this index.
     AddToMask(usize),
+    /// A new selection for an AI component that is already there.
+    Replace { mask: usize, component: usize },
 }
 
 /// Progress heartbeat while the job runs, for the panel's status line.
@@ -236,7 +238,7 @@ impl SubjectSelector {
                 ctx2.request_repaint();
             };
             match run_subject_job((&path, frame), catalog.as_deref(), &settings, ai, &send) {
-                Ok(geometry) => send(SubjectMsg::Done(geometry)),
+                Ok(geometry) => send(SubjectMsg::Done(geometry.with_frame(frame))),
                 Err(e) => send(SubjectMsg::Failed(e)),
             }
         });

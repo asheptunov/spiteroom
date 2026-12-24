@@ -670,6 +670,10 @@ pub enum MaskGeometry {
         /// only possible source was Select Subject.
         #[serde(default)]
         source: Option<RasterSource>,
+        /// The frame of a burst file the selection was made from (#561).
+        /// `None` before 0.6.0, where later frames got the first frame's.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        frame: Option<u32>,
     },
 }
 
@@ -730,7 +734,16 @@ impl MaskGeometry {
             height,
             data,
             source,
+            frame: None,
         }
+    }
+
+    /// Record which frame of its file a raster was selected from.
+    pub fn with_frame(mut self, made_from: u32) -> Self {
+        if let MaskGeometry::Raster { frame, .. } = &mut self {
+            *frame = Some(made_from);
+        }
+        self
     }
 
     /// Bake the *complement* (`1 - coverage`) of a coverage buffer into a
@@ -760,6 +773,7 @@ impl MaskGeometry {
             height,
             data,
             source,
+            frame: None,
         }
     }
 }

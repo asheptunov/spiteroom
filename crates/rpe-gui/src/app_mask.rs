@@ -248,6 +248,10 @@ impl RpeApp {
                         }
                         self.stage_working(DevelopAction::Mask);
                     }
+                    subject_select::SubjectTargetKind::Replace { mask, component } => {
+                        let at = (mask, component);
+                        crate::ui_masking_component::frame::replace(self, geometry, &target, at);
+                    }
                     // Target mask deleted mid-flight: land the result as a
                     // fresh mask rather than dropping ~a minute of work. Still
                     // anchored to the crop captured at spawn (#270), not

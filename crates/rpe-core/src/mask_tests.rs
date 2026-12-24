@@ -383,12 +383,14 @@ fn malformed_raster_yields_no_coverage() {
             height: 4,
             data: vec![255; 3], // truncated
             source: None,
+            frame: None,
         },
         MaskGeometry::Raster {
             width: 0,
             height: 4,
             data: Vec::new(),
             source: None,
+            frame: None,
         },
     ] {
         let cov = rasterize_coverage(&Mask::from_geometry(geometry), &f);
