@@ -781,3 +781,49 @@ fn every_connection_that_renames_syncs_its_commits() {
         assert_synced(world.catalog(), context);
     }
 }
+
+/// exFAT on Windows reports success for a change of letter case and keeps the
+/// old spelling. Undoing the first move of each file has the same result.
+#[test]
+fn a_drive_that_ignores_a_change_of_case_still_gets_the_new_spelling() {
+    let scenario = &SCENARIOS[5];
+    let world = World::new(scenario.files);
+    let photos = world.dir.path().join("photos");
+    let ignore = |world: &World, renames: &[(&str, &str)]| {
+        let mut ignored = std::collections::BTreeSet::new();
+        let before = world.files();
+        world
+            .run(renames, &mut |step| {
+                if step == Step::AfterMove {
+                    for old in before.keys() {
+                        let now = world.files();
+                        let new = now
+                            .keys()
+                            .find(|n| *n != old && n.eq_ignore_ascii_case(old));
+                        if let Some(new) = new.filter(|_| ignored.insert(old.clone())) {
+                            fs::rename(photos.join(new), photos.join(old)).unwrap();
+                        }
+                    }
+                }
+                Ok(())
+            })
+            .unwrap()
+    };
+    let outcome = ignore(&world, scenario.renames);
+    assert!(
+        outcome.failed.is_empty() && outcome.pending.is_empty(),
+        "{outcome:?}"
+    );
+    assert_eq!(world.files(), scenario.state(1));
+    world.assert_rows_resolve("renamed");
+    assert_eq!(world.records(), 0);
+
+    let outcome = ignore(&world, &[("IMG.arw", "img")]);
+    assert!(
+        outcome.failed.is_empty() && outcome.pending.is_empty(),
+        "{outcome:?}"
+    );
+    assert_eq!(world.files(), scenario.state(0));
+    world.assert_rows_resolve("renamed back");
+    assert_eq!(world.records(), 0);
+}

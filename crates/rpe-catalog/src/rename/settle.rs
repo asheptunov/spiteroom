@@ -2,7 +2,7 @@
 use super::{
     group::{Fault, Observer, Step},
     journal::{File, Journal},
-    locate::{inspect, Found, Spot},
+    locate::{inspect, is_listed, Found, Spot},
     problem::{name, Problem},
 };
 use crate::{
@@ -167,6 +167,15 @@ pub(super) fn converge(
         move_file(&files[i].identity, &from, target)?;
         at[i] = Some(target.into());
         observe(Step::AfterMove)?;
+        // exFAT on Windows accepts a change of letter case and keeps the old
+        // spelling. Going through the recorded temporary name changes it.
+        let aside = &files[i].aside;
+        if target != aside && may_alias(&from, target) && is_listed(&from) && !is_listed(target) {
+            observe(Step::BeforeMove)?;
+            move_file(&files[i].identity, &from, aside)?;
+            at[i] = Some(aside.clone());
+            observe(Step::AfterMove)?;
+        }
     }
 }
 
