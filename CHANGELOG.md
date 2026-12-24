@@ -79,6 +79,7 @@ SemVer with `vX.Y.Z` Git tags.
 - Develop: Small RAW (sRAW, mRAW) and linear DNG files, which can’t be edited or exported, now show the camera’s preview instead of a pink, doubled picture.
 - Export: JPEG exports now include AI Denoise when it’s enabled for a photo.
 - Import: Importing burst frames as separate DNGs now keeps the original RAW file unless you choose to move it to the Trash/Recycle Bin.
+- Installation: On Windows, the Start menu and File Explorer show the Spiteroom icon instead of a placeholder.
 - Library: Spiteroom no longer crashes when you open a photo with an unusually large preview.
 - Library: Keyboard shortcuts no longer change the photo behind an open dialog, and Undo in Classic UI's Library now reverses tag changes.
 - Library: Thumbnails now show your edits, every frame in a burst file opens and exports correctly, and exports no longer overwrite files without asking.
