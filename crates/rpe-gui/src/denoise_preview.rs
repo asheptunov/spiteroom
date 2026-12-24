@@ -186,7 +186,7 @@ pub(crate) fn controls(ui: &mut egui::Ui, status: &DenoiseStatus) {
 pub(crate) fn acceleration_download(ui: &mut egui::Ui, denoise_status: &DenoiseStatus) -> bool {
     if !running(denoise_status)
         && rpe_ai::rtx_store::eligible()
-        && !rpe_ai::rtx_store::present(&rpe_ai::denoise_store::models_dir())
+        && !rpe_ai::rtx_store::present(&crate::app_paths::denoise_models_dir())
         && !matches!(
             denoise_status,
             DenoiseStatus::NeedsDownload

@@ -181,7 +181,9 @@ impl Default for UpdateFlow {
             last_notes_summary: None,
             check_silent: false,
             auto_check_started: false,
-            feed_base_url: None,
+            // Nothing listens on this port, so a test that forgets its stub
+            // server cannot reach the network.
+            feed_base_url: cfg!(test).then(|| "http://127.0.0.1:9".into()),
         }
     }
 }

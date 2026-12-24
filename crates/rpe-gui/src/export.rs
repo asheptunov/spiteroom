@@ -210,7 +210,12 @@ impl Exporter {
         gate: Arc<denoise_job::DenoiseGate>,
     ) {
         self.start_with_plate(ctx, jobs, format, profile, move |head, metadata| {
-            denoise_job::export_plate(&gate, &rpe_ai::denoise_store::models_dir(), head, metadata)
+            denoise_job::export_plate(
+                &gate,
+                &crate::app_paths::denoise_models_dir(),
+                head,
+                metadata,
+            )
         });
     }
 

@@ -100,7 +100,7 @@ impl Default for DenoiseCache {
             status: DenoiseStatus::Off,
             plate: None,
             job: None,
-            dir: denoise_store::models_dir(),
+            dir: crate::app_paths::denoise_models_dir(),
             download: None,
             model_stamp: Vec::new(),
             gate: Arc::new(DenoiseGate::default()),

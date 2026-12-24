@@ -44,12 +44,6 @@ fn focused(h: &App) -> Option<(Role, String)> {
 /// Press Tab until focus comes round. Every stop must have a name, lie in the
 /// window and keep the lenses up.
 fn cycle(h: &mut App, modifiers: Modifiers) -> Vec<String> {
-    walk(h, modifiers, true)
-}
-
-/// `in_view` is off for Settings, whose long pages do not yet scroll to follow
-/// focus.
-fn walk(h: &mut App, modifiers: Modifiers, in_view: bool) -> Vec<String> {
     let mut seen: Vec<(egui::Id, String)> = vec![];
     for _ in 0..200 {
         tap(h, Key::Tab, modifiers);
@@ -64,9 +58,8 @@ fn walk(h: &mut App, modifiers: Modifiers, in_view: bool) -> Vec<String> {
         let response = h.ctx.read_response(id).expect("a focused widget");
         let after = seen.last().map(|s| s.1.clone());
         assert!(
-            !in_view
-                || h.ctx.content_rect().intersects(response.interact_rect)
-                    && response.interact_rect.is_positive(),
+            h.ctx.content_rect().intersects(response.interact_rect)
+                && response.interact_rect.is_positive(),
             "{stop:?} is off screen, after {after:?}"
         );
         assert!(visibility(h) > 0.99, "lenses faded at {stop:?}");
@@ -167,7 +160,7 @@ fn settings_keeps_tab_to_itself_and_reaches_its_subsections() {
     h.state_mut().open_settings_overlay();
     h.state_mut().overlays.settings.as_mut().unwrap().tab = SettingsTab::Interface;
     settle(&mut h);
-    let stops = walk(&mut h, Modifiers::NONE, false);
+    let stops = cycle(&mut h, Modifiers::NONE);
     has(
         &stops,
         &["Back", "Interface", "Appearance", "Accessibility", "Lenses"],

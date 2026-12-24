@@ -17,7 +17,7 @@ pub(super) fn show(app: &mut RpeApp, ui: &mut egui::Ui, fine: bool) -> (DenoiseS
 
         let gallery = crate::v2::enabled(ui.ctx());
         let installed =
-            !gallery || rpe_ai::denoise_store::present(&rpe_ai::denoise_store::models_dir());
+            !gallery || rpe_ai::denoise_store::present(&crate::app_paths::denoise_models_dir());
 
         let response = if gallery {
             let bytes = rpe_ai::denoise::GRAPH.bytes + rpe_ai::denoise::WEIGHTS.bytes;
