@@ -53,6 +53,7 @@ SemVer with `vX.Y.Z` Git tags.
 - Develop: In V2, Fit previews of Bayer photos now reflect changes to Luminance Detail below 50 when Luminance is set to 100.
 - Develop: When you enable Adaptive tone in V2 and raise Shadows, stripes vary less in brightness as they shift slightly between shots.
 - Develop: When you enable Adaptive tone in V2, raising Shadows brings out more detail in backlit subjects.
+- Develop: In V2, high Color noise reduction leaves smoother skies and backgrounds along sunlit or diagonal edges without blocky patches or detached halos.
 - Library: Spiteroom 2.0 uses larger text and controls across the library, editing panels and menus.
 - Library: In Spiteroom 2.0, double-click photos and collections to open them, compare two selections, and check brightness with the waveform.
 - Library: Spiteroom 2.0 remembers your theme and interface size when you reopen the app.
