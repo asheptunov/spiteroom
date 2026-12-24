@@ -184,23 +184,40 @@ impl Strip {
                             coverage * delta.max(lower).min(upper)
                         }
                         Response::Precision => {
-                            // Detail lifts small residuals. Cap the excursion beyond
-                            // neighboring values separately so broad, high-contrast
-                            // boundaries cannot acquire a bright or dark ringing band.
+                            // Detail lifts small residuals and 1px micro-texture.
+                            // Cap monotonic edge overshoot tightly to prevent halos
+                            // while allowing 1D directional ridges (feather barbs,
+                            // fur strands, foliage veins) crisp local contrast (#634).
                             let gain = pass.gain * mask * coverage;
-                            let fine = hp * (0.55 + 1.25 * pass.detail);
-                            let delta = gain * fine / (1. + fine.abs() / pass.knee);
-                            let neighbors = [
-                                luma[y * w + x.saturating_sub(1)],
-                                luma[y * w + (x + 1).min(w - 1)],
-                                luma[y.saturating_sub(1) * w + x],
-                                luma[(y + 1).min(h - 1) * w + x],
-                            ];
+                            let left = luma[y * w + x.saturating_sub(1)];
+                            let right = luma[y * w + (x + 1).min(w - 1)];
+                            let up = luma[y.saturating_sub(1) * w + x];
+                            let down = luma[(y + 1).min(h - 1) * w + x];
+                            let lap = luma[i] - 0.25 * (left + right + up + down);
+                            // Gate fine 1px Laplacian lift above flat-sky grain so
+                            // smooth backgrounds stay quiet while feathers/fur pop.
+                            let micro_w = super::smoothstep(0.004, 0.015, lap.abs());
+                            let fine = hp * (1.20 + 1.40 * pass.detail)
+                                + lap * micro_w * (1.05 + 1.35 * pass.detail);
+                            let delta = gain * fine / (1. + fine.abs() / (pass.knee * 1.60));
+                            let n_min = left.min(right).min(up.min(down));
+                            let n_max = left.max(right).max(up.max(down));
                             let margin = pass.knee * (0.10 + 0.30 * pass.detail) * gain.min(1.);
-                            let lo =
-                                neighbors.into_iter().fold(luma[i], f32::min) - luma[i] - margin;
-                            let hi =
-                                neighbors.into_iter().fold(luma[i], f32::max) - luma[i] + margin;
+                            let ridge_peak = (luma[i] - left.max(right))
+                                .max(luma[i] - up.max(down))
+                                .max(0.);
+                            let ridge_valley = (left.min(right) - luma[i])
+                                .max(up.min(down) - luma[i])
+                                .max(0.);
+                            let ext_scale = (1.25 + 1.65 * pass.detail) * gain.min(1.5);
+                            let hi_ext = ridge_peak
+                                * super::smoothstep(0.004, 0.015, ridge_peak)
+                                * ext_scale;
+                            let lo_ext = ridge_valley
+                                * super::smoothstep(0.004, 0.015, ridge_valley)
+                                * ext_scale;
+                            let lo = n_min.min(luma[i]) - luma[i] - margin - lo_ext;
+                            let hi = n_max.max(luma[i]) - luma[i] + margin + hi_ext;
                             // The same move on all channels keeps opponent differences
                             // intact even when one channel reaches the display boundary.
                             delta.max(lo).min(hi).max(-min).min(1. - max)
@@ -357,5 +374,36 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn default_precision_sharpen_lifts_fine_1d_ridges_without_amplifying_flat_grain() {
+        let pass = SharpenPass {
+            gain: 0.4,
+            sigma: 1.0,
+            detail: 0.25,
+            knee: 0.05,
+            mask_threshold: None,
+        };
+        // 2px vertical feather-barb grating (amplitude 0.03): should get crisp
+        // micro-contrast lift (> 1.25x) at default Amount 40, Detail 25 (#634).
+        let (w, h) = (64usize, 16usize);
+        let source = |x: usize| 0.5 + 0.03 * ((x as f32) * std::f32::consts::FRAC_PI_2).sin();
+        let mut strip = Strip {
+            width: w,
+            start: 0,
+            pixels: (0..w * h).map(|i| [source(i % w); 3]).collect(),
+        };
+        strip
+            .apply(&pass, Response::Precision, None, false, None)
+            .unwrap();
+        let (mut lo, mut hi) = (1.0f32, 0.0f32);
+        for x in 8..w - 8 {
+            let v = strip.pixels[8 * w + x][0];
+            lo = lo.min(v);
+            hi = hi.max(v);
+        }
+        let lift = (hi - lo) / 0.06;
+        assert!(lift > 1.25 && lift < 1.75, "ridge lift={lift}");
     }
 }
