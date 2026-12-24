@@ -1,6 +1,7 @@
 //! Lay out only rows intersecting the matte, even when grouping by tag.
 use super::*;
 use crate::edited_thumb::Tile;
+use crate::thumbs::presence::GONE;
 use egui::{vec2, Align2, Color32, FontId, Rect};
 
 pub(super) struct Collection {
@@ -180,11 +181,7 @@ pub(super) fn gallery(app: &mut RpeApp, ui: &mut egui::Ui, sections: &[(String, 
                         Row::Tiles(ids) => {
                             // Named by photo, so keyboard focus stays with it
                             // as rows move. Only tag groups repeat a photo.
-                            let row = if app.browse.grouping().0.is_some() {
-                                i
-                            } else {
-                                0
-                            };
+                            let row = i * usize::from(app.browse.grouping().0.is_some());
                             for &id in ids {
                                 let key = egui::Id::new(("photo tile", row, id));
                                 let response = tile(app, ui, id, cell, (key, None));
@@ -252,6 +249,8 @@ fn tile(
         Tile::Unavailable { edited: true } => (None, Some(crate::edited_thumb::UNAVAILABLE)),
         Tile::Unavailable { edited: false } => (None, Some("No preview")),
     };
+    let gone = crate::edited_thumb::gone(ui, app, id, true);
+    let missing = missing.map(|text| if gone { GONE } else { text });
     let unavailable = missing == Some(crate::edited_thumb::UNAVAILABLE);
     let paint = ui.painter_at(rect);
     let light = crate::v2::light(ui.ctx());
@@ -291,6 +290,9 @@ fn tile(
             Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1., 1.)),
             tint.unwrap_or(Color32::WHITE),
         );
+        if gone {
+            crate::thumbs::presence::badge(ui, fitted);
+        }
     } else {
         paint.rect_filled(image, 4, Color32::from_black_alpha(33));
         paint.text(
@@ -337,6 +339,9 @@ fn tile(
         }
         if unavailable {
             words.push_str(&format!(", {}", crate::edited_thumb::UNAVAILABLE));
+        }
+        if gone {
+            words.push_str(", file not found");
         }
         words
     };

@@ -1,0 +1,141 @@
+//! The status message as a card in New UI, and in the log for both interfaces.
+//!
+//! A problem stays until it is dismissed or something newer replaces it.
+
+use egui::{accesskit::Live, Align2, Context, Id, LayerId, Order};
+
+use crate::{logging, v2, RpeApp};
+
+const AREA: &str = "status message";
+
+#[derive(Default)]
+pub struct Notices {
+    /// The status when the last frame ended. `None` before the first frame.
+    last: Option<String>,
+    card: Option<Card>,
+}
+
+struct Card {
+    problem: bool,
+    /// When it goes away by itself.
+    until: f64,
+}
+
+/// Most messages are text by the time they get here, so go by the wording that
+/// the app uses for problems.
+fn is_problem(message: &str) -> bool {
+    let message = message.to_lowercase().replace('\u{2019}', "'");
+    let signs = [
+        "could not",
+        "couldn't",
+        "can't",
+        "failed",
+        "not usable",
+        "skipped",
+    ];
+    signs.iter().any(|sign| message.contains(sign))
+}
+
+/// Notice a message set during this frame. Returns whether there is one.
+pub(crate) fn track(app: &mut RpeApp, ctx: &Context) -> bool {
+    let notices = &mut app.overlays.notices;
+    if notices.last.as_ref() == Some(&app.status) {
+        return false;
+    }
+    let first = notices.last.replace(app.status.clone()).is_none();
+    let problem = is_problem(&app.status);
+    notices.card = None;
+    if app.status.is_empty() {
+        return true;
+    }
+    logging::log(
+        if problem {
+            logging::Level::Warn
+        } else {
+            logging::Level::Info
+        },
+        &app.status,
+    );
+    // The number of photos at startup is no news.
+    if problem || !first {
+        let reading = app.status.chars().count() as f64 / 15.;
+        notices.card = Some(Card {
+            problem,
+            until: ctx.input(|i| i.time) + reading.max(6.),
+        });
+    }
+    true
+}
+
+/// Below the bottom of the given cards, if they are on screen.
+pub(crate) fn below(ctx: &Context, top: f32, cards: &[&str]) -> f32 {
+    ctx.memory(|m| {
+        let shown = |id: &&str| {
+            [Order::Middle, Order::Foreground].into_iter().any(|order| {
+                m.areas()
+                    .visible_last_frame(&LayerId::new(order, Id::new(*id)))
+            })
+        };
+        cards
+            .iter()
+            .filter(|id| shown(id))
+            .filter_map(|id| m.area_rect(Id::new(*id)))
+            .fold(top, |top, rect| top.max(rect.bottom() + 8.))
+    })
+}
+
+pub(crate) fn show(app: &mut RpeApp, ctx: &Context) {
+    let Some(card) = &mut app.overlays.notices.card else {
+        return;
+    };
+    let now = ctx.input(|i| i.time);
+    if !card.problem && now >= card.until {
+        app.overlays.notices.card = None;
+        return;
+    }
+    let top = below(ctx, 74., &["update_toast", "background work"]);
+    let window = ctx.content_rect();
+    let mut dismissed = false;
+    let area = egui::Area::new(Id::new(AREA))
+        .anchor(Align2::RIGHT_TOP, [-20., top])
+        .order(Order::Foreground)
+        .show(ctx, |ui| {
+            egui::Frame::popup(ui.style())
+                .inner_margin(12)
+                .corner_radius(16)
+                .fill(v2::glass_color(ctx, 241))
+                .show(ui, |ui| {
+                    ui.set_width((window.width() - 70.).clamp(120., 360.));
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
+                        dismissed = v2::icon(ui, "Dismiss message", "close").clicked();
+                        ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
+                            egui::ScrollArea::vertical()
+                                .max_height((window.height() - top - 60.).max(40.))
+                                .show(ui, |ui| {
+                                    let text = ui.add(egui::Label::new(&app.status).wrap());
+                                    ctx.accesskit_node_builder(text.id, |node| {
+                                        node.set_live(Live::Polite);
+                                    });
+                                });
+                        });
+                    });
+                });
+        });
+    if dismissed {
+        app.overlays.notices.card = None;
+        // The same problem again is news again.
+        app.status.clear();
+        app.overlays.notices.last = Some(String::new());
+    } else if !card.problem {
+        // Nothing goes away while someone is reading or selecting it.
+        if area.response.contains_pointer() {
+            card.until = card.until.max(now + 2.);
+        }
+        let left = std::time::Duration::from_secs_f64((card.until - now).max(0.));
+        ctx.request_repaint_after(left);
+    }
+}
+
+#[cfg(test)]
+#[path = "notices_tests.rs"]
+mod tests;

@@ -137,8 +137,17 @@ pub(super) fn crash_reports(
     error: &mut Option<String>,
 ) {
     ui.add_space(18.);
-    heading(ui, "Crash reports");
+    heading(ui, "Logs and crash reports");
     let path = crate::app_paths::logs_dir();
+    let log = crate::logging::log_file(&path);
+    ui.horizontal(|ui| {
+        ui.label("App log");
+        if action(ui, log.exists(), "Open log") {
+            if let Err(e) = open::that(&log) {
+                *error = Some(format!("Could not open the log. {e}"));
+            }
+        }
+    });
     ui.horizontal(|ui| {
         ui.add(egui::Label::new(path.display().to_string()).truncate());
         if action(ui, true, crate::ui_catalog::folder()) {

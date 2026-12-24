@@ -138,7 +138,10 @@ fn worker_loop(
         let (path, frame) = (req.key.path(), req.key.frame());
         let image = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| resolve(path, frame)))
             .unwrap_or_else(|_| {
-                crate::logging::log_line(format!("thumbnail decode panicked: {}", path.display()));
+                crate::logging::log(
+                    crate::logging::Level::Error,
+                    format!("thumbnail decode panicked: {}", path.display()),
+                );
                 None
             });
         if tx

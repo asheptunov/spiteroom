@@ -338,22 +338,6 @@ fn header(app: &mut RpeApp, ui: &mut Ui, photo: bool) {
     utility.spacing_mut().interact_size.y = 38.;
     utility.spacing_mut().item_spacing.x = 5.;
     app.file_menu(&mut utility);
-    let key = Id::new("gallery status");
-    let now = ui.input(|i| i.time);
-    let since = ui.ctx().data_mut(|d| {
-        let entry = d.get_temp_mut_or_insert_with(key, || (app.status.clone(), now - 7.));
-        if entry.0 != app.status {
-            *entry = (app.status.clone(), now);
-        }
-        entry.1
-    });
-    if now - since < 6. && !app.status.is_empty() {
-        utility
-            .add(egui::Label::new(egui::RichText::new(&app.status).small()).truncate())
-            .on_hover_text(&app.status);
-        ui.ctx()
-            .request_repaint_after(std::time::Duration::from_secs_f64(6. - (now - since)));
-    }
 }
 
 #[path = "ui_crop_grid.rs"]

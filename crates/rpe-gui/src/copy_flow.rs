@@ -150,7 +150,7 @@ pub(crate) fn show_problems(app: &mut RpeApp, ctx: &egui::Context) {
         ctx,
         "Some photos were not copied",
         |ui| problems.show(ui),
-        |ui| done = ui.button("Close").clicked(),
+        |ui| done = ui.button("Done").clicked(),
     );
     if done || closed {
         app.overlays.copy.problems = None;
@@ -165,7 +165,6 @@ impl Problems {
             self.copied,
             self.dir.display()
         ));
-        ui.label("Your originals were not changed.");
         // An unplugged drive fails every file for one reason. Say it once.
         let mut reasons: Vec<(&str, Vec<&Path>)> = Vec::new();
         for (path, reason) in &self.failed {

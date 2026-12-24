@@ -41,13 +41,15 @@ pub(crate) fn pump(app: &mut RpeApp, ctx: &egui::Context, gallery: bool) {
     if gallery {
         cull_toast::finish_frame(app, ctx);
     }
+    crate::thumbs::presence::pump(app, ctx);
+    let news = crate::overlays::notices::track(app, ctx);
     crate::input_owner::finish_frame(app, ctx);
     crate::v2_focus::finish_frame(ctx);
     let now_busy = busy(app);
     ctx.data_mut(|d| d.insert_temp(last, now_busy));
     // Cells queue their thumbnails as they are drawn, after this frame's dispatch.
     let undispatched = app.thumbs.take_undispatched();
-    if was_busy || now_busy || undispatched {
+    if was_busy || now_busy || undispatched || news && gallery {
         ctx.request_repaint();
     }
 }

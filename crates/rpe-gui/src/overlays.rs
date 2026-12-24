@@ -57,6 +57,9 @@ pub struct ExportFlow {
     pub dialog: Option<ExportDialog>,
 }
 
+#[path = "notices.rs"]
+pub(crate) mod notices;
+
 /// Every remaining modal overlay, each `Some` exactly while it is open.
 #[derive(Default)]
 pub struct Overlays {
@@ -88,6 +91,8 @@ pub struct Overlays {
     pub about: bool,
     /// Renaming photos on disk: its dialogs and the running job.
     pub rename: crate::rename_flow::RenameFlow,
+    /// The message card.
+    pub notices: notices::Notices,
 }
 
 impl Overlays {

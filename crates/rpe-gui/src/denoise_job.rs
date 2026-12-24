@@ -216,10 +216,13 @@ impl DenoiseCache {
                             DenoiseStatus::Processing { .. } => "inference",
                             _ => "prepare",
                         };
-                        crate::logging::log_line(format!(
-                            "Denoise failed ({stage}, retryable={}): {}",
-                            failure.retryable, failure.reason
-                        ));
+                        crate::logging::log(
+                            crate::logging::Level::Warn,
+                            format!(
+                                "Denoise failed ({stage}, retryable={}): {}",
+                                failure.retryable, failure.reason
+                            ),
+                        );
                         self.status = DenoiseStatus::Unavailable(failure);
                     }
                 }

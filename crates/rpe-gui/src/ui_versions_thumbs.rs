@@ -60,6 +60,14 @@ pub(super) fn invalidate(ctx: &Context) {
     });
 }
 
+/// Render edited thumbnails that failed again.
+pub(crate) fn retry_failed(ctx: &Context) {
+    let bank = ctx.data(|d| d.get_temp::<Shared>(bank_id(Size::Tile as usize)));
+    for mut bank in bank.iter().flat_map(|bank| bank.lock()) {
+        bank.images.retain(|e| e.texture.is_some());
+    }
+}
+
 pub(crate) struct Job {
     bank: Weak<Mutex<Bank>>,
     catalog: Option<PathBuf>,
@@ -217,16 +225,9 @@ pub(crate) fn edited(
         size as usize,
         enqueue,
     )
-    .map(|result| match result {
-        Thumbnail::Ready(t) => Some(t),
-        Thumbnail::Unavailable => None,
-    })
-}
-enum Thumbnail {
-    Ready(TextureHandle),
-    Unavailable,
 }
 
+/// `None` while it renders, `Some(None)` when it cannot be rendered.
 #[allow(clippy::too_many_arguments)]
 fn request(
     ui: &Ui,
@@ -237,7 +238,7 @@ fn request(
     frame: usize,
     limit: usize,
     enqueue: bool,
-) -> Option<Thumbnail> {
+) -> Option<Option<TextureHandle>> {
     let bank = ui
         .ctx()
         .data_mut(|d| d.get_temp_mut_or_default::<Shared>(bank_id(limit)).clone());
@@ -249,11 +250,7 @@ fn request(
     {
         let entry = b.images.remove(index)?;
         b.images.push_front(entry.clone());
-        return Some(
-            entry
-                .texture
-                .map_or(Thumbnail::Unavailable, Thumbnail::Ready),
-        );
+        return Some(entry.texture);
     }
     if !enqueue || !b.pending.is_empty() {
         return None;
@@ -345,9 +342,9 @@ pub(crate) fn show(ui: &mut Ui, app: &RpeApp, index: usize, snapshot: bool) -> e
         revision,
     ));
     let thumb = request(ui, key, catalog, &asset.path, recipe, frame, VERSIONS, true);
-    let unavailable = matches!(thumb, Some(Thumbnail::Unavailable));
+    let unavailable = matches!(thumb, Some(None));
     // Keep the full hit area but fit both outlines to the visible image.
-    let rect = if let Some(Thumbnail::Ready(tex)) = thumb {
+    let rect = if let Some(Some(tex)) = thumb {
         let size = tex.size_vec2();
         let scale = (rect.width() / size.x).min(rect.height() / size.y);
         let fit = egui::Rect::from_center_size(rect.center(), size * scale);
