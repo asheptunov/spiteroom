@@ -11,6 +11,8 @@ struct Key {
     radius: f32,
     epsilon_bits: u32,
     spread_gain: f32,
+    pyramid: bool,
+    detail_bits: u32,
 }
 
 impl Key {
@@ -19,6 +21,18 @@ impl Key {
             radius,
             epsilon_bits: epsilon.to_bits(),
             spread_gain,
+            pyramid: false,
+            detail_bits: 0,
+        }
+    }
+
+    fn pyramid(radius: f32, sensitivity: f32, detail_scale: f32) -> Self {
+        Self {
+            radius,
+            epsilon_bits: sensitivity.to_bits(),
+            spread_gain: 0.0,
+            pyramid: true,
+            detail_bits: detail_scale.to_bits(),
         }
     }
 }
@@ -105,7 +119,7 @@ impl Cache {
 /// targets must be reusable by a later pan anywhere on the same guide.
 #[derive(Clone, Copy)]
 pub(crate) struct Scope {
-    retain: bool,
+    pub(super) retain: bool,
     pub(super) rows: usize,
 }
 
@@ -163,6 +177,22 @@ impl DenoisePlanes {
             self.guided_color(radius, epsilon, key.spread_gain, rows, cancel)
         })
     }
+}
+
+pub(super) fn cached_pyramid(
+    planes: &DenoisePlanes,
+    radius: f32,
+    sensitivity: f32,
+    detail_scale: f32,
+    scope: Scope,
+    cancel: Option<&AtomicBool>,
+) -> Option<Pair> {
+    let key = Key::pyramid(radius, sensitivity, detail_scale);
+    let retain = scope.retain && fits(planes.y.len(), planes.y.len());
+    planes.stronger.get_or_build(key, retain, cancel, || {
+        let rows = if retain { planes.qh } else { scope.rows };
+        super::chroma_pyramid::filter(planes, radius, sensitivity, detail_scale, rows, cancel)
+    })
 }
 
 impl DenoiseApply<'_> {

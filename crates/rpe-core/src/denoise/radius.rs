@@ -11,6 +11,23 @@ mod tests;
 pub(crate) struct ColorFilter {
     pub smooth: bool,
     pub limit_spread: bool,
+    pub chroma_pyramid: bool,
+}
+
+pub(crate) fn effective_color_amount(v: f32) -> f32 {
+    if v.is_finite() {
+        v.clamp(0.0, 100.0)
+    } else {
+        25.0
+    }
+}
+
+pub(crate) fn effective_luma_amount(v: f32) -> f32 {
+    if v.is_finite() {
+        v.clamp(0.0, 100.0)
+    } else {
+        0.0
+    }
 }
 
 impl ColorFilter {
