@@ -25,8 +25,8 @@ impl LinearColor {
         })
     }
 
-    /// C1-continuous warm orange/skin weight in [0, 1], vanishing smoothly
-    /// with zero derivative at both red (0°) and yellow (60°) sector edges.
+    /// C1-continuous warm orange/skin weight in [0, 1] for negative Vibrance,
+    /// vanishing smoothly with zero derivative at red (0°) and yellow (60°).
     #[inline]
     fn skin_weight([r, g, b]: [f32; 3]) -> f32 {
         if r > g && g > b {
@@ -37,13 +37,29 @@ impl LinearColor {
         }
     }
 
+    /// C1-continuous red/pink/skin protection weight in [0, 1] for positive
+    /// Vibrance, peaking across red-pink (`-12°..+12°`), tapering smoothly
+    /// across warm skin (`+12°..+48°`) and rose-magenta (`-55°..-12°`), and
+    /// vanishing with zero derivative before yellow (`+60°`) and magenta (`-60°`).
+    #[inline]
+    fn warm_weight([r, g, b]: [f32; 3]) -> f32 {
+        let mn = g.min(b);
+        let span = r - mn;
+        if r > g && r > b && span > 1e-6 {
+            let h = 60.0 * (g - b) / span;
+            smoothstep(-55.0, -12.0, h) * (1.0 - smoothstep(12.0, 48.0, h))
+        } else {
+            0.0
+        }
+    }
+
     #[inline]
     fn vibrance_gain(&self, rgb: [f32; 3], lin: [f32; 3], y: f32) -> f32 {
         if self.vibrance == 0.0 {
             return 1.0;
         }
-        let skin = Self::skin_weight(rgb);
         if self.vibrance > 0.0 {
+            let warm = Self::warm_weight(rgb);
             // Exact fractional headroom along the constant-luminance ray to
             // the linear [0, 1]^3 gamut boundary (0 on boundary, 1 at gray).
             // Mapping rest -> rest^p gives f = (1 - rest^p) / (1 - rest),
@@ -64,10 +80,13 @@ impl LinearColor {
             let rest = rest_lo.min(rest_hi);
             let d = 1.0 - rest;
             let v = self.vibrance / 100.0;
+            // Calm deep linear shadows so faint sensor/fur casts do not explode
+            // into red/pink blotches at high positive Vibrance (#631).
+            let shadow_w = 0.22 + 0.78 * smoothstep(0.0, 0.06, y);
             let p = if self.smooth {
-                1.0 + (0.55 * v + 1.95 * v * v) * (1.0 - 0.50 * skin)
+                1.0 + (0.40 * v + 2.35 * v * v) * (1.0 - 0.72 * warm) * shadow_w
             } else {
-                1.0 + (0.75 * v + 1.50 * v * v) * (1.0 - 0.25 * skin)
+                1.0 + (0.45 * v + 2.25 * v * v) * (1.0 - 0.65 * warm) * shadow_w
             };
             if d > 1e-5 {
                 (1.0 - rest.powf(p)) / d
@@ -75,6 +94,7 @@ impl LinearColor {
                 p
             }
         } else {
+            let skin = Self::skin_weight(rgb);
             let mx = rgb[0].max(rgb[1]).max(rgb[2]);
             let mn = rgb[0].min(rgb[1]).min(rgb[2]);
             let cur_sat = if mx > 1e-4 { (mx - mn) / mx } else { 0.0 };
