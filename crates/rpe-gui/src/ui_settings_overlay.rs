@@ -348,35 +348,37 @@ impl RpeApp {
                     "Discard",
                 ),
             };
-            let window =
-                egui::Window::new(egui::RichText::new(title).color(egui::Color32::LIGHT_RED))
-                    .frame(
-                        egui::Frame::window(&ctx.global_style())
-                            .stroke(egui::Stroke::new(1., egui::Color32::LIGHT_RED)),
-                    )
-                    .collapsible(false)
-                    .resizable(false)
-                    .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
-                    .show(ctx, |ui| {
-                        ui.label(message);
-                        ui.separator();
-                        ui.horizontal(|ui| {
-                            if ui.button("Cancel").clicked() {
-                                overlay.confirm = None;
-                            }
-                            if ui.button(v2::destructive(ui, action)).clicked() {
-                                match confirm {
-                                    SettingsConfirm::ResetDefaults => {
-                                        overlay.reset_defaults();
-                                        overlay.confirm = None;
-                                    }
-                                    SettingsConfirm::DiscardChanges => {
-                                        close_overlay = true;
-                                    }
+            let mut heading = egui::RichText::new(title);
+            let mut frame = egui::Frame::window(&ctx.global_style());
+            if gallery {
+                heading = heading.color(egui::Color32::LIGHT_RED);
+                frame = frame.stroke(egui::Stroke::new(1., egui::Color32::LIGHT_RED));
+            }
+            let window = egui::Window::new(heading)
+                .frame(frame)
+                .collapsible(false)
+                .resizable(false)
+                .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+                .show(ctx, |ui| {
+                    ui.label(message);
+                    ui.separator();
+                    ui.horizontal(|ui| {
+                        if ui.button("Cancel").clicked() {
+                            overlay.confirm = None;
+                        }
+                        if ui.button(v2::destructive(ui, action)).clicked() {
+                            match confirm {
+                                SettingsConfirm::ResetDefaults => {
+                                    overlay.reset_defaults();
+                                    overlay.confirm = None;
+                                }
+                                SettingsConfirm::DiscardChanges => {
+                                    close_overlay = true;
                                 }
                             }
-                        });
+                        }
                     });
+                });
             crate::v2_focus::hold(&window);
         }
 

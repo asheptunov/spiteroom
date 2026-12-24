@@ -56,7 +56,7 @@ impl RpeApp {
                 // Manual entry stays as the universal fallback (headless/
                 // SSH, or platforms without a native picker).
                 let resp = ui.add(
-                    crate::v2::field(&mut ov.dir)
+                    crate::v2::field(ui, &mut ov.dir)
                         .hint_text("…or type a folder path")
                         .desired_width(320.),
                 );
@@ -107,7 +107,8 @@ impl RpeApp {
                         }
                     });
                     ui.add(
-                        crate::v2::field(&mut ov.copy_dest).hint_text("copy destination folder"),
+                        crate::v2::field(ui, &mut ov.copy_dest)
+                            .hint_text("copy destination folder"),
                     );
                     crate::v2::import_check(ui, &mut ov.dated, "Dated subfolders").on_hover_text(
                         "Organize copies by capture date in YYYY/YYYY-MM-DD folders",

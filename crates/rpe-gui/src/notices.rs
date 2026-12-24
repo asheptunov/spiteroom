@@ -102,7 +102,7 @@ pub(crate) fn show(app: &mut RpeApp, ctx: &Context) {
         .show(ctx, |ui| {
             egui::Frame::popup(ui.style())
                 .inner_margin(12)
-                .corner_radius(16)
+                .corner_radius(v2::rounding(ctx, 16))
                 .fill(v2::glass_color(ctx, 241))
                 .show(ui, |ui| {
                     ui.set_width((window.width() - 70.).clamp(120., 360.));

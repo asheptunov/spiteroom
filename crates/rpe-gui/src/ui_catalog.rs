@@ -84,7 +84,7 @@ impl RpeApp {
             &path.file_stem().unwrap_or_default().to_string_lossy(),
         );
         ui.horizontal_wrapped(|ui| {
-            ui.label(path.display().to_string());
+            location(ui, &path);
             if v2::icon(ui, "Copy path", "copy").clicked() {
                 ctx.copy_text(path.display().to_string());
             }
@@ -108,7 +108,7 @@ impl RpeApp {
         crate::catalog_lifecycle::schedule::row(ui, self, &path, "backup", "Backup frequency");
         let directory = rpe_catalog::backup::backups_dir(&path);
         ui.horizontal_wrapped(|ui| {
-            ui.label(directory.display().to_string());
+            location(ui, &directory);
             if v2::icon(ui, "Refresh backups", "refresh").clicked() {
                 self.refresh_catalog_backups();
             }
@@ -222,6 +222,13 @@ impl RpeApp {
     }
 }
 
+/// Classic UI's buttons have words on them, which need a row of their own.
+fn location(ui: &mut egui::Ui, path: &Path) {
+    ui.label(path.display().to_string());
+    if !v2::enabled(ui.ctx()) {
+        ui.end_row();
+    }
+}
 fn right(ui: &mut egui::Ui, label: &str) -> bool {
     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
         ui.button(label).clicked()

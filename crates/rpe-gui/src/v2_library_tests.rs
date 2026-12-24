@@ -13,6 +13,7 @@ fn surface(app: RpeApp, side: Side) -> Surface {
         if side == Side::Bottom { 520. } else { 340. },
         680.,
     ));
+    crate::v2::enable(&h.ctx, true);
     h.run();
     h
 }

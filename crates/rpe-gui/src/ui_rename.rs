@@ -33,7 +33,7 @@ impl Dialog {
         let mut submitted = false;
         ui.horizontal(|ui| {
             let edit = if v2::enabled(ui.ctx()) {
-                v2::field(&mut self.text)
+                v2::field(ui, &mut self.text)
             } else {
                 egui::TextEdit::singleline(&mut self.text)
             };

@@ -63,8 +63,11 @@ pub(crate) fn bursts(app: &mut RpeApp, ctx: &egui::Context) {
     }
 }
 
-/// A button that deletes something, outlined in red.
+/// A button that deletes something, outlined in red in New UI.
 pub(crate) fn destructive(ui: &mut egui::Ui, label: &str) -> bool {
+    if !v2::enabled(ui.ctx()) {
+        return ui.button(label).clicked();
+    }
     let red = if v2::light(ui.ctx()) {
         egui::Color32::from_rgb(151, 20, 30)
     } else {

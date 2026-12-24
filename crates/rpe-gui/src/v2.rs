@@ -5,6 +5,9 @@ use egui::{vec2, Color32, Id, Rect, Ui, UiBuilder};
 use v2_glass::Side;
 #[path = "v2_actions.rs"]
 pub(crate) mod actions;
+#[path = "v2_classic.rs"]
+mod classic;
+pub(crate) use classic::rounding;
 #[path = "v2_controls.rs"]
 mod controls;
 #[path = "v2_section.rs"]
@@ -34,8 +37,22 @@ pub(crate) fn scroll_inset(ui: &mut Ui) {
     ui.set_width((ui.available_width() - 15.).max(1.));
 }
 
-pub(crate) fn field<'a>(text: &'a mut dyn egui::TextBuffer) -> egui::TextEdit<'a> {
-    egui::TextEdit::singleline(text).margin(egui::Margin::symmetric(16, 7))
+pub(crate) fn field<'a>(ui: &Ui, text: &'a mut dyn egui::TextBuffer) -> egui::TextEdit<'a> {
+    let field = egui::TextEdit::singleline(text);
+    if enabled(ui.ctx()) {
+        field.margin(egui::Margin::symmetric(16, 7))
+    } else {
+        field
+    }
+}
+/// A button that deletes something, outlined in red in New UI.
+pub(crate) fn destructive_button(ui: &Ui, label: &str) -> egui::Button<'static> {
+    let button = egui::Button::new(destructive(ui, label));
+    if enabled(ui.ctx()) {
+        button.stroke((1., Color32::LIGHT_RED))
+    } else {
+        button
+    }
 }
 pub(crate) fn destructive(ui: &Ui, label: &str) -> egui::RichText {
     let text = egui::RichText::new(label);
@@ -119,7 +136,7 @@ pub(crate) fn interface_size(ui: &mut Ui) {
 pub(crate) fn utility_dialog(ctx: &egui::Context, id: &'static str) -> egui::Modal {
     let frame = egui::Frame::window(&ctx.global_style())
         .inner_margin(20)
-        .corner_radius(20);
+        .corner_radius(rounding(ctx, 20));
     egui::Modal::new(egui::Id::new(id)).frame(frame)
 }
 

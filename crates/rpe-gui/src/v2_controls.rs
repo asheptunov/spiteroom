@@ -2,6 +2,9 @@
 use egui::{vec2, Color32, Rect, Response, Shape, Stroke, StrokeKind, Ui, Vec2};
 
 pub(crate) fn icon(ui: &mut Ui, label: &str, glyph: &str) -> Response {
+    if !super::enabled(ui.ctx()) {
+        return super::classic::icon(ui, label, glyph);
+    }
     let (rect, r) = ui.allocate_exact_size(Vec2::splat(32.), egui::Sense::click());
     r.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled(), label));
     let p = ui.painter();
@@ -253,6 +256,14 @@ pub(crate) fn toggle(
 
 /// Compact trailing switch for a row that already draws a label or heading.
 pub(crate) fn switch(ui: &mut Ui, checked: &mut bool, caption: &str) -> Response {
+    if !super::enabled(ui.ctx()) {
+        let r = ui.checkbox(checked, "");
+        let on = *checked;
+        r.widget_info(|| {
+            egui::WidgetInfo::selected(egui::WidgetType::Checkbox, ui.is_enabled(), on, caption)
+        });
+        return r;
+    }
     draw_switch(ui, checked, "".into(), caption, false)
 }
 
