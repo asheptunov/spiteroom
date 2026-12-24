@@ -8,7 +8,8 @@ pub(crate) mod albums;
 mod history;
 use history::record_collection;
 pub(crate) use history::{
-    capture, clear_redo, gallery_action, gallery_actions, record, record_edits, record_rename, Edit,
+    change_photos, clear_redo, gallery_action, gallery_actions, mark_photos, newest_mark,
+    record_edits, record_rename, stamp_edit, travel_mark, Edit,
 };
 #[path = "v2_library_filter.rs"]
 pub(crate) mod filter;

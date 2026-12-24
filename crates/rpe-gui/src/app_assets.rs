@@ -57,15 +57,9 @@ impl RpeApp {
     /// 0, otherwise every selected photo gets `stars` (Lightroom behavior).
     /// Returns the rating actually applied, for the caller's feedback toast.
     pub(crate) fn rate_selection(&mut self, stars: u8) -> u8 {
-        let before = v2_library::capture(self);
         let anchor = self.mark_anchor().map(|a| a.cull.rating).unwrap_or(0);
         let new = if anchor == stars { 0 } else { stars };
-        crate::bulk::save(self, |app| {
-            for id in app.cull_targets() {
-                app.set_rating(id, new);
-            }
-        });
-        v2_library::record(self, before);
+        v2_library::mark_photos(self, &self.cull_targets(), Action::Rate(new));
         new
     }
 
@@ -75,7 +69,6 @@ impl RpeApp {
     /// Independent of the star rating — neither field reads or writes the other.
     /// Returns the label actually applied, for the caller's feedback toast.
     pub(crate) fn label_selection(&mut self, label: ColorLabel) -> ColorLabel {
-        let before = v2_library::capture(self);
         let anchor = self
             .mark_anchor()
             .map(|a| a.cull.label)
@@ -85,25 +78,14 @@ impl RpeApp {
         } else {
             label
         };
-        crate::bulk::save(self, |app| {
-            for id in app.cull_targets() {
-                app.set_label(id, new);
-            }
-        });
-        v2_library::record(self, before);
+        v2_library::mark_photos(self, &self.cull_targets(), Action::Label(new));
         new
     }
 
     /// Apply a flag to every selected photo (or the active one when there is no
     /// multi-selection).
     pub(crate) fn flag_selection(&mut self, flag: Flag) {
-        let before = v2_library::capture(self);
-        crate::bulk::save(self, |app| {
-            for id in app.cull_targets() {
-                app.set_flag(id, flag);
-            }
-        });
-        v2_library::record(self, before);
+        v2_library::mark_photos(self, &self.cull_targets(), Action::Flag(flag));
     }
 
     /// Open the delete confirmation for the current selection. Library-only and

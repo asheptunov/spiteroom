@@ -210,6 +210,9 @@ pub(crate) fn settle(app: &mut RpeApp, ctx: &egui::Context) {
         DenoiseStatus::Canceled | DenoiseStatus::Unavailable(_)
     ) {
         ctx.data_mut(|d| d.insert_temp(attempt(app), status));
+        if app.develop.history.run.is_some() {
+            app.commit_edit();
+        }
         app.develop.working_mut().ai_denoise.enabled = false;
         app.stage_working(DevelopAction::Auto);
         ctx.request_repaint();

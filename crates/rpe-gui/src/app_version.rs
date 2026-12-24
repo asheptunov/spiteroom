@@ -15,6 +15,8 @@ impl RpeApp {
     pub(crate) fn sync_working(&mut self) {
         let active = self.session.active_id();
         if active != self.develop.working_id {
+            // Nothing pending may be left behind with the old photo.
+            self.commit_edit();
             // Resolve any canvas-owning session against the old photo first.
             self.set_develop_tool_mode(DevelopToolMode::Edit);
             let develop = active
@@ -354,6 +356,7 @@ impl RpeApp {
     /// Record one settled edit. Mid-drag staging never writes the catalog, so a
     /// continuous gesture coalesces into exactly this one transaction.
     pub(crate) fn commit_edit(&mut self) {
+        self.develop.history.run = None;
         if self.develop.history.asset != self.develop.working_id
             || self.develop.history.version != self.develop.working_version
             || self.develop.working() == &self.develop.history.settled
@@ -363,8 +366,7 @@ impl RpeApp {
         let action = self.develop.history.pending_action;
         let previous = self.develop.history.settled.clone();
         if self.persist_working(action) {
-            self.develop.history.undo.push(previous);
-            self.develop.history.redo.clear();
+            crate::timeline::push_edit(self, previous);
             self.develop.history.settled = self.develop.working().clone();
             self.develop.history.pending_action = DevelopAction::Auto;
         }

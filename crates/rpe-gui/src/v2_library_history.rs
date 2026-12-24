@@ -1,6 +1,6 @@
-//! One library history entry per action on several photos: culling, tags,
-//! collection membership, pasted edits and renames. Photo development and the frozen
-//! review queue keep their own undo semantics.
+//! One library history entry per action: culling and tags on any number of
+//! photos, collection membership, pasted edits and renames. Every entry carries
+//! its place in time so the editor can order it against its own edits.
 use super::*;
 use rpe_catalog::{rename::Renamed, CullState};
 
@@ -19,15 +19,17 @@ enum Step {
 
 #[derive(Default)]
 pub(super) struct History {
-    undo: Vec<Step>,
-    redo: Vec<Step>,
+    undo: Vec<(u64, Step)>,
+    redo: Vec<(u64, Step)>,
+    /// Counts changes of either kind, library and Develop.
+    clock: u64,
 }
 
 impl History {
     pub(super) fn prune(&mut self, assets: &crate::snapshot::AssetSnapshot) {
         let present = |id: AssetId| assets.get(id).is_some();
         for stack in [&mut self.undo, &mut self.redo] {
-            stack.retain_mut(|step| match step {
+            stack.retain_mut(|(_, step)| match step {
                 Step::Cull(batch) => {
                     batch.retain(|(id, _, _)| present(*id));
                     !batch.is_empty()
@@ -46,23 +48,108 @@ impl History {
     }
     pub(super) fn remove_tags(&mut self) {
         for stack in [&mut self.undo, &mut self.redo] {
-            stack.retain(|step| match step {
+            stack.retain(|(_, step)| match step {
                 Step::Cull(batch) => batch.iter().all(|(_, a, b)| a.tags == b.tags),
                 _ => true,
             });
         }
     }
-    fn push(&mut self, step: Step) {
-        self.redo.clear();
-        add(&mut self.undo, step);
+    fn tick(&mut self) -> u64 {
+        self.clock += 1;
+        self.clock
     }
 }
 
-fn add(stack: &mut Vec<Step>, step: Step) {
+fn add(stack: &mut Vec<(u64, Step)>, seq: u64, step: Step) {
     if stack.len() >= 64 {
         stack.remove(0);
     }
-    stack.push(step);
+    stack.push((seq, step));
+}
+
+/// A new library change: nothing undone before it can be redone over it.
+fn push(app: &mut RpeApp, step: Step) {
+    app.develop.history.redo.clear();
+    let history = &mut app.review.changes;
+    history.redo.clear();
+    let seq = history.tick();
+    add(&mut history.undo, seq, step);
+}
+
+/// A new Develop edit takes the next place in time and drops library redo.
+pub(crate) fn stamp_edit(app: &mut RpeApp) -> u64 {
+    app.review.changes.redo.clear();
+    app.review.changes.tick()
+}
+
+/// The latest rating, flag, label or tag change on one side of the history, as
+/// (position, time). Other entries change things the editor does not show.
+pub(crate) fn newest_mark(app: &RpeApp, undo: bool) -> Option<(usize, u64)> {
+    let history = &app.review.changes;
+    let stack = if undo { &history.undo } else { &history.redo };
+    let at = stack
+        .iter()
+        .rposition(|(_, s)| matches!(s, Step::Cull(_)))?;
+    Some((at, stack[at].0))
+}
+
+/// Undo or redo the entry that [`newest_mark`] found, from the editor.
+pub(crate) fn travel_mark(app: &mut RpeApp, undo: bool, at: usize) {
+    travel_at(app, undo, at);
+}
+
+/// Rate, flag or color label `ids` (`Action::Rate`, `Flag` or `Label`, set
+/// exactly, never toggled), saved together as one undo step. `false` when
+/// nothing could be saved.
+pub(crate) fn mark_photos(app: &mut RpeApp, ids: &[AssetId], mark: Action) -> bool {
+    change_photos(app, ids, |app| {
+        for &id in ids {
+            match mark {
+                Action::Rate(n) => app.set_rating(id, n),
+                Action::Flag(f) => app.set_flag(id, f),
+                Action::Label(l) => app.set_label(id, l),
+                _ => {}
+            }
+        }
+    })
+}
+
+/// Save `change` to the ratings, flags, labels or tags of `ids` as one step.
+pub(crate) fn change_photos(
+    app: &mut RpeApp,
+    ids: &[AssetId],
+    change: impl FnOnce(&mut RpeApp),
+) -> bool {
+    let before = ids
+        .iter()
+        .filter_map(|&id| Some((id, app.asset(id)?.cull.clone())))
+        .collect();
+    let saved = crate::bulk::save(app, change);
+    if saved {
+        record(app, before);
+    }
+    saved
+}
+
+/// "Undo decision" in a review: if that decision is still the latest library
+/// change, undo it, so that Undo afterwards goes on to the one before it.
+pub(super) fn take_back(app: &mut RpeApp, id: AssetId, previous: Action) -> bool {
+    let history = &app.review.changes;
+    let Some((_, Step::Cull(batch))) = history.undo.last() else {
+        return false;
+    };
+    let matches = matches!(batch.as_slice(), [(asset, old, _)] if *asset == id
+    && match previous {
+        Action::Rate(n) => old.rating == n,
+        Action::Flag(f) => old.flag == f,
+        Action::Label(l) => old.label == l,
+        _ => false,
+    });
+    if matches {
+        let at = history.undo.len() - 1;
+        travel_at(app, true, at);
+    }
+    matches
 }
 
 pub(crate) fn gallery_actions(app: &RpeApp) -> [bool; 4] {
@@ -86,20 +173,7 @@ pub(crate) fn gallery_action(app: &mut RpeApp, side: Side) {
     }
 }
 
-pub(crate) fn capture(app: &RpeApp) -> Vec<(AssetId, CullState)> {
-    let targets = app.cull_targets();
-    // A batch set in the editor is undone from the Library. One photo there has
-    // nothing batched to restore.
-    if app.session.module() != Module::Library && targets.len() < 2 {
-        return Vec::new();
-    }
-    targets
-        .into_iter()
-        .filter_map(|id| Some((id, app.asset(id)?.cull.clone())))
-        .collect()
-}
-
-pub(crate) fn record(app: &mut RpeApp, before: Vec<(AssetId, CullState)>) {
+fn record(app: &mut RpeApp, before: Vec<(AssetId, CullState)>) {
     let changes: Culls = before
         .into_iter()
         .filter_map(|(id, old)| {
@@ -108,44 +182,55 @@ pub(crate) fn record(app: &mut RpeApp, before: Vec<(AssetId, CullState)>) {
         })
         .collect();
     if !changes.is_empty() {
-        app.review.changes.push(Step::Cull(changes));
+        push(app, Step::Cull(changes));
     }
 }
-
 /// `added` holds only the photos that were not members already.
 pub(super) fn record_collection(app: &mut RpeApp, id: i64, added: Vec<AssetId>) {
     if !added.is_empty() {
-        app.review.changes.push(Step::Collection { id, added });
+        push(app, Step::Collection { id, added });
     }
 }
 
 /// A paste in the editor onto one photo belongs to that photo's own undo.
 pub(crate) fn record_edits(app: &mut RpeApp, edits: Vec<Edit>) {
     if edits.len() > 1 || (app.session.module() == Module::Library && !edits.is_empty()) {
-        app.review.changes.push(Step::Edits(edits));
+        push(app, Step::Edits(edits));
     }
 }
 
 pub(crate) fn clear_redo(app: &mut RpeApp) {
+    app.develop.history.redo.clear();
     app.review.changes.redo.clear();
 }
 
 /// Add a finished rename to one side of the history.
 pub(crate) fn record_rename(app: &mut RpeApp, renamed: Vec<Renamed>, undo: bool) {
     let history = &mut app.review.changes;
+    let seq = history.tick();
     let stack = if undo {
         &mut history.undo
     } else {
         &mut history.redo
     };
     if !renamed.is_empty() {
-        add(stack, Step::Rename(renamed));
+        add(stack, seq, Step::Rename(renamed));
     }
 }
 
 fn travel(app: &mut RpeApp, undo: bool) {
     let history = &app.review.changes;
-    let next = if undo { &history.undo } else { &history.redo }.last();
+    let len = if undo { &history.undo } else { &history.redo }.len();
+    if let Some(at) = len.checked_sub(1) {
+        travel_at(app, undo, at);
+    }
+}
+
+fn travel_at(app: &mut RpeApp, undo: bool, at: usize) {
+    let history = &app.review.changes;
+    let next = if undo { &history.undo } else { &history.redo }
+        .get(at)
+        .map(|(_, step)| step);
     // A running rename may still add to the history.
     if app.overlays.rename.is_busy() || matches!(next, Some(Step::Rename(_))) {
         if let Some(reason) = crate::rename_flow::blocked(app) {
@@ -154,13 +239,16 @@ fn travel(app: &mut RpeApp, undo: bool) {
         }
     }
     let history = &mut app.review.changes;
-    let Some(step) = (if undo {
-        history.undo.pop()
+    let stack = if undo {
+        &mut history.undo
     } else {
-        history.redo.pop()
-    }) else {
-        return;
+        &mut history.redo
     };
+    if at >= stack.len() {
+        return;
+    }
+    let (seq, step) = stack.remove(at);
+    let editing = app.session.module() == Module::Develop;
     let mut kept = Vec::new();
     let applied = match step {
         Step::Cull(batch) => {
@@ -172,7 +260,7 @@ fn travel(app: &mut RpeApp, undo: bool) {
                 // Nothing changed, so the same step can be tried again.
                 let h = &mut app.review.changes;
                 let stack = if undo { &mut h.undo } else { &mut h.redo };
-                stack.push(Step::Cull(again));
+                stack.insert(at, (seq, Step::Cull(again)));
                 return;
             }
             Some(applied).filter(|b| !b.is_empty()).map(Step::Cull)
@@ -190,17 +278,26 @@ fn travel(app: &mut RpeApp, undo: bool) {
             return;
         }
     };
+    let mut done = None;
     if let Some(step) = applied {
+        if editing {
+            done = apply::summary(app, &step, undo);
+        }
         let h = &mut app.review.changes;
         if undo {
-            h.redo.push(step)
+            h.redo.push((seq, step))
         } else {
-            h.undo.push(step)
+            h.undo.push((seq, step))
         }
-        keep_visible(app);
+        // In the editor the open photo must stay open.
+        if !editing {
+            keep_visible(app);
+        }
     }
     if !kept.is_empty() {
         app.status = apply::report(app, &kept, undo);
+    } else if let Some(done) = done {
+        app.status = done;
     }
 }
 

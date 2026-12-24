@@ -329,6 +329,7 @@ fn slider_with_clamping(
         changed = true;
     }
     if changed {
+        crate::slider_run::changed(ui.ctx(), resp.id);
         crate::cull_toast::action(ui.ctx(), || {
             let number = format!("{value:.2}");
             format!(

@@ -228,6 +228,8 @@ impl RpeApp {
                         "Select Subject finished after the photo changed; discarded.".to_string();
                     return;
                 }
+                // Keep a slider value still pending as its own step.
+                self.commit_edit();
                 match target.kind {
                     subject_select::SubjectTargetKind::AddToMask(mi)
                         if mi < self.develop.working().masks.len() =>

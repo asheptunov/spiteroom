@@ -127,19 +127,19 @@ impl RpeApp {
                 .selectable_label(cur_flag == Flag::Pick, "Pick")
                 .clicked()
             {
-                self.set_flag(id, Flag::Pick);
+                crate::v2_library::mark_photos(self, &[id], Action::Flag(Flag::Pick));
             }
             if ui
                 .selectable_label(cur_flag == Flag::Reject, "Reject")
                 .clicked()
             {
-                self.set_flag(id, Flag::Reject);
+                crate::v2_library::mark_photos(self, &[id], Action::Flag(Flag::Reject));
             }
             if ui
                 .selectable_label(cur_flag == Flag::Unflagged, "None")
                 .clicked()
             {
-                self.set_flag(id, Flag::Unflagged);
+                crate::v2_library::mark_photos(self, &[id], Action::Flag(Flag::Unflagged));
             }
         });
 
@@ -162,7 +162,7 @@ impl RpeApp {
                         ColorLabel::Purple,
                     ] {
                         if ui.selectable_label(cur_label == l, l.as_str()).clicked() {
-                            self.set_label(id, l);
+                            crate::v2_library::mark_photos(self, &[id], Action::Label(l));
                         }
                     }
                 });
