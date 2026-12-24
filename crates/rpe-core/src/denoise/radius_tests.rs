@@ -36,6 +36,7 @@ fn custom_calibration_reaches_start_at_the_actual_default_and_never_retreat() {
     let f = ColorFilter {
         limit_spread: true,
         smooth: true,
+        chroma_pyramid: false,
     };
     for base in [0.5, 1., 1.5, 2.25, 2.75, 3., 3.2, 4., 6.] {
         let mut last = f.reach(base, 1.);

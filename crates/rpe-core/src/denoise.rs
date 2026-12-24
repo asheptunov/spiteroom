@@ -18,6 +18,7 @@ use rayon::prelude::*;
 use crate::calibration::Calibration;
 
 mod chroma;
+mod chroma_pyramid;
 mod guided;
 mod radius;
 mod spread;
@@ -27,6 +28,7 @@ pub(crate) use chroma::{chroma_sensitivity, chroma_variance, Tuning as ChromaTun
 pub(crate) use guided::guided_filter;
 use guided::guided_pair;
 use radius::ColorFilter;
+pub(crate) use radius::{effective_color_amount, effective_luma_amount};
 
 /// Full-res pixels per quarter-res plane sample (per axis).
 const SCALE: usize = 4;
@@ -152,22 +154,6 @@ impl DenoisePlanes {
     }
 }
 
-pub(crate) fn effective_color_amount(value: f32) -> f32 {
-    if value.is_finite() {
-        value.clamp(0.0, 100.0)
-    } else {
-        25.0
-    }
-}
-
-pub(crate) fn effective_luma_amount(value: f32) -> f32 {
-    if value.is_finite() {
-        value.clamp(0.0, 100.0)
-    } else {
-        0.0
-    }
-}
-
 /// Once-per-tail-render targets and amounts borrowed from a settings-free
 /// [`DenoisePlanes`] head.
 pub(crate) struct DenoiseApply<'a> {
@@ -177,6 +163,7 @@ pub(crate) struct DenoiseApply<'a> {
     color_amount: f32,
     color_strength: f32,
     stronger: Option<stronger::Pair>,
+    retain_stronger: bool,
     target_rows: usize,
     luma_amount: f32,
     luma_target: Option<Vec<f32>>,
@@ -211,15 +198,16 @@ impl<'a> DenoiseApply<'a> {
         let luma_amount = effective_luma_amount(luma_nr);
         let base = calib.chroma_nr_strength.clamp(0.0, 1.0);
 
-        let stronger = if color_amount > 25.0 && base > 0.0 {
-            let scale = color_amount / 25.0;
-            let radius = filter.reach(calib.chroma_nr_radius, scale);
-            let gain = filter.spread_gain(calib.chroma_nr_radius, radius);
-            let eps = (calib.chroma_nr_epsilon * scale).max(1e-8);
-            Some(planes.stronger_target(radius, eps, scope, gain, cancel)?)
-        } else {
-            None
-        };
+        let stronger =
+            if !(filter.smooth && filter.chroma_pyramid) && color_amount > 25.0 && base > 0.0 {
+                let scale = color_amount / 25.0;
+                let radius = filter.reach(calib.chroma_nr_radius, scale);
+                let gain = filter.spread_gain(calib.chroma_nr_radius, radius);
+                let eps = (calib.chroma_nr_epsilon * scale).max(1e-8);
+                Some(planes.stronger_target(radius, eps, scope, gain, cancel)?)
+            } else {
+                None
+            };
         if is_cancelled(cancel) {
             return None;
         }
@@ -248,6 +236,7 @@ impl<'a> DenoiseApply<'a> {
                 base
             },
             stronger,
+            retain_stronger: scope.retain,
             target_rows: scope.rows,
             luma_amount,
             luma_target,
@@ -278,11 +267,13 @@ impl<'a> DenoiseApply<'a> {
             let (rn, bn) = (cam[0] * p.wb[0], cam[2] * p.wb[1]);
             let y_pix = (rn + 2.0 * cam[1] + bn) / 4.0;
             let [cr, cb] = match &self.edge_guard {
-                Some(guard) => guard.refine(
+                Some(g) => chroma_pyramid::apply_guard(
                     p,
-                    (x - p.x0, y - p.y0),
+                    g,
+                    (x, y),
                     [y_pix, rn - y_pix, bn - y_pix],
-                    guard.align_target(p, (x, y), y_pix, [cr_plane, cb_plane], [cr, cb]),
+                    [cr_plane, cb_plane],
+                    [cr, cb],
                 ),
                 None => [cr, cb],
             };

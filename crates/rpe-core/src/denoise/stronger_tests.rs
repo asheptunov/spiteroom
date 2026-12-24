@@ -85,6 +85,7 @@ fn spread_revision_shares_only_equivalent_pairs_on_the_same_guide() {
             super::super::ColorFilter {
                 smooth: false,
                 limit_spread: limit,
+                chroma_pyramid: false,
             },
             None,
         )
@@ -305,6 +306,7 @@ fn smoothness_and_transition_share_full_primary_across_pans() {
     let c = Calibration::default();
     let mut edit = DevelopSettings::default();
     assert!(edit.upgrade_process());
+    edit.smooth_halo_guard = false;
     for (color, smoothness) in [
         (25., 90.),
         (25.01, 80.),
@@ -343,4 +345,51 @@ fn smoothness_and_transition_share_full_primary_across_pans() {
         }
         assert_eq!(run(p.scope(true, 21)).stronger, first.stronger);
     }
+}
+
+#[test]
+fn chroma_pyramid_reuses_global_cache_trims_smoothness_and_stops_on_cancel() {
+    let p = guide();
+    let c = Calibration::default();
+    let mut edit = DevelopSettings::default();
+    assert!(edit.upgrade_process());
+    assert!(edit.smooth_halo_guard);
+    let run = |color: f32, smoothness: f32, scope| {
+        let mut e = edit.clone();
+        e.color_smoothness = smoothness;
+        let tuning = ChromaTuning::new(&e, None);
+        DenoiseApply::prepare_scoped(&p, color, 0., &c, scope, tuning.filter, None)
+            .unwrap()
+            .tune_color(Some(800), tuning, &c, None)
+            .unwrap()
+    };
+    let a = run(60., 50., p.scope(true, 21));
+    let retained = p.retained_color();
+    let b = run(60., 50., p.scope(true, 99));
+    let cached = retained.upgrade().expect("pan reuses cached pyramid");
+    assert_eq!(cached[0].len(), p.y.len());
+    assert!(Arc::ptr_eq(a.stronger.as_ref().unwrap(), &cached));
+    assert!(Arc::ptr_eq(b.stronger.as_ref().unwrap(), &cached));
+    // Non-neutral smoothness trims rows without displacing the global cache.
+    let s1 = run(60., 80., p.scope(true, 21));
+    let s2 = run(60., 80., p.scope(true, 99));
+    assert!(s1.stronger.as_ref().unwrap()[0].len() < s2.stronger.as_ref().unwrap()[0].len());
+    assert!(retained.upgrade().is_some());
+    for y in 0..21 {
+        for x in 0..147 {
+            let px = [0.22, 0.20, 0.18];
+            assert_eq!(
+                s1.apply_relative(x, y, px).map(f32::to_bits),
+                s2.apply_relative(x, y, px).map(f32::to_bits)
+            );
+        }
+    }
+    let cancel = AtomicBool::new(true);
+    let tuning = ChromaTuning::new(&edit, None);
+    assert!(
+        DenoiseApply::prepare_scoped(&p, 60., 0., &c, p.scope(false, 21), tuning.filter, None)
+            .unwrap()
+            .tune_color(Some(800), tuning, &c, Some(&cancel))
+            .is_none()
+    );
 }
