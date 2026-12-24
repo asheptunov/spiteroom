@@ -268,3 +268,34 @@ fn linear_color_preserves_luminance_gray_endpoint_and_skin_protection() {
     assert!(p1[0] <= p1[1] && p1[1] <= p1[2]);
     assert!(p1[2].abs_diff(p0[2]) <= 2);
 }
+
+#[test]
+fn positive_vibrance_calms_red_pink_and_deep_shadow_neutrals() {
+    let lin_chroma = |rgb: [f32; 3]| {
+        let l = rgb.map(color::srgb_linearize);
+        let y = 0.2126 * l[0] + 0.7152 * l[1] + 0.0722 * l[2];
+        ((l[0] - y).powi(2) + (l[1] - y).powi(2) + (l[2] - y).powi(2)).sqrt()
+    };
+    for smooth in [false, true] {
+        let a = adjust_linear(0., 100., smooth);
+        // Deep-shadow near-neutral pinkish fur/fabric should stay calm rather
+        // than exploding into bright pink/red blotches (#631).
+        let shadow_pink = [0.18, 0.14, 0.15];
+        let shadow_ratio = lin_chroma(a.apply(shadow_pink)) / lin_chroma(shadow_pink);
+        assert!(
+            shadow_ratio > 1.05 && shadow_ratio < 1.65,
+            "smooth={smooth} shadow_ratio={shadow_ratio}"
+        );
+        // Midtone rose-red near 350°..10° is also moderated across 0° symmetrically.
+        let rose_neg = [0.55, 0.36, 0.39];
+        let rose_pos = [0.55, 0.39, 0.36];
+        let r_neg = lin_chroma(a.apply(rose_neg)) / lin_chroma(rose_neg);
+        let r_pos = lin_chroma(a.apply(rose_pos)) / lin_chroma(rose_pos);
+        assert!(r_neg < 1.95 && r_pos < 1.95, "r_neg={r_neg} r_pos={r_pos}");
+        assert!((r_neg - r_pos).abs() < 0.08, "asymmetric across 0°");
+        // Midtone cool muted blue still receives full Vibrance lift.
+        let cool_muted = [0.38, 0.44, 0.54];
+        let cool_ratio = lin_chroma(a.apply(cool_muted)) / lin_chroma(cool_muted);
+        assert!(cool_ratio > 2.2, "smooth={smooth} cool_ratio={cool_ratio}");
+    }
+}
