@@ -18,10 +18,14 @@ mod review;
 #[path = "v2_library_select.rs"]
 mod select;
 pub(crate) use select::compare_button;
+#[path = "v2_library_cards.rs"]
+mod cards;
 #[path = "v2_library_cursor.rs"]
 pub(crate) mod cursor;
 #[path = "v2_grid_keys.rs"]
 pub(crate) mod grid_keys;
+#[path = "v2_library_picks.rs"]
+pub(crate) mod picks;
 #[path = "v2_library_strips.rs"]
 mod strips;
 #[path = "v2_library_tags.rs"]
@@ -127,6 +131,9 @@ pub(crate) fn grid(app: &mut RpeApp, ui: &mut egui::Ui) {
     sweep::begin(app, ui);
     sweep::background(app, ui);
     let overview = app.review.collections && app.browse.library_filter().is_none();
+    if !overview && app.browse.library_filter().is_none() {
+        app.review.cards.opened = false;
+    }
     if app.assets.is_empty() && !overview {
         ui.vertical_centered(|ui| {
             ui.add_space((ui.available_height() * 0.5 - 38.).max(0.));
@@ -143,7 +150,7 @@ pub(crate) fn grid(app: &mut RpeApp, ui: &mut egui::Ui) {
         let mut collections = tiles::collections(&visible, &app.imports);
         albums::extend(app, &visible, &mut collections);
         if !collections.is_empty() {
-            spill(ui, |ui| tiles::overviews(app, ui, &collections));
+            spill(ui, |ui| cards::overviews(app, ui, &collections));
             return;
         }
     }
@@ -189,7 +196,7 @@ pub(crate) fn panel(app: &mut RpeApp, side: Side, ui: &mut egui::Ui) {
                 app.set_library_filter(None);
                 app.review.collections = collections;
                 app.session.select([]);
-                app.review.anchor = None;
+                app.review.cards = Default::default();
                 app.review.pair = None;
             }
             ui.separator();
