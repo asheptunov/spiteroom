@@ -145,6 +145,7 @@ impl DenoisePlanes {
             &self.raw_cb,
             &self.default_cr,
             &self.default_cb,
+            &self.nyquist,
         ]
         .into_iter()
         .map(Vec::capacity)

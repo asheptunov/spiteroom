@@ -77,12 +77,14 @@ impl EdgeGuard {
     ) -> Option<([f32; 2], f32)> {
         let (ix, iy) = (x / SCALE, y / SCALE);
         let k = iy * p.qw + ix;
+        let nyq_var = crate::denoise::moire::extra_variance(p, k);
+        let c_noise = noise + nyq_var;
         let threshold = (0.16 * l.max(0.) + 0.01).powi(2) + 36. * noise;
         let drift = d2(p.raw_cr[k], target[0]) + d2(p.raw_cb[k], target[1]);
-        // Broad chroma drift is reliable on clean captures. For a noisy
-        // source, require stronger evidence before replacing its denoised
-        // color with a much smaller neighborhood.
-        let floor = (self.sensitivity / 16.).clamp(0.1, 3.) * noise;
+        // Broad chroma drift is reliable on clean captures. For a noisy or
+        // Nyquist-aliased source, require stronger evidence before replacing
+        // its denoised color with a much smaller neighborhood (#668).
+        let floor = ((self.sensitivity / 16.).clamp(0.1, 3.) * noise).max(nyq_var);
         let light = d2(p.y[k], l);
         let same_light = light < threshold;
         let smooth = self.smooth_edge_support;
@@ -120,7 +122,7 @@ impl EdgeGuard {
             (ix, iy),
             [l, cr, cb],
             threshold,
-            noise,
+            c_noise,
             smooth_halo,
             self.tint_strength > 0.,
         );
@@ -148,9 +150,9 @@ impl EdgeGuard {
                 // The 5×5 same-side neighborhood averages ~10 quarter-res cells,
                 // so a coherent halo well below single-cell `floor` is still real
                 // and must not rebound as a detached ghost band farther out.
-                ((motion - 0.15 * floor) / (0.35 * noise + 0.85 * floor)).clamp(0., 1.)
+                ((motion - 0.15 * floor) / (0.35 * c_noise + 0.85 * floor)).clamp(0., 1.)
             } else {
-                ((motion - floor) / (noise + floor)).clamp(0., 1.)
+                ((motion - floor) / (c_noise + floor)).clamp(0., 1.)
             };
             // A one-code change can turn a tiny replacement around. Limit
             // how much that can suppress a larger ordinary Color correction.
@@ -199,10 +201,10 @@ impl EdgeGuard {
             let variance = power / support - r * r - b * b;
             let disagreement = d2(r, cr) + d2(b, cb);
             let motion = delta[0] * delta[0] + delta[1] * delta[1];
-            let drift = smoothstep(0.02 * noise, 0.15 * noise, motion);
+            let drift = smoothstep(0.02 * c_noise, 0.15 * c_noise, motion);
             let confidence = different.max(drift).min(1.)
-                * (1. - smoothstep(noise, 6. * noise, variance))
-                * (1. - smoothstep(8. * noise, 25. * noise, disagreement))
+                * (1. - smoothstep(c_noise, 6. * c_noise, variance))
+                * (1. - smoothstep(8. * c_noise, 25. * c_noise, disagreement))
                 * smoothstep(3., 7., support);
             if confidence > amount {
                 // Limit the additional chroma displacement near black.

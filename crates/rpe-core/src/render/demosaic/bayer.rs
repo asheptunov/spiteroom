@@ -313,6 +313,7 @@ pub(super) fn fill(
             let pv = fill_orientation(frame, &data, gains, dims);
             let green = fill_green(frame, &data, &pv, gains, dims);
             let [fc_r, fc_b] = fill_color_diffs(frame, &data, &green, gains, dims);
+            let band_chroma = chroma::BandChroma::build(&green, [&fc_r, &fc_b], (pitch, bh));
 
             let mut checks = chroma::RowChecks::default();
             for (v, row) in rows.chunks_mut(w).enumerate() {
@@ -320,7 +321,13 @@ pub(super) fn fill(
                     return None;
                 }
                 let row_start = (v + PAD) * pitch + PAD;
-                checks.fill(&data, &green, [&fc_r, &fc_b], (row_start, w, pitch));
+                checks.fill(
+                    &data,
+                    &green,
+                    [&fc_r, &fc_b],
+                    &band_chroma,
+                    (row_start, w, pitch),
+                );
                 let sy = by0 + v;
                 for (u, pixel) in row.iter_mut().enumerate() {
                     let i = row_start + u;

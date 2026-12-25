@@ -669,3 +669,110 @@ fn x_trans_weak_detail_and_flat_transitions_share_the_whole_frame_result() {
         }
     }
 }
+
+#[test]
+fn bayer_nyquist_moire_suppression_preserves_vivid_edges_and_crop_identity() {
+    use rpe_core::render::viewport;
+    // Left half (x < 96): dark neutral T ≈ 2.22 px diagonal feather barbs
+    // beside a bright vertical shaft (x = 84..90) so across_light_step fires.
+    // Right half (x >= 96): vivid red-to-green macro boundary (no Nyquist).
+    let freq = std::f32::consts::TAU / 2.22;
+    let mut raw = mosaic("RGGB", |x, y| {
+        if x < W / 2 {
+            if (84..90).contains(&x) {
+                [0.35 / 2.5, 0.35, 0.35 / 1.6]
+            } else {
+                let g = 0.045 + 0.018 * ((x as f32 + y as f32 * 0.75) * freq).cos();
+                [g / 2.5, g, g / 1.6]
+            }
+        } else if y < H / 2 {
+            [0.24 / 2.5, 0.06, 0.05 / 1.6]
+        } else {
+            [0.06 / 2.5, 0.24, 0.06 / 1.6]
+        }
+    });
+    raw.metadata.wb_coeffs = [2.5, 1.0, 1.6, 1.0];
+    raw.metadata.iso = Some(125);
+    let cpu = CpuRenderer::default();
+    let render_with = |color_nr: f32, win: (usize, usize, usize, usize)| {
+        let mut s = DevelopSettings::default();
+        s.upgrade_process();
+        s.signed_color_guide = true;
+        s.set_edge_demosaic(true);
+        s.float_sharpen = true;
+        s.luma_nr = 0.0;
+        s.color_nr = color_nr;
+        let params = viewport::params(&raw, &s, win).unwrap();
+        let head = cpu
+            .working_image_for_settings(&raw, &params, &s, None)
+            .unwrap();
+        viewport::render_checked(&cpu, &head, &raw, &s, win, None)
+            .unwrap()
+            .unwrap()
+    };
+    let full0 = render_with(0.0, (0, 0, W, H));
+    let full60 = render_with(60.0, (0, 0, W, H));
+
+    // 1. Chroma variance on the dark Nyquist barb patch beside the bright shaft
+    //    must drop strongly with V2 Color NR 60.
+    let patch_chroma_std = |img: &rpe_core::RenderedImage| {
+        let mut rg = Vec::new();
+        let mut bg = Vec::new();
+        for y in 24..H - 24 {
+            for x in 20..80 {
+                let k = (y * img.width + x) * 4;
+                rg.push(img.rgba[k] as f32 - img.rgba[k + 1] as f32);
+                bg.push(img.rgba[k + 2] as f32 - img.rgba[k + 1] as f32);
+            }
+        }
+        let std = |v: &[f32]| {
+            let m = v.iter().sum::<f32>() / v.len() as f32;
+            (v.iter().map(|a| (a - m) * (a - m)).sum::<f32>() / v.len() as f32).sqrt()
+        };
+        std(&rg).hypot(std(&bg))
+    };
+    let c0 = patch_chroma_std(&full0);
+    let c60 = patch_chroma_std(&full60);
+    assert!(
+        c60 < c0 * 0.55,
+        "Nyquist moiré near bright step not suppressed: c0={c0:.2} c60={c60:.2}"
+    );
+
+    // 2. Vivid red and green patches must retain >95% of their saturation.
+    let vivid_chroma = |img: &rpe_core::RenderedImage| {
+        let mut sum = 0.0f64;
+        let mut n = 0usize;
+        for y in 20..H - 20 {
+            if (H / 2 - 4..H / 2 + 4).contains(&y) {
+                continue;
+            }
+            for x in 116..W - 20 {
+                let k = (y * img.width + x) * 4;
+                let rg = img.rgba[k] as f64 - img.rgba[k + 1] as f64;
+                let bg = img.rgba[k + 2] as f64 - img.rgba[k + 1] as f64;
+                sum += rg.hypot(bg);
+                n += 1;
+            }
+        }
+        sum / n as f64
+    };
+    let v0 = vivid_chroma(&full0);
+    let v60 = vivid_chroma(&full60);
+    assert!(
+        v60 > v0 * 0.95,
+        "vivid patches desaturated: v0={v0:.2} v60={v60:.2}"
+    );
+
+    // 3. 1:1 crop spanning the moiré zone and bright shaft must match full render bit-for-bit.
+    let win = (29, 27, 96, 80);
+    let crop60 = render_with(60.0, win);
+    for y in 0..win.3 {
+        let full_off = ((win.1 + y) * W + win.0) * 4;
+        let crop_off = y * win.2 * 4;
+        assert_eq!(
+            &crop60.rgba[crop_off..crop_off + win.2 * 4],
+            &full60.rgba[full_off..full_off + win.2 * 4],
+            "1:1 crop diverged from full render at row {y}"
+        );
+    }
+}

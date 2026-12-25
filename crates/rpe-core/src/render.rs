@@ -2295,7 +2295,7 @@ fn build_working<const EDGE_AWARE: bool>(
             }
             frame.block_mean::<true>(x, y, width.min(block), height.min(block))
         };
-        *guide = Some(denoise::DenoisePlanes::build(
+        let mut built = denoise::DenoisePlanes::build(
             full_roi,
             nr_wb,
             calib,
@@ -2320,7 +2320,64 @@ fn build_working<const EDGE_AWARE: bool>(
                 })
             },
             cancel,
-        )?);
+        )?;
+        if frame.bayer && sampling != demosaic::GuideSampling::Legacy {
+            let (left, top, width, height) = full_roi;
+            let (rx_end, ry_end) = (left + width, top + height);
+            let sample_nyq = |mx: usize, my: usize| -> f32 {
+                let (sx, sy, vig) = match lens {
+                    Some(op) => {
+                        let (cx, cy) = (mx as f64 + 2.0, my as f64 + 2.0);
+                        let (ux, uy) = if op.warp.is_some() {
+                            op.warp_source(cx, cy, 1)
+                        } else {
+                            (cx, cy)
+                        };
+                        let x = (ux - 2.0).round().clamp(left as f64, (rx_end - 1) as f64) as usize;
+                        let y = (uy - 2.0).round().clamp(top as f64, (ry_end - 1) as f64) as usize;
+                        (x, y, op.vignette_gain(ux, uy))
+                    }
+                    None => (mx, my, 1.0),
+                };
+                let (mut sum, mut cnt) = (0.0f32, 0.0f32);
+                for dy in 0..4 {
+                    let y = sy + dy;
+                    if y < top + 2 || y + 2 >= ry_end {
+                        continue;
+                    }
+                    for dx in 0..4 {
+                        let x = sx + dx;
+                        if x < left + 2 || x + 2 >= rx_end || frame.plane_at(x, y) != 1 {
+                            continue;
+                        }
+                        let a1 = denoise::moire::alternating_green(
+                            frame.signed_at(x - 2, y - 2),
+                            frame.signed_at(x - 1, y - 1),
+                            frame.signed_at(x, y),
+                            frame.signed_at(x + 1, y + 1),
+                            frame.signed_at(x + 2, y + 2),
+                        );
+                        let a2 = denoise::moire::alternating_green(
+                            frame.signed_at(x - 2, y + 2),
+                            frame.signed_at(x - 1, y + 1),
+                            frame.signed_at(x, y),
+                            frame.signed_at(x + 1, y - 1),
+                            frame.signed_at(x + 2, y - 2),
+                        );
+                        sum += a1.max(a2) * vig;
+                        cnt += 1.0;
+                    }
+                }
+                if cnt > 0.0 {
+                    sum / cnt
+                } else {
+                    0.0
+                }
+            };
+            let nyq = denoise::moire::build_plane(&built, raw.metadata.iso, sample_nyq, cancel)?;
+            built.set_nyquist(nyq);
+        }
+        *guide = Some(built);
     }
     if is_cancelled(cancel) {
         return None;
