@@ -37,6 +37,12 @@ pub(crate) fn roll_highlights(rgb: [f32; 3], [knee, softness]: [f32; 2]) -> [f32
 /// bend hardest.
 pub const BASE_CURVE_XS: [f32; 8] = [0.0, 0.1, 0.25, 0.4, 0.55, 0.7, 0.85, 1.0];
 
+/// Default display-referred tone curve for DCP Camera tone (`dcp_camera_tone`),
+/// with a gentler shadow toe and highlight shoulder matching Adobe Standard
+/// without altering `Profile::Camera`'s calibrated `base_curve` (#649).
+pub(crate) const DCP_DEFAULT_BASE_CURVE: [f32; 8] =
+    [0.0, 0.036, 0.190, 0.384, 0.592, 0.758, 0.870, 1.0];
+
 /// Tunable constants for the base look and the slider→effect mappings.
 ///
 /// `Default` is the committed calibration (fit as described in the module
