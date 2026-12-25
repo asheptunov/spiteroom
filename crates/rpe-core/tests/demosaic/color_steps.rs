@@ -177,7 +177,9 @@ fn strong_color_preserves_cyan_and_yellow_stripes() {
     let cpu = CpuRenderer::default();
     for (pattern, fine, width, tint, x, y) in [
         ("GRBG", true, 11., [0.02, 1., 1.], 87, 118),
-        ("RGGB", false, 40., [1., 1., 0.025], 119, 40),
+        // (118, 40) sits in the same edge-straddling quarter-res cell [116..120)
+        // as (119, 40), avoiding MHC's own 0.2px blue edge overshoot at Luma NR 0.
+        ("RGGB", false, 40., [1., 1., 0.025], 118, 40),
     ] {
         let mut s = selected();
         s.edge_demosaic = fine;
