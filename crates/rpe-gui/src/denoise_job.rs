@@ -87,6 +87,8 @@ pub(crate) enum Download {
 pub(super) struct DenoiseCache {
     pub status: DenoiseStatus,
     pub plate: Option<AiPlate>,
+    /// Was the plate, or the one in progress, made from lens-corrected pixels?
+    lens: bool,
     job: Option<Job>,
     dir: PathBuf,
     download: Option<Download>,
@@ -100,6 +102,7 @@ impl Default for DenoiseCache {
         Self {
             status: DenoiseStatus::Off,
             plate: None,
+            lens: false,
             job: None,
             dir: crate::app_paths::denoise_models_dir(),
             download: None,
@@ -116,6 +119,15 @@ impl DenoiseCache {
         Self {
             dir,
             ..Default::default()
+        }
+    }
+    /// Lens correction moves pixels, so a plate made without it can't be
+    /// blended into a corrected edit, or the reverse. Start over on a change.
+    pub fn match_lens(&mut self, corrected: bool) {
+        if std::mem::replace(&mut self.lens, corrected) != corrected
+            && (self.plate.is_some() || self.job.as_ref().is_some_and(|job| !job.obsolete))
+        {
+            self.reset();
         }
     }
     pub fn state_for(&mut self, enabled: bool) {

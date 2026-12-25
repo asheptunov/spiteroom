@@ -178,6 +178,7 @@ fn cancellation_never_promotes_a_partial_or_foreign_head() {
         Some(&flag),
         &cpu.calibration,
         demosaic::GuideSampling::Legacy,
+        None,
         &mut cache.pending
     )
     .is_none());

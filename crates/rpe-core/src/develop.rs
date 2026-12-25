@@ -1137,6 +1137,10 @@ pub struct DevelopSettings {
     /// V2 opt-in for linear-light Saturation and Vibrance (#496). Omitted on older edits.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub linear_color_adjust: bool,
+    /// V2 opt-in for applying embedded DNG `OpcodeList2`/`OpcodeList3` lens
+    /// distortion, lateral CA, and radial vignetting correction (#633).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub dng_lens_correction: bool,
     pub saturation: f32,
 
     /// Dehaze, -100..=100 (+ cuts haze, − adds it). `#[serde(default)]` so
@@ -1314,6 +1318,7 @@ impl Default for DevelopSettings {
             vibrance: 0.0,
             smooth_vibrance: false,
             linear_color_adjust: false,
+            dng_lens_correction: false,
             saturation: 0.0,
             dehaze: 0.0,
             color_grade: ColorGrade::default(),
@@ -1409,6 +1414,7 @@ pub fn reset_defaults(edit: &DevelopSettings) -> DevelopSettings {
         smooth_camera_highlights: edit.smooth_camera_highlights,
         smooth_linear_highlights: edit.smooth_linear_highlights,
         linear_color_adjust: edit.linear_color_adjust,
+        dng_lens_correction: edit.dng_lens_correction,
         normalize_short_neutral: edit.normalize_short_neutral,
         protect_color_fringes: edit.protect_color_fringes,
         preserve_point_colors: edit.preserve_point_colors,
@@ -1549,6 +1555,7 @@ impl DevelopSettings {
                 self.smooth_camera_highlights = true;
                 self.smooth_linear_highlights = true;
                 self.linear_color_adjust = true;
+                self.dng_lens_correction = true;
                 self.normalize_short_neutral = true;
                 self.bounded_sharpen = true;
                 self.smooth_low_bit_edges = true;

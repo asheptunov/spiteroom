@@ -612,6 +612,7 @@ impl CpuRenderer {
             cancel,
             &self.calibration,
             demosaic::GuideSampling::Legacy,
+            None,
             &mut None,
         )
     }
@@ -2246,6 +2247,7 @@ fn build_working<const EDGE_AWARE: bool>(
     cancel: Option<&AtomicBool>,
     calib: &Calibration,
     sampling: demosaic::GuideSampling,
+    lens: Option<&crate::dng_opcodes::DngLensOpcodes>,
     // A native cache can lend its complete guide. Transfer ownership only
     // on success so cancellation during a camera fill leaves it available.
     guide: &mut Option<denoise::DenoisePlanes>,
@@ -2280,22 +2282,42 @@ fn build_working<const EDGE_AWARE: bool>(
         let c = raw.metadata.wb_coeffs;
         let g = if c[1] > 1e-6 { c[1] } else { 1.0 };
         let nr_wb = [(c[0] / g).clamp(0.1, 10.0), (c[2] / g).clamp(0.1, 10.0)];
+        let sample_block = |mx: usize, my: usize| -> [f32; 3] {
+            if sampling == demosaic::GuideSampling::Legacy {
+                return frame.demosaic_block(mx, my, block);
+            }
+            // Use the last complete block to avoid masked margins.
+            let (left, top, width, height) = full_roi;
+            let x = mx.min(left + width.saturating_sub(block));
+            let y = my.min(top + height.saturating_sub(block));
+            if let Some(tile) = &balanced {
+                return tile.sample(&frame, x, y);
+            }
+            frame.block_mean::<true>(x, y, width.min(block), height.min(block))
+        };
         *guide = Some(denoise::DenoisePlanes::build(
             full_roi,
             nr_wb,
             calib,
             |mx, my| {
-                if sampling == demosaic::GuideSampling::Legacy {
-                    return frame.demosaic_block(mx, my, block);
-                }
-                // Use the last complete block to avoid masked margins.
+                let Some(op) = lens else {
+                    return sample_block(mx, my);
+                };
                 let (left, top, width, height) = full_roi;
-                let x = mx.min(left + width.saturating_sub(block));
-                let y = my.min(top + height.saturating_sub(block));
-                if let Some(tile) = &balanced {
-                    return tile.sample(&frame, x, y);
+                let max_x = left + width.saturating_sub(1);
+                let max_y = top + height.saturating_sub(1);
+                let cx = mx as f64 + 2.0;
+                let cy = my as f64 + 2.0;
+                if op.warp.is_none() {
+                    let g = op.vignette_gain(cx, cy);
+                    return sample_block(mx, my).map(|v| v * g);
                 }
-                frame.block_mean::<true>(x, y, width.min(block), height.min(block))
+                std::array::from_fn(|ch| {
+                    let (ux, uy) = op.warp_source(cx, cy, ch);
+                    let sx = (ux - 2.0).round().clamp(left as f64, max_x as f64) as usize;
+                    let sy = (uy - 2.0).round().clamp(top as f64, max_y as f64) as usize;
+                    sample_block(sx, sy)[ch] * op.vignette_gain(ux, uy)
+                })
             },
             cancel,
         )?);
@@ -2304,13 +2326,17 @@ fn build_working<const EDGE_AWARE: bool>(
         return None;
     }
 
-    let mut cam = vec![[0.0f32; 3]; out_w * out_h];
+    let (src_x0, src_y0, src_w, src_h) = match lens {
+        Some(op) => op.source_bounds(full_roi, (x0, y0, out_w, out_h), ds),
+        None => (x0, y0, out_w, out_h),
+    };
+    let mut cam = vec![[0.0f32; 3]; src_w * src_h];
     if EDGE_AWARE && ds > 1 {
-        demosaic::reduce(&frame, raw, (x0, y0, out_w), ds, &mut cam, cancel)?;
+        demosaic::reduce(&frame, raw, (src_x0, src_y0, src_w), ds, &mut cam, cancel)?;
     } else if EDGE_AWARE {
-        demosaic::fill(&frame, raw, (x0, y0, out_w), &mut cam, cancel)?;
+        demosaic::fill(&frame, raw, (src_x0, src_y0, src_w), &mut cam, cancel)?;
     } else {
-        cam.par_chunks_mut(out_w).enumerate().for_each(|(oy, row)| {
+        cam.par_chunks_mut(src_w).enumerate().for_each(|(oy, row)| {
             if is_cancelled(cancel) {
                 return;
             }
@@ -2319,15 +2345,27 @@ fn build_working<const EDGE_AWARE: bool>(
                 // block window grows to a full pattern period so every downsampled
                 // pixel still sees all three colors.
                 *px = if ds == 1 {
-                    frame.demosaic_full_res(x0 + ox, y0 + oy)
+                    frame.demosaic_full_res(src_x0 + ox, src_y0 + oy)
                 } else {
-                    frame.demosaic_block(x0 + ox * ds, y0 + oy * ds, ds.max(period))
+                    frame.demosaic_block(src_x0 + ox * ds, src_y0 + oy * ds, ds.max(period))
                 };
             }
         });
     }
     if is_cancelled(cancel) {
         return None;
+    }
+    if let Some(op) = lens {
+        op.apply_vignette(&mut cam, (src_x0, src_y0, src_w), ds, cancel)?;
+        if op.warp.is_some() {
+            cam = op.apply_warp(
+                &cam,
+                (src_x0, src_y0, src_w, src_h),
+                (x0, y0, out_w, out_h),
+                ds,
+                cancel,
+            )?;
+        }
     }
     Some(WorkingImage {
         width: out_w,
@@ -2336,6 +2374,7 @@ fn build_working<const EDGE_AWARE: bool>(
             params: *params,
             edge: EDGE_AWARE,
             sampling,
+            lens: lens.is_some(),
         },
         downsample: ds,
         full_dims: ((full_roi.2 / ds).max(1), (full_roi.3 / ds).max(1)),

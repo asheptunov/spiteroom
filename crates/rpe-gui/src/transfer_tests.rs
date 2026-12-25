@@ -421,6 +421,7 @@ fn adaptive_tone_paste_preserves_revision_only_within_v2() {
             smooth_camera_highlights: true,
             smooth_linear_highlights: true,
             linear_color_adjust: true,
+            dng_lens_correction: true,
             bounded_sharpen: true,
             smooth_low_bit_edges: true,
             sharpen_before_output: true,

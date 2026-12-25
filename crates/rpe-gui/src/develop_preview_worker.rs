@@ -157,6 +157,8 @@ pub(super) fn worker_loop_cached(
         // pass) when it asked for one, else the full-quality cap. The proxy is a
         // coarser pass shown first for instant feedback; when the target is
         // already that coarse (small image / zoomed way out) there's no proxy.
+        let lens = caches.decoded().corrects_lens(&req.settings);
+        caches.ai.match_lens(lens);
         caches.ai.state_for(denoise_requested(&req.settings));
         let full_ds = if denoise_requested(&req.settings) && caches.ai.plate.is_some() {
             1
@@ -245,9 +247,12 @@ pub(super) fn worker_loop_cached(
         {
             let params = RenderParams::full();
             if !caches.heads.iter().any(|(_, ds, _)| *ds == 1) {
-                if let Some(head) =
-                    renderer.working_image(caches.decoded(), &params, Some(req.cancel.as_ref()))
-                {
+                if let Some(head) = renderer.ai_input(
+                    caches.decoded(),
+                    &params,
+                    &req.settings,
+                    Some(req.cancel.as_ref()),
+                ) {
                     if caches.heads.len() >= 2 {
                         caches.heads.remove(0);
                     }

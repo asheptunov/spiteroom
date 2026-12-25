@@ -15,6 +15,7 @@ pub(in crate::render) enum Head {
         params: RenderParams,
         edge: bool,
         sampling: GuideSampling,
+        lens: bool,
     },
 }
 
@@ -53,6 +54,13 @@ pub fn supported(meta: &ImageMetadata) -> bool {
             || x_trans(meta.cfa_pattern.as_bytes()))
 }
 
+pub(in crate::render) fn lens_opcodes<'a>(
+    raw: &'a DecodedRaw,
+    settings: &DevelopSettings,
+) -> Option<&'a crate::dng_opcodes::DngLensOpcodes> {
+    raw.lens_opcodes().filter(|_| raw.corrects_lens(settings))
+}
+
 fn selected(raw: &DecodedRaw, settings: &DevelopSettings) -> bool {
     if !settings.uses_edge_demosaic() || !supported(&raw.metadata) {
         return false;
@@ -74,7 +82,10 @@ impl WorkingImage {
         cancel: Option<&AtomicBool>,
     ) -> Option<(usize, Self)> {
         let Head::Cached {
-            params, edge: true, ..
+            params,
+            edge: true,
+            lens,
+            ..
         } = self.demosaic
         else {
             return None;
@@ -131,6 +142,7 @@ impl WorkingImage {
                     },
                     edge: true,
                     sampling: GuideSampling::Legacy,
+                    lens,
                 },
                 full_dims: (width, height),
                 origin: (0., 0.),
@@ -151,10 +163,12 @@ impl WorkingImage {
                 params,
                 edge,
                 sampling,
+                lens,
             } => {
                 // Active AI only consumes camera RGB. At zero strength
                 // the manual fallback still needs the requested guide.
                 edge == selected(raw, settings)
+                    && lens == lens_opcodes(raw, settings).is_some()
                     && (settings.ai_denoise.requested()
                         || sampling == guide_sampling(raw, &params, settings))
             }
@@ -163,6 +177,28 @@ impl WorkingImage {
 }
 
 impl CpuRenderer {
+    /// Standard reconstruction for the AI denoise model, lens-corrected like
+    /// the edit it is blended into. An uncorrected plate would show a second,
+    /// displaced copy of the photo. Rebuild the plate when
+    /// [`DecodedRaw::corrects_lens`] changes.
+    pub fn ai_input(
+        &self,
+        raw: &DecodedRaw,
+        params: &RenderParams,
+        settings: &DevelopSettings,
+        cancel: Option<&AtomicBool>,
+    ) -> Option<WorkingImage> {
+        build_working::<false>(
+            raw,
+            params,
+            cancel,
+            &self.calibration,
+            GuideSampling::Legacy,
+            lens_opcodes(raw, settings),
+            &mut None,
+        )
+    }
+
     /// Build the head needed by the selected process, including fit views.
     /// AI's model input is always the standard reconstruction.
     pub fn working_image_for_settings(
@@ -187,10 +223,27 @@ impl CpuRenderer {
             return None;
         }
         let sampling = guide_sampling(raw, params, settings);
+        let lens = lens_opcodes(raw, settings);
         if selected(raw, settings) {
-            build_working::<true>(raw, params, cancel, &self.calibration, sampling, guide)
+            build_working::<true>(
+                raw,
+                params,
+                cancel,
+                &self.calibration,
+                sampling,
+                lens,
+                guide,
+            )
         } else {
-            build_working::<false>(raw, params, cancel, &self.calibration, sampling, guide)
+            build_working::<false>(
+                raw,
+                params,
+                cancel,
+                &self.calibration,
+                sampling,
+                lens,
+                guide,
+            )
         }
     }
 }
