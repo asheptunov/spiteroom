@@ -2321,6 +2321,13 @@ fn build_working<const EDGE_AWARE: bool>(
             },
             cancel,
         )?;
+        built.set_noise_model(denoise::NoiseModel::estimate_mosaic(
+            full_roi,
+            raw.metadata.iso,
+            frame.bayer,
+            |x, y| frame.plane_at(x, y),
+            |x, y| frame.signed_at(x, y),
+        ));
         if frame.bayer && sampling != demosaic::GuideSampling::Legacy {
             let (left, top, width, height) = full_roi;
             let (rx_end, ry_end) = (left + width, top + height);

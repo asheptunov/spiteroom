@@ -84,7 +84,8 @@ pub(super) fn correction(
                 Some(())
             })?;
         let origin = (head.origin.0 as usize, head.origin.1 as usize);
-        dct::correction(&y, head.width, origin, controls, spectrum, cancel)
+        let noise = head.denoise.as_ref().map(|p| p.noise_model());
+        dct::correction(&y, head.width, origin, controls, spectrum, noise, cancel)
     };
     // Whole-image renders, including export, never pin another plane.
     if (head.width, head.height) == head.full_dims || head.cam.len() > MAX_SAMPLES {

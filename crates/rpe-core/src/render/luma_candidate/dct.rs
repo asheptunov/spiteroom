@@ -12,7 +12,12 @@ mod midband;
 
 #[path = "spectrum.rs"]
 mod spectrum;
-use crate::render::{manual::Luminance, smoothstep};
+#[path = "vst.rs"]
+mod vst;
+use crate::{
+    denoise::NoiseModel,
+    render::{manual::Luminance, smoothstep},
+};
 pub(in crate::render) use spectrum::Spectrum;
 
 const N: usize = 8;
@@ -182,6 +187,7 @@ fn wide_delta(
 
 // Reconstruct just the part to subtract. The basic filter keeps the mean and
 // coefficients above the upper knee. The linear ramp avoids threshold jumps.
+#[allow(clippy::too_many_arguments)]
 fn residual(
     input: &Block,
     forward: &Block,
@@ -189,8 +195,21 @@ fn residual(
     scales: &Block,
     knees: &Block,
     (flat_strength, bayer_strength): (f32, f32),
+    noise: Option<NoiseModel>,
     area: midband::Neighborhood<'_>,
 ) -> Block {
+    if let Some(nm) = noise {
+        return vst::residual(
+            input,
+            forward,
+            inverse,
+            scales,
+            knees,
+            (flat_strength, bayer_strength),
+            nm,
+            area,
+        );
+    }
     let mut freq = project(forward, &project(forward, input));
     let mut magnitudes: Block =
         std::array::from_fn(|j| std::array::from_fn(|i| freq[j][i].abs() * scales[j][i]));
@@ -261,27 +280,6 @@ fn starts(origin: usize, length: usize) -> impl Iterator<Item = isize> {
     (first..length as isize).step_by(STEP)
 }
 
-pub(super) fn smooth(
-    camera: &mut [[f32; 3]],
-    width: usize,
-    origin: (usize, usize),
-    [red, blue]: [f32; 2],
-    controls: Luminance,
-    spectrum: Spectrum,
-) {
-    let y: Vec<f32> = camera
-        .par_iter()
-        .map(|p| (red * p[0] + 2.0 * p[1] + blue * p[2]) * 0.25)
-        .collect();
-    let removed =
-        correction(&y, width, origin, controls, spectrum, None).expect("uncancelled comparison");
-    camera.par_iter_mut().zip(removed).for_each(|(p, d)| {
-        p[0] = (p[0] - d / red).max(0.0);
-        p[1] = (p[1] - d).max(0.0);
-        p[2] = (p[2] - d / blue).max(0.0);
-    });
-}
-
 // Ease in extra blending near zero. Reserve the upper half for outliers.
 pub(in crate::render) fn blend_weight(amount: f32) -> f32 {
     amount + 0.35 * (1.0 - amount) * smoothstep(0.0, 0.25, amount)
@@ -295,11 +293,13 @@ pub(in crate::render) fn correction(
     origin: (usize, usize),
     controls: Luminance,
     spectrum: Spectrum,
+    noise: Option<NoiseModel>,
     cancel: Option<&std::sync::atomic::AtomicBool>,
 ) -> Option<Vec<f32>> {
     let height = y.len() / width;
     let forward = basis();
     let box_demosaic = spectrum == Spectrum::SixPixelBox;
+    let vst_noise = if box_demosaic { None } else { noise };
     let strength = smoothstep(0.60, 1.0, controls.amount)
         * (1. - controls.contrast)
         * (1. - controls.detail.max(0.));
@@ -359,6 +359,7 @@ pub(in crate::render) fn correction(
                         &scales,
                         &knees,
                         flat_strength,
+                        vst_noise,
                         midband::Neighborhood {
                             y,
                             width,
