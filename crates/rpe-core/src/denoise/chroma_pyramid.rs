@@ -11,6 +11,9 @@ use super::{
 use crate::render::smoothstep;
 use rayon::prelude::*;
 
+#[path = "defringe.rs"]
+mod defringe;
+
 /// Compute the sequence of `(step, blend_fraction)` à-trous levels matching the
 /// spatial variance of two cascaded radius-`r` box filters (`(2/3) * r * (r + 1)`).
 fn levels(radius: f32) -> Vec<(usize, f32)> {
@@ -347,5 +350,10 @@ pub(super) fn apply_guard(
         bilinear
     };
     let aligned = guard.align_target(p, xy, raw_c[0], planes, base_t);
-    guard.refine(p, (xy.0 - p.x0, xy.1 - p.y0), raw_c, aligned)
+    let refined = guard.refine(p, (xy.0 - p.x0, xy.1 - p.y0), raw_c, aligned);
+    if guard.smooth_halo_guard {
+        defringe::clamp_edge_fringe(p, planes, xy.0, xy.1, raw_c[0], refined)
+    } else {
+        refined
+    }
 }
