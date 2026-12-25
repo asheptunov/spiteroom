@@ -17,6 +17,7 @@ use rayon::prelude::*;
 
 use crate::calibration::Calibration;
 
+mod cells;
 mod chroma;
 mod chroma_pyramid;
 mod guided;

@@ -6,22 +6,27 @@
 use super::super::DenoisePlanes;
 use crate::render::smoothstep;
 
-#[inline]
-pub(super) fn clamp_edge_fringe(
+/// The clamp for every pixel of one cell on a strong edge.
+pub(in crate::denoise) struct Fringe {
+    /// Brighter pixels are point lights and stay untouched.
+    max_l: f32,
+    eps: f32,
+    pull: f32,
+    /// Lowest and highest `Cr / Y` and `Cb / Y` around the cell.
+    cr: [f32; 2],
+    cb: [f32; 2],
+}
+
+/// `None` when no pixel of cell `(ix, iy)` needs clamping.
+pub(in crate::denoise) fn cell(
     p: &DenoisePlanes,
     planes: [&[f32]; 2],
-    x: usize,
-    y: usize,
-    l: f32,
-    out: [f32; 2],
-) -> [f32; 2] {
-    let rx = x - p.x0;
-    let ry = y - p.y0;
-    let ix = (rx / super::super::SCALE).min(p.qw - 1);
-    let iy = (ry / super::super::SCALE).min(p.qh - 1);
+    ix: usize,
+    iy: usize,
+) -> Option<Fringe> {
     let planes_h = (planes[0].len() / p.qw).min(p.qh);
     if ix == 0 || ix + 1 >= p.qw || iy == 0 || iy + 1 >= planes_h {
-        return out;
+        return None;
     }
     let offsets = [
         (ix - 1, iy - 1),
@@ -41,20 +46,15 @@ pub(super) fn clamp_edge_fringe(
     pts.sort_unstable_by(|a, b| a.0.total_cmp(&b.0));
     let y_lo = 0.5 * (pts[0].0 + pts[1].0);
     let y_hi = 0.5 * (pts[6].0 + pts[7].0);
-    // Do not touch bright point lights standing above their surround.
-    if l > y_hi * 1.15 {
-        return out;
-    }
     let y_ref = y_hi.max(0.02);
     let ratio_w = smoothstep(1.8, 3.5, y_hi / (y_lo.max(0.0) + 0.005));
     let step_w = smoothstep(0.12 * y_ref, 0.40 * y_ref, y_hi - y_lo) * ratio_w;
     if step_w <= 0.0 {
-        return out;
+        return None;
     }
     let eps = 0.004 * y_ref + 1e-4;
     let (yd0, yd1) = (pts[0].0.max(0.0) + eps, pts[1].0.max(0.0) + eps);
     let (yb0, yb1) = (pts[6].0.max(0.0) + eps, pts[7].0.max(0.0) + eps);
-    let yi = l.max(0.0) + eps;
     let rr_dk = 0.5 * (pts[0].1 / yd0 + pts[1].1 / yd1);
     let rr_br = 0.5 * (pts[6].1 / yb0 + pts[7].1 / yb1);
     let rb_dk = 0.5 * (pts[0].2 / yd0 + pts[1].2 / yd1);
@@ -62,21 +62,42 @@ pub(super) fn clamp_edge_fringe(
     let dark_sat = rr_dk.abs().max(rb_dk.abs());
     let neutral_dark = 1.0 - smoothstep(0.45, 0.95, dark_sat);
     let pull = 0.90 * step_w * neutral_dark;
-    if pull <= 0.0 {
-        return out;
+    (pull > 0.0).then(|| Fringe {
+        max_l: y_hi * 1.15,
+        eps,
+        pull,
+        cr: [rr_dk.min(rr_br), rr_dk.max(rr_br)],
+        cb: [rb_dk.min(rb_br), rb_dk.max(rb_br)],
+    })
+}
+
+impl Fringe {
+    #[inline]
+    pub(in crate::denoise) fn clamp(&self, l: f32, out: [f32; 2]) -> [f32; 2] {
+        if l > self.max_l {
+            return out;
+        }
+        let yi = l.max(0.0) + self.eps;
+        let pull = |v: f32, [lo, hi]: [f32; 2]| v + self.pull * (v.clamp(lo * yi, hi * yi) - v);
+        [pull(out[0], self.cr), pull(out[1], self.cb)]
     }
-    let (r_min, r_max) = (rr_dk.min(rr_br) * yi, rr_dk.max(rr_br) * yi);
-    let (b_min, b_max) = (rb_dk.min(rb_br) * yi, rb_dk.max(rb_br) * yi);
-    [
-        out[0] + pull * (out[0].clamp(r_min, r_max) - out[0]),
-        out[1] + pull * (out[1].clamp(b_min, b_max) - out[1]),
-    ]
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::calibration::Calibration;
+
+    fn clamp_edge_fringe(
+        p: &DenoisePlanes,
+        planes: [&[f32]; 2],
+        x: usize,
+        y: usize,
+        l: f32,
+        out: [f32; 2],
+    ) -> [f32; 2] {
+        cell(p, planes, x / 4, y / 4).map_or(out, |f| f.clamp(l, out))
+    }
 
     #[test]
     fn clamps_optical_edge_fringe_while_preserving_point_lights_and_saturated_edges() {

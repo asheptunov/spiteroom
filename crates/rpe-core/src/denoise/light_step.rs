@@ -2,6 +2,10 @@
 //! of a brightness boundary. Return the prediction and the share of the
 //! ordinary local correction that should still be applied.
 use super::{DenoisePlanes, EdgeGuard, SCALE};
+use crate::denoise::{
+    cells::{straddle_at, Cells},
+    chroma_pyramid::purity,
+};
 use crate::render::smoothstep;
 
 #[inline]
@@ -12,6 +16,7 @@ fn d2(u: f32, v: f32) -> f32 {
 #[allow(clippy::too_many_arguments)]
 fn local_support(
     p: &DenoisePlanes,
+    cells: Option<&Cells>,
     (x, y): (usize, usize),
     (ix, iy): (usize, usize),
     [l, cr, cb]: [f32; 3],
@@ -39,7 +44,7 @@ fn local_support(
             let (chroma_err, wp) = if smooth_halo {
                 (
                     (d2(p.raw_cr[k], cr) + d2(p.raw_cb[k], cb)) / (36. * noise),
-                    crate::denoise::chroma_pyramid::cell_purity(p, i, j, y_inv, c_inv),
+                    purity(straddle_at(cells, p, i, j), y_inv, c_inv),
                 )
             } else {
                 (0., 1.)
@@ -110,6 +115,7 @@ impl EdgeGuard {
         }
         let (support, sum, power, different) = local_support(
             p,
+            self.cells.as_ref(),
             (x, y),
             (ix, iy),
             [l, cr, cb],
