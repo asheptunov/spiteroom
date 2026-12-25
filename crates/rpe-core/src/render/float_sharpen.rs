@@ -229,8 +229,27 @@ impl Strip {
                                 * (1.20
                                     + 1.40 * pass.detail
                                     + detail_w * (1.50 + 1.35 * pass.detail))
-                                + lap * micro_w * (0.45 + 0.65 * pass.detail);
+                                + lap * micro_w * (0.25 + 0.45 * pass.detail);
                             let delta = gain * fine / (1. + fine.abs() / (pass.knee * 3.80));
+                            // Halo-free morphological shock edge tightening (#659):
+                            // pull interior pixels of blurred optical edges inward
+                            // toward their closer [n_min, n_max] plateau. Vanishes
+                            // identically at 1px extrema (no checkerboarding/halos),
+                            // linear ramps (hp == 0), and flat skies (small span).
+                            let span = n_max - n_min;
+                            let edge_w = super::smoothstep(0.035, 0.14, span);
+                            let shock = if edge_w > 0.0 && span > 1e-5 {
+                                let to_hi = (n_max - c).max(0.0);
+                                let to_lo = (c - n_min).max(0.0);
+                                let interior = to_hi.min(to_lo);
+                                let s = (hp / (0.12 * span + 1e-5)).clamp(-1.0, 1.0);
+                                let target = if s >= 0.0 { to_hi } else { -to_lo };
+                                let pull =
+                                    (0.42 + 0.28 * pass.detail) * (gain / (gain + 0.35)) * edge_w;
+                                s.abs() * pull * target * (interior / (0.25 * span + 1e-5)).min(1.0)
+                            } else {
+                                0.0
+                            };
                             let margin = pass.knee * (0.10 + 0.30 * pass.detail) * gain.min(1.);
                             let ext_scale = (1.10 + 1.40 * pass.detail) * gain.min(1.5);
                             let hi_ext = ridge_peak * micro_w * ext_scale;
@@ -239,7 +258,7 @@ impl Strip {
                             let hi = n_max.max(c) - c + margin + hi_ext;
                             // The same move on all channels keeps opponent differences
                             // intact even when one channel reaches the display boundary.
-                            delta.max(lo).min(hi).max(-min).min(1. - max)
+                            (delta + shock).max(lo).min(hi).max(-min).min(1. - max)
                         }
                     };
                     for c in rgb {
@@ -453,11 +472,20 @@ mod tests {
         let prec_out = run(Response::Precision, edge_px);
         let slope = |p: &[Pixel]| p[8 * w + 17][0] - p[8 * w + 14][0];
         assert!(
-            slope(&prec_out) > slope(&std_out) * 1.08,
+            slope(&prec_out) > slope(&std_out) * 1.12,
             "prec={} std={}",
             slope(&prec_out),
             slope(&std_out)
         );
+        // Shock tightening must not overshoot the edge plateaus into a bright/dark halo.
+        let (lo_plat, hi_plat) = (edge_src(0), edge_src(w - 1));
+        for x in 4..w - 4 {
+            let v = prec_out[8 * w + x][0];
+            assert!(
+                v >= lo_plat - 0.005 && v <= hi_plat + 0.005,
+                "halo overshoot at x={x}: {v} outside [{lo_plat}, {hi_plat}]"
+            );
+        }
         // 2. Coherent 1D diagonal ridge gets more lift than an isolated 1px spike of equal height.
         let mut spike_px = vec![[0.5; 3]; w * h];
         spike_px[8 * w + 16] = [0.56; 3];
