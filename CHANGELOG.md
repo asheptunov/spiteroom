@@ -63,6 +63,7 @@ SemVer with `vX.Y.Z` Git tags.
 - Library: In Spiteroom 2.0, double-click photos and collections to open them, compare two selections, and check brightness with the waveform.
 - Library: Spiteroom 2.0 remembers your theme and interface size when you reopen the app.
 - Library: If a catalog can’t open, recovery options now stay above the error details, and you can see how many photos a backup holds before restoring it.
+- Library: In Classic UI with thousands of photos, the grid scrolls much more smoothly, and painting masks in Develop is smoother too.
 - Performance: In V2, smaller 1:1 previews update faster as you fine-tune Color noise reduction with Luminance enabled.
 
 ### Fixed

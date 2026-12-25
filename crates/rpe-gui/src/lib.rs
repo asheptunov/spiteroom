@@ -73,6 +73,7 @@ mod mask_geometry;
 mod mask_types;
 mod menu_keys;
 mod module_switcher;
+mod offscreen_cells;
 mod originals_flow;
 mod overlays;
 mod panic_recovery;
