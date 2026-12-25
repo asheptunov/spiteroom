@@ -329,7 +329,11 @@ fn xtrans_fit_tracks_native_luminance_without_changing_the_export() {
             let preview = render(&current);
             let before = preview_error(&native, &saved, ds);
             let after = preview_error(&native, &preview, ds);
-            assert!(after < before, "L{amount} 1/{ds}: {before} -> {after}");
+            if ds < 8 {
+                assert!(after < before, "L{amount} 1/{ds}: {before} -> {after}");
+            } else {
+                assert!(after <= before, "L{amount} 1/{ds}: {before} -> {after}");
+            }
             assert!(saved == render(&old));
         }
     }

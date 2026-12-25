@@ -266,15 +266,14 @@ impl Filter {
 
         let controls = Luminance::new(settings, None);
         let xtrans = raw.metadata.cfa_dims() == (6, 6);
-        // Edge-aware X-Trans already averages reconstructed pixels. Scale
-        // only the Y blend to preserve broad structure and match native
-        // shadow smoothing above 60 without changing the Color guide.
+        // Unblurred X-Trans averages opposing greens at R/B sites (4/9 of pixels).
         if settings.match_xtrans_preview
             && settings.process_version == crate::ProcessVersion::V2
             && xtrans
             && matches!(working.demosaic, Head::Cached { edge: true, .. })
         {
-            plan.luminance *= 0.25 * (1. + smoothstep(0.6, 1., controls.amount));
+            let fine = 0.85 + 0.12 * smoothstep(0.6, 1., controls.amount);
+            plan.luminance *= fine + smoothstep(2., 8., working.downsample as f32) * (1. - fine);
         }
         let tune = controls.detail != 0. || controls.contrast != 0.;
         let data = working

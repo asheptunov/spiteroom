@@ -88,10 +88,10 @@ full-resolution Bayer or X-Trans mosaic. Cancellation yields `Ok(None)`.
    distance and directional gradient. Bayer uses same-plane curvature at
    distance two. X-Trans additionally checks parallel green differences
    to avoid mistaking equal samples on either side of a line for a flat area.
-2. X-Trans favors a directional estimate only when a quiet direction
-   coincides with contrast in the neighborhood. Otherwise, estimate green
-   from the measured channel and the difference between two independently
-   normalized 9×9 tent averages. Skip samples outside the full render area.
+2. On X-Trans, use directional green by default so quiet noisy patches do not
+   inherit WB-amplified R/B noise. Only blend toward the measured channel minus
+   the local 9×9 color-difference guide on high-contrast Nyquist texture where
+   all green directions disagree. Skip samples outside the full render area.
 3. Interpolate red minus green and blue minus green over a 5×5 window,
    weighting spatial distance and green agreement. The sensor's as-shot
    gains put differences on comparable scales. Undo these gains before the
@@ -101,13 +101,10 @@ full-resolution Bayer or X-Trans mosaic. Cancellation yields `Ok(None)`.
    colors along the central row and column. Prefer the quieter line if
    the other crosses an edge. Both colors occur on every X-Trans row and
    column. This addresses zippering at horizontal and vertical steps.
-5. In low-contrast X-Trans regions, compare the squared differences of
-   adjacent green samples with twice the local green variance. Independent
-   noise has a ratio near one. A lower ratio suggests correlated detail.
-   Blend toward the three 9×9 averages as the ratio rises from 0.24 to 0.64.
-   Fade out this blend as the largest channel standard deviation increases
-   from 0.023 to 0.045 of sensor range. This step can average the measured
-   channel in quiet regions. Bayer and high-contrast texture retain it.
+5. Demosaic preserves measured sensor sites and never substitutes a 9×9 flat
+   box average for luminance (#665). Noise suppression belongs to downstream
+   manual or AI NR so dark low-contrast textures (fur, fabric, fine lines)
+   remain sharp at `Luma NR = 0`.
 6. Process 32-row bands with six extra pixels on each side, four for the
    green estimate and two for color interpolation. Each active band needs
    two float planes, at most `8 × (width + 12) × 44` bytes, plus small phase

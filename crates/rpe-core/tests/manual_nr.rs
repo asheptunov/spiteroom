@@ -138,10 +138,11 @@ fn x_trans_shadow_noise_falls_without_losing_faint_texture() {
         .unwrap()
         .image;
     let [noise, fine, coarse] = measure(&full);
-    // The previous broad-band correction left 0.254 L* standard deviation
-    // on the flat, with 0.055 and 1.78 L* grating amplitudes respectively.
+    // Without the old 9x9 flat-area demosaic blur (#665), the fine 6 px
+    // grating rises from ~0.055 to ~0.65 L* while shadow flat variation
+    // stays below 0.245 L* and the coarse 24 px grating stays above 1.70 L*.
     assert!(noise < 0.245, "shadow variation {noise}");
-    assert!(fine > 0.052 && coarse > 1.75, "gratings {fine}, {coarse}");
+    assert!(fine > 0.50 && coarse > 1.70, "gratings {fine}, {coarse}");
     let (x, y, w, h) = (17, 15, 237, 83);
     let patch = renderer
         .render(&raw, &edit, &RenderParams::for_region(x, y, w, h))
