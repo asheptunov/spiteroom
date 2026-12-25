@@ -8,6 +8,7 @@ impl RpeApp {
         crate::settings::appearance::sync(self, &ctx);
         crate::slider_run::begin_frame(self, &ctx);
         self.sync_working();
+        crate::agent_watch::poll(self, &ctx);
         let gallery = v2::enabled(&ctx);
         if !gallery {
             self.review.grid = Default::default();

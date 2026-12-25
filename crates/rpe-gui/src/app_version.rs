@@ -122,7 +122,7 @@ impl RpeApp {
     /// `export_settings_for`/the Library grid's version-count indicator for
     /// this asset don't read stale data if the user switches away before
     /// anything else would have refreshed it).
-    fn finish_version_change(&mut self, asset_id: AssetId, version: DevelopVersion) {
+    pub(crate) fn finish_version_change(&mut self, asset_id: AssetId, version: DevelopVersion) {
         self.develop.clear_version_selection();
         self.load_version_state(asset_id, version);
         self.develop.reset_edit_history();

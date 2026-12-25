@@ -1,0 +1,139 @@
+//! Tools that only look.
+
+use std::collections::BTreeMap;
+
+use anyhow::Result;
+use rpe_catalog::{Asset, Flag};
+use rpe_core::DevelopSettings;
+use serde::Deserialize;
+use serde_json::{json, Value};
+
+use super::{progress, shorten, Agent, TIME_LIMIT};
+use crate::select::Selection;
+use crate::sliders::{difference, number};
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Find {
+    #[serde(default)]
+    photos: Selection,
+    #[serde(default)]
+    offset: usize,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Inspect {
+    ids: Vec<i64>,
+}
+
+fn flag_name(flag: Flag) -> &'static str {
+    match flag {
+        Flag::Pick => "pick",
+        Flag::Reject => "reject",
+        Flag::Unflagged => "none",
+    }
+}
+
+/// Most common first.
+fn counts(assets: &[Asset], of: impl Fn(&Asset) -> Option<String>) -> Value {
+    let mut tally: BTreeMap<String, usize> = BTreeMap::new();
+    for name in assets.iter().filter_map(of) {
+        *tally.entry(name).or_default() += 1;
+    }
+    let mut rows: Vec<_> = tally.into_iter().collect();
+    rows.sort_by_key(|(_, n)| std::cmp::Reverse(*n));
+    shorten(rows.into_iter().map(|(k, n)| json!([k, n])).collect())
+}
+
+fn brief(a: &Asset) -> Value {
+    let mut out = json!({
+        "id": a.id,
+        "name": a.display_name(),
+        "taken": a.captured_at,
+        "iso": a.metadata.iso,
+        "flag": flag_name(a.cull.flag),
+        "rating": a.cull.rating,
+        "edited": a.is_edited(),
+    });
+    if !a.cull.tags.is_empty() {
+        out["tags"] = json!(a.cull.tags);
+    }
+    if a.missing {
+        out["file_missing"] = json!(true);
+    }
+    out
+}
+
+impl Agent {
+    pub(super) fn library_overview(&mut self) -> Result<Value> {
+        let all = self.catalog.all_assets()?;
+        let count = |f: fn(&&Asset) -> bool| all.iter().filter(f).count();
+        let collections: Vec<_> = rpe_catalog::collections::list(&self.catalog)?
+            .groups
+            .into_values()
+            .map(|(name, photos)| json!([name, photos.len()]))
+            .collect();
+        let folder = |a: &Asset| a.path.parent().map(|p| p.display().to_string());
+        Ok(json!({
+            "photos": all.len(),
+            "first_taken": all.iter().filter_map(|a| a.captured_at.as_ref()).min(),
+            "last_taken": all.iter().filter_map(|a| a.captured_at.as_ref()).max(),
+            "picks": count(|a| a.cull.flag == Flag::Pick),
+            "rejects": count(|a| a.cull.flag == Flag::Reject),
+            "unflagged": count(|a| a.cull.flag == Flag::Unflagged),
+            "edited": count(|a| a.is_edited()),
+            "files_missing": count(|a| a.missing),
+            "folders": counts(&all, folder),
+            "cameras": counts(&all, |a| Some(format!("{} {}", a.metadata.make, a.metadata.model))),
+            "days": counts(&all, |a| a.captured_at.as_ref()?.get(..10).map(String::from)),
+            "collections": shorten(collections),
+        }))
+    }
+
+    pub(super) fn find_photos(&mut self, args: Find) -> Result<Value> {
+        let found = args.photos.photos(&self.catalog)?;
+        let rows = found.iter().skip(args.offset).map(brief).collect();
+        Ok(json!({"found": found.len(), "offset": args.offset, "photos": shorten(rows)}))
+    }
+
+    pub(super) fn inspect_photos(&mut self, args: Inspect) -> Result<Value> {
+        let photos = Selection {
+            ids: Some(args.ids.into_iter().take(super::SHOWN).collect()),
+            ..Default::default()
+        }
+        .photos(&self.catalog)?;
+        let wanted: Vec<&Asset> = photos.iter().collect();
+        let measured = self.measurements.photos(&wanted, TIME_LIMIT)?;
+        if measured.waiting > 0 {
+            return Ok(progress(photos.len() - measured.waiting, measured.waiting));
+        }
+        let failed: BTreeMap<_, _> = measured.failed.iter().cloned().collect();
+        let rows = photos.iter().map(|a| {
+            let m = &a.metadata;
+            let mut row = brief(a);
+            row["camera"] = json!(format!("{} {}", m.make, m.model));
+            row["lens"] = json!(m.lens);
+            row["aperture"] = json!(m.aperture);
+            row["shutter_seconds"] = json!(m.shutter_speed);
+            row["focal_length"] = json!(m.focal_length);
+            row["version"] = json!(a.versions.active_version_name);
+            row["edits"] = difference(&DevelopSettings::default(), &a.develop);
+            if let Some(m) = measured.photos.get(&a.id) {
+                row["measured"] = json!({
+                    "sharpness": number(m.sharpness),
+                    "middle_brightness": number(m.tone.median),
+                    "pure_white_percent": number(m.tone.blown * 100.0),
+                    "near_black_percent": number(m.tone.crushed * 100.0),
+                });
+            } else if let Some(why) = failed.get(&a.id) {
+                row["not_measured"] = json!(why);
+            }
+            row
+        });
+        Ok(json!({
+            "photos": rows.collect::<Vec<_>>(),
+            "note": "Measured from the camera's preview, before edits. Compare sharpness between similar photos only."
+        }))
+    }
+}

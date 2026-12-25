@@ -9,6 +9,7 @@
 //! the active RAW through the real pipeline on a background thread, falling back
 //! to the camera's embedded JPEG until the first render lands.
 
+mod agent_watch;
 mod app_assets;
 mod app_canvas;
 mod app_driver;

@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/rpe-core", "crates/rpe-catalog", "crates/rpe-cli", "crates/rpe-gui", "crates/rpe-update", "crates/rpe-ai", "crates/rpe-diagnostics", "crates/rpe-intake", "crates/rpe-icc"]
+members = ["crates/rpe-core", "crates/rpe-catalog", "crates/rpe-cli", "crates/rpe-gui", "crates/rpe-update", "crates/rpe-ai", "crates/rpe-diagnostics", "crates/rpe-intake", "crates/rpe-icc", "crates/rpe-agent"]
 # `tools/arch-budget` is a lint tool, not part of the product. Excluding it
 # keeps `syn` out of the shipped dependency tree and keeps `cargo build/test
 # --workspace` from compiling it on every run. `scripts/ci/jobs/arch.sh` lints,
@@ -34,6 +34,7 @@ rpe-diagnostics = { path = "crates/rpe-diagnostics" }
 rpe-intake = { path = "crates/rpe-intake" }
 rpe-update = { path = "crates/rpe-update" }
 rpe-ai = { path = "crates/rpe-ai" }
+rpe-agent = { path = "crates/rpe-agent" }
 
 # RAW decoding + image handling
 rawler = "0.7"

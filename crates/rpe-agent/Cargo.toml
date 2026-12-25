@@ -1,0 +1,30 @@
+[package]
+name = "rpe-agent"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+description = "Reviewable, undoable operations that let an AI agent work on a Spiteroom catalog, served over MCP."
+
+[lib]
+name = "rpe_agent"
+path = "src/lib.rs"
+
+[[bin]]
+name = "rpe-mcp"
+path = "src/main.rs"
+
+[dependencies]
+rpe-core.workspace = true
+rpe-catalog.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+rayon.workspace = true
+chrono.workspace = true
+anyhow.workspace = true
+
+[dev-dependencies]
+tempfile = "3"
+
+[lints]
+workspace = true

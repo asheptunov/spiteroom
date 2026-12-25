@@ -14,6 +14,7 @@ mod copy_out;
 pub mod dcp;
 pub mod deletion;
 pub mod error;
+pub mod external;
 pub mod file_ops;
 pub mod history;
 pub mod import;

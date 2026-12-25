@@ -1,0 +1,158 @@
+use std::path::Path;
+
+use rpe_catalog::{Catalog, Flag};
+use serde_json::{json, Value};
+
+use super::Agent;
+use crate::testing;
+
+/// Four frames of a burst, with sharpness given, and one photo on its own.
+fn shoot(dir: &Path, sharpness: [f32; 4]) -> (Agent, Catalog, Vec<i64>) {
+    let (path, catalog) = testing::catalog(dir);
+    let mut ids = Vec::new();
+    let mut saved = serde_json::Map::new();
+    for (n, sharp) in sharpness.iter().enumerate() {
+        let name = format!("burst{n}.CR3");
+        ids.push(testing::add(&catalog, &name, "2026-05-01T10:00:00"));
+        let tone = json!({"median": 0.4, "p95": 0.8, "blown": 0.0, "crushed": 0.0});
+        saved.insert(
+            format!("hash-{name}#0:photo"),
+            json!({"sharpness": sharp, "layout": 7, "tone": tone}),
+        );
+    }
+    ids.push(testing::add(&catalog, "single.CR3", "2026-05-01T12:00:00"));
+    let folder = crate::folder_for(&path);
+    let file = json!({"format": 1, "photos": saved}).to_string();
+    crate::write_file(&folder.join("measurements.json"), file.as_bytes()).unwrap();
+    (Agent::open(&path).unwrap(), catalog, ids)
+}
+
+fn flags(catalog: &Catalog, ids: &[i64]) -> Vec<Flag> {
+    let flag = |id: &i64| catalog.get(*id).unwrap().unwrap().cull.flag;
+    ids.iter().map(flag).collect()
+}
+
+#[test]
+fn a_cull_is_only_a_plan_until_it_is_applied() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut agent, catalog, ids) = shoot(dir.path(), [50.0, 100.0, 85.0, 30.0]);
+    let plan = agent.call("plan_cull", json!({})).unwrap();
+    assert_eq!((&plan["picks"], &plan["rejects"]), (&json!(1), &json!(2)));
+    assert_eq!(plan["single_photos_not_judged"], 1);
+    assert_eq!(flags(&catalog, &ids), [Flag::Unflagged; 5]);
+
+    let done = agent
+        .call("apply_plan", json!({"plan_id": plan["plan_id"]}))
+        .unwrap();
+    use Flag::*;
+    let culled = [Reject, Pick, Unflagged, Reject, Unflagged];
+    assert_eq!(flags(&catalog, &ids), culled);
+    let path = catalog.path().unwrap();
+    let kept = std::fs::read_dir(crate::folder_for(path).join("backups"));
+    assert_eq!(kept.unwrap().count(), 1);
+    // The user's own backups are limited in number, so none is added there.
+    let theirs = rpe_catalog::list_backups(path).unwrap();
+    assert!(theirs
+        .iter()
+        .all(|b| b.reason != rpe_catalog::BackupReason::Manual));
+
+    agent
+        .call("undo_batch", json!({"batch": done["batch"]}))
+        .unwrap();
+    assert_eq!(flags(&catalog, &ids), [Unflagged; 5]);
+    let again = agent.call("apply_plan", json!({"plan_id": plan["plan_id"]}));
+    assert!(again.is_err(), "a plan can't be applied twice");
+}
+
+#[test]
+fn a_burst_the_user_has_started_on_is_left_alone() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut agent, catalog, ids) = shoot(dir.path(), [50.0, 100.0, 85.0, 30.0]);
+    catalog.set_rating(ids[3], 4).unwrap();
+    let plan = agent.call("plan_cull", json!({})).unwrap();
+    assert_eq!(plan["changes"], 0);
+    assert_eq!(plan["bursts_left_alone_because_already_reviewed"], 1);
+}
+
+#[test]
+fn organizing_keeps_choices_the_user_has_made() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut agent, catalog, ids) = shoot(dir.path(), [1.0; 4]);
+    catalog.set_flag(ids[0], Flag::Pick).unwrap();
+    let args = json!({"photos": {"name_contains": "BURST"}, "flag": "reject", "add_tag": "test"});
+    let plan = agent.call("plan_organize", args).unwrap();
+    assert_eq!(plan["changes"], 7);
+    assert_eq!(plan["existing_flags_ratings_or_labels_kept"], 1);
+}
+
+#[test]
+fn a_photo_can_be_left_out_when_applying() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut agent, catalog, ids) = shoot(dir.path(), [1.0; 4]);
+    let edit = json!({"edits": [{"ids": ids, "name": "Warm", "sliders": {"temperature": 6500}}]});
+    let plan = agent.call("plan_edits", edit).unwrap();
+    let args = json!({"plan_id": plan["plan_id"], "except_ids": [ids[1]]});
+    assert_eq!(agent.call("apply_plan", args).unwrap()["changed"], 4);
+    assert!(!catalog.get(ids[1]).unwrap().unwrap().is_edited());
+    assert!(catalog.get(ids[2]).unwrap().unwrap().is_edited());
+}
+
+#[test]
+fn dates_and_unknown_conditions_are_handled() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut agent, ..) = shoot(dir.path(), [1.0; 4]);
+    let mut found = |photos: Value| agent.call("find_photos", json!({"photos": photos}));
+    let day = json!({"taken_from": "2026-05-01", "taken_until": "2026-05-01"});
+    assert_eq!(found(day).unwrap()["found"], 5);
+    let noon = json!({"taken_from": "2026-05-01T11:00"});
+    assert_eq!(found(noon).unwrap()["found"], 1);
+    // A misspelled condition must not silently select everything.
+    assert!(found(json!({"rating": 5})).is_err());
+}
+
+#[test]
+fn a_catalog_in_another_format_is_not_upgraded() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("old.rpedb");
+    std::fs::write(&path, "").unwrap();
+    let error = Agent::open(&path).err().unwrap().to_string();
+    assert!(error.contains("matching version"), "{error}");
+    assert_eq!(std::fs::metadata(&path).unwrap().len(), 0);
+    assert!(Agent::open(&dir.path().join("none.rpedb")).is_err());
+}
+
+#[test]
+fn the_server_answers_a_client() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut agent, ..) = shoot(dir.path(), [1.0; 4]);
+    let input = [
+        json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-03-26"}}),
+        json!({"jsonrpc": "2.0", "method": "notifications/initialized"}),
+        json!({"jsonrpc": "2.0", "id": 2, "method": "tools/list"}),
+        json!({"jsonrpc": "2.0", "id": "a", "method": "tools/call", "params": {"name": "library_overview"}}),
+        json!({"jsonrpc": "2.0", "id": 4, "method": "tools/call", "params": {"name": "delete_photos"}}),
+        json!({"jsonrpc": "2.0", "id": 5, "method": "resources/list"}),
+    ]
+    .map(|m| m.to_string())
+    .join("\n");
+    let mut output = Vec::new();
+    crate::mcp::serve(&mut agent, input.as_bytes(), &mut output).unwrap();
+    let replies: Vec<Value> = String::from_utf8(output)
+        .unwrap()
+        .lines()
+        .map(|l| serde_json::from_str(l).unwrap())
+        .collect();
+    assert_eq!(replies.len(), 5, "the notification gets no reply");
+    assert_eq!(replies[0]["result"]["protocolVersion"], "2025-03-26");
+    for tool in replies[1]["result"]["tools"].as_array().unwrap() {
+        // Every advertised tool exists: with bad arguments it complains about those.
+        let name = tool["name"].as_str().unwrap();
+        if let Err(e) = agent.call(name, json!({"bad": 1})) {
+            assert!(!e.to_string().contains("no tool called"), "{name}");
+        }
+    }
+    assert_eq!(replies[2]["id"], "a");
+    assert_eq!(replies[2]["result"]["isError"], false);
+    assert_eq!(replies[3]["result"]["isError"], true);
+    assert_eq!(replies[4]["error"]["code"], -32601);
+}

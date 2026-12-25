@@ -55,6 +55,7 @@ rpe-diagnostics = 0
 rpe-intake = 0
 rpe-catalog = 1
 rpe-cli = 2
+rpe-agent = 2
 rpe-gui = 2
 
 # ---------------------------------------------------------------------------
