@@ -116,16 +116,23 @@ pub(super) fn filter(
     let mut cb = p.raw_cb[..n].to_vec();
     let mut next_cr = vec![0.0f32; n];
     let mut next_cb = vec![0.0f32; n];
-    let y_plane = &p.y[..n];
+    let has_nyq = !p.nyquist.is_empty();
+    let mut moire_acc = if has_nyq {
+        vec![[0.0f32; 2]; n]
+    } else {
+        Vec::new()
+    };
     let purity: Vec<f32> = (0..h)
         .into_par_iter()
         .flat_map_iter(|y| {
             (0..w).map(move |x| {
-                let lp = p.y[y * w + x].max(0.0);
+                let k = y * w + x;
+                let lp = p.y[k].max(0.0);
                 let var = chroma_variance(sensitivity, lp);
                 let y_inv = ((0.10 * lp + 0.004).powi(2) + 0.5 * var).recip();
                 let c_floor = 0.022 + 0.085 * lp;
-                let c_inv = ((c_floor * c_floor + 24.0 * var) * detail_scale)
+                let c_var = var + super::moire::extra_variance(p, k);
+                let c_inv = ((c_floor * c_floor + 24.0 * c_var) * detail_scale)
                     .max(1e-12)
                     .recip();
                 cell_purity(p, x, y, y_inv, c_inv)
@@ -138,64 +145,55 @@ pub(super) fn filter(
             return None;
         }
         let step_f = step as f32;
-        // High-ISO chroma mottle is spatially correlated across 4–20 px, so
-        // decay variance more gently across coarse scales while keeping
-        // luminance and purity guards tight against macro-edge bleed (#658).
-        let noise_decay = step_f.powf(-0.55);
-        let floor_decay = step_f.powf(-0.20);
-
-        next_cr
-            .par_chunks_mut(w)
-            .zip(next_cb.par_chunks_mut(w))
-            .enumerate()
-            .try_for_each(|(y, (out_r, out_b))| {
-                if is_cancelled(cancel) {
-                    return None;
-                }
-                let y0 = y.saturating_sub(step);
-                let y2 = (y + step).min(h - 1);
-                let row_ids = [y0 * w, y * w, y2 * w];
-                for x in 0..w {
-                    let k = row_ids[1] + x;
-                    let l = y_plane[k];
-                    let lp = l.max(0.0);
-                    let c0 = cr[k];
-                    let b0 = cb[k];
-                    let var = chroma_variance(sensitivity, lp);
-                    let var_lvl = var * noise_decay;
-                    let y_scale = ((0.12 * lp + 0.004).powi(2) + 0.5 * var_lvl).recip();
-                    let c_floor = (0.022 + 0.085 * lp) * floor_decay;
-                    let c_scale = ((c_floor * c_floor + 24.0 * var_lvl) * detail_scale)
-                        .max(1e-12)
-                        .recip();
-
-                    let x0 = x.saturating_sub(step);
-                    let x2 = (x + step).min(w - 1);
-                    let col_ids = [x0, x, x2];
-                    let mut dr_sum = 0.0f32;
-                    let mut db_sum = 0.0f32;
-                    for (j, &ry) in row_ids.iter().enumerate() {
-                        for (i, &cx) in col_ids.iter().enumerate() {
-                            if (i, j) == (1, 1) {
-                                continue;
-                            }
-                            let idx = ry + cx;
-                            let dy = y_plane[idx] - l;
-                            let dr = cr[idx] - c0;
-                            let db = cb[idx] - b0;
-                            let spatial = if i == 1 || j == 1 { 0.125 } else { 0.0625 };
-                            let wy = 1.0 - smoothstep(1.0, 4.0, y_scale * dy * dy);
-                            let wc = 1.0 - smoothstep(1.0, 4.0, c_scale * (dr * dr + db * db));
-                            let wt = spatial * (0.20 + 0.80 * purity[idx]) * wy * wc;
-                            dr_sum += wt * dr;
-                            db_sum += wt * db;
-                        }
-                    }
-                    out_r[x] = c0 + frac * dr_sum;
-                    out_b[x] = b0 + frac * db_sum;
-                }
-                Some(())
-            })?;
+        let params = (
+            sensitivity,
+            detail_scale,
+            step_f.powf(-0.55),
+            step_f.powf(-0.20),
+            frac,
+        );
+        let run_row = |y: usize,
+                       out_r: &mut [f32],
+                       out_b: &mut [f32],
+                       mut m_row: Option<&mut [[f32; 2]]>|
+         -> Option<()> {
+            if is_cancelled(cancel) {
+                return None;
+            }
+            let row_ids = [y.saturating_sub(step) * w, y * w, (y + step).min(h - 1) * w];
+            for x in 0..w {
+                let acc = m_row.as_deref_mut().map(|r| &mut r[x]);
+                let [r, b] = super::moire::pyramid_pixel(
+                    p,
+                    &cr,
+                    &cb,
+                    &purity,
+                    row_ids,
+                    (x, w, step),
+                    params,
+                    acc,
+                );
+                out_r[x] = r;
+                out_b[x] = b;
+            }
+            Some(())
+        };
+        if has_nyq {
+            next_cr
+                .par_chunks_mut(w)
+                .zip(next_cb.par_chunks_mut(w))
+                .zip(moire_acc.par_chunks_mut(w))
+                .enumerate()
+                .try_for_each(|(y, ((out_r, out_b), m_row))| {
+                    run_row(y, out_r, out_b, Some(m_row))
+                })?;
+        } else {
+            next_cr
+                .par_chunks_mut(w)
+                .zip(next_cb.par_chunks_mut(w))
+                .enumerate()
+                .try_for_each(|(y, (out_r, out_b))| run_row(y, out_r, out_b, None))?;
+        }
         std::mem::swap(&mut cr, &mut next_cr);
         std::mem::swap(&mut cb, &mut next_cb);
     }
@@ -289,8 +287,9 @@ pub(super) fn sample_bilateral(
         j1 * p.qw + i1,
     ];
     let lp = l.max(0.0);
+    let nyq_var = super::moire::extra_variance_xy(p, rx, ry);
     let y_lim = (0.10 * lp + 0.004).powi(2) + 0.5 * var;
-    let c_lim = (0.018 + 0.075 * lp).powi(2) + 24.0 * var;
+    let c_lim = (0.018 + 0.075 * lp).powi(2) + 24.0 * (var + nyq_var);
     let (r0, b0) = (planes[0][idx[0]], planes[1][idx[0]]);
     let y0 = p.y[idx[0]];
     let mut span_y = 0.0f32;

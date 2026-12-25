@@ -21,6 +21,7 @@ mod cells;
 mod chroma;
 mod chroma_pyramid;
 mod guided;
+pub(crate) mod moire;
 mod radius;
 mod spread;
 mod stronger;
@@ -55,6 +56,7 @@ pub(crate) struct DenoisePlanes {
     raw_cb: Vec<f32>,
     default_cr: Vec<f32>,
     default_cb: Vec<f32>,
+    nyquist: Vec<f32>,
     stronger: stronger::Cache,
     /// As-shot WB gains `[r, b]` (relative to green). In raw camera RGB the
     /// neutral axis is *not* R=G=B — a gray object sits at ~(1/wbr, 1, 1/wbb)
@@ -76,6 +78,10 @@ impl DenoisePlanes {
 
     pub(crate) fn neutral_gains(&self) -> [f32; 2] {
         self.wb
+    }
+
+    pub(crate) fn set_nyquist(&mut self, nyquist: Vec<f32>) {
+        self.nyquist = nyquist;
     }
 
     /// Build raw planes and exact legacy Color-25 targets for `roi` (mosaic
@@ -136,6 +142,7 @@ impl DenoisePlanes {
             raw_cb,
             default_cr,
             default_cb,
+            nyquist: Vec::new(),
             stronger: stronger::Cache::default(),
             wb,
         })
