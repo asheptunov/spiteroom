@@ -3,6 +3,9 @@
 use super::*;
 use crate::develop::Sharpen;
 
+#[path = "float_sharpen_wiener.rs"]
+mod wiener;
+
 const MIN_SIGMA: f32 = 0.5;
 const ROWS: usize = 128;
 
@@ -60,8 +63,9 @@ pub(super) fn local(
 /// account for the complete chain, even when a mask ends just outside a tile.
 pub(super) fn support(s: &DevelopSettings, downsample: usize) -> usize {
     let reach = |r: f32| gaussian_half_width((r / downsample.max(1) as f32).max(MIN_SIGMA));
+    let prec_pad = 2 * usize::from(s.uses_float_sharpen());
     let global = if s.sharpen.amount > 0. {
-        reach(radius(s.sharpen.radius)) + usize::from(s.sharpen.masking > 0.)
+        reach(radius(s.sharpen.radius)) + usize::from(s.sharpen.masking > 0.).max(prec_pad)
     } else {
         0
     };
@@ -70,15 +74,16 @@ pub(super) fn support(s: &DevelopSettings, downsample: usize) -> usize {
         .iter()
         .filter(|m| m.opacity > 0. && m.adjustments.sharpness > 0.)
         .count();
-    global + count * reach(LOCAL_SHARPEN_RADIUS)
+    global + count * (reach(LOCAL_SHARPEN_RADIUS) + prec_pad)
 }
 
 /// Standard keeps the existing gain, knee, preview cut-off and endpoint
-/// protection. Precision has a separate detail response and halo limit.
+/// protection. Precision has a noise-relative isotropic detail response and
+/// local-extrema halo limit (#666).
 #[derive(Clone, Copy)]
 enum Response {
     Standard,
-    Precision,
+    Precision { noise_sigma: f32 },
 }
 
 pub(super) struct SharpenPlan {
@@ -101,7 +106,12 @@ pub(super) fn plan(
         return None;
     }
     let (global, response) = if precision {
-        (global(settings, calib, working), Response::Precision)
+        (
+            global(settings, calib, working),
+            Response::Precision {
+                noise_sigma: wiener::post_nr_noise_sigma(settings, raw, working),
+            },
+        )
     } else if overlay {
         (
             SharpenPass::for_mask(settings, calib, working),
@@ -151,6 +161,12 @@ impl Strip {
             Some(t) => Some(pass.mask_weights(&blurred, w, h, t, cancel)?),
             None => None,
         };
+        let energy = match response {
+            Response::Precision { noise_sigma } if !overlay && noise_sigma > 0. => {
+                Some(wiener::pooled_hp_energy(&luma, &blurred, w, h))
+            }
+            _ => None,
+        };
         self.pixels
             .par_chunks_mut(w)
             .enumerate()
@@ -183,10 +199,10 @@ impl Strip {
                             let upper = (254. / 255. - max).max(0.);
                             coverage * delta.max(lower).min(upper)
                         }
-                        Response::Precision => {
-                            // Deconvolve soft optical edges inside the 3x3 local
-                            // extrema (halo-free) while lifting coherent 1D ridges
-                            // (feathers, fur, branches) without boosting 1px grain (#650).
+                        Response::Precision { noise_sigma } => {
+                            // Noise-relative isotropic sharpening bounded by the 3x3
+                            // local extrema: preserves diagonal subpixel anti-aliasing
+                            // (no shock plateauing) and smooth bokeh grain (#666).
                             let gain = pass.gain * mask * coverage;
                             let ym = y.saturating_sub(1) * w;
                             let y0 = y * w;
@@ -198,7 +214,11 @@ impl Strip {
                             let (ul, ur, dl, dr) =
                                 (luma[ym + xm], luma[ym + xp], luma[yp + xm], luma[yp + xp]);
                             let c = luma[i];
-                            let lap = c - 0.25 * (left + right + up + down);
+                            // Isotropic 3x3 Laplacian: equal gain at (pi, 0) and (pi, pi)
+                            // so diagonal edges never get 2x zipper amplification.
+                            let lap = c
+                                - (4. * c + 2. * (left + right + up + down) + ul + ur + dl + dr)
+                                    * (1. / 16.);
                             let n_min = left
                                 .min(right)
                                 .min(up.min(down))
@@ -207,9 +227,6 @@ impl Strip {
                                 .max(right)
                                 .max(up.max(down))
                                 .max(ul.max(ur).max(dl.max(dr)));
-                            // 1D directional ridges peak across one axis while
-                            // staying coherent along another; subtracting the
-                            // minimum axis rejects isolated 1px noise spikes.
                             let p_h = (c - left.max(right)).max(0.);
                             let p_v = (c - up.max(down)).max(0.);
                             let p_d1 = (c - ul.max(dr)).max(0.);
@@ -223,42 +240,25 @@ impl Strip {
                             let ridge_valley =
                                 v_h.max(v_v).max(v_d1).max(v_d2) - v_h.min(v_v).min(v_d1).min(v_d2);
                             let ridge = ridge_peak.max(ridge_valley);
-                            let detail_w = super::smoothstep(0.010, 0.032, hp.abs());
-                            let micro_w = super::smoothstep(0.006, 0.020, ridge);
-                            let fine = hp
-                                * (1.20
-                                    + 1.40 * pass.detail
-                                    + detail_w * (1.50 + 1.35 * pass.detail))
-                                + lap * micro_w * (0.25 + 0.45 * pass.detail);
-                            let delta = gain * fine / (1. + fine.abs() / (pass.knee * 3.80));
-                            // Halo-free morphological shock edge tightening (#659):
-                            // pull interior pixels of blurred optical edges inward
-                            // toward their closer [n_min, n_max] plateau. Vanishes
-                            // identically at 1px extrema (no checkerboarding/halos),
-                            // linear ramps (hp == 0), and flat skies (small span).
-                            let span = n_max - n_min;
-                            let edge_w = super::smoothstep(0.035, 0.14, span);
-                            let shock = if edge_w > 0.0 && span > 1e-5 {
-                                let to_hi = (n_max - c).max(0.0);
-                                let to_lo = (c - n_min).max(0.0);
-                                let interior = to_hi.min(to_lo);
-                                let s = (hp / (0.12 * span + 1e-5)).clamp(-1.0, 1.0);
-                                let target = if s >= 0.0 { to_hi } else { -to_lo };
-                                let pull =
-                                    (0.42 + 0.28 * pass.detail) * (gain / (gain + 0.35)) * edge_w;
-                                s.abs() * pull * target * (interior / (0.25 * span + 1e-5)).min(1.0)
+                            let wiener = if noise_sigma > 0. {
+                                let e = energy.as_ref().map_or(hp * hp, |buf| buf[i]);
+                                let n2 = noise_sigma * noise_sigma;
+                                e / (e + 4.5 * n2)
                             } else {
-                                0.0
+                                1.0
                             };
-                            let margin = pass.knee * (0.10 + 0.30 * pass.detail) * gain.min(1.);
-                            let ext_scale = (1.10 + 1.40 * pass.detail) * gain.min(1.5);
+                            let micro_w = super::smoothstep(0.008, 0.024, ridge) * wiener;
+                            let fine = (hp * (2.50 + 2.05 * pass.detail)
+                                + lap * micro_w * (0.45 + 0.55 * pass.detail))
+                                * wiener;
+                            let delta = gain * fine / (1. + fine.abs() / (pass.knee * 4.20));
+                            let margin = pass.knee * (0.08 + 0.25 * pass.detail) * gain.min(1.);
+                            let ext_scale = (0.45 + 0.65 * pass.detail) * gain.min(1.5);
                             let hi_ext = ridge_peak * micro_w * ext_scale;
                             let lo_ext = ridge_valley * micro_w * ext_scale;
                             let lo = n_min.min(c) - c - margin - lo_ext;
                             let hi = n_max.max(c) - c + margin + hi_ext;
-                            // The same move on all channels keeps opponent differences
-                            // intact even when one channel reaches the display boundary.
-                            (delta + shock).max(lo).min(hi).max(-min).min(1. - max)
+                            delta.max(lo).min(hi).max(-min).min(1. - max)
                         }
                     };
                     for c in rgb {
@@ -302,8 +302,9 @@ pub(super) fn render(
         .iter()
         .filter_map(|l| l.sharpen.as_ref().map(|s| (l, s)))
         .collect();
+    let prec_pad = 2 * usize::from(matches!(response, Response::Precision { .. }));
     let reach = |pass: &SharpenPass| {
-        gaussian_half_width(pass.sigma) + usize::from(pass.mask_threshold.is_some())
+        gaussian_half_width(pass.sigma) + usize::from(pass.mask_threshold.is_some()).max(prec_pad)
     };
     let pad = global.as_ref().map_or(0, reach)
         + local_passes.iter().map(|(_, p)| reach(p)).sum::<usize>();
@@ -400,7 +401,13 @@ mod tests {
                 pixels: (0..32).map(source).collect(),
             };
             strip
-                .apply(&pass, Response::Precision, None, false, None)
+                .apply(
+                    &pass,
+                    Response::Precision { noise_sigma: 0.003 },
+                    None,
+                    false,
+                    None,
+                )
                 .unwrap();
             for (x, after) in strip.pixels.iter().enumerate() {
                 let before = source(x);
@@ -433,7 +440,13 @@ mod tests {
             pixels: (0..w * h).map(|i| [source(i % w); 3]).collect(),
         };
         strip
-            .apply(&pass, Response::Precision, None, false, None)
+            .apply(
+                &pass,
+                Response::Precision { noise_sigma: 0.0 },
+                None,
+                false,
+                None,
+            )
             .unwrap();
         let (mut lo, mut hi) = (1.0f32, 0.0f32);
         for x in 8..w - 8 {
@@ -467,17 +480,18 @@ mod tests {
             s.apply(&pass, resp, None, false, None).unwrap();
             s.pixels
         };
+        let prec = Response::Precision { noise_sigma: 0.003 };
         let edge_px: Vec<Pixel> = (0..w * h).map(|i| [edge_src(i % w); 3]).collect();
         let std_out = run(Response::Standard, edge_px.clone());
-        let prec_out = run(Response::Precision, edge_px);
+        let prec_out = run(prec, edge_px);
         let slope = |p: &[Pixel]| p[8 * w + 17][0] - p[8 * w + 14][0];
         assert!(
-            slope(&prec_out) > slope(&std_out) * 1.12,
+            slope(&prec_out) > slope(&std_out) * 1.07,
             "prec={} std={}",
             slope(&prec_out),
             slope(&std_out)
         );
-        // Shock tightening must not overshoot the edge plateaus into a bright/dark halo.
+        // Must not overshoot the edge plateaus into a bright/dark halo.
         let (lo_plat, hi_plat) = (edge_src(0), edge_src(w - 1));
         for x in 4..w - 4 {
             let v = prec_out[8 * w + x][0];
@@ -493,11 +507,42 @@ mod tests {
         for k in 4..12 {
             diag_px[k * w + (k + 8)] = [0.56; 3];
         }
-        let spike_lift = run(Response::Precision, spike_px)[8 * w + 16][0] - 0.56;
-        let diag_lift = run(Response::Precision, diag_px)[8 * w + 16][0] - 0.56;
+        let spike_lift = run(prec, spike_px)[8 * w + 16][0] - 0.56;
+        let diag_lift = run(prec, diag_px)[8 * w + 16][0] - 0.56;
         assert!(
             diag_lift > spike_lift + 0.005,
             "diag_lift={diag_lift} spike_lift={spike_lift}"
+        );
+        // 3. High post-NR noise_sigma damps flat-bokeh grain smoothly via Wiener gain (#666).
+        let mut grain_px = vec![[0.5; 3]; w * h];
+        for y in 0..h {
+            for x in 0..w {
+                let s = if ((x * 7 + y * 13) & 1) == 0 {
+                    0.012
+                } else {
+                    -0.012
+                };
+                grain_px[y * w + x] = [0.5 + s; 3];
+            }
+        }
+        let low_iso = run(Response::Precision { noise_sigma: 0.002 }, grain_px.clone());
+        let high_iso = run(Response::Precision { noise_sigma: 0.025 }, grain_px);
+        let rms = |p: &[Pixel]| {
+            let mut sum = 0.0f32;
+            let mut n = 0.0f32;
+            for y in 4..h - 4 {
+                for x in 4..w - 4 {
+                    sum += (p[y * w + x][0] - 0.5).powi(2);
+                    n += 1.0;
+                }
+            }
+            (sum / n).sqrt()
+        };
+        assert!(
+            rms(&high_iso) < rms(&low_iso) * 0.80,
+            "high_iso={} low_iso={}",
+            rms(&high_iso),
+            rms(&low_iso)
         );
     }
 }
