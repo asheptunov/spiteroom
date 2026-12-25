@@ -113,20 +113,45 @@ fn fill_green(
             let g_own = gains[own];
             let at = |d: isize| data[i.wrapping_add_signed(d)];
             let (gl, gr, gu, gd) = (at(-1), at(1), at(-p), at(p));
+            let green_curv = |m: f32, lo: f32, hi: f32| -> f32 {
+                if m != OUTSIDE && lo != OUTSIDE && hi != OUTSIDE {
+                    0.25 * (2. * m - lo - hi)
+                } else {
+                    0.
+                }
+            };
             let mut floor = 0.0f32;
-            let axis_est = |a: f32, b: f32, lo: f32, hi: f32, fl: &mut f32| -> Option<f32> {
+            // Bound 5-tap same-plane curvature overshoot by same-sign measured
+            // green curvature in both adjacent rows/cols (#667): clamps diagonal
+            // step edges cleanly inside [a, b] while keeping coherent 2-3 px ridges.
+            let axis_est = |a: f32,
+                            b: f32,
+                            lo: f32,
+                            hi: f32,
+                            gc1: f32,
+                            gc2: f32,
+                            fl: &mut f32|
+             -> Option<f32> {
                 if a == OUTSIDE || b == OUTSIDE {
                     return None;
                 }
-                *fl = (*fl).min(a).min(b);
+                let (amin, amax) = (a.min(b), a.max(b));
+                *fl = (*fl).min(amin);
                 let mut val = 0.5 * (a + b);
                 if lo != OUTSIDE && hi != OUTSIDE {
                     val += 0.25 * g_own * (2. * c0 - lo - hi);
+                    let hi_allow = gc1.max(0.).min(gc2.max(0.));
+                    let lo_allow = (-gc1).max(0.).min((-gc2).max(0.));
+                    val = val.clamp(amin - lo_allow, amax + hi_allow);
                 }
                 Some(val)
             };
-            let est_h = axis_est(gl, gr, at(-2), at(2), &mut floor);
-            let est_v = axis_est(gu, gd, at(-2 * p), at(2 * p), &mut floor);
+            let gc_up = green_curv(gu, at(-p - 2), at(-p + 2));
+            let gc_dn = green_curv(gd, at(p - 2), at(p + 2));
+            let gc_lt = green_curv(gl, at(-2 * p - 1), at(2 * p - 1));
+            let gc_rt = green_curv(gr, at(-2 * p + 1), at(2 * p + 1));
+            let est_h = axis_est(gl, gr, at(-2), at(2), gc_up, gc_dn, &mut floor);
+            let est_v = axis_est(gu, gd, at(-2 * p), at(2 * p), gc_lt, gc_rt, &mut floor);
             green[i] = match (est_h, est_v) {
                 (Some(gh), Some(gv)) => {
                     let q = pv[i];
@@ -338,4 +363,79 @@ pub(super) fn fill(
             }
             Some(())
         })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::render::tests::synth_raw;
+
+    #[test]
+    fn green_curvature_limiter_clamps_diagonal_step_and_preserves_fine_ridge() {
+        let (w, h) = (48usize, 48usize);
+        // 1. 45-degree white-to-green step edge: R/B steps differ from G, so
+        //    unclamped curvature overshoots alternating R/B sites. Bounded
+        //    fill_green must stay inside the local green step [0.18, 0.82] and
+        //    end-to-end fill must show no alternating R/B zipper.
+        let diag_raw = synth_raw(w, h, 4095, [2.0, 1.0, 1.5, 1.0], None, |x, y| {
+            let white = x + y >= w;
+            let c = (y & 1) * 2 + (x & 1);
+            let v: f32 = match (white, c) {
+                (true, 0) => 0.41,  // R (x2 -> 0.82)
+                (true, 3) => 0.55,  // B (x1.5 -> 0.825)
+                (true, _) => 0.82,  // G
+                (false, 0) => 0.04, // dark green bg: low R
+                (false, 3) => 0.06, // low B
+                (false, _) => 0.18, // green bg
+            };
+            (v * 4095.0).round() as u16
+        });
+        let frame = Frame::new(&diag_raw);
+        let pitch = w + 2 * PAD;
+        let bh = h + 2 * PAD;
+        let mut data = vec![OUTSIDE; bh * pitch];
+        for v in 0..h {
+            for u in 0..w {
+                data[(v + PAD) * pitch + (u + PAD)] = frame.signed_at(u, v);
+            }
+        }
+        let gains = [2.0f32, 1.0, 1.5];
+        let dims = (0, 0, pitch, bh);
+        let pv = fill_orientation(&frame, &data, gains, dims);
+        let green = fill_green(&frame, &data, &pv, gains, dims);
+        for k in 16..32 {
+            let x = w - k;
+            let g_step = green[(k + PAD) * pitch + (x + PAD)];
+            assert!(
+                (0.175..=0.825).contains(&g_step),
+                "fill_green diagonal overshoot at ({x},{k}): g={g_step}"
+            );
+        }
+        let mut cam = vec![[0.0f32; 3]; w * h];
+        fill(&frame, &diag_raw, (0, 0, w), &mut cam, None).unwrap();
+        for k in 16..31 {
+            let g_r = cam[k * w + (w - k)][1];
+            let g_b = cam[(k + 1) * w + (w - k - 1)][1];
+            assert!(
+                (g_r - g_b).abs() < 0.02,
+                "diagonal R/B zipper: g_r={g_r} g_b={g_b}"
+            );
+        }
+
+        // 2. Coherent 1px vertical bright ridge at x=24 (R/G column): adjacent
+        //    rows share the same positive green curvature, so fill_green keeps
+        //    the ridge peak above the 0.30 neighbors without clipping it away.
+        let ridge_raw = synth_raw(w, h, 4095, [1.0; 4], None, |x, _| {
+            let v: f32 = if x == 24 { 0.80 } else { 0.30 };
+            (v * 4095.0).round() as u16
+        });
+        let rframe = Frame::new(&ridge_raw);
+        let mut rcam = vec![[0.0f32; 3]; w * h];
+        fill(&rframe, &ridge_raw, (0, 0, w), &mut rcam, None).unwrap();
+        let g_peak = rcam[24 * w + 24][1];
+        assert!(
+            g_peak > 0.50,
+            "vertical ridge peak clipped: g_peak={g_peak}"
+        );
+    }
 }
