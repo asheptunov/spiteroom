@@ -393,3 +393,89 @@ fn chroma_pyramid_reuses_global_cache_trims_smoothness_and_stops_on_cancel() {
             .is_none()
     );
 }
+
+#[test]
+fn cell_purity_suppresses_mixed_boundary_cells_and_keeps_pure_sides_and_thin_lines() {
+    let c = Calibration::default();
+    // 64x64 full-res => 16x16 quarter-res cells. Put a sharp step at full-res
+    // x = 30 so cell i=7 (covering x=28..32) averages 50/50 dark grey and
+    // bright yellow leaf, while i=6 and i=8 are pure. Also place a 1-cell
+    // thin yellow bar at y=48..52 (j=12) and a diagonal boundary on the right.
+    let p = DenoisePlanes::build(
+        (0, 0, 64, 64),
+        [1.0, 1.0],
+        &c,
+        |x, y| {
+            let mut sum = [0.0f32; 3];
+            for dy in 0..4 {
+                for dx in 0..4 {
+                    let px = x + dx;
+                    let py = y + dy;
+                    let rgb = if py >= 48 && py < 52 {
+                        [0.75, 0.72, 0.08]
+                    } else if px >= 30 {
+                        [0.75, 0.72, 0.08]
+                    } else {
+                        [0.10, 0.10, 0.10]
+                    };
+                    for ch in 0..3 {
+                        sum[ch] += rgb[ch] / 16.0;
+                    }
+                }
+            }
+            sum
+        },
+        None,
+    )
+    .unwrap();
+    let var = super::chroma_variance(super::chroma_sensitivity(Some(400)), 0.10);
+    let y_inv = ((0.10 * 0.10 + 0.004).powi(2) + 0.5 * var).recip();
+    let c_inv = ((0.018 + 0.075 * 0.10).powi(2) + 24.0 * var).recip();
+    // Cell i=7 straddles x=30 (mixed grey + yellow): strongly suppressed.
+    assert!(
+        super::chroma_pyramid::cell_purity(&p, 7, 4, y_inv, c_inv) < 0.05,
+        "mixed boundary cell must be flagged"
+    );
+    // Pure cells on both sides stay 1.0, and the 1-cell thin bar (j=12) stays 1.0.
+    assert_eq!(
+        super::chroma_pyramid::cell_purity(&p, 6, 4, y_inv, c_inv),
+        1.0
+    );
+    assert_eq!(
+        super::chroma_pyramid::cell_purity(&p, 8, 4, y_inv, c_inv),
+        1.0
+    );
+    assert_eq!(
+        super::chroma_pyramid::cell_purity(&p, 3, 12, y_inv, c_inv),
+        1.0
+    );
+
+    // Full V2 Color NR 60 must not leak yellow chroma onto neutral sky at x=29
+    // (1 px outside the boundary, inside the contaminated cell i=7!).
+    let mut edit = DevelopSettings::default();
+    assert!(edit.upgrade_process());
+    let tuning = ChromaTuning::new(&edit, None);
+    let full = DenoiseApply::prepare_scoped(&p, 60., 0., &c, p.full(false), tuning.filter, None)
+        .unwrap()
+        .tune_color(Some(400), tuning, &c, None)
+        .unwrap();
+    let out = full.apply_relative(29, 18, [0.10, 0.10, 0.10]);
+    let bleed = (out[0] - out[2]).abs().max((out[1] - out[2]).abs());
+    assert!(
+        bleed < 0.004,
+        "sky pixel 1px outside bright yellow edge bled chroma: {out:?} (bleed={bleed})"
+    );
+    // Trimmed scope matches full-frame bit-for-bit across the boundary.
+    let tuning2 = ChromaTuning::new(&edit, None);
+    let trimmed =
+        DenoiseApply::prepare_scoped(&p, 60., 0., &c, p.scope(false, 24), tuning2.filter, None)
+            .unwrap()
+            .tune_color(Some(400), tuning2, &c, None)
+            .unwrap();
+    assert_eq!(
+        trimmed
+            .apply_relative(29, 18, [0.10, 0.10, 0.10])
+            .map(f32::to_bits),
+        out.map(f32::to_bits)
+    );
+}
