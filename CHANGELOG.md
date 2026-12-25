@@ -86,6 +86,7 @@ SemVer with `vX.Y.Z` Git tags.
 - Develop: On later frames of a burst file, use Update mask to correct AI masks that an earlier version based on the first frame, keeping your adjustments.
 - Develop: In V2, raising Vibrance keeps dark shadows and warm neutral tones more natural without adding red or pink blotches.
 - Develop: In V2, Preserve hue keeps deep saturated shadows smooth without creating bright bands.
+- Develop: In V2, Color noise reduction no longer leaves thin color fringes along sharp high-contrast edges.
 - Export: JPEG exports now include AI Denoise when it’s enabled for a photo.
 - Import: Importing burst frames as separate DNGs now keeps the original RAW file unless you choose to move it to the Trash/Recycle Bin.
 - Installation: On Windows, the Start menu and File Explorer show the Spiteroom icon instead of a placeholder.

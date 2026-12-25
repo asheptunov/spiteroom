@@ -428,25 +428,25 @@ fn cell_purity_suppresses_mixed_boundary_cells_and_keeps_pure_sides_and_thin_lin
         None,
     )
     .unwrap();
-    let var = super::chroma_variance(super::chroma_sensitivity(Some(400)), 0.10);
-    let y_inv = ((0.10 * 0.10 + 0.004).powi(2) + 0.5 * var).recip();
-    let c_inv = ((0.018 + 0.075 * 0.10).powi(2) + 24.0 * var).recip();
+    let var = crate::denoise::chroma_variance(crate::denoise::chroma_sensitivity(Some(400)), 0.10);
+    let y_inv = ((0.10f32 * 0.10 + 0.004).powi(2) + 0.5 * var).recip();
+    let c_inv = ((0.018f32 + 0.075 * 0.10).powi(2) + 24.0 * var).recip();
     // Cell i=7 straddles x=30 (mixed grey + yellow): strongly suppressed.
     assert!(
-        super::chroma_pyramid::cell_purity(&p, 7, 4, y_inv, c_inv) < 0.05,
+        crate::denoise::chroma_pyramid::cell_purity(&p, 7, 4, y_inv, c_inv) < 0.05,
         "mixed boundary cell must be flagged"
     );
     // Pure cells on both sides stay 1.0, and the 1-cell thin bar (j=12) stays 1.0.
     assert_eq!(
-        super::chroma_pyramid::cell_purity(&p, 6, 4, y_inv, c_inv),
+        crate::denoise::chroma_pyramid::cell_purity(&p, 6, 4, y_inv, c_inv),
         1.0
     );
     assert_eq!(
-        super::chroma_pyramid::cell_purity(&p, 8, 4, y_inv, c_inv),
+        crate::denoise::chroma_pyramid::cell_purity(&p, 8, 4, y_inv, c_inv),
         1.0
     );
     assert_eq!(
-        super::chroma_pyramid::cell_purity(&p, 3, 12, y_inv, c_inv),
+        crate::denoise::chroma_pyramid::cell_purity(&p, 3, 12, y_inv, c_inv),
         1.0
     );
 
