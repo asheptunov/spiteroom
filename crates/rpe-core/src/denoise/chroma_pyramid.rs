@@ -3,7 +3,7 @@
 //! vivid-to-neutral boundaries as well as luminance edges, while preserving
 //! flat-background chroma denoising and 1:1 crop == full-export identity.
 use super::{
-    chroma::{chroma_sensitivity, chroma_variance, Tuning},
+    chroma::{chroma_variance, Tuning},
     is_cancelled,
     xtrans::guide_axis,
     AtomicBool, Calibration, DenoiseApply, DenoisePlanes,
@@ -122,12 +122,11 @@ pub(super) fn filter(
             return None;
         }
         let step_f = step as f32;
-        // High-ISO chroma mottle and fine-texture radial moiré are spatially
-        // correlated across 4–24 px, so decay variance more gently across
-        // coarse scales and allow textured surfaces (~16% luma variation) to
-        // share chroma smoothing while `wc` and `purity` guard object edges (#658).
-        let noise_decay = step_f.powf(-0.45);
-        let floor_decay = step_f.powf(-0.15);
+        // High-ISO chroma mottle is spatially correlated across 4–20 px, so
+        // decay variance more gently across coarse scales while keeping
+        // luminance and purity guards tight against macro-edge bleed (#658).
+        let noise_decay = step_f.powf(-0.55);
+        let floor_decay = step_f.powf(-0.20);
 
         next_cr
             .par_chunks_mut(w)
@@ -148,7 +147,7 @@ pub(super) fn filter(
                     let b0 = cb[k];
                     let var = chroma_variance(sensitivity, lp);
                     let var_lvl = var * noise_decay;
-                    let y_scale = ((0.16 * lp + 0.005).powi(2) + 0.8 * var_lvl).recip();
+                    let y_scale = ((0.12 * lp + 0.004).powi(2) + 0.5 * var_lvl).recip();
                     let c_floor = (0.022 + 0.085 * lp) * floor_decay;
                     let c_scale = ((c_floor * c_floor + 24.0 * var_lvl) * detail_scale)
                         .max(1e-12)
@@ -200,10 +199,12 @@ pub(super) fn attach(
     cancel: Option<&AtomicBool>,
 ) -> Option<()> {
     let scale = (pass.color_amount / 25.).max(1.);
-    let sensitivity = chroma_sensitivity(iso);
-    // Extend coarse chroma smoothing reach above ISO 800 so default Color 25
-    // clears 8–24 px high-ISO chroma mottle without widening low-ISO radii (#658).
-    let iso_boost = (1.0 + 0.35 * (sensitivity / 8.0).max(1.0).log2()).min(2.2);
+    // Preserve true linear noise scaling above ISO 6400 inside the pyramid
+    // without shifting legacy EdgeGuard thresholds (#658).
+    let sensitivity = (iso.unwrap_or(400) as f32 / 100.).clamp(1., 256.);
+    // Gently extend coarse smoothing reach above ISO 3200 so default Color 25
+    // clears medium-scale high-ISO blotches while keeping Color 100 strictly stronger.
+    let iso_boost = (1.0 + 0.30 * (sensitivity / 32.0).max(1.0).log2()).min(1.65);
     let base_radius = calib.chroma_nr_radius * iso_boost;
     let primary_radius = tuning.filter.reach(base_radius, scale);
     let retain_primary =

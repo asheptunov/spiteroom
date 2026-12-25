@@ -13,7 +13,7 @@ use crate::{DevelopSettings, ProcessVersion};
 use rayon::prelude::*;
 
 pub(crate) fn chroma_sensitivity(iso: Option<u32>) -> f32 {
-    (iso.unwrap_or(400) as f32 / 100.).clamp(1., 256.)
+    (iso.unwrap_or(400) as f32 / 100.).clamp(1., 64.)
 }
 
 pub(crate) fn chroma_variance(sensitivity: f32, level: f32) -> f32 {
