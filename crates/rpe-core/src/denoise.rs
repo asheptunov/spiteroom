@@ -1,27 +1,16 @@
 //! Manual Color and Luminance noise reduction for global and local edits.
-//!
-//! The settings-free render head retains full-roi quarter-resolution raw
-//! `Y/Cr/Cb` planes plus the exact legacy Color-25 filtered Cr/Cb targets.
-//! Color 0 bypasses recombination. Color 25 reuses the exact legacy targets.
-//! Higher amounts reuse one full global target and trim temporary filters.
-//! No full-resolution duplicate camera buffer is allocated.
-//!
-//! Both controls run in as-shot-neutralized linear camera RGB before white
-//! balance/exposure. Color preserves luminance; Luminance adds an equal delta
-//! to neutralized R/G/B and therefore preserves chroma except where output must
-//! clamp nonnegative.
-
-use std::sync::atomic::{AtomicBool, Ordering};
-
-use rayon::prelude::*;
-
+//! Retains full-roi quarter-res raw `Y/Cr/Cb` plus legacy Color-25 targets in
+//! as-shot-neutralized linear camera RGB; no full-res duplicate camera buffer.
 use crate::calibration::Calibration;
+use rayon::prelude::*;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 mod cells;
 mod chroma;
 mod chroma_pyramid;
 mod guided;
 pub(crate) mod moire;
+pub(crate) mod noise_model;
 mod radius;
 mod spread;
 mod stronger;
@@ -29,6 +18,7 @@ mod xtrans;
 pub(crate) use chroma::{chroma_sensitivity, chroma_variance, Tuning as ChromaTuning};
 pub(crate) use guided::guided_filter;
 use guided::guided_pair;
+pub(crate) use noise_model::NoiseModel;
 use radius::ColorFilter;
 pub(crate) use radius::{effective_color_amount, effective_luma_amount};
 
@@ -57,16 +47,10 @@ pub(crate) struct DenoisePlanes {
     default_cr: Vec<f32>,
     default_cb: Vec<f32>,
     nyquist: Vec<f32>,
+    noise: NoiseModel,
     stronger: stronger::Cache,
-    /// As-shot WB gains `[r, b]` (relative to green). In raw camera RGB the
-    /// neutral axis is *not* R=G=B — a gray object sits at ~(1/wbr, 1, 1/wbb)
-    /// — so decomposing there misfiles luma noise as chroma (it then becomes
-    /// Lab chroma noise once real WB multiplies the channels apart) and, on
-    /// saturated content, real luminance structure as chroma (which
-    /// smoothing would destroy). Scaling R/B by the **as-shot** gains first
-    /// aligns grays with the Y axis while staying edit-invariant (the gains
-    /// are metadata, not a develop setting), so the pass remains cacheable
-    /// pre-WB (#83).
+    /// As-shot WB gains `[r, b]` (relative to green), aligning grays with the Y
+    /// axis pre-WB so the pass stays edit-invariant and cacheable (#83).
     wb: [f32; 2],
 }
 
@@ -82,6 +66,14 @@ impl DenoisePlanes {
 
     pub(crate) fn set_nyquist(&mut self, nyquist: Vec<f32>) {
         self.nyquist = nyquist;
+    }
+
+    pub(crate) fn noise_model(&self) -> NoiseModel {
+        self.noise
+    }
+
+    pub(crate) fn set_noise_model(&mut self, noise: NoiseModel) {
+        self.noise = noise;
     }
 
     /// Build raw planes and exact legacy Color-25 targets for `roi` (mosaic
@@ -143,6 +135,7 @@ impl DenoisePlanes {
             default_cr,
             default_cb,
             nyquist: Vec::new(),
+            noise: NoiseModel::default(),
             stronger: stronger::Cache::default(),
             wb,
         })

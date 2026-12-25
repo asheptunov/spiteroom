@@ -112,6 +112,7 @@ fn check_filter(
                 smooth_bayer_shadows: smooth_mottling && filter == dct::Spectrum::Bayer,
             },
             model,
+            head.denoise.as_ref().map(|p| p.noise_model()),
             None,
         )
         .unwrap()

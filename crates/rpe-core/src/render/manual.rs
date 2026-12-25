@@ -333,6 +333,7 @@ mod tests {
                         (0, 0),
                         Luminance::new(edit, local),
                         model,
+                        head.denoise.as_ref().map(|p| p.noise_model()),
                         None,
                     )
                     .unwrap()
