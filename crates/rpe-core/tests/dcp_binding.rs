@@ -540,3 +540,41 @@ fn adaptive_dehaze_uses_the_bound_profile_in_preview_and_export() {
             .is_none());
     }
 }
+
+#[test]
+fn camera_tone_preserves_vignette_headroom_and_gentle_default_shadow_toe() {
+    let mut raw = raw();
+    // Deep shadow strip (~0.01 linear, sRGB ~0.10) and bright highlight strip.
+    for row in raw.samples.chunks_exact_mut(raw.width) {
+        row[..16].fill(40);
+        row[16..].fill(950);
+    }
+    let cpu = renderer(&raw);
+    let params = RenderParams::full();
+    let mut s = edit();
+    s.color_nr = 0.;
+    s.sharpen.amount = 0.;
+    s.dcp_camera_tone = true;
+    s.dcp_highlights = true;
+    // Strong positive exposure (~3.4 linear on top of baseline + camera EV)
+    // simulates DNG vignette corner lift that previously overshot the 1.076 asymptote.
+    s.exposure = 2.5;
+    let bright = cpu.render(&raw, &s, &params).unwrap().image;
+    let hi_code = bright.rgba[4 * 24];
+    assert!(
+        hi_code > 220 && hi_code < 255,
+        "highlight shoulder should preserve headroom below 255, got {hi_code}"
+    );
+    // At low exposure, deep shadows use the gentler DCP default shadow toe
+    // rather than crushing down to Profile::Camera's steeper 0.0163 knot.
+    s.exposure = -1.35;
+    let shadow = cpu.render(&raw, &s, &params).unwrap().image;
+    let sh_code = shadow.rgba[0];
+    let mut custom = renderer(&raw);
+    custom.calibration.base_curve = [0., 0.016, 0.179, 0.384, 0.591, 0.766, 0.877, 1.];
+    let steep_code = custom.render(&raw, &s, &params).unwrap().image.rgba[0];
+    assert!(
+        sh_code > steep_code,
+        "default DCP shadow toe ({sh_code}) should lift above steep toe ({steep_code})"
+    );
+}

@@ -184,40 +184,59 @@ impl Strip {
                             coverage * delta.max(lower).min(upper)
                         }
                         Response::Precision => {
-                            // Detail lifts small residuals and 1px micro-texture.
-                            // Cap monotonic edge overshoot tightly to prevent halos
-                            // while allowing 1D directional ridges (feather barbs,
-                            // fur strands, foliage veins) crisp local contrast (#634).
+                            // Deconvolve soft optical edges inside the 3x3 local
+                            // extrema (halo-free) while lifting coherent 1D ridges
+                            // (feathers, fur, branches) without boosting 1px grain (#650).
                             let gain = pass.gain * mask * coverage;
-                            let left = luma[y * w + x.saturating_sub(1)];
-                            let right = luma[y * w + (x + 1).min(w - 1)];
-                            let up = luma[y.saturating_sub(1) * w + x];
-                            let down = luma[(y + 1).min(h - 1) * w + x];
-                            let lap = luma[i] - 0.25 * (left + right + up + down);
-                            // Gate fine 1px Laplacian lift above flat-sky grain so
-                            // smooth backgrounds stay quiet while feathers/fur pop.
-                            let micro_w = super::smoothstep(0.004, 0.015, lap.abs());
-                            let fine = hp * (1.20 + 1.40 * pass.detail)
-                                + lap * micro_w * (1.05 + 1.35 * pass.detail);
-                            let delta = gain * fine / (1. + fine.abs() / (pass.knee * 1.60));
-                            let n_min = left.min(right).min(up.min(down));
-                            let n_max = left.max(right).max(up.max(down));
+                            let ym = y.saturating_sub(1) * w;
+                            let y0 = y * w;
+                            let yp = (y + 1).min(h - 1) * w;
+                            let xm = x.saturating_sub(1);
+                            let xp = (x + 1).min(w - 1);
+                            let (left, right, up, down) =
+                                (luma[y0 + xm], luma[y0 + xp], luma[ym + x], luma[yp + x]);
+                            let (ul, ur, dl, dr) =
+                                (luma[ym + xm], luma[ym + xp], luma[yp + xm], luma[yp + xp]);
+                            let c = luma[i];
+                            let lap = c - 0.25 * (left + right + up + down);
+                            let n_min = left
+                                .min(right)
+                                .min(up.min(down))
+                                .min(ul.min(ur).min(dl.min(dr)));
+                            let n_max = left
+                                .max(right)
+                                .max(up.max(down))
+                                .max(ul.max(ur).max(dl.max(dr)));
+                            // 1D directional ridges peak across one axis while
+                            // staying coherent along another; subtracting the
+                            // minimum axis rejects isolated 1px noise spikes.
+                            let p_h = (c - left.max(right)).max(0.);
+                            let p_v = (c - up.max(down)).max(0.);
+                            let p_d1 = (c - ul.max(dr)).max(0.);
+                            let p_d2 = (c - ur.max(dl)).max(0.);
+                            let ridge_peak =
+                                p_h.max(p_v).max(p_d1).max(p_d2) - p_h.min(p_v).min(p_d1).min(p_d2);
+                            let v_h = (left.min(right) - c).max(0.);
+                            let v_v = (up.min(down) - c).max(0.);
+                            let v_d1 = (ul.min(dr) - c).max(0.);
+                            let v_d2 = (ur.min(dl) - c).max(0.);
+                            let ridge_valley =
+                                v_h.max(v_v).max(v_d1).max(v_d2) - v_h.min(v_v).min(v_d1).min(v_d2);
+                            let ridge = ridge_peak.max(ridge_valley);
+                            let detail_w = super::smoothstep(0.010, 0.032, hp.abs());
+                            let micro_w = super::smoothstep(0.006, 0.020, ridge);
+                            let fine = hp
+                                * (1.20
+                                    + 1.40 * pass.detail
+                                    + detail_w * (1.50 + 1.35 * pass.detail))
+                                + lap * micro_w * (0.45 + 0.65 * pass.detail);
+                            let delta = gain * fine / (1. + fine.abs() / (pass.knee * 3.80));
                             let margin = pass.knee * (0.10 + 0.30 * pass.detail) * gain.min(1.);
-                            let ridge_peak = (luma[i] - left.max(right))
-                                .max(luma[i] - up.max(down))
-                                .max(0.);
-                            let ridge_valley = (left.min(right) - luma[i])
-                                .max(up.min(down) - luma[i])
-                                .max(0.);
-                            let ext_scale = (1.25 + 1.65 * pass.detail) * gain.min(1.5);
-                            let hi_ext = ridge_peak
-                                * super::smoothstep(0.004, 0.015, ridge_peak)
-                                * ext_scale;
-                            let lo_ext = ridge_valley
-                                * super::smoothstep(0.004, 0.015, ridge_valley)
-                                * ext_scale;
-                            let lo = n_min.min(luma[i]) - luma[i] - margin - lo_ext;
-                            let hi = n_max.max(luma[i]) - luma[i] + margin + hi_ext;
+                            let ext_scale = (1.10 + 1.40 * pass.detail) * gain.min(1.5);
+                            let hi_ext = ridge_peak * micro_w * ext_scale;
+                            let lo_ext = ridge_valley * micro_w * ext_scale;
+                            let lo = n_min.min(c) - c - margin - lo_ext;
+                            let hi = n_max.max(c) - c + margin + hi_ext;
                             // The same move on all channels keeps opponent differences
                             // intact even when one channel reaches the display boundary.
                             delta.max(lo).min(hi).max(-min).min(1. - max)
@@ -405,5 +424,52 @@ mod tests {
         }
         let lift = (hi - lo) / 0.06;
         assert!(lift > 1.25 && lift < 1.75, "ridge lift={lift}");
+    }
+
+    #[test]
+    fn precision_deconvolves_soft_edges_and_rejects_isolated_noise_spikes() {
+        let pass = SharpenPass {
+            gain: 0.4,
+            sigma: 1.0,
+            detail: 0.25,
+            knee: 0.05,
+            mask_threshold: None,
+        };
+        let (w, h) = (32usize, 16usize);
+        // 1. Soft optical edge (tanh width 1.6px): Precision should beat Standard slope
+        //    without ringing past the local plateau.
+        let edge_src = |x: usize| 0.5 + 0.25 * ((x as f32 - 15.5) / 1.6).tanh();
+        let run = |resp: Response, px: Vec<Pixel>| {
+            let mut s = Strip {
+                width: w,
+                start: 0,
+                pixels: px,
+            };
+            s.apply(&pass, resp, None, false, None).unwrap();
+            s.pixels
+        };
+        let edge_px: Vec<Pixel> = (0..w * h).map(|i| [edge_src(i % w); 3]).collect();
+        let std_out = run(Response::Standard, edge_px.clone());
+        let prec_out = run(Response::Precision, edge_px);
+        let slope = |p: &[Pixel]| p[8 * w + 17][0] - p[8 * w + 14][0];
+        assert!(
+            slope(&prec_out) > slope(&std_out) * 1.08,
+            "prec={} std={}",
+            slope(&prec_out),
+            slope(&std_out)
+        );
+        // 2. Coherent 1D diagonal ridge gets more lift than an isolated 1px spike of equal height.
+        let mut spike_px = vec![[0.5; 3]; w * h];
+        spike_px[8 * w + 16] = [0.56; 3];
+        let mut diag_px = vec![[0.5; 3]; w * h];
+        for k in 4..12 {
+            diag_px[k * w + (k + 8)] = [0.56; 3];
+        }
+        let spike_lift = run(Response::Precision, spike_px)[8 * w + 16][0] - 0.56;
+        let diag_lift = run(Response::Precision, diag_px)[8 * w + 16][0] - 0.56;
+        assert!(
+            diag_lift > spike_lift + 0.005,
+            "diag_lift={diag_lift} spike_lift={spike_lift}"
+        );
     }
 }

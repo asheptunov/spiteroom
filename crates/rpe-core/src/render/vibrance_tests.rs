@@ -297,5 +297,14 @@ fn positive_vibrance_calms_red_pink_and_deep_shadow_neutrals() {
         let cool_muted = [0.38, 0.44, 0.54];
         let cool_ratio = lin_chroma(a.apply(cool_muted)) / lin_chroma(cool_muted);
         assert!(cool_ratio > 2.2, "smooth={smooth} cool_ratio={cool_ratio}");
+        // Bright lit near-neutral tones taper below midtones of matching saturation (#649).
+        let mid_pale = [0.42, 0.45, 0.49];
+        let bright_pale = [0.78, 0.81, 0.84];
+        let mid_ratio = lin_chroma(a.apply(mid_pale)) / lin_chroma(mid_pale);
+        let bright_ratio = lin_chroma(a.apply(bright_pale)) / lin_chroma(bright_pale);
+        assert!(
+            bright_ratio > 1.3 && bright_ratio < mid_ratio * 0.88,
+            "smooth={smooth} bright_ratio={bright_ratio} mid_ratio={mid_ratio}"
+        );
     }
 }

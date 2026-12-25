@@ -58,6 +58,7 @@ SemVer with `vX.Y.Z` Git tags.
 - Develop: On photos newly upgraded to V2, Saturation and Vibrance preserve subject brightness more naturally, moderate skin tones with Smooth Vibrance, and soften negative Vibrance.
 - Develop: In V2, Precision sharpening brings out crisper fine detail in feathers, fur and foliage without adding edge halos or background grain.
 - Develop: In V2, Recover fine detail produces cleaner high-contrast edges and reduces fine-texture gridding and color moiré on Bayer cameras.
+- Develop: In V2, camera profiles preserve brighter highlight detail and open up deep shadows, while high positive Vibrance keeps bright neutral textures calmer.
 - Library: Spiteroom 2.0 uses larger text and controls across the library, editing panels and menus.
 - Library: In Spiteroom 2.0, double-click photos and collections to open them, compare two selections, and check brightness with the waveform.
 - Library: Spiteroom 2.0 remembers your theme and interface size when you reopen the app.
@@ -101,6 +102,7 @@ SemVer with `vX.Y.Z` Git tags.
 - Library: Rating, flagging, labeling or tagging thousands of photos at once no longer freezes the window for many seconds.
 - Library: Undo now reverses every rating, flag and label change, one step at a time, including while a photo is open.
 - Performance: Spiteroom no longer redraws continuously while idle, and damaged photos that crash preview loading no longer stop other thumbnails from appearing.
+
 ## 0.5.0 - 2026-12-05
 
 ### Added
