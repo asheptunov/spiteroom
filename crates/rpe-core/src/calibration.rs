@@ -31,6 +31,38 @@ pub(crate) fn roll_highlights(rgb: [f32; 3], [knee, softness]: [f32; 2]) -> [f32
     }
 }
 
+/// Blended luminance-preserving highlight rolloff for linear ProPhoto RGB DCP
+/// camera tone (#658): preserves bright highlight hue/chroma (25% luminance-
+/// scaled with constant-Y gamut pull) while keeping 75% per-channel rolloff so
+/// overexposed highlights desaturate naturally toward white without cyan casts,
+/// colored ramps never dim, and neutrals match [`roll_highlights`] bit-for-bit.
+#[inline]
+pub(crate) fn roll_highlights_prophoto(rgb: [f32; 3], [knee, softness]: [f32; 2]) -> [f32; 3] {
+    if softness <= 0.0 {
+        return rgb;
+    }
+    let per_ch = roll_highlights(rgb, [knee, softness]);
+    let y = 0.288_040_2 * rgb[0] + 0.711_874_1 * rgb[1] + 0.000_085_7 * rgb[2];
+    if y <= knee {
+        return per_ch;
+    }
+    let y_rolled = knee + (y - knee) / (1.0 + softness * (y - knee));
+    let s = y_rolled / y;
+    let mut luma_out = rgb.map(|c| c * s);
+    let peak = luma_out[0].max(luma_out[1]).max(luma_out[2]);
+    let hi_knee = y_rolled.clamp(0.88, 0.995);
+    if peak > hi_knee && y_rolled < 1.0 {
+        let hi_soft = (1.0 - hi_knee).recip();
+        let peak_rolled = hi_knee + (peak - hi_knee) / (1.0 + hi_soft * (peak - hi_knee));
+        if peak_rolled < peak && peak > y_rolled + 1e-6 {
+            let t = ((peak_rolled - y_rolled) / (peak - y_rolled)).clamp(0.0, 1.0);
+            luma_out = luma_out.map(|c| y_rolled + t * (c - y_rolled));
+        }
+    }
+    const CHROMA_KEEP: f32 = 0.25;
+    std::array::from_fn(|i| per_ch[i] + CHROMA_KEEP * (luma_out[i] - per_ch[i]))
+}
+
 /// Fixed x-positions (display domain, sRGB-encoded) of the base tone curve's
 /// knots. Only the y-values are fit — fixed x keeps the parameter space small
 /// and the curve identifiable. Denser toward the shadows, where camera looks
@@ -406,5 +438,28 @@ mod tests {
             let sum: f32 = row.iter().sum();
             assert!((sum - 1.0).abs() < 1e-5, "row sums to {sum}");
         }
+    }
+
+    #[test]
+    fn prophoto_shoulder_retains_highlight_chroma_and_stays_below_one() {
+        let sh = [0.599, (1.0f32 - 0.599).recip()];
+        // Neutrals match per-channel roll_highlights bit-for-bit.
+        for v in [0.2, 0.6, 1.5, 4.0] {
+            assert_eq!(
+                roll_highlights_prophoto([v; 3], sh),
+                roll_highlights([v; 3], sh)
+            );
+        }
+        // Bright green highlight keeps strictly more green separation than pure per-channel
+        // rolloff while keeping every channel strictly below 1.0 (#658).
+        let green_hi = [1.3, 1.9, 1.2];
+        let per = roll_highlights(green_hi, sh);
+        let blended = roll_highlights_prophoto(green_hi, sh);
+        assert!(blended.iter().all(|&c| c < 1.0));
+        let sep = |rgb: [f32; 3]| rgb[1] - 0.5 * (rgb[0] + rgb[2]);
+        assert!(
+            sep(blended) > sep(per) * 1.4,
+            "blended={blended:?} per={per:?}"
+        );
     }
 }

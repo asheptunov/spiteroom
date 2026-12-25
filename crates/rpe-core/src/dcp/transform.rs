@@ -258,8 +258,10 @@ impl<'a> CameraTransform<'a> {
                 // Match the look table's black boundary even when it is
                 // absent or neutral. Otherwise a negative channel keeps
                 // falling as the others roll off, turning magenta black.
-                let rolled =
-                    crate::calibration::roll_highlights(exposed.map(|v| v.max(0.)), shoulder);
+                let rolled = crate::calibration::roll_highlights_prophoto(
+                    exposed.map(|v| v.max(0.)),
+                    shoulder,
+                );
                 self.prepared.extended_look(rolled)
             }
         };

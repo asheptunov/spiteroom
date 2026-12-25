@@ -3,7 +3,7 @@
 //! vivid-to-neutral boundaries as well as luminance edges, while preserving
 //! flat-background chroma denoising and 1:1 crop == full-export identity.
 use super::{
-    chroma::{chroma_sensitivity, chroma_variance, Tuning},
+    chroma::{chroma_variance, Tuning},
     is_cancelled,
     xtrans::guide_axis,
     AtomicBool, Calibration, DenoiseApply, DenoisePlanes,
@@ -122,8 +122,11 @@ pub(super) fn filter(
             return None;
         }
         let step_f = step as f32;
-        let noise_decay = 1.0 / step_f;
-        let floor_decay = step_f.powf(-0.35);
+        // High-ISO chroma mottle is spatially correlated across 4–20 px, so
+        // decay variance more gently across coarse scales while keeping
+        // luminance and purity guards tight against macro-edge bleed (#658).
+        let noise_decay = step_f.powf(-0.55);
+        let floor_decay = step_f.powf(-0.20);
 
         next_cr
             .par_chunks_mut(w)
@@ -144,7 +147,7 @@ pub(super) fn filter(
                     let b0 = cb[k];
                     let var = chroma_variance(sensitivity, lp);
                     let var_lvl = var * noise_decay;
-                    let y_scale = ((0.10 * lp + 0.004).powi(2) + 0.5 * var_lvl).recip();
+                    let y_scale = ((0.12 * lp + 0.004).powi(2) + 0.5 * var_lvl).recip();
                     let c_floor = (0.022 + 0.085 * lp) * floor_decay;
                     let c_scale = ((c_floor * c_floor + 24.0 * var_lvl) * detail_scale)
                         .max(1e-12)
@@ -196,8 +199,14 @@ pub(super) fn attach(
     cancel: Option<&AtomicBool>,
 ) -> Option<()> {
     let scale = (pass.color_amount / 25.).max(1.);
-    let primary_radius = tuning.filter.reach(calib.chroma_nr_radius, scale);
-    let sensitivity = chroma_sensitivity(iso);
+    // Preserve true linear noise scaling above ISO 6400 inside the pyramid
+    // without shifting legacy EdgeGuard thresholds (#658).
+    let sensitivity = (iso.unwrap_or(400) as f32 / 100.).clamp(1., 256.);
+    // Gently extend coarse smoothing reach above ISO 3200 so default Color 25
+    // clears medium-scale high-ISO blotches while keeping Color 100 strictly stronger.
+    let iso_boost = (1.0 + 0.30 * (sensitivity / 32.0).max(1.0).log2()).min(1.65);
+    let base_radius = calib.chroma_nr_radius * iso_boost;
+    let primary_radius = tuning.filter.reach(base_radius, scale);
     let retain_primary =
         pass.retain_stronger && (tuning.smoothness == 0. || pass.stronger.is_none());
     let primary = if tuning.smoothness == 0. || retain_primary {
@@ -221,7 +230,7 @@ pub(super) fn attach(
     } else {
         let radius = tuning
             .filter
-            .reach(calib.chroma_nr_radius * tuning.smoothness.exp2(), scale);
+            .reach(base_radius * tuning.smoothness.exp2(), scale);
         std::sync::Arc::new(filter(
             pass.planes,
             radius,
