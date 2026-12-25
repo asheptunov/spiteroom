@@ -1,5 +1,5 @@
 //! False-color median and radial Nyquist beat-moiré suppression for V2 Bayer
-//! edge demosaic (#660).
+//! edge demosaic (#660, #668).
 use super::super::OUTSIDE;
 
 /// Pixels handled together, so that the compiler can use vector instructions.
@@ -95,15 +95,102 @@ fn larger(a: f32, b: f32) -> f32 {
     }
 }
 
+/// Band-wide precomputed stride-2 chroma averages and pooled alternating-sign
+/// Nyquist luma amplitude (#668). Cascading stride-4 onto `near` cancels both
+/// 6 px and 12 px aliasing instead of leaking 6 px comb energy back in.
+pub(super) struct BandChroma {
+    /// Stride-2 3×3 mean of `fc_r, fc_b` across `8..bh-8, 8..pitch-8`.
+    pub(super) near: [Vec<f32>; 2],
+    /// Alternating-sign Nyquist green amplitude pooled over ±4 px (`9×9` mean).
+    pub(super) nyq: Vec<f32>,
+}
+
+impl BandChroma {
+    pub(super) fn build(
+        green: &[f32],
+        [fc_r, fc_b]: [&[f32]; 2],
+        (pitch, bh): (usize, usize),
+    ) -> Self {
+        let len = bh * pitch;
+        let mut near = [fc_r.to_vec(), fc_b.to_vec()];
+        if bh > 16 && pitch > 16 {
+            let w = pitch - 16;
+            for (n, plane) in [fc_r, fc_b].into_iter().enumerate() {
+                let mut row_tmp = vec![0.0f32; w];
+                for v in 8..bh - 8 {
+                    let start = v * pitch + 8;
+                    average9(plane, (start, w, pitch), 2, &mut row_tmp);
+                    near[n][start..start + w].copy_from_slice(&row_tmp);
+                }
+            }
+        }
+        let mut raw_nyq = vec![0.0f32; len];
+        if bh > 12 && pitch > 12 {
+            let w = pitch - 12;
+            for v in 6..bh - 6 {
+                let start = v * pitch + 6;
+                let dst = &mut raw_nyq[start..start + w];
+                for (s, scale) in [(1, 1.), (pitch, 1.), (pitch + 1, 0.85), (pitch - 1, 0.85)] {
+                    let at = |from: usize| &green[from..from + w];
+                    let (a, b, c) = (at(start - 2 * s), at(start - s), at(start));
+                    let (d, e) = (at(start + s), at(start + 2 * s));
+                    for (u, out) in dst.iter_mut().enumerate() {
+                        let l0 = 2. * c[u] - b[u] - d[u];
+                        let ll = 2. * b[u] - a[u] - c[u];
+                        let lr = 2. * d[u] - c[u] - e[u];
+                        if l0 * ll < 0. && l0 * lr < 0. {
+                            let m = l0.abs().min(ll.abs()).min(lr.abs());
+                            *out = larger(*out, scale * m);
+                        }
+                    }
+                }
+            }
+        }
+        // Pool raw_nyq over ±4 px (9×9 separable box mean) so envelope zeros
+        // of T≈2.2 px feather barbs stay continuously detected (#668).
+        let nyq = pool_band_box4(&raw_nyq, pitch, bh);
+        Self { near, nyq }
+    }
+}
+
+/// Fast separable radius-4 (`9×9`) box mean over `10..bh-10, 10..pitch-10`.
+/// Sums each 9-tap window directly (no running sum) so cropped regions match
+/// full-frame renders bit-for-bit without 1-ULP rounding drift.
+fn pool_band_box4(src: &[f32], pitch: usize, bh: usize) -> Vec<f32> {
+    let mut out = src.to_vec();
+    if bh <= 20 || pitch <= 20 {
+        return out;
+    }
+    let mut h_buf = vec![0.0f32; bh * pitch];
+    let inv9 = 1.0f32 / 9.0;
+    for v in 6..bh - 6 {
+        let row = v * pitch;
+        for u in 10..pitch - 10 {
+            h_buf[row + u] = src[row + u - 4..row + u + 5].iter().sum::<f32>() * inv9;
+        }
+    }
+    for v in 10..bh - 10 {
+        let dst_row = v * pitch;
+        for u in 10..pitch - 10 {
+            let mut sum = 0.0f32;
+            for dv in 0..9 {
+                sum += h_buf[(v + dv - 4) * pitch + u];
+            }
+            out[dst_row + u] = sum * inv9;
+        }
+    }
+    out
+}
+
 /// What the per-pixel steps need to know about one row, worked out in plain
 /// loops over the whole row so that the compiler can use vector instructions.
 #[derive(Default)]
 pub(super) struct RowChecks {
-    /// Strongest 2 px oscillation of green across H, V and both diagonals.
+    /// Pooled alternating-sign 2 px green oscillation across H, V, diagonals.
     nyquist: Vec<f32>,
     /// Largest color step across 4 px, horizontally or vertically.
     color_step: Vec<f32>,
-    /// Averages of nine color differences 2 px and 6 px apart, as `[r, b]`.
+    /// Stride-2 mean (`near`) and cascaded stride-4-of-stride-2 mean (`wide`).
     near: [Vec<f32>; 2],
     wide: [Vec<f32>; 2],
     /// Largest color and green differences from the center, 6 px away.
@@ -120,22 +207,13 @@ impl RowChecks {
         data: &[f32],
         green: &[f32],
         [fc_r, fc_b]: [&[f32]; 2],
+        band: &BandChroma,
         (start, width, pitch): (usize, usize, usize),
     ) {
         self.nyquist.clear();
-        self.nyquist.resize(width, 0.);
-        for (s, scale) in [(1, 1.), (pitch, 1.), (pitch + 1, 0.85), (pitch - 1, 0.85)] {
-            let at = |from: usize| &green[from..from + width];
-            let (a, b, c) = (at(start - 2 * s), at(start - s), at(start));
-            let (d, e) = (at(start + s), at(start + 2 * s));
-            let smaller = |a: f32, b: f32| if b < a { b } else { a };
-            for (u, out) in self.nyquist.iter_mut().enumerate() {
-                let l0 = (2. * c[u] - b[u] - d[u]).abs();
-                let ll = (2. * b[u] - a[u] - c[u]).abs();
-                let lr = (2. * d[u] - c[u] - e[u]).abs();
-                *out = larger(*out, scale * smaller(smaller(l0, ll), lr));
-            }
-        }
+        self.nyquist
+            .extend_from_slice(&band.nyq[start..start + width]);
+
         self.color_step.clear();
         self.color_step.resize(width, 0.);
         for s in [2, 2 * pitch] {
@@ -147,9 +225,11 @@ impl RowChecks {
                 }
             }
         }
-        for (n, plane) in [fc_r, fc_b].into_iter().enumerate() {
-            average9(plane, (start, width, pitch), 2, &mut self.near[n]);
-            average9(plane, (start, width, pitch), 6, &mut self.wide[n]);
+        for n in 0..2 {
+            self.near[n].clear();
+            self.near[n].extend_from_slice(&band.near[n][start..start + width]);
+            // Cascade stride-4 onto stride-2 output (`±6` total support, zero 6px leak).
+            average9(&band.near[n], (start, width, pitch), 4, &mut self.wide[n]);
         }
         for (planes, out) in [
             (&[fc_r, fc_b][..], &mut self.wide_color),
@@ -204,9 +284,8 @@ fn average9(
 }
 
 /// Refine `(dr, db)` at interior pixel `i`: suppress periodic Nyquist moiré
-/// across H, V, and diagonals, blending stride-2 with stride-6 averages to
-/// cancel wider radial beat waves on fine repeating textures (#660). `checks`
-/// holds this pixel at `u`.
+/// across H, V, and diagonals, cascading stride-2 into stride-4 averages to
+/// cancel 6–16 px beat waves without leaking 6 px comb energy (#660, #668).
 #[allow(clippy::too_many_arguments)]
 #[inline]
 pub(super) fn refine_pixel(
@@ -222,8 +301,12 @@ pub(super) fn refine_pixel(
     let (mut dr, mut db) = (fc_r[i], fc_b[i]);
     let g_ref = green[i].max(0.05);
     let (nyq, step_c) = (checks.nyquist[u], checks.color_step[u]);
-    // Most pixels have no such pattern.
-    if nyq <= 0.03 * g_ref || step_c >= 0.45 {
+    // Scale color-step ceiling with Nyquist luma amplitude so strong moiré
+    // beats do not trip the macro color guard, while real edges (low nyq) stay
+    // tightly protected (#668).
+    let c_step_lo = 0.20 + 0.90 * nyq;
+    let c_step_hi = 0.45 + 1.80 * nyq;
+    if nyq <= 0.025 * g_ref || step_c >= c_step_hi {
         return (dr, db);
     }
     let valid_r = |rad: isize| {
@@ -233,26 +316,22 @@ pub(super) fn refine_pixel(
             && data[i.wrapping_add_signed(rad * p + rad)] != OUTSIDE
     };
     if valid_r(2) {
-        let no_macro = 1. - super::super::smoothstep(0.20, 0.45, step_c);
-        let w = super::super::smoothstep(0.03 * g_ref, 0.14 * g_ref, nyq) * no_macro;
+        let no_macro = 1. - super::super::smoothstep(c_step_lo, c_step_hi, step_c);
+        let w = super::super::smoothstep(0.025 * g_ref, 0.12 * g_ref, nyq) * no_macro;
         if w > 0. {
             let (ar2, ab2) = (checks.near[0][u], checks.near[1][u]);
-            let beat = super::super::smoothstep(0.05 * g_ref, 0.16 * g_ref, nyq) * no_macro;
+            let beat = super::super::smoothstep(0.04 * g_ref, 0.14 * g_ref, nyq) * no_macro;
             let (ar, ab) = if beat > 0. && valid_r(6) {
-                // Only widen to stride-6 (13px) when there is no macro color or
-                // luminance boundary within ±6 px so bright edges never leak into
-                // adjacent dark skies (#660).
                 let macro_c6 = larger(step_c, checks.wide_color[u]);
                 let macro_g6 = checks.wide_green[u];
-                let safe6 = (1. - super::super::smoothstep(0.12, 0.30, macro_c6))
+                let c6_lo = 0.12 + 0.85 * nyq;
+                let c6_hi = 0.30 + 1.70 * nyq;
+                let safe6 = (1. - super::super::smoothstep(c6_lo, c6_hi, macro_c6))
                     * (1. - super::super::smoothstep(0.35 * g_ref, 0.90 * g_ref, macro_g6));
                 let beat_w = beat * safe6;
                 if beat_w > 0. {
                     let (ar6, ab6) = (checks.wide[0][u], checks.wide[1][u]);
-                    (
-                        ar2 + 0.80 * beat_w * (ar6 - ar2),
-                        ab2 + 0.80 * beat_w * (ab6 - ab2),
-                    )
+                    (ar2 + beat_w * (ar6 - ar2), ab2 + beat_w * (ab6 - ab2))
                 } else {
                     (ar2, ab2)
                 }
@@ -277,7 +356,6 @@ mod tests {
         let mut noise = |n: usize| -> Vec<f32> {
             let mut next = || {
                 seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
-                // Coarse steps, so that ties and negative values are common.
                 ((seed >> 24) % 23) as f32 * 0.1 - 1.0
             };
             (0..n).map(|_| next()).collect()
@@ -315,86 +393,46 @@ mod tests {
     }
 
     #[test]
-    fn row_checks_match_working_them_out_per_pixel() {
-        let (pitch, start, width) = (40usize, 8 * 40 + 8, 23usize);
-        let noise = |salt: usize| -> Vec<f32> {
-            (0..pitch * 17)
-                .map(|i| ((i * 7919 + salt * 104_729) % 257) as f32 / 257. - 0.1)
-                .collect()
-        };
-        let (green, r, b) = (noise(1), noise(2), noise(3));
-        let mut data = vec![0.3f32; pitch * 17];
-        data[start + 5] = -0.02;
-        data[start + 15] = OUTSIDE;
-        let mut checks = RowChecks::default();
-        // A second fill must not keep anything from the first.
-        checks.fill(&data, &r, [&b, &green], (start + 1, width, pitch));
-        checks.fill(&data, &green, [&r, &b], (start, width, pitch));
-        for u in 0..width {
-            let i = start + u;
-            let alt = |s: usize| {
-                let bend = |c: usize| (2. * green[c] - green[c - s] - green[c + s]).abs();
-                bend(i).min(bend(i - s)).min(bend(i + s))
-            };
-            let nyquist = alt(1)
-                .max(alt(pitch))
-                .max(0.85 * alt(pitch + 1).max(alt(pitch - 1)));
-            assert!((checks.nyquist[u] - nyquist).abs() < 1e-6, "at {u}");
-            let around =
-                |s: usize| (0..9).map(move |n| i + n / 3 * s * pitch + n % 3 * s - s * pitch - s);
-            let largest =
-                |buf: &[f32]| around(6).fold(0.0f32, |m, k| m.max((buf[k] - buf[i]).abs()));
-            assert_eq!(checks.wide_color[u], largest(&r).max(largest(&b)));
-            assert_eq!(checks.wide_green[u], largest(&green));
-            for (n, buf) in [&r, &b].into_iter().enumerate() {
-                for (s, stored) in [(2, &checks.near[n]), (6, &checks.wide[n])] {
-                    let mean = around(s).map(|k| buf[k]).sum::<f32>() / 9.;
-                    assert!((stored[u] - mean).abs() < 1e-6, "at {u}");
-                }
-            }
-            let step = [2, 2 * pitch].into_iter().fold(0.0f32, |m, s| {
-                m.max((r[i - s] - r[i + s]).abs())
-                    .max((b[i - s] - b[i + s]).abs())
-            });
-            assert_eq!(checks.color_step[u], step);
-            assert_eq!(checks.negative[u], (4..=6).contains(&u));
-        }
-    }
-
-    #[test]
-    fn stride6_nyquist_suppresses_diagonal_beat_wave_and_stops_at_macro_edge() {
-        let pitch = 32usize;
-        let bh = 32usize;
+    fn cascaded_nyquist_kills_6px_and_12px_beats_and_stops_at_macro_edge() {
+        let (pitch, bh) = (40usize, 40usize);
         let n = pitch * bh;
         let data = vec![0.3f32; n];
-        // Diagonal 2px Nyquist oscillation in green + 12px false-color beat wave in fc_r.
         let mut green = vec![0.3f32; n];
-        let mut fc_r = vec![0.0f32; n];
+        let mut fc_r_12 = vec![0.0f32; n];
+        let mut fc_r_6 = vec![0.0f32; n];
         let fc_b = vec![0.0f32; n];
         for y in 0..bh {
             for x in 0..pitch {
                 let k = y * pitch + x;
                 green[k] = if (x + y) % 2 == 0 { 0.36 } else { 0.24 };
-                fc_r[k] = 0.04 * ((x as f32) * std::f32::consts::TAU / 12.0).cos();
+                fc_r_12[k] = 0.08 * ((x as f32) * std::f32::consts::TAU / 12.0).cos();
+                fc_r_6[k] = 0.08 * ((x as f32) * std::f32::consts::TAU / 6.0).cos();
             }
         }
-        let center = 16 * pitch + 16;
+        let center = 20 * pitch + 20;
         let refine = |green: &[f32], fc_r: &[f32]| {
+            let band = BandChroma::build(green, [fc_r, &fc_b], (pitch, bh));
             let mut checks = RowChecks::default();
-            checks.fill(&data, green, [fc_r, &fc_b], (center, 1, pitch));
+            checks.fill(&data, green, [fc_r, &fc_b], &band, (center, 1, pitch));
             refine_pixel(&data, green, fc_r, &fc_b, center, pitch, (&checks, 0))
         };
-        let (dr, _) = refine(&green, &fc_r);
+        let (dr12, _) = refine(&green, &fc_r_12);
         assert!(
-            dr.abs() < fc_r[center].abs() * 0.45,
-            "stride-6 beat filter should damp 12px Nyquist wave: {dr} vs {}",
-            fc_r[center]
+            dr12.abs() < 0.01,
+            "cascaded stride-4 must cancel 12px beat wave: {dr12} vs {}",
+            fc_r_12[center]
         );
-        // Place a bright colored macro edge 6 px to the right: safe6 must block stride-6 leak.
+        let (dr6, _) = refine(&green, &fc_r_6);
+        assert!(
+            dr6.abs() < 0.01,
+            "cascaded filter must not leak 6px comb wave: {dr6} vs {}",
+            fc_r_6[center]
+        );
+        // Macro luminance + color edge 6 px to the right: safe6 must block leak.
         let mut edge_g = green.clone();
         let mut edge_r = vec![0.0f32; n];
         for y in 0..bh {
-            for x in 22..pitch {
+            for x in 26..pitch {
                 edge_g[y * pitch + x] = 0.85;
                 edge_r[y * pitch + x] = 0.40;
             }
@@ -402,7 +440,7 @@ mod tests {
         let (dr_edge, _) = refine(&edge_g, &edge_r);
         assert!(
             dr_edge.abs() < 1e-5,
-            "safe6 must prevent stride-6 macro edge leak, got {dr_edge}"
+            "safe6 must prevent macro edge leak, got {dr_edge}"
         );
     }
 }

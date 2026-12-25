@@ -366,8 +366,9 @@ impl EdgeGuard {
         } else {
             target
         };
+        let c_var = var + super::moire::extra_variance_xy(p, x, y);
         let discrepancy = sq(cr - target[0]) + sq(cb - target[1]);
-        if discrepancy <= 4. * var {
+        if discrepancy <= 4. * c_var {
             return target;
         }
         let mut support = 0.;
@@ -378,11 +379,9 @@ impl EdgeGuard {
                 let k = j * p.qw + i;
                 let dc = sq(cr - p.raw_cr[k]) + sq(cb - p.raw_cb[k]);
                 let dl = sq(l - p.y[k]);
-                // Require a second color at similar brightness. Otherwise
-                // a textured neutral and a noisy center can mimic an edge.
-                opposite += ((dc - 4. * dl) / (36. * var) - 1.).clamp(0., 1.);
+                opposite += ((dc - 4. * dl) / (36. * c_var) - 1.).clamp(0., 1.);
                 let distance = dc + 0.25 * dl;
-                let weight = sq((1. - distance / (16. * var)).max(0.));
+                let weight = sq((1. - distance / (16. * c_var)).max(0.));
                 support += weight;
                 sum[0] += weight * p.raw_cr[k];
                 sum[1] += weight * p.raw_cb[k];
@@ -392,7 +391,7 @@ impl EdgeGuard {
             return target;
         }
         let consistency = ((support.min(opposite) - 1.) * 0.5).min(1.);
-        let correction = ((discrepancy / var - 4.) / 12.).min(1.) * consistency;
+        let correction = ((discrepancy / c_var - 4.) / 12.).min(1.) * consistency;
         std::array::from_fn(|i| target[i] + correction * (sum[i] / support - target[i]))
     }
 }
