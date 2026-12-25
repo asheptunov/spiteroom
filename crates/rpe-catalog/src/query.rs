@@ -8,7 +8,8 @@
 //! rest — so the two always agree. [`QuerySpec::apply`] is that shared oracle.
 
 use std::cmp::Ordering;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
+use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
 use crate::model::{Asset, AssetId, ColorLabel, Flag, ImportId};
@@ -109,7 +110,6 @@ impl FolderFilter {
     pub fn matches(&self, asset: &Asset) -> bool {
         match self {
             FolderFilter::Known(folder) => asset_folder(asset)
-                .as_deref()
                 .is_some_and(|parent| parent == folder || parent.starts_with(folder)),
             FolderFilter::Unknown => asset_folder(asset).is_none(),
         }
@@ -174,22 +174,34 @@ pub fn folder_tree(assets: &[Asset]) -> Vec<FolderNode> {
         missing: usize,
     }
 
-    let mut by_folder: BTreeMap<PathBuf, Counts> = BTreeMap::new();
+    // Count per folder as spelled first. Views call this every frame, and
+    // walking and comparing paths for each photo took 60 ms for 10,000 (#529).
     let mut unknown = Counts::default();
-
+    let mut folders: Vec<(&Path, Counts)> = Vec::new();
+    let mut seen: HashMap<&OsStr, usize> = HashMap::new();
     for asset in assets {
-        let Some(folder) = asset_folder(asset) else {
-            unknown.direct += 1;
-            unknown.total += 1;
-            unknown.missing += usize::from(asset.missing);
-            continue;
+        let counts = match asset_folder(asset) {
+            None => &mut unknown,
+            Some(folder) => {
+                let index = *seen.entry(folder.as_os_str()).or_insert(folders.len());
+                if index == folders.len() {
+                    folders.push((folder, Counts::default()));
+                }
+                &mut folders[index].1
+            }
         };
+        counts.direct += 1;
+        counts.total += 1;
+        counts.missing += usize::from(asset.missing);
+    }
 
-        by_folder.entry(folder.clone()).or_default().direct += 1;
-        for ancestor in folder_ancestors(&folder) {
+    let mut by_folder: BTreeMap<PathBuf, Counts> = BTreeMap::new();
+    for (folder, own) in folders {
+        by_folder.entry(folder.to_path_buf()).or_default().direct += own.direct;
+        for ancestor in folder_ancestors(folder) {
             let counts = by_folder.entry(ancestor).or_default();
-            counts.total += 1;
-            counts.missing += usize::from(asset.missing);
+            counts.total += own.total;
+            counts.missing += own.missing;
         }
     }
 
@@ -224,12 +236,8 @@ pub fn folder_tree(assets: &[Asset]) -> Vec<FolderNode> {
     out
 }
 
-fn asset_folder(asset: &Asset) -> Option<PathBuf> {
-    asset
-        .path
-        .parent()
-        .filter(|p| !p.as_os_str().is_empty())
-        .map(Path::to_path_buf)
+fn asset_folder(asset: &Asset) -> Option<&Path> {
+    asset.path.parent().filter(|p| !p.as_os_str().is_empty())
 }
 
 fn folder_ancestors(folder: &Path) -> Vec<PathBuf> {

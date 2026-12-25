@@ -3,13 +3,17 @@
 //! vivid-to-neutral boundaries as well as luminance edges, while preserving
 //! flat-background chroma denoising and 1:1 crop == full-export identity.
 use super::{
-    chroma::{chroma_sensitivity, chroma_variance, Tuning},
+    cells::{straddle_at, Cells},
+    chroma::{chroma_variance, Tuning},
     is_cancelled,
     xtrans::guide_axis,
     AtomicBool, Calibration, DenoiseApply, DenoisePlanes,
 };
 use crate::render::smoothstep;
 use rayon::prelude::*;
+
+#[path = "defringe.rs"]
+pub(super) mod defringe;
 
 /// Compute the sequence of `(step, blend_fraction)` à-trous levels matching the
 /// spatial variance of two cascaded radius-`r` box filters (`(2/3) * r * (r + 1)`).
@@ -41,13 +45,10 @@ fn straddle_1d(a: f32, m: f32, b: f32) -> f32 {
     }
 }
 
-/// Purity in `[0.0, 1.0]` of quarter-res cell `(i, j)`. A `4×4` cell that
-/// straddles a sharp luminance or chroma edge sits strictly between opposing
-/// neighbors along an axis or diagonal, so its block mean mixes both sides
-/// and gets suppressed (#647). Pure interior cells and 1-cell thin features
-/// have `straddle == 0` and return `1.0`.
+/// How far cell `(i, j)` sits between opposing neighbors, squared, as
+/// `[luminance, chroma]`. See [`cell_purity`].
 #[inline]
-pub(super) fn cell_purity(p: &DenoisePlanes, i: usize, j: usize, y_inv: f32, c_inv: f32) -> f32 {
+pub(super) fn straddle(p: &DenoisePlanes, i: usize, j: usize) -> [f32; 2] {
     let w = p.qw;
     let h = p.qh;
     let k = j * w + i;
@@ -75,6 +76,21 @@ pub(super) fn cell_purity(p: &DenoisePlanes, i: usize, j: usize, y_inv: f32, c_i
         check(k - w - 1, k + w + 1);
         check(k - w + 1, k + w - 1);
     }
+    [s_y, s_c]
+}
+
+/// Purity in `[0.0, 1.0]` of quarter-res cell `(i, j)`. A `4×4` cell that
+/// straddles a sharp luminance or chroma edge sits strictly between opposing
+/// neighbors along an axis or diagonal, so its block mean mixes both sides
+/// and gets suppressed (#647). Pure interior cells and 1-cell thin features
+/// have `straddle == 0` and return `1.0`.
+#[inline]
+pub(super) fn cell_purity(p: &DenoisePlanes, i: usize, j: usize, y_inv: f32, c_inv: f32) -> f32 {
+    purity(straddle(p, i, j), y_inv, c_inv)
+}
+
+#[inline]
+pub(super) fn purity([s_y, s_c]: [f32; 2], y_inv: f32, c_inv: f32) -> f32 {
     let wy = 1.0 - smoothstep(0.35, 2.25, s_y * y_inv);
     let wc = 1.0 - smoothstep(0.35, 2.25, s_c * c_inv);
     wy * wc
@@ -122,8 +138,11 @@ pub(super) fn filter(
             return None;
         }
         let step_f = step as f32;
-        let noise_decay = 1.0 / step_f;
-        let floor_decay = step_f.powf(-0.35);
+        // High-ISO chroma mottle is spatially correlated across 4–20 px, so
+        // decay variance more gently across coarse scales while keeping
+        // luminance and purity guards tight against macro-edge bleed (#658).
+        let noise_decay = step_f.powf(-0.55);
+        let floor_decay = step_f.powf(-0.20);
 
         next_cr
             .par_chunks_mut(w)
@@ -144,7 +163,7 @@ pub(super) fn filter(
                     let b0 = cb[k];
                     let var = chroma_variance(sensitivity, lp);
                     let var_lvl = var * noise_decay;
-                    let y_scale = ((0.10 * lp + 0.004).powi(2) + 0.5 * var_lvl).recip();
+                    let y_scale = ((0.12 * lp + 0.004).powi(2) + 0.5 * var_lvl).recip();
                     let c_floor = (0.022 + 0.085 * lp) * floor_decay;
                     let c_scale = ((c_floor * c_floor + 24.0 * var_lvl) * detail_scale)
                         .max(1e-12)
@@ -187,7 +206,7 @@ pub(super) fn filter(
 }
 
 /// Build and attach the cached (at default smoothness) or row-trimmed chroma
-/// pyramid target onto `pass`.
+/// pyramid target onto `pass`, with what its pixels need to know per cell.
 pub(super) fn attach(
     pass: &mut DenoiseApply<'_>,
     iso: Option<u32>,
@@ -196,8 +215,14 @@ pub(super) fn attach(
     cancel: Option<&AtomicBool>,
 ) -> Option<()> {
     let scale = (pass.color_amount / 25.).max(1.);
-    let primary_radius = tuning.filter.reach(calib.chroma_nr_radius, scale);
-    let sensitivity = chroma_sensitivity(iso);
+    // Preserve true linear noise scaling above ISO 6400 inside the pyramid
+    // without shifting legacy EdgeGuard thresholds (#658).
+    let sensitivity = (iso.unwrap_or(400) as f32 / 100.).clamp(1., 256.);
+    // Gently extend coarse smoothing reach above ISO 3200 so default Color 25
+    // clears medium-scale high-ISO blotches while keeping Color 100 strictly stronger.
+    let iso_boost = (1.0 + 0.30 * (sensitivity / 32.0).max(1.0).log2()).min(1.65);
+    let base_radius = calib.chroma_nr_radius * iso_boost;
+    let primary_radius = tuning.filter.reach(base_radius, scale);
     let retain_primary =
         pass.retain_stronger && (tuning.smoothness == 0. || pass.stronger.is_none());
     let primary = if tuning.smoothness == 0. || retain_primary {
@@ -221,7 +246,7 @@ pub(super) fn attach(
     } else {
         let radius = tuning
             .filter
-            .reach(calib.chroma_nr_radius * tuning.smoothness.exp2(), scale);
+            .reach(base_radius * tuning.smoothness.exp2(), scale);
         std::sync::Arc::new(filter(
             pass.planes,
             radius,
@@ -231,6 +256,10 @@ pub(super) fn attach(
             cancel,
         )?)
     });
+    let cells = Cells::build(pass.planes, pass.color_planes(), cancel)?;
+    if let Some(guard) = pass.edge_guard.as_mut() {
+        guard.cells = Some(cells);
+    }
     Some(())
 }
 
@@ -238,8 +267,10 @@ pub(super) fn attach(
 /// a native pixel. Matches plain bilinear on flat regions and stops 1–3 px
 /// bilinear chroma bleeding across sharp isoluminant or luminance borders.
 #[inline]
+#[allow(clippy::too_many_arguments)]
 pub(super) fn sample_bilateral(
     p: &DenoisePlanes,
+    cells: Option<&Cells>,
     planes: [&[f32]; 2],
     x: usize,
     y: usize,
@@ -290,7 +321,7 @@ pub(super) fn sample_bilateral(
         let row = j * p.qw;
         for i in ix.saturating_sub(1)..=(ix + 1).min(p.qw - 1) {
             let k = row + i;
-            let wp = 0.08 + 0.92 * cell_purity(p, i, j, y_inv, c_inv);
+            let wp = 0.08 + 0.92 * purity(straddle_at(cells, p, i, j), y_inv, c_inv);
             let ws = (1.0 + 1.5 * ((i as f32 - u).powi(2) + dv2)).recip();
             let dy_n = (p.y[k] - l).powi(2) * y_inv;
             let pr = planes[0][k];
@@ -327,6 +358,7 @@ pub(super) fn apply_guard(
     let base_t = if guard.smooth_halo_guard {
         sample_bilateral(
             p,
+            guard.cells.as_ref(),
             planes,
             xy.0,
             xy.1,
@@ -338,5 +370,19 @@ pub(super) fn apply_guard(
         bilinear
     };
     let aligned = guard.align_target(p, xy, raw_c[0], planes, base_t);
-    guard.refine(p, (xy.0 - p.x0, xy.1 - p.y0), raw_c, aligned)
+    let refined = guard.refine(p, (xy.0 - p.x0, xy.1 - p.y0), raw_c, aligned);
+    if guard.smooth_halo_guard {
+        let ix = ((xy.0 - p.x0) / super::SCALE).min(p.qw - 1);
+        let iy = ((xy.1 - p.y0) / super::SCALE).min(p.qh - 1);
+        match &guard.cells {
+            Some(cells) => cells
+                .fringe(iy * p.qw + ix)
+                .map_or(refined, |f| f.clamp(raw_c[0], refined)),
+            None => {
+                defringe::cell(p, planes, ix, iy).map_or(refined, |f| f.clamp(raw_c[0], refined))
+            }
+        }
+    } else {
+        refined
+    }
 }

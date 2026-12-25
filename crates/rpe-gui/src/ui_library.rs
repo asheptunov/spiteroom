@@ -6,6 +6,8 @@
 
 use super::*;
 
+use crate::offscreen_cells::{OffscreenCells, GRID_CELL};
+
 #[path = "ui_history_menu.rs"]
 mod history;
 use history::history_menu;
@@ -141,6 +143,8 @@ impl RpeApp {
             // undid `visible_assets_ordered`'s no-clone design (#392).
             drop(visible);
             let order = dedup_section_order(&sections);
+            let cells = OffscreenCells::begin(ctx, "grid", GRID_CELL);
+            let Ok(mut cells) = cells.lock() else { return };
             egui::ScrollArea::vertical().show(ui, |ui| {
                 for (key, ids) in &sections {
                     let collapsed = self.browse.is_collapsed(key);
@@ -172,9 +176,14 @@ impl RpeApp {
                     // are unaffected either way (#8 follow-up).
                     if !collapsed {
                         ui.horizontal_wrapped(|ui| {
-                            for id in ids {
+                            for (index, id) in ids.iter().enumerate() {
+                                if cells.skip(ui, ids, index) {
+                                    continue;
+                                }
                                 let selected = self.session.is_selected(*id);
-                                if let Some(click) = self.thumb_cell(ui, *id, selected) {
+                                let (click, drawn) = self.thumb_cell(ui, *id, selected);
+                                cells.drew(*id, drawn);
+                                if let Some(click) = click {
                                     self.on_thumb_click(
                                         ui,
                                         *id,

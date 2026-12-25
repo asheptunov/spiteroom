@@ -477,3 +477,65 @@ fn cell_purity_suppresses_mixed_boundary_cells_and_keeps_pure_sides_and_thin_lin
         out.map(f32::to_bits)
     );
 }
+
+#[test]
+fn high_iso_coarse_pyramid_clears_medium_scale_mottle_over_textured_luma() {
+    let c = Calibration::default();
+    // 128x128 full-res (32x32 quarter-res cells) with 16 px chroma blotches
+    // (+/-0.03 in R-G) sitting on top of ~15% luma texture (fur/feathers, #658).
+    let p = DenoisePlanes::build(
+        (0, 0, 128, 128),
+        [1.0, 1.0],
+        &c,
+        |x, y| {
+            let luma = 0.15
+                + if ((x / 4 + y / 4) % 2) == 0 {
+                    0.015
+                } else {
+                    -0.015
+                };
+            let phase = ((x as f32) * std::f32::consts::TAU / 16.0).sin()
+                * ((y as f32) * std::f32::consts::TAU / 16.0).cos();
+            let tint = 0.03 * phase;
+            [luma + tint, luma - 0.5 * tint, luma - 0.5 * tint]
+        },
+        None,
+    )
+    .unwrap();
+    let mut edit = DevelopSettings::default();
+    assert!(edit.upgrade_process());
+    let run = |iso| {
+        let tuning = ChromaTuning::new(&edit, None);
+        let pass =
+            DenoiseApply::prepare_scoped(&p, 25., 0., &c, p.full(false), tuning.filter, None)
+                .unwrap()
+                .tune_color(Some(iso), tuning, &c, None)
+                .unwrap();
+        let mut energy = 0.0f32;
+        let mut count = 0usize;
+        for y in 24..104 {
+            for x in 24..104 {
+                let luma = 0.15
+                    + if ((x / 4 + y / 4) % 2) == 0 {
+                        0.015
+                    } else {
+                        -0.015
+                    };
+                let phase = ((x as f32) * std::f32::consts::TAU / 16.0).sin()
+                    * ((y as f32) * std::f32::consts::TAU / 16.0).cos();
+                let tint = 0.03 * phase;
+                let out =
+                    pass.apply_relative(x, y, [luma + tint, luma - 0.5 * tint, luma - 0.5 * tint]);
+                energy += (out[0] - out[1]).powi(2);
+                count += 1;
+            }
+        }
+        (energy / count as f32).sqrt()
+    };
+    let hi_iso = run(12800);
+    let lo_iso = run(400);
+    assert!(
+        hi_iso < 0.008 && hi_iso < lo_iso * 0.65,
+        "high-ISO coarse pyramid should smooth 16px mottle: hi_iso={hi_iso} lo_iso={lo_iso}"
+    );
+}

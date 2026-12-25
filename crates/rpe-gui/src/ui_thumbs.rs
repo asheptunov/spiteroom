@@ -6,6 +6,7 @@
 
 use super::*;
 use crate::edited_thumb::Tile;
+use crate::offscreen_cells::{Drawn, GRID_CELL};
 
 impl RpeApp {
     pub(crate) fn folders_section(&mut self, ui: &mut egui::Ui) {
@@ -255,10 +256,6 @@ impl RpeApp {
         }
     }
 
-    /// Render one grid thumbnail. Returns `true` when the tile was clicked;
-    /// the caller applies the selection semantics (plain / Shift / Cmd+Ctrl)
-    /// where the full visible order is available. `is_selected` drives the
-    /// highlight so every multi-selected tile reads as selected.
     /// Render one grid thumbnail. Reports how the cell was activated: a
     /// single click only selects, a double-click also opens Develop (#191,
     /// Lightroom's grid behavior). Checked double-first since egui reports
@@ -268,10 +265,10 @@ impl RpeApp {
         ui: &mut egui::Ui,
         id: AssetId,
         is_selected: bool,
-    ) -> Option<ThumbClick> {
-        let cell_w = 210.0;
-        let mut clicked = None;
-        ui.allocate_ui(egui::vec2(cell_w, 200.0), |ui| {
+    ) -> (Option<ThumbClick>, Drawn) {
+        let cell_w = GRID_CELL.x;
+        let (mut clicked, mut busy) = (None, false);
+        let cell = ui.allocate_ui(GRID_CELL, |ui| {
             ui.vertical(|ui| {
                 // One lookup, reused below for the border/tint and the
                 // caption row — `asset()` is a linear scan, so a thumbnail
@@ -349,6 +346,7 @@ impl RpeApp {
                 // shared helper (#322), which the Develop filmstrip's
                 // `filmstrip` also calls so the two menus can't drift apart.
                 response.context_menu(|ui| self.thumb_context_menu(ui, id));
+                busy = response.has_focus() || response.context_menu_opened();
 
                 if let Some((flag, _, rating, is_edited, name, version_count)) = asset_info {
                     ui.label(truncate(&name, 26));
@@ -369,7 +367,8 @@ impl RpeApp {
                 }
             });
         });
-        clicked
+        let size = cell.response.rect.size();
+        (clicked, Drawn { size, busy })
     }
 
     /// Apply a grid/filmstrip click to the selection, honoring modifiers:

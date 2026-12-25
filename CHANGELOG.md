@@ -35,6 +35,7 @@ No user-facing changes yet.
 ### Changed
 
 - Library: If a catalog can’t open, recovery options now stay above the error details, and you can see how many photos a backup holds before restoring it.
+- Library: In Classic UI with thousands of photos, the grid scrolls much more smoothly, and painting masks in Develop is smoother too.
 - Performance: At 1:1, large photos usually update faster as you adjust sliders and masks, except with AI Denoise, Auto Mask brushes, clipping warnings or before/after comparison.
 
 ### Fixed
