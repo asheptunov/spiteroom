@@ -58,9 +58,7 @@ pub(in crate::render) fn lens_opcodes<'a>(
     raw: &'a DecodedRaw,
     settings: &DevelopSettings,
 ) -> Option<&'a crate::dng_opcodes::DngLensOpcodes> {
-    (settings.process_version == crate::ProcessVersion::V2 && settings.dng_lens_correction)
-        .then(|| raw.lens_opcodes())
-        .flatten()
+    raw.lens_opcodes().filter(|_| raw.corrects_lens(settings))
 }
 
 fn selected(raw: &DecodedRaw, settings: &DevelopSettings) -> bool {
@@ -179,6 +177,28 @@ impl WorkingImage {
 }
 
 impl CpuRenderer {
+    /// Standard reconstruction for the AI denoise model, lens-corrected like
+    /// the edit it is blended into. An uncorrected plate would show a second,
+    /// displaced copy of the photo. Rebuild the plate when
+    /// [`DecodedRaw::corrects_lens`] changes.
+    pub fn ai_input(
+        &self,
+        raw: &DecodedRaw,
+        params: &RenderParams,
+        settings: &DevelopSettings,
+        cancel: Option<&AtomicBool>,
+    ) -> Option<WorkingImage> {
+        build_working::<false>(
+            raw,
+            params,
+            cancel,
+            &self.calibration,
+            GuideSampling::Legacy,
+            lens_opcodes(raw, settings),
+            &mut None,
+        )
+    }
+
     /// Build the head needed by the selected process, including fit views.
     /// AI's model input is always the standard reconstruction.
     pub fn working_image_for_settings(

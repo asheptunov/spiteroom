@@ -264,13 +264,17 @@ impl DngLensOpcodes {
             touch(out_w - 1, oy);
         }
         // Convert sensor bounds to working-grid indices with 3-pixel Catmull-Rom
-        // safety margin and clamp to `full_roi`.
-        let lo_ix = (((min_x - fx0 as f64) / ds as f64).floor() as isize - 3).max(0) as usize;
-        let lo_iy = (((min_y - fy0 as f64) / ds as f64).floor() as isize - 3).max(0) as usize;
-        let hi_ix = (((max_x - fx0 as f64) / ds as f64).ceil() as isize + 3)
-            .clamp(0, full_out_w.saturating_sub(1) as isize) as usize;
-        let hi_iy = (((max_y - fy0 as f64) / ds as f64).ceil() as isize + 3)
-            .clamp(0, full_out_h.saturating_sub(1) as isize) as usize;
+        // safety margin and clamp to `full_roi`. Near a corner the whole tile can
+        // map outside the photo, where a full render repeats the edge pixels.
+        let last_x = full_out_w.saturating_sub(1) as isize;
+        let last_y = full_out_h.saturating_sub(1) as isize;
+        let lo_ix = (((min_x - fx0 as f64) / ds as f64).floor() as isize - 3).clamp(0, last_x);
+        let lo_iy = (((min_y - fy0 as f64) / ds as f64).floor() as isize - 3).clamp(0, last_y);
+        let (lo_ix, lo_iy) = (lo_ix as usize, lo_iy as usize);
+        let hi_ix =
+            (((max_x - fx0 as f64) / ds as f64).ceil() as isize + 3).clamp(0, last_x) as usize;
+        let hi_iy =
+            (((max_y - fy0 as f64) / ds as f64).ceil() as isize + 3).clamp(0, last_y) as usize;
         (
             fx0 + lo_ix * ds,
             fy0 + lo_iy * ds,

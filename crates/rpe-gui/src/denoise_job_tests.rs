@@ -119,3 +119,31 @@ fn shared_native_permit_waits_without_allocating_another_photo_and_releases_on_d
     assert!(second.needs_head());
     assert_eq!(first.status, DenoiseStatus::Canceled);
 }
+#[test]
+fn lens_correction_changes_discard_misaligned_plates() {
+    let plate = || Message::Done(Ok(AiPlate::new(1, 1, vec![[1; 3]]).unwrap()));
+    let (mut cache, _dir) = cache();
+    cache.match_lens(true);
+    let tx = pending(&mut cache);
+    cache.match_lens(true);
+    tx.send(plate()).unwrap();
+    assert!(cache.poll());
+    cache.match_lens(true);
+    assert!(cache.plate.is_some());
+    // Undoing an upgrade to V2 turns the correction off again.
+    cache.match_lens(false);
+    assert!(cache.plate.is_none());
+
+    // A job started before the change must not deliver its old pixels.
+    let tx = pending(&mut cache);
+    cache.match_lens(true);
+    assert!(cache.job.as_ref().unwrap().cancel.load(Ordering::Relaxed));
+    tx.send(plate()).unwrap();
+    cache.poll();
+    assert!(cache.plate.is_none());
+
+    // Changing the edit is not a request to resume canceled work.
+    cache.cancel();
+    cache.match_lens(false);
+    assert_eq!(cache.status, DenoiseStatus::Canceled);
+}
