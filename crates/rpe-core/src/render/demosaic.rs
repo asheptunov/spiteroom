@@ -205,16 +205,16 @@ impl Phase {
             total += w;
         }
         if PERIOD != 2 && total > 0. {
-            // At high frequencies a single pair can alias badly. Estimate
-            // green from the measured channel and a smooth chroma field.
+            // Fall back to R/B minus local color difference only on high-contrast
+            // Nyquist texture; on quiet noisy patches keep directional green.
             let difference = local.mean[self.own] * gain - local.mean[1];
             let estimate = data[i] * gain - difference;
             let directional = sum / total;
-            // A quiet direction alone also occurs on a flat noisy patch.
-            // Require contrast across it before trusting that direction.
             let variation = (local.span[self.own] * gain).max(local.span[1]);
-            let edge = smoothstep(0.04, 0.17, variation - 3. * quietest);
-            return (estimate + edge * (directional - estimate)).max(floor);
+            let clear_dir = smoothstep(0.04, 0.17, variation - 3. * quietest);
+            let alias = smoothstep(0.03, 0.12, quietest) * smoothstep(0.08, 0.25, variation);
+            let use_est = alias * (1. - clear_dir);
+            return (directional + use_est * (estimate - directional)).max(floor);
         }
         if total == 0. {
             // True frame edge: no axis can be supported on both sides.

@@ -266,15 +266,19 @@ impl Filter {
 
         let controls = Luminance::new(settings, None);
         let xtrans = raw.metadata.cfa_dims() == (6, 6);
-        // Edge-aware X-Trans already averages reconstructed pixels. Scale
-        // only the Y blend to preserve broad structure and match native
-        // shadow smoothing above 60 without changing the Color guide.
+        // Edge-aware X-Trans averages opposing greens at R/B sites (~4/9 of
+        // pixels), lowering fine-scale variance at 1/2-1/4 preview scales
+        // while matching full-res 8x8 means at coarser zoom levels.
         if settings.match_xtrans_preview
             && settings.process_version == crate::ProcessVersion::V2
             && xtrans
             && matches!(working.demosaic, Head::Cached { edge: true, .. })
         {
-            plan.luminance *= 0.25 * (1. + smoothstep(0.6, 1., controls.amount));
+            // At 1/2-1/4 preview scales, honest unblurred X-Trans has slightly
+            // lower native luma variance than raw Bayer; at 1/8 it matches closely.
+            let coarse = smoothstep(2., 8., working.downsample as f32);
+            let fine = 0.85 + 0.12 * smoothstep(0.6, 1., controls.amount);
+            plan.luminance *= fine + coarse * (1.0 - fine);
         }
         let tune = controls.detail != 0. || controls.contrast != 0.;
         let data = working

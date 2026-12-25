@@ -58,15 +58,15 @@ fn estimate(a: &Grid, sigma: f32) -> f32 {
 pub(super) fn correction(area: &Neighborhood<'_>, freq: &Block, sigma: f32) -> f32 {
     let center = freq[0][0] * 0.125;
     let ac = freq[0][1].abs().max(freq[1][0].abs()).max(freq[1][1].abs());
-    if center >= 0.06 || ac >= 4. * sigma || sigma < 0.0005 {
+    if center >= 0.08 || ac >= 4. * sigma || sigma < 0.0005 {
         return 0.;
     }
     let Some(grid) = cells(area) else { return 0. };
     let mean = grid.as_flattened().iter().sum::<f32>() * 0.0625;
     let limit = 0.0005 + 0.009 * mean.clamp(0., 1.).sqrt();
     let mut weight = smoothstep(1., 2.5, sigma / limit)
-        * (1. - smoothstep(0.015, 0.055, mean))
-        * (1. - smoothstep(0.055, 0.06, center));
+        * (1. - smoothstep(0.040, 0.075, mean))
+        * (1. - smoothstep(0.068, 0.080, center));
     if weight <= 0. {
         return 0.;
     }
@@ -83,8 +83,8 @@ pub(super) fn correction(area: &Neighborhood<'_>, freq: &Block, sigma: f32) -> f
     weight *= smoothstep(0.08, 0.18, rms)
         * (1. - smoothstep(0.36, 0.56, rms))
         * (1. - smoothstep(0.75, 1.4, peak / sigma))
-        * (1. - smoothstep(0.48, 0.82, coherence(&grid)))
+        * (1. - smoothstep(0.38, 0.68, coherence(&grid)))
         * (1. - smoothstep(2., 4., ac / sigma));
-    // DC is eight times the mean. Correct at most half of the estimate.
-    8. * 0.5 * weight * estimate(&grid, sigma)
+    // DC is eight times the mean. Correct at most 70% of the estimate.
+    8. * 0.70 * weight * estimate(&grid, sigma)
 }
