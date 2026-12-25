@@ -122,8 +122,12 @@ pub(super) fn filter(
             return None;
         }
         let step_f = step as f32;
-        let noise_decay = 1.0 / step_f;
-        let floor_decay = step_f.powf(-0.35);
+        // High-ISO chroma mottle and fine-texture radial moiré are spatially
+        // correlated across 4–24 px, so decay variance more gently across
+        // coarse scales and allow textured surfaces (~16% luma variation) to
+        // share chroma smoothing while `wc` and `purity` guard object edges (#658).
+        let noise_decay = step_f.powf(-0.45);
+        let floor_decay = step_f.powf(-0.15);
 
         next_cr
             .par_chunks_mut(w)
@@ -144,7 +148,7 @@ pub(super) fn filter(
                     let b0 = cb[k];
                     let var = chroma_variance(sensitivity, lp);
                     let var_lvl = var * noise_decay;
-                    let y_scale = ((0.10 * lp + 0.004).powi(2) + 0.5 * var_lvl).recip();
+                    let y_scale = ((0.16 * lp + 0.005).powi(2) + 0.8 * var_lvl).recip();
                     let c_floor = (0.022 + 0.085 * lp) * floor_decay;
                     let c_scale = ((c_floor * c_floor + 24.0 * var_lvl) * detail_scale)
                         .max(1e-12)
@@ -196,8 +200,12 @@ pub(super) fn attach(
     cancel: Option<&AtomicBool>,
 ) -> Option<()> {
     let scale = (pass.color_amount / 25.).max(1.);
-    let primary_radius = tuning.filter.reach(calib.chroma_nr_radius, scale);
     let sensitivity = chroma_sensitivity(iso);
+    // Extend coarse chroma smoothing reach above ISO 800 so default Color 25
+    // clears 8–24 px high-ISO chroma mottle without widening low-ISO radii (#658).
+    let iso_boost = (1.0 + 0.35 * (sensitivity / 8.0).max(1.0).log2()).min(2.2);
+    let base_radius = calib.chroma_nr_radius * iso_boost;
+    let primary_radius = tuning.filter.reach(base_radius, scale);
     let retain_primary =
         pass.retain_stronger && (tuning.smoothness == 0. || pass.stronger.is_none());
     let primary = if tuning.smoothness == 0. || retain_primary {
@@ -221,7 +229,7 @@ pub(super) fn attach(
     } else {
         let radius = tuning
             .filter
-            .reach(calib.chroma_nr_radius * tuning.smoothness.exp2(), scale);
+            .reach(base_radius * tuning.smoothness.exp2(), scale);
         std::sync::Arc::new(filter(
             pass.planes,
             radius,
