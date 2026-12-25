@@ -11,7 +11,6 @@ fn measured(rows: &[(AssetId, f32, u64)]) -> HashMap<AssetId, Measurement> {
     };
     rows.iter()
         .map(|&(id, sharpness, layout)| {
-            let tone = tone.clone();
             (
                 id,
                 Measurement {
