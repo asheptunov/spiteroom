@@ -146,6 +146,8 @@ pub(super) struct EdgeGuard {
     pub(super) smooth_halo_guard: bool,
     // Only non-neutral Smoothness needs another pair for the Color 25 anchor.
     anchor: Option<Pair>,
+    /// Built last, from the chroma targets the render samples.
+    pub(super) cells: Option<super::cells::Cells>,
     protect_fringes: bool,
     protect_points: bool,
 }

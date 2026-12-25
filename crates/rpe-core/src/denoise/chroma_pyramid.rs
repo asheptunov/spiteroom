@@ -3,6 +3,7 @@
 //! vivid-to-neutral boundaries as well as luminance edges, while preserving
 //! flat-background chroma denoising and 1:1 crop == full-export identity.
 use super::{
+    cells::{straddle_at, Cells},
     chroma::{chroma_variance, Tuning},
     is_cancelled,
     xtrans::guide_axis,
@@ -12,7 +13,7 @@ use crate::render::smoothstep;
 use rayon::prelude::*;
 
 #[path = "defringe.rs"]
-mod defringe;
+pub(super) mod defringe;
 
 /// Compute the sequence of `(step, blend_fraction)` à-trous levels matching the
 /// spatial variance of two cascaded radius-`r` box filters (`(2/3) * r * (r + 1)`).
@@ -44,13 +45,10 @@ fn straddle_1d(a: f32, m: f32, b: f32) -> f32 {
     }
 }
 
-/// Purity in `[0.0, 1.0]` of quarter-res cell `(i, j)`. A `4×4` cell that
-/// straddles a sharp luminance or chroma edge sits strictly between opposing
-/// neighbors along an axis or diagonal, so its block mean mixes both sides
-/// and gets suppressed (#647). Pure interior cells and 1-cell thin features
-/// have `straddle == 0` and return `1.0`.
+/// How far cell `(i, j)` sits between opposing neighbors, squared, as
+/// `[luminance, chroma]`. See [`cell_purity`].
 #[inline]
-pub(super) fn cell_purity(p: &DenoisePlanes, i: usize, j: usize, y_inv: f32, c_inv: f32) -> f32 {
+pub(super) fn straddle(p: &DenoisePlanes, i: usize, j: usize) -> [f32; 2] {
     let w = p.qw;
     let h = p.qh;
     let k = j * w + i;
@@ -78,6 +76,21 @@ pub(super) fn cell_purity(p: &DenoisePlanes, i: usize, j: usize, y_inv: f32, c_i
         check(k - w - 1, k + w + 1);
         check(k - w + 1, k + w - 1);
     }
+    [s_y, s_c]
+}
+
+/// Purity in `[0.0, 1.0]` of quarter-res cell `(i, j)`. A `4×4` cell that
+/// straddles a sharp luminance or chroma edge sits strictly between opposing
+/// neighbors along an axis or diagonal, so its block mean mixes both sides
+/// and gets suppressed (#647). Pure interior cells and 1-cell thin features
+/// have `straddle == 0` and return `1.0`.
+#[inline]
+pub(super) fn cell_purity(p: &DenoisePlanes, i: usize, j: usize, y_inv: f32, c_inv: f32) -> f32 {
+    purity(straddle(p, i, j), y_inv, c_inv)
+}
+
+#[inline]
+pub(super) fn purity([s_y, s_c]: [f32; 2], y_inv: f32, c_inv: f32) -> f32 {
     let wy = 1.0 - smoothstep(0.35, 2.25, s_y * y_inv);
     let wc = 1.0 - smoothstep(0.35, 2.25, s_c * c_inv);
     wy * wc
@@ -193,7 +206,7 @@ pub(super) fn filter(
 }
 
 /// Build and attach the cached (at default smoothness) or row-trimmed chroma
-/// pyramid target onto `pass`.
+/// pyramid target onto `pass`, with what its pixels need to know per cell.
 pub(super) fn attach(
     pass: &mut DenoiseApply<'_>,
     iso: Option<u32>,
@@ -243,6 +256,10 @@ pub(super) fn attach(
             cancel,
         )?)
     });
+    let cells = Cells::build(pass.planes, pass.color_planes(), cancel)?;
+    if let Some(guard) = pass.edge_guard.as_mut() {
+        guard.cells = Some(cells);
+    }
     Some(())
 }
 
@@ -250,8 +267,10 @@ pub(super) fn attach(
 /// a native pixel. Matches plain bilinear on flat regions and stops 1–3 px
 /// bilinear chroma bleeding across sharp isoluminant or luminance borders.
 #[inline]
+#[allow(clippy::too_many_arguments)]
 pub(super) fn sample_bilateral(
     p: &DenoisePlanes,
+    cells: Option<&Cells>,
     planes: [&[f32]; 2],
     x: usize,
     y: usize,
@@ -302,7 +321,7 @@ pub(super) fn sample_bilateral(
         let row = j * p.qw;
         for i in ix.saturating_sub(1)..=(ix + 1).min(p.qw - 1) {
             let k = row + i;
-            let wp = 0.08 + 0.92 * cell_purity(p, i, j, y_inv, c_inv);
+            let wp = 0.08 + 0.92 * purity(straddle_at(cells, p, i, j), y_inv, c_inv);
             let ws = (1.0 + 1.5 * ((i as f32 - u).powi(2) + dv2)).recip();
             let dy_n = (p.y[k] - l).powi(2) * y_inv;
             let pr = planes[0][k];
@@ -339,6 +358,7 @@ pub(super) fn apply_guard(
     let base_t = if guard.smooth_halo_guard {
         sample_bilateral(
             p,
+            guard.cells.as_ref(),
             planes,
             xy.0,
             xy.1,
@@ -352,7 +372,16 @@ pub(super) fn apply_guard(
     let aligned = guard.align_target(p, xy, raw_c[0], planes, base_t);
     let refined = guard.refine(p, (xy.0 - p.x0, xy.1 - p.y0), raw_c, aligned);
     if guard.smooth_halo_guard {
-        defringe::clamp_edge_fringe(p, planes, xy.0, xy.1, raw_c[0], refined)
+        let ix = ((xy.0 - p.x0) / super::SCALE).min(p.qw - 1);
+        let iy = ((xy.1 - p.y0) / super::SCALE).min(p.qh - 1);
+        match &guard.cells {
+            Some(cells) => cells
+                .fringe(iy * p.qw + ix)
+                .map_or(refined, |f| f.clamp(raw_c[0], refined)),
+            None => {
+                defringe::cell(p, planes, ix, iy).map_or(refined, |f| f.clamp(raw_c[0], refined))
+            }
+        }
     } else {
         refined
     }

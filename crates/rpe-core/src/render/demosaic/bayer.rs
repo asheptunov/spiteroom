@@ -289,19 +289,24 @@ pub(super) fn fill(
             let green = fill_green(frame, &data, &pv, gains, dims);
             let [fc_r, fc_b] = fill_color_diffs(frame, &data, &green, gains, dims);
 
+            let mut checks = chroma::RowChecks::default();
             for (v, row) in rows.chunks_mut(w).enumerate() {
                 if is_cancelled(cancel) {
                     return None;
                 }
+                let row_start = (v + PAD) * pitch + PAD;
+                checks.fill(&data, &green, [&fc_r, &fc_b], (row_start, w, pitch));
                 let sy = by0 + v;
                 for (u, pixel) in row.iter_mut().enumerate() {
-                    let i = (v + PAD) * pitch + u + PAD;
+                    let i = row_start + u;
                     let c0 = data[i];
                     let sx = x0 + u;
                     let own = plane_at(frame, sx, sy);
-                    let (dr, db) = chroma::refine_pixel(&data, &green, &fc_r, &fc_b, i, pitch);
+                    let (dr, db) =
+                        chroma::refine_pixel(&data, &green, &fc_r, &fc_b, i, pitch, (&checks, u));
                     let mut fl = [0.0f32; 3];
-                    for dy in -1isize..=1 {
+                    let rows_around = if checks.negative[u] { -1isize..2 } else { 0..0 };
+                    for dy in rows_around {
                         for dx in -1isize..=1 {
                             let val = data[i.wrapping_add_signed(dy * p + dx)];
                             if val != OUTSIDE && val < 0. {
