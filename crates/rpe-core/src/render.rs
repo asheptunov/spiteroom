@@ -2618,7 +2618,12 @@ impl<'a> DisplayPipeline<'a> {
             settings.dcp_camera_tone && dcp.as_ref().is_some_and(|p| !p.prepared.has_tone_curve());
         let mut profile_tone = None;
         if camera_tone {
-            let curve = MonotoneSpline::new(&BASE_CURVE_XS, &calib.base_curve);
+            let knots = if calib.base_curve == Calibration::default().base_curve {
+                &crate::calibration::DCP_DEFAULT_BASE_CURVE
+            } else {
+                &calib.base_curve
+            };
+            let curve = MonotoneSpline::new(&BASE_CURVE_XS, knots);
             if settings.process_version == ProcessVersion::V2 && settings.dcp_preserve_hue {
                 profile_tone = Some(profile_tone::HueCurve::new(&curve));
             } else {

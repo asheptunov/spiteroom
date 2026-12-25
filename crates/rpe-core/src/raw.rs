@@ -77,13 +77,6 @@ impl DecodedRaw {
         self.as_shot_estimate.lens_opcodes.as_ref()
     }
 
-    /// Does this edit move or brighten pixels with the DNG's lens profile?
-    pub fn corrects_lens(&self, edit: &crate::DevelopSettings) -> bool {
-        edit.process_version == crate::ProcessVersion::V2
-            && edit.dng_lens_correction
-            && self.lens_opcodes().is_some()
-    }
-
     /// The `(temperature K, tint)` the as-shot white balance reads as through
     /// the CCT model inversion ([`crate::color::estimate_temp_tint`]),
     /// computed once per image and cached.

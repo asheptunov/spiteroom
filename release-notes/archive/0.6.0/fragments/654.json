@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "id": "654",
+  "section": "Changed",
+  "area": "Develop",
+  "surface": "app",
+  "platforms": [
+    "all"
+  ],
+  "summary": "In V2, camera profiles preserve brighter highlight detail and open up deep shadows, while high positive Vibrance keeps bright neutral textures calmer."
+}

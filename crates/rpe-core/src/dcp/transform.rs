@@ -213,7 +213,17 @@ impl<'a> CameraTransform<'a> {
             } else {
                 LookRange::Extended
             };
-            shoulder.map_or(range, LookRange::Camera)
+            shoulder.map_or(range, |[knee, softness]| {
+                // Keep the rational shoulder asymptote `knee + 1/softness <= 1`
+                // so finite vignette-lifted highlights roll smoothly below 1.0
+                // instead of hard-clipping before XMP look pullback curves (#649).
+                let softness = if softness > 0.0 && knee < 1.0 {
+                    softness.max((1.0 - knee).recip())
+                } else {
+                    softness
+                };
+                LookRange::Camera([knee, softness])
+            })
         };
     }
 

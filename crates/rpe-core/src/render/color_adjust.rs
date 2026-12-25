@@ -81,12 +81,15 @@ impl LinearColor {
             let d = 1.0 - rest;
             let v = self.vibrance / 100.0;
             // Calm deep linear shadows so faint sensor/fur casts do not explode
-            // into red/pink blotches at high positive Vibrance (#631).
+            // into red/pink blotches at high positive Vibrance (#631), and
+            // taper bright lit tones so high-ISO fur highlights stay natural (#649).
             let shadow_w = 0.22 + 0.78 * smoothstep(0.0, 0.06, y);
+            let hi_w = 1.0 - 0.30 * smoothstep(0.20, 0.75, y);
+            let luma_w = shadow_w * hi_w;
             let p = if self.smooth {
-                1.0 + (0.40 * v + 2.35 * v * v) * (1.0 - 0.72 * warm) * shadow_w
+                1.0 + (0.40 * v + 2.35 * v * v) * (1.0 - 0.72 * warm) * luma_w
             } else {
-                1.0 + (0.45 * v + 2.25 * v * v) * (1.0 - 0.65 * warm) * shadow_w
+                1.0 + (0.45 * v + 2.25 * v * v) * (1.0 - 0.65 * warm) * luma_w
             };
             if d > 1e-5 {
                 (1.0 - rest.powf(p)) / d
