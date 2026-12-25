@@ -4,7 +4,7 @@
   "subject": {
     "kind": "changelog",
     "id": "0.6.0",
-    "sha256": "94f20306b29e85002e32c0ea84cd6d8e521012f656662ce755ba13f816ce77f3"
+    "sha256": "22e5873744e51c375958e8cfaf9995ae13ac834315ade4607a859bb4fa6bbd3d"
   },
   "reviewed_entries": [
     "0.6.0/added/1",
@@ -25,6 +25,7 @@
     "0.6.0/added/16",
     "0.6.0/added/17",
     "0.6.0/added/18",
+    "0.6.0/added/19",
     "0.6.0/changed/1",
     "0.6.0/changed/2",
     "0.6.0/fixed/1",

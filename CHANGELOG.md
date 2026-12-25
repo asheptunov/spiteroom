@@ -20,6 +20,7 @@ No user-facing changes yet.
 - Develop: In V2, turn on Adaptive Dehaze to bring out distant detail with less darkening in clear areas, or to add haze while preserving bright detail.
 - Develop: In V2, turn on Recover fine detail to reduce false color along fine edges in Bayer and X-Trans RAW photos.
 - Develop: In V2, turn on Precision sharpening to bring out fine detail with fewer halos.
+- Develop: Switching to V2 applies the lens profile embedded in some DNGs, correcting distortion, color fringing and dark corners.
 - Develop: In V2, turn on Blend Local Noise to increase a mask’s noise reduction gradually without fading its other adjustments.
 - Develop: In V2, Saturation and Vibrance change colors while keeping subjects closer to their original brightness.
 - Develop: In V2 with the Camera default profile, turn on Smooth Vibrance for gentler color boosts across the photo or inside a mask.
