@@ -120,7 +120,13 @@ fn mask_and_global_color_agree_and_crop_the_same_near_black() {
         local.masks.push(mask);
         let render = |s: &DevelopSettings, p| cpu.render(&raw, s, &p).unwrap().image;
         let full = render(&global, RenderParams::full());
-        let old = render(&prior(&global), RenderParams::full());
+        // Anchor the unaligned reference on the legacy integer filter (same as
+        // `color_keeps_a_constant_tint_across_a_step_in_either_direction`),
+        // since the `#647` purity-weighted upsampler also cuts the cast even
+        // with X-Trans alignment disabled.
+        let mut legacy = prior(&global);
+        legacy.smooth_color_steps = false;
+        let old = render(&legacy, RenderParams::full());
         let peak = |img: &RenderedImage| {
             (32..H - 32)
                 .flat_map(|y| {

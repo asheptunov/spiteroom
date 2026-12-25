@@ -411,9 +411,7 @@ fn cell_purity_suppresses_mixed_boundary_cells_and_keeps_pure_sides_and_thin_lin
                 for dx in 0..4 {
                     let px = x + dx;
                     let py = y + dy;
-                    let rgb = if py >= 48 && py < 52 {
-                        [0.75, 0.72, 0.08]
-                    } else if px >= 30 {
+                    let rgb = if (48..52).contains(&py) || px >= 30 {
                         [0.75, 0.72, 0.08]
                     } else {
                         [0.10, 0.10, 0.10]

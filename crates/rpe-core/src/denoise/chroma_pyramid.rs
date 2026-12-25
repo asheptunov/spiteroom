@@ -75,8 +75,8 @@ pub(super) fn cell_purity(p: &DenoisePlanes, i: usize, j: usize, y_inv: f32, c_i
         check(k - w - 1, k + w + 1);
         check(k - w + 1, k + w - 1);
     }
-    let wy = 1.0 - smoothstep(0.15, 0.75, s_y * y_inv);
-    let wc = 1.0 - smoothstep(0.15, 0.75, s_c * c_inv);
+    let wy = 1.0 - smoothstep(0.35, 2.25, s_y * y_inv);
+    let wc = 1.0 - smoothstep(0.35, 2.25, s_c * c_inv);
     wy * wc
 }
 
@@ -167,7 +167,7 @@ pub(super) fn filter(
                             let spatial = if i == 1 || j == 1 { 0.125 } else { 0.0625 };
                             let wy = 1.0 - smoothstep(1.0, 4.0, y_scale * dy * dy);
                             let wc = 1.0 - smoothstep(1.0, 4.0, c_scale * (dr * dr + db * db));
-                            let wt = spatial * purity[idx] * wy * wc;
+                            let wt = spatial * (0.20 + 0.80 * purity[idx]) * wy * wc;
                             dr_sum += wt * dr;
                             db_sum += wt * db;
                         }
@@ -268,14 +268,15 @@ pub(super) fn sample_bilateral(
         span_y = span_y.max((p.y[k] - y0).powi(2));
         span_c = span_c.max((planes[0][k] - r0).powi(2) + (planes[1][k] - b0).powi(2));
     }
-    if span_y <= 0.25 * y_lim && span_c <= 0.25 * c_lim {
+    let y_inv = y_lim.recip();
+    let c_inv = c_lim.recip();
+    let edge_t = smoothstep(0.25, 1.0, (span_y * y_inv).max(span_c * c_inv));
+    if edge_t <= 0.0 {
         return fallback;
     }
     // Search a 3×3 quarter-res neighborhood and reject edge-straddling cells
     // whose 4×4 mean mixes both sides (#647). Pure-side cells 1 step away then
     // supply clean denoised chroma right up to the boundary.
-    let y_inv = y_lim.recip();
-    let c_inv = c_lim.recip();
     let u = (rx as f32 - 1.5) / super::SCALE as f32;
     let v = (ry as f32 - 1.5) / super::SCALE as f32;
     let ix = (rx / super::SCALE).min(p.qw - 1);
@@ -289,7 +290,7 @@ pub(super) fn sample_bilateral(
         let row = j * p.qw;
         for i in ix.saturating_sub(1)..=(ix + 1).min(p.qw - 1) {
             let k = row + i;
-            let wp = 0.03 + 0.97 * cell_purity(p, i, j, y_inv, c_inv);
+            let wp = 0.08 + 0.92 * cell_purity(p, i, j, y_inv, c_inv);
             let ws = (1.0 + 1.5 * ((i as f32 - u).powi(2) + dv2)).recip();
             let dy_n = (p.y[k] - l).powi(2) * y_inv;
             let pr = planes[0][k];
@@ -304,7 +305,11 @@ pub(super) fn sample_bilateral(
         }
     }
     if w_sum > 1e-12 {
-        [sum_r / w_sum, sum_b / w_sum]
+        let [tr, tb] = [sum_r / w_sum, sum_b / w_sum];
+        [
+            fallback[0] + edge_t * (tr - fallback[0]),
+            fallback[1] + edge_t * (tb - fallback[1]),
+        ]
     } else {
         fallback
     }

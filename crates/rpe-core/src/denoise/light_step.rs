@@ -27,8 +27,8 @@ fn local_support(
     let mut power = 0.;
     let mut different = 0.;
     let lp = l.max(0.0);
-    let y_inv = ((0.10 * lp + 0.004).powi(2) + 0.5 * noise).recip();
-    let c_inv = ((0.018 + 0.075 * lp).powi(2) + 24.0 * noise).recip();
+    let y_inv = threshold.recip();
+    let c_inv = ((0.018 + 0.075 * lp).powi(2) + 36.0 * noise).recip();
     for j in iy.saturating_sub(2)..=(iy + 2).min(p.qh - 1) {
         let wy = (1. - d2(j as f32, v) / 6.25).max(0.);
         for i in ix.saturating_sub(2)..=(ix + 2).min(p.qw - 1) {
