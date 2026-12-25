@@ -16,6 +16,7 @@ mod spread;
 mod stronger;
 mod xtrans;
 pub(crate) use chroma::{chroma_sensitivity, chroma_variance, Tuning as ChromaTuning};
+pub(crate) use chroma_pyramid::defringe::project_nonneg;
 pub(crate) use guided::guided_filter;
 use guided::guided_pair;
 pub(crate) use noise_model::NoiseModel;
@@ -76,10 +77,7 @@ impl DenoisePlanes {
         self.noise = noise;
     }
 
-    /// Build raw planes and exact legacy Color-25 targets for `roi` (mosaic
-    /// coords). `sample` block-averages linear camera RGB at a mosaic position;
-    /// `wb` is the as-shot `[r, b]` gain relative to green. `None` means the
-    /// work was cancelled.
+    /// Build raw planes and exact legacy Color-25 targets for `roi`. `None` on cancel.
     pub(crate) fn build(
         roi: (usize, usize, usize, usize),
         wb: [f32; 2],
@@ -143,8 +141,7 @@ impl DenoisePlanes {
 
     #[inline]
     fn sample_planes<const N: usize>(&self, planes: [&[f32]; N], x: usize, y: usize) -> [f32; N] {
-        // Plane sample (i, j) is the mean of full-res pixels
-        // [4i, 4i+3] × [4j, 4j+3], centered at (4i + 1.5, 4j + 1.5).
+        // Plane sample (i, j) averages [4i..4i+4] × [4j..4j+4], centered at +1.5.
         let (i0, i1, fu) = xtrans::guide_axis(x - self.x0, self.qw);
         let (j0, j1, fv) = xtrans::guide_axis(y - self.y0, self.qh);
         planes.map(|plane| {
@@ -244,10 +241,7 @@ impl<'a> DenoiseApply<'a> {
         })
     }
 
-    /// With full Color correction, blend a negative sample p from black
-    /// toward the denoised endpoint. Subtracting the weighted DCT delta
-    /// b*D later gives max(0, b*p - b*D) = b*max(0, p-D). As Color tends
-    /// to zero, retain the original signed sample for the Luma-only path.
+    /// Blend signed samples toward the denoised endpoint while Luma NR is active.
     pub(crate) fn blend_signed_color(&mut self, blend: f32) {
         self.negative_weight = 1. - self.color_strength * (1. - blend);
     }
@@ -263,8 +257,14 @@ impl<'a> DenoiseApply<'a> {
         let mut cam = cam;
         if self.color_amount > 0.0 && self.color_strength > 0.0 {
             let [cr_plane, cb_plane] = self.color_planes();
-            let [cr, cb] = p.sample_planes([cr_plane, cb_plane], x, y);
-
+            let y_bar = self.y_bar_plane();
+            let bilinear = match y_bar {
+                Some(yb) => p.sample_planes([cr_plane, cb_plane, yb], x, y),
+                None => {
+                    let [cr, cb] = p.sample_planes([cr_plane, cb_plane], x, y);
+                    [cr, cb, 0.0]
+                }
+            };
             let (rn, bn) = (cam[0] * p.wb[0], cam[2] * p.wb[1]);
             let y_pix = (rn + 2.0 * cam[1] + bn) / 4.0;
             let [cr, cb] = match &self.edge_guard {
@@ -274,9 +274,10 @@ impl<'a> DenoiseApply<'a> {
                     (x, y),
                     [y_pix, rn - y_pix, bn - y_pix],
                     [cr_plane, cb_plane],
-                    [cr, cb],
+                    y_bar,
+                    bilinear,
                 ),
-                None => [cr, cb],
+                None => [bilinear[0], bilinear[1]],
             };
             let smoothed = [
                 (y_pix + cr) / p.wb[0],
@@ -285,10 +286,16 @@ impl<'a> DenoiseApply<'a> {
             ];
             let s = self.color_strength;
             cam = std::array::from_fn(|i| cam[i] + (smoothed[i] - cam[i]) * s);
-            if self.negative_weight == 0. {
-                cam = cam.map(|v| v.max(0.));
-            } else if self.negative_weight < 1. {
-                cam = cam.map(|v| if v < 0. { v * self.negative_weight } else { v });
+            if self.negative_weight < 1. {
+                if self.preserves_hue_on_clamp() {
+                    let clamped = project_nonneg(cam, p.wb);
+                    let w = self.negative_weight;
+                    cam = std::array::from_fn(|i| clamped[i] + (cam[i] - clamped[i]) * w);
+                } else if self.negative_weight == 0. {
+                    cam = cam.map(|v| v.max(0.));
+                } else {
+                    cam = cam.map(|v| if v < 0. { v * self.negative_weight } else { v });
+                }
             }
         }
 
@@ -346,8 +353,7 @@ pub(crate) fn box_blur(
     if is_cancelled(cancel) {
         return None;
     }
-    // Vertical pass: one running window of column sums, slid down the rows —
-    // sequential but cache-friendly (row-major adds/removes whole rows).
+    // Vertical pass: slide a running column-sum window down the rows.
     let mut out = vec![0.0f32; w * h];
     let mut acc = vec![0.0f32; w];
     let mut cnt = 0usize;

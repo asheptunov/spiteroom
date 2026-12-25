@@ -198,10 +198,10 @@ fn same_side_evidence_survives_crossing_the_noise_floor_and_the_end_of_the_fade(
                 .unwrap()
                 .tune_color(Some(8000), tuning, &c, None)
                 .unwrap();
-        pass.stronger = Some(Arc::new([
+        pass.stronger = Some(Arc::new(super::super::stronger::Targets::pair([
             vec![target(ratio); p.y.len()],
             vec![0.; p.y.len()],
-        ]));
+        ])));
         pass.apply(18, 18, [l + 0.32, l - 0.16, l])[0]
     };
     let delta = |c, smooth| draw(c, 1.0001, smooth) - draw(c, 0.9999, smooth);

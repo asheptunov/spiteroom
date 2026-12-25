@@ -64,7 +64,7 @@ fn effective_radius_and_epsilon_are_both_part_of_the_key() {
             None,
         )
         .unwrap();
-        assert!(first[idx]
+        assert!(first.chroma[idx]
             .iter()
             .zip(direct)
             .all(|(a, b)| a.to_bits() == b.to_bits()));
@@ -169,10 +169,17 @@ fn default_bypass_and_deep_clone_require_only_the_base_guide() {
     let cache = Cache::default();
     let oversized = cache
         .get_or_build(Key::new(1., 0.01, 0.), true, None, || {
-            Some([Vec::with_capacity(max + 1), Vec::with_capacity(max)])
+            Some(Targets::pair([
+                Vec::with_capacity(max + 1),
+                Vec::with_capacity(max),
+            ]))
         })
         .unwrap();
     assert_eq!(Arc::strong_count(&oversized), 1);
+    // Three-plane 50 MP pyramid (~37.5 MiB) fits under PYRAMID_LIMIT (48 MiB).
+    let mp50_quarter = (8640 / 4) * (5760 / 4);
+    assert!(fits_limit(&[mp50_quarter; 3], PYRAMID_LIMIT));
+    assert!(!fits_limit(&[mp50_quarter; 3], LIMIT));
 }
 
 #[test]
@@ -211,7 +218,7 @@ fn cancelled_or_incomplete_replacements_never_displace_a_valid_pair() {
         |r, build| cache.get_or_build(Key::new(r as f32, 0.002, 0.), true, Some(&cancel), build);
     let initial = cache
         .get_or_build(Key::new(4., 0.002, 0.), true, None, || {
-            Some([vec![1.], vec![2.]])
+            Some(Targets::pair([vec![1.], vec![2.]]))
         })
         .unwrap();
     assert!(cache
@@ -219,7 +226,7 @@ fn cancelled_or_incomplete_replacements_never_displace_a_valid_pair() {
         .is_none());
     assert!(fetch(6, || {
         cancel.store(true, Ordering::Relaxed);
-        Some([vec![3.], vec![4.]])
+        Some(Targets::pair([vec![3.], vec![4.]]))
     })
     .is_none());
     assert!(cache
@@ -246,7 +253,7 @@ fn parallel_readers_keep_their_exact_pairs_across_replacement() {
                 .get_or_build(Key::new(radius as f32, 0.01, 0.), true, None, || {
                     // Both misses can make progress without holding the slot lock.
                     both.wait();
-                    Some([vec![radius as f32], vec![1.]])
+                    Some(Targets::pair([vec![radius as f32], vec![1.]]))
                 })
                 .unwrap()
         };
@@ -255,17 +262,17 @@ fn parallel_readers_keep_their_exact_pairs_across_replacement() {
             let second = run(other);
             (first.join().unwrap(), second)
         });
-        assert_eq!(a[0], [3.]);
-        assert_eq!(b[0], [other as f32]);
+        assert_eq!(a.chroma[0], [3.]);
+        assert_eq!(b.chroma[0], [other as f32]);
         assert_eq!(Arc::ptr_eq(&a, &b), other == 3);
         let replace = cache
             .get_or_build(Key::new(7., 0.001, 0.), true, None, || {
-                Some([vec![0.], vec![0.]])
+                Some(Targets::pair([vec![0.], vec![0.]]))
             })
             .unwrap();
         assert_eq!(Arc::strong_count(&replace), 2);
-        assert_eq!(a[0], [3.]);
-        assert_eq!(b[0], [other as f32]);
+        assert_eq!(a.chroma[0], [3.]);
+        assert_eq!(b.chroma[0], [other as f32]);
     }
 }
 
@@ -284,7 +291,7 @@ fn temporary_targets_stop_after_the_last_tap_without_changing_a_bit() {
             let run = |s| p.stronger_target(radius, 0.0002, s, 0.9, None).unwrap();
             let full = run(p.full(false));
             let short = run(scope);
-            for (a, b) in full.iter().zip(short.iter()) {
+            for (a, b) in full.chroma.iter().zip(short.chroma.iter()) {
                 assert_eq!(b.len(), scope.rows * p.qw);
                 if bottom < 40 {
                     assert!(b.capacity() < a.capacity());
@@ -330,10 +337,11 @@ fn smoothness_and_transition_share_full_primary_across_pans() {
         let last = run(p.scope(true, 99));
         if let Some(weak) = retained {
             let pair = weak.upgrade().expect("pan must reuse the global pair");
-            assert_eq!(pair[0].len(), p.y.len());
+            assert_eq!(pair.chroma[0].len(), p.y.len());
         }
         assert!(
-            first.stronger.as_ref().unwrap()[0].len() < last.stronger.as_ref().unwrap()[0].len()
+            first.stronger.as_ref().unwrap().chroma[0].len()
+                < last.stronger.as_ref().unwrap().chroma[0].len()
         );
         for y in 0..21 {
             for x in 0..147 {
@@ -367,13 +375,19 @@ fn chroma_pyramid_reuses_global_cache_trims_smoothness_and_stops_on_cancel() {
     let retained = p.retained_color();
     let b = run(60., 50., p.scope(true, 99));
     let cached = retained.upgrade().expect("pan reuses cached pyramid");
-    assert_eq!(cached[0].len(), p.y.len());
+    assert_eq!(cached.chroma[0].len(), p.y.len());
+    assert_eq!(cached.y_bar.as_ref().unwrap().len(), p.y.len());
+    assert_eq!(p.retained_bytes(), 8 * p.y.len() * size_of::<f32>());
     assert!(Arc::ptr_eq(a.stronger.as_ref().unwrap(), &cached));
     assert!(Arc::ptr_eq(b.stronger.as_ref().unwrap(), &cached));
     // Non-neutral smoothness trims rows without displacing the global cache.
     let s1 = run(60., 80., p.scope(true, 21));
     let s2 = run(60., 80., p.scope(true, 99));
-    assert!(s1.stronger.as_ref().unwrap()[0].len() < s2.stronger.as_ref().unwrap()[0].len());
+    assert!(
+        s1.stronger.as_ref().unwrap().chroma[0].len()
+            < s2.stronger.as_ref().unwrap().chroma[0].len()
+    );
+    assert!(s1.stronger.as_ref().unwrap().y_bar.is_some());
     assert!(retained.upgrade().is_some());
     for y in 0..21 {
         for x in 0..147 {
@@ -537,5 +551,122 @@ fn high_iso_coarse_pyramid_clears_medium_scale_mottle_over_textured_luma() {
     assert!(
         hi_iso < 0.008 && hi_iso < lo_iso * 0.65,
         "high-ISO coarse pyramid should smooth 16px mottle: hi_iso={hi_iso} lo_iso={lo_iso}"
+    );
+}
+
+#[test]
+fn y_bar_scaling_suppresses_bright_to_dark_halo_and_preserves_flat_saturation() {
+    let c = Calibration::default();
+    let mut edit = DevelopSettings::default();
+    assert!(edit.upgrade_process());
+
+    // 1. Bright saturated yellow disc (r=20 px) inside dark neutral surround at ISO 12800.
+    let mut p = DenoisePlanes::build(
+        (0, 0, 128, 128),
+        [1.0, 1.0],
+        &c,
+        |x, y| {
+            let mut sum = [0.0f32; 3];
+            for dy in 0..4 {
+                for dx in 0..4 {
+                    let fx = (x + dx) as f32 - 64.0;
+                    let fy = (y + dy) as f32 - 64.0;
+                    let rgb = if fx * fx + fy * fy <= 20.0 * 20.0 {
+                        [0.55, 0.36, 0.04]
+                    } else {
+                        [0.008, 0.008, 0.008]
+                    };
+                    for ch in 0..3 {
+                        sum[ch] += rgb[ch] / 16.0;
+                    }
+                }
+            }
+            sum
+        },
+        None,
+    )
+    .unwrap();
+    p.set_noise_model(crate::denoise::NoiseModel::from_iso(Some(12800)));
+    let tuning = ChromaTuning::new(&edit, None);
+    let pass = DenoiseApply::prepare_scoped(&p, 25., 0., &c, p.full(false), tuning.filter, None)
+        .unwrap()
+        .tune_color(Some(12800), tuning, &c, None)
+        .unwrap();
+    // Dark neutral eyeliner pixels 2..5 px outside the bright yellow disc must stay
+    // tightly bounded instead of glowing bright red with clipped blue.
+    for x in 86..90 {
+        let out = pass.apply_relative(x, 64, [0.008, 0.008, 0.008]);
+        let spread = (out[0] - out[2]).abs().max((out[0] - out[1]).abs());
+        assert!(
+            spread < 0.014,
+            "bright-to-dark chroma halo at x={x}: out={out:?} spread={spread:.4}"
+        );
+    }
+
+    // 2. Flat noisy saturated patch (sigma/Y ~ 0.45): 1.5*sigma dead zone must
+    //    keep mean chroma loss <= 2%.
+    let base_rgb = [0.16f32, 0.10, 0.04];
+    let base_y = (base_rgb[0] + 2.0 * base_rgb[1] + base_rgb[2]) * 0.25;
+    let base_cr = base_rgb[0] - base_y;
+    let base_cb = base_rgb[2] - base_y;
+    let base_mag = (base_cr * base_cr + base_cb * base_cb).sqrt();
+    let model = crate::denoise::NoiseModel::from_iso(Some(12800));
+    let sig = model.sigma(base_y);
+    let noisy_px = |x: usize, y: usize| -> [f32; 3] {
+        let mut s = (x as u32).wrapping_mul(73_856_093) ^ (y as u32).wrapping_mul(19_349_663);
+        let mut g = || {
+            let mut acc = 0.0f32;
+            for _ in 0..4 {
+                s = s.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                acc += ((s >> 8) as f32) / (1u32 << 24) as f32 - 0.5;
+            }
+            acc * (12.0f32 / 4.0).sqrt() * sig
+        };
+        [base_rgb[0] + g(), base_rgb[1] + g(), base_rgb[2] + g()]
+    };
+    let mut fp = DenoisePlanes::build(
+        (0, 0, 96, 96),
+        [1.0, 1.0],
+        &c,
+        |x, y| {
+            let mut sum = [0.0f32; 3];
+            for dy in 0..4 {
+                for dx in 0..4 {
+                    let rgb = noisy_px(x + dx, y + dy);
+                    for ch in 0..3 {
+                        sum[ch] += rgb[ch] / 16.0;
+                    }
+                }
+            }
+            sum
+        },
+        None,
+    )
+    .unwrap();
+    fp.set_noise_model(model);
+    let tuning2 = ChromaTuning::new(&edit, None);
+    let fpass =
+        DenoiseApply::prepare_scoped(&fp, 25., 0., &c, fp.full(false), tuning2.filter, None)
+            .unwrap()
+            .tune_color(Some(12800), tuning2, &c, None)
+            .unwrap();
+    let (mut sum_cr, mut sum_cb, mut cnt) = (0.0f32, 0.0f32, 0usize);
+    for y in 16..80 {
+        for x in 16..80 {
+            let out = fpass.apply_relative(x, y, noisy_px(x, y));
+            let y_out = (out[0] + 2.0 * out[1] + out[2]) * 0.25;
+            sum_cr += out[0] - y_out;
+            sum_cb += out[2] - y_out;
+            cnt += 1;
+        }
+    }
+    let mean_cr = sum_cr / cnt as f32;
+    let mean_cb = sum_cb / cnt as f32;
+    let out_mag = (mean_cr * mean_cr + mean_cb * mean_cb).sqrt();
+    let loss = 1.0 - out_mag / base_mag;
+    assert!(
+        loss <= 0.02,
+        "flat noisy color lost {:.2}% saturation (limit 2%): out_mag={out_mag:.5} base_mag={base_mag:.5}",
+        loss * 100.0
     );
 }
