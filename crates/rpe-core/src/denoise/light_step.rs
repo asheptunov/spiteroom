@@ -26,6 +26,9 @@ fn local_support(
     let mut sum = [0.; 2];
     let mut power = 0.;
     let mut different = 0.;
+    let lp = l.max(0.0);
+    let y_inv = threshold.recip();
+    let c_inv = ((0.018 + 0.075 * lp).powi(2) + 36.0 * noise).recip();
     for j in iy.saturating_sub(2)..=(iy + 2).min(p.qh - 1) {
         let wy = (1. - d2(j as f32, v) / 6.25).max(0.);
         for i in ix.saturating_sub(2)..=(ix + 2).min(p.qw - 1) {
@@ -33,12 +36,15 @@ fn local_support(
             let spatial = wy * (1. - d2(i as f32, u) / 6.25).max(0.);
             let error = d2(p.y[k], l) / threshold;
             different += spatial * (error - 1.).clamp(0., 1.);
-            let chroma_err = if smooth_halo {
-                (d2(p.raw_cr[k], cr) + d2(p.raw_cb[k], cb)) / (36. * noise)
+            let (chroma_err, wp) = if smooth_halo {
+                (
+                    (d2(p.raw_cr[k], cr) + d2(p.raw_cb[k], cb)) / (36. * noise),
+                    crate::denoise::chroma_pyramid::cell_purity(p, i, j, y_inv, c_inv),
+                )
             } else {
-                0.
+                (0., 1.)
             };
-            let w = spatial * (1. - error * 3.).max(0.).powi(2) * (1. - chroma_err).max(0.);
+            let w = spatial * wp * (1. - error * 3.).max(0.).powi(2) * (1. - chroma_err).max(0.);
             support += w;
             if need_power {
                 power += w * (p.raw_cr[k].powi(2) + p.raw_cb[k].powi(2));
