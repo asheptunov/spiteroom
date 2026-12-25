@@ -6,6 +6,7 @@ use crate::{CoreError, DecodedRaw, Result};
 use rayon::prelude::*;
 use std::sync::atomic::AtomicBool;
 
+mod bayer;
 mod flat;
 mod selection;
 pub use selection::supported;
@@ -297,7 +298,7 @@ fn fill_with_phases(
     // Both supported tiles are square. Specialize the inner loops once
     // so phase arithmetic and the Bayer path need no dynamic division.
     if frame.bayer {
-        fill_tiled::<2>(frame, raw, region, cam, cancel, phases)
+        bayer::fill(frame, raw, region, cam, cancel)
     } else {
         fill_tiled::<6>(frame, raw, region, cam, cancel, phases)
     }
