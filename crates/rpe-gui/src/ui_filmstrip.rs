@@ -7,6 +7,7 @@
 
 use super::*;
 use crate::edited_thumb::Tile;
+use crate::offscreen_cells::{Drawn, OffscreenCells};
 
 impl RpeApp {
     /// Bottom strip of thumbnails in library order (Lightroom's filmstrip):
@@ -52,11 +53,18 @@ impl RpeApp {
         // to, so loading proceeds immediately.
         let may_bulk_load = active.is_none() || self.preview_state.filmstrip().active_settled();
         let mut active_in_view = false;
+        let cell = egui::vec2(thumb_height * 1.4, thumb_height);
+        let cells = OffscreenCells::begin(ui.ctx(), "filmstrip", cell);
+        let Ok(mut cells) = cells.lock() else { return };
         ui.scope(|ui| {
             ui.style_mut().always_scroll_the_only_direction = true;
             egui::ScrollArea::horizontal().show(ui, |ui| {
                 ui.horizontal(|ui| {
-                    for id in &items {
+                    for (index, id) in items.iter().enumerate() {
+                        let is_active = active == Some(*id);
+                        if !is_active && cells.skip(ui, &items, index) {
+                            continue;
+                        }
                         let Some((name, rating, flag, label, version_count, edited)) =
                             self.assets.get(*id).map(|a| {
                                 (
@@ -73,10 +81,9 @@ impl RpeApp {
                         };
                         let (name, rating, flag, label, version_count) =
                             (&name, &rating, &flag, &label, &version_count);
-                        let is_active = active == Some(*id);
                         let is_selected = self.session.is_selected(*id);
-                        let cell = egui::vec2(thumb_height * 1.4, thumb_height);
-                        ui.vertical(|ui| {
+                        let mut busy = false;
+                        let drawn = ui.vertical(|ui| {
                             let tint = thumb_tint(*flag);
                             // Where this cell's thumbnail is about to be
                             // laid out. Known ahead of the widget because the
@@ -133,7 +140,13 @@ impl RpeApp {
                                 active_in_view = ui.clip_rect().contains_rect(resp.rect);
                                 if self.preview_state.filmstrip().scrolled() != Some(*id) {
                                     resp.scroll_to_me(Some(egui::Align::Center));
-                                    self.preview_state.filmstrip_mut().set_scrolled(Some(*id));
+                                    // Keep aiming until it arrives: cells drawn
+                                    // for the first time on the way can change
+                                    // size and move it.
+                                    if active_in_view || resp.rect.width() > ui.clip_rect().width()
+                                    {
+                                        self.preview_state.filmstrip_mut().set_scrolled(Some(*id));
+                                    }
                                 }
                             }
                             // Already in Develop: a filmstrip click only ever
@@ -147,6 +160,7 @@ impl RpeApp {
                             // selection, an unselected one acts alone without
                             // disturbing it, via `context_menu_targets`.
                             resp.context_menu(|ui| self.thumb_context_menu(ui, *id));
+                            busy = resp.has_focus() || resp.context_menu_opened();
                             // Rating stays visible at all times (#8 follow-up)
                             // rather than hover-only — it's the highest-value
                             // signal for culling from the filmstrip.
@@ -163,6 +177,8 @@ impl RpeApp {
                                 }
                             });
                         });
+                        let size = drawn.response.rect.size();
+                        cells.drew(*id, Drawn { size, busy });
                     }
                 });
             });
