@@ -30,8 +30,8 @@ impl Plane {
 }
 
 impl Neighborhood<'_> {
-    pub fn fit(&self, mean: f32, limit: f32, strength: f32) -> Option<Plane> {
-        if !self.enabled || mean >= 0.05 || self.left < 8 || self.top < 8 {
+    pub fn fit(&self, mean: f32, limit: f32, sigma: f32, strength: f32) -> Option<Plane> {
+        if !self.enabled || mean >= 0.06 || self.left < 8 || self.top < 8 {
             return None;
         }
         let x = self.left as usize - 8;
@@ -39,6 +39,7 @@ impl Neighborhood<'_> {
         if x + 24 > self.width || row + 24 > self.y.len() / self.width {
             return None;
         }
+        let scale = sigma.max(limit);
         // The middle 2×2 pixels of each 4×4 cell estimate its signal.
         // Also measure the residual against immediate neighbors. A clean
         // gradual transition can have high amplitude but little roughness.
@@ -53,7 +54,7 @@ impl Neighborhood<'_> {
                 let k = start + 4 * i;
                 let v = (y[k - w - 1] + y[k - w] + y[k - 1] + y[k]) * 0.25;
                 peak = peak.max((v - mean).abs());
-                if peak >= 2. * limit {
+                if peak >= 2.2 * scale {
                     return None;
                 }
                 *cell = v;
@@ -64,14 +65,15 @@ impl Neighborhood<'_> {
                 rough += (y[k] - nearby).powi(2);
             }
         }
-        // A fine repeating pattern can alias into apparently random
-        // changes on the coarse grid. Reject strong pixel-scale residuals.
-        let roughness = (rough / 36.).sqrt() / limit;
+        // Require measurable pixel-scale noise (reject clean gradual slopes)
+        // and reject high-contrast aliasing gratings above the noise scale.
+        let roughness = (rough / 36.).sqrt() / scale;
         let strength = strength
-            * smoothstep(0.030, 0.052, roughness)
-            * (1. - smoothstep(0.08, 0.20, roughness))
-            * (1. - smoothstep(1.25, 2., peak / limit))
-            * (1. - smoothstep(0.015, 0.05, mean));
+            * smoothstep(1.30, 1.95, sigma / limit)
+            * smoothstep(0.20, 0.45, roughness)
+            * (1. - smoothstep(1.30, 2.00, roughness))
+            * (1. - smoothstep(1.40, 2.20, peak / scale))
+            * (1. - smoothstep(0.020, 0.060, mean));
         if strength <= 0. {
             return None;
         }
@@ -87,12 +89,13 @@ impl Neighborhood<'_> {
                 xy += dx * dy;
             }
         }
-        let rms = ((xx + yy) / 50.).sqrt() / limit;
+        let rms = ((xx + yy) / 50.).sqrt() / scale;
         let coherence = ((xx - yy).powi(2) + 4. * xy * xy).sqrt() / (xx + yy).max(1e-16);
-        let weight = strength
-            * smoothstep(0.27, 0.415, rms)
-            * (1. - smoothstep(0.65, 0.98, rms))
-            * (1. - smoothstep(0.32, 0.65, coherence));
+        let weight = 0.80
+            * strength
+            * smoothstep(0.25, 0.45, rms)
+            * (1. - smoothstep(0.76, 1.08, rms))
+            * (1. - smoothstep(0.18, 0.40, coherence));
         // Σ x² = Σ y² = 1680 on this centered grid. Project a unit slope
         // onto the first cosine and the constant basis on the other axis.
         const SCALE: f32 = -18.22164 / 1680.;

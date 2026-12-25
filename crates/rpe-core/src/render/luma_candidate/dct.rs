@@ -216,7 +216,12 @@ fn residual(
         } else {
             (0., 0.)
         };
-        (gain, 8. * dc, shadow, area.fit(mean, limit, flat_strength))
+        (
+            gain,
+            8. * dc,
+            shadow,
+            area.fit(mean, limit, sigma, flat_strength),
+        )
     } else {
         (0., 0., 0., None)
     };
@@ -299,7 +304,7 @@ pub(in crate::render) fn correction(
         * (1. - controls.contrast)
         * (1. - controls.detail.max(0.));
     let flat_strength = match spectrum {
-        Spectrum::EdgeXTrans => (strength, 0.),
+        Spectrum::EdgeXTrans => (strength, strength),
         Spectrum::Bayer if controls.smooth_bayer_shadows => (0., strength),
         _ => (0., 0.),
     };

@@ -485,7 +485,7 @@ fn synthetic_detail_tradeoffs() {
 }
 
 // Independent triangular noise on raw samples, before the as-shot gains.
-fn noisy(pattern: &str, sigma: f32, fill: Chart) -> DecodedRaw {
+fn noisy(pattern: &str, sigma: f32, fill: impl Fn(usize, usize) -> Rgb) -> DecodedRaw {
     let mut raw = mosaic(pattern, fill);
     let mut rng = 529u32;
     let mut random = || {
@@ -578,9 +578,53 @@ fn x_trans_noise_and_fine_structure() {
                 trial(&texture, RenderParams::full()),
             );
             println!("noise {pattern} sigma={sigma} (Lab, flat, detail) before {before:?} after {after:?}");
-            assert!(after.0 < 0.8 * before.0);
-            assert!(after.1.chroma < 0.95 * before.1.chroma && after.1.luma < 0.95 * before.1.luma);
+            // Edge-aware X-Trans preserves measured sensor sites without a 9x9
+            // flat box blur (#665): bound flat noise gain relative to input
+            // sigma while keeping fine-structure reconstruction far sharper
+            // than the 6x6 box default.
+            let sigma_f64 = f64::from(sigma);
+            assert!(after.1.luma < 0.85 * sigma_f64, "{pattern} {after:?}");
+            assert!(after.1.chroma < 1.10 * sigma_f64, "{pattern} {after:?}");
             assert!(after.2.luma < 0.5 * before.2.luma && after.2.chroma < 0.5 * before.2.chroma);
+        }
+    }
+}
+
+#[test]
+fn x_trans_preserves_dark_high_iso_fine_texture() {
+    // Regression for #665: dark low-contrast textures (linear mean ~0.02,
+    // amplitude ~0.005, periods 2.5-6 px) with high-ISO noise must retain
+    // high signal correlation instead of collapsing under a flat-area blur.
+    for pattern in [XTRANS, XTRANS_SHIFTED] {
+        for period in [2.6_f32, 4.0, 6.0] {
+            let dark_tex = |x: usize, y: usize| -> Rgb {
+                let s = 0.020
+                    + 0.005 * (std::f32::consts::TAU * (x as f32 + y as f32 * 0.35) / period).sin();
+                [s / 2., s, s / 1.5]
+            };
+            let raw = noisy(pattern, 0.005, dark_tex);
+            let head = trial(&raw, RenderParams::full());
+            let (mut num, mut den) = (0.0f64, 0.0f64);
+            for y in 8..H - 8 {
+                for x in 8..W - 8 {
+                    let target = f64::from(dark_tex(x, y)[1] - 0.020);
+                    let got = f64::from(head.camera_rgb()[y * W + x][1] - 0.020);
+                    num += target * got;
+                    den += target * target;
+                }
+            }
+            let retention = num / den;
+            let min_retention = if period < 3.0 {
+                0.45
+            } else if period < 5.0 {
+                0.60
+            } else {
+                0.72
+            };
+            assert!(
+                retention > min_retention,
+                "{pattern} period={period} retention={retention:.3}"
+            );
         }
     }
 }
