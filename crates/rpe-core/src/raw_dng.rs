@@ -111,6 +111,15 @@ pub(super) fn lens_opcodes(
     })
 }
 
+impl super::DecodedRaw {
+    /// Does this edit move or brighten pixels with the DNG's lens profile?
+    pub fn corrects_lens(&self, edit: &crate::DevelopSettings) -> bool {
+        edit.process_version == crate::ProcessVersion::V2
+            && edit.dng_lens_correction
+            && self.lens_opcodes().is_some()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

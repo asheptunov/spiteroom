@@ -1065,7 +1065,7 @@ fn cmd_render(
     let plate = effective
         .ai_denoise
         .enabled
-        .then(|| denoise_render::plate(&renderer, &decoded, &params))
+        .then(|| denoise_render::plate(&renderer, &decoded, &params, &effective))
         .transpose()?;
     let out = if let Some(profile) = &profile {
         renderer.render_with_output(
