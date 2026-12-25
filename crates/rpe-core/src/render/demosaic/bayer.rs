@@ -5,20 +5,17 @@ use crate::DecodedRaw;
 use rayon::prelude::*;
 use std::sync::atomic::AtomicBool;
 
+#[path = "bayer_chroma.rs"]
+mod chroma;
+
 /// Padding around each band for: 5x5 directional energy (+2), 3x3 orientation
-/// smoothing (+1), 3x3 directional color-difference (+1), 3x3 false-color
-/// median (+1), and stride-2 Nyquist moire suppression (+2) => 7 (8 for margin).
-const PAD: usize = 8;
+/// smoothing (+1), 3x3 directional color-difference (+1), 3x3 luminance-guided
+/// false-color filter (+1), and stride-6 Nyquist beat moire suppression (+6) => 11 (12 for margin).
+const PAD: usize = 12;
 
 #[inline]
 fn plane_at(frame: &Frame<'_>, x: usize, y: usize) -> usize {
     frame.cfa_plane[(y & 1) * 2 + (x & 1)]
-}
-
-#[inline]
-fn median9(mut v: [f32; 9]) -> f32 {
-    v.sort_unstable_by(f32::total_cmp);
-    v[4]
 }
 
 fn fill_orientation(
@@ -241,32 +238,7 @@ fn fill_color_diffs(
             }
         }
     }
-    let mut fc_r = cd_r.clone();
-    let mut fc_b = cd_b.clone();
-    for v in 6..bh - 6 {
-        for u in 6..pitch - 6 {
-            let i = v * pitch + u;
-            if data[i] == OUTSIDE
-                || data[i - pitch - 1] == OUTSIDE
-                || data[i - pitch + 1] == OUTSIDE
-                || data[i + pitch - 1] == OUTSIDE
-                || data[i + pitch + 1] == OUTSIDE
-            {
-                continue;
-            }
-            let s9 = |buf: &[f32]| -> [f32; 9] {
-                let mut out = [0.0f32; 9];
-                for dy in 0..3 {
-                    let row = (v + dy - 1) * pitch + u - 1;
-                    out[dy * 3..dy * 3 + 3].copy_from_slice(&buf[row..row + 3]);
-                }
-                out
-            };
-            fc_r[i] = median9(s9(&cd_r));
-            fc_b[i] = median9(s9(&cd_b));
-        }
-    }
-    [fc_r, fc_b]
+    chroma::filter_color_diffs(data, &cd_r, &cd_b, (pitch, bh))
 }
 
 /// Fill `cam` for a Bayer (`2x2` CFA) sensor (#648).
@@ -327,42 +299,7 @@ pub(super) fn fill(
                     let c0 = data[i];
                     let sx = x0 + u;
                     let own = plane_at(frame, sx, sy);
-                    let (mut dr, mut db) = (fc_r[i], fc_b[i]);
-                    if data[i - 2 * pitch - 2] != OUTSIDE
-                        && data[i - 2 * pitch + 2] != OUTSIDE
-                        && data[i + 2 * pitch - 2] != OUTSIDE
-                        && data[i + 2 * pitch + 2] != OUTSIDE
-                    {
-                        let alt = |s: usize| {
-                            let l0 = (2. * green[i] - green[i - s] - green[i + s]).abs();
-                            let ll = (2. * green[i - s] - green[i - 2 * s] - green[i]).abs();
-                            let lr = (2. * green[i + s] - green[i] - green[i + 2 * s]).abs();
-                            l0.min(ll).min(lr)
-                        };
-                        let g_ref = green[i].max(0.05);
-                        let step_c = [2usize, 2 * pitch].into_iter().fold(0.0f32, |m, s| {
-                            m.max((fc_r[i - s] - fc_r[i + s]).abs())
-                                .max((fc_b[i - s] - fc_b[i + s]).abs())
-                        });
-                        let no_macro = 1. - super::smoothstep(0.20, 0.45, step_c);
-                        let w =
-                            super::smoothstep(0.03 * g_ref, 0.14 * g_ref, alt(1).max(alt(pitch)))
-                                * no_macro;
-                        if w > 0. {
-                            let avg9 = |buf: &[f32]| -> f32 {
-                                [-2isize, 0, 2]
-                                    .into_iter()
-                                    .map(|dy| {
-                                        let r = i.wrapping_add_signed(dy * p);
-                                        buf[r - 2] + buf[r] + buf[r + 2]
-                                    })
-                                    .sum::<f32>()
-                                    * (1. / 9.)
-                            };
-                            dr += w * (avg9(&fc_r) - dr);
-                            db += w * (avg9(&fc_b) - db);
-                        }
-                    }
+                    let (dr, db) = chroma::refine_pixel(&data, &green, &fc_r, &fc_b, i, pitch);
                     let mut fl = [0.0f32; 3];
                     for dy in -1isize..=1 {
                         for dx in -1isize..=1 {
