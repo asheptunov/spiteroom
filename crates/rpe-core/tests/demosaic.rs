@@ -462,6 +462,24 @@ fn synthetic_detail_tradeoffs() {
                     "{pattern} {name} {after:?}"
                 );
             }
+            if pattern.len() == 4 {
+                if name == "feather" {
+                    assert!(
+                        after.luma < 0.006 && after.chroma < 0.012 && after.zipper < 0.010,
+                        "{pattern} {name} {after:?}"
+                    );
+                } else if name == "moire" {
+                    assert!(
+                        after.luma < 0.050 && after.chroma < 0.068 && after.zipper < 0.068,
+                        "{pattern} {name} {after:?}"
+                    );
+                } else if name == "saturated" {
+                    assert!(
+                        after.luma < 0.010 && after.zipper < 0.005,
+                        "{pattern} {name} {after:?}"
+                    );
+                }
+            }
         }
     }
 }
