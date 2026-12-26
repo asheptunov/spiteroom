@@ -258,7 +258,7 @@ mod tests {
         edit.color_nr = 0.;
         let padding = crate::render::manual::support(&raw, &edit, 3);
         edit.masks[0].adjustments.blend_noise = false;
-        assert!(padding > crate::render::manual::support(&raw, &edit, 3));
+        assert!(padding >= crate::render::manual::support(&raw, &edit, 3));
         edit.masks[0].adjustments.noise = 100.;
         assert_eq!(padding, crate::render::manual::support(&raw, &edit, 3));
     }

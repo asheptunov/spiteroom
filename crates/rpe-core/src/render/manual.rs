@@ -54,6 +54,10 @@ fn local_settings(settings: &DevelopSettings, amount: f32) -> DevelopSettings {
     DevelopSettings {
         process_version: ProcessVersion::V2,
         smooth_color_steps: settings.smooth_color_steps,
+        balance_xtrans_guide: settings.balance_xtrans_guide,
+        limit_color_spread: settings.limit_color_spread,
+        smooth_edge_support: settings.smooth_edge_support,
+        smooth_halo_guard: settings.smooth_halo_guard,
         match_xtrans_preview: settings.match_xtrans_preview,
         color_nr: amount,
         luma_nr: amount,

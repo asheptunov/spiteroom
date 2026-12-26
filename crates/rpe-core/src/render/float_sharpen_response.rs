@@ -64,14 +64,19 @@ pub(super) fn delta(high: f32, around: f32, blurred: f32, gain: f32, detail: f32
     gain / REFERENCE * strength(blurred) * texture * high / (1. + over / room).sqrt()
 }
 
-/// Change a pixel's luma by `d` and scale its color to match, as Lightroom
-/// does. Adding the same amount to every channel would gray out strong colors.
-/// It could also only brighten them, because their weakest channel is already
-/// at zero.
+/// Share of a brightness change that also scales the color. The rest adds the
+/// same amount to every channel. Lightroom's color follows its sharpening this
+/// much; with all of it, noise in brightness turns into noise in saturation.
+const COLOR_SHARE: f32 = 0.6;
+
+/// Change a pixel's luma by `d`. Strong colors keep most of their saturation,
+/// and can also darken when their weakest channel is already at zero.
 #[inline]
 pub(super) fn apply(rgb: [f32; 3], luma: f32, d: f32) -> [f32; 3] {
     let scale = ((luma + d) / luma.max(1e-4)).max(0.);
-    rgb.map(|c| (c * scale).clamp(c.min(0.), c.max(1.)))
+    let factor = 1. + COLOR_SHARE * (scale - 1.);
+    let same = (1. - COLOR_SHARE) * d;
+    rgb.map(|c| (c * factor + same).clamp(c.min(0.), c.max(1.)))
 }
 
 #[cfg(test)]
@@ -79,17 +84,30 @@ mod tests {
     use super::*;
 
     #[test]
-    fn strong_colors_darken_as_much_as_they_brighten_and_keep_their_hue() {
+    fn strong_colors_darken_as_much_as_they_brighten_and_nearly_keep_their_hue() {
         let yellow = [0.75, 0.52, 0.];
         let luma = 0.2126 * 0.75 + 0.7152 * 0.52;
         for d in [0.05, -0.05] {
             let out = apply(yellow, luma, d);
             let after = 0.2126 * out[0] + 0.7152 * out[1] + 0.0722 * out[2];
-            assert!((after - luma - d).abs() < 1e-6);
-            assert!((out[0] / out[1] - yellow[0] / yellow[1]).abs() < 1e-5 && out[2] == 0.);
+            assert!((after - luma - d).abs() < 0.002);
+            assert!((out[0] / out[1] - yellow[0] / yellow[1]).abs() < 0.03);
+            // Blue stays at zero or rises by the shared part of the change.
+            assert!((0. ..=0.021).contains(&out[2]));
         }
-        assert_eq!(apply([0.; 3], 0., 0.1), [0.; 3]);
+        // Gray stays gray, also from black.
+        assert_eq!(apply([0.; 3], 0., 0.1), [0.04; 3]);
+        assert_eq!(apply([0.; 3], 0., -0.1), [0.; 3]);
         assert_eq!(apply([1., 0.9, 0.8], 0.91, 0.2)[0], 1.);
+    }
+
+    #[test]
+    fn color_follows_a_brightness_change_partly() {
+        let out = apply([0.6, 0.4, 0.2], 0.42, 0.042);
+        // A tenth brighter, so all channels rise by 6% and 0.4 * 0.042.
+        for (out, before) in out.into_iter().zip([0.6f32, 0.4, 0.2]) {
+            assert!((out - before * 1.06 - 0.0168).abs() < 1e-6);
+        }
     }
 
     /// Detail `high` in surroundings of typical strength `around`.

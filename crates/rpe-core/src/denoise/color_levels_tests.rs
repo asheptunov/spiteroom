@@ -1,0 +1,301 @@
+use super::*;
+use crate::{
+    calibration::Calibration,
+    denoise::{ChromaTuning, DenoiseApply, NoiseModel},
+    DevelopSettings,
+};
+
+type Rgb = [f32; 3];
+
+/// Guide planes of a synthetic photo with unit white balance.
+fn planes(size: usize, iso: u32, photo: impl Fn(usize, usize) -> Rgb + Sync) -> DenoisePlanes {
+    let block = |x: usize, y: usize| {
+        let mut mean = [0f32; 3];
+        for dy in 0..4 {
+            for dx in 0..4 {
+                let rgb = photo(x + dx, y + dy);
+                (0..3).for_each(|c| mean[c] += rgb[c] / 16.);
+            }
+        }
+        mean
+    };
+    let calib = Calibration::default();
+    let mut p = DenoisePlanes::build((0, 0, size, size), [1.; 2], &calib, block, None).unwrap();
+    p.set_noise_model(NoiseModel::from_iso(Some(iso)));
+    p
+}
+
+fn edit() -> DevelopSettings {
+    let mut edit = DevelopSettings::default();
+    assert!(edit.upgrade_process());
+    edit
+}
+
+fn pass<'a>(
+    p: &'a DenoisePlanes,
+    color: f32,
+    edit: &DevelopSettings,
+    rows: usize,
+) -> DenoiseApply<'a> {
+    let tuning = ChromaTuning::new(edit, None);
+    let calib = Calibration::default();
+    DenoiseApply::prepare_scoped(
+        p,
+        color,
+        0.,
+        &calib,
+        p.scope(false, rows),
+        tuning.filter,
+        None,
+    )
+    .unwrap()
+    .tune_color(Some(400), tuning, &calib, None)
+    .unwrap()
+}
+
+/// Gaussian noise that depends only on the position.
+fn noise(x: usize, y: usize, channel: usize) -> f32 {
+    let mut s = (x as u32).wrapping_mul(73_856_093)
+        ^ (y as u32).wrapping_mul(19_349_663)
+        ^ (channel as u32).wrapping_mul(83_492_791);
+    (0..12).fold(-6., |sum, _| {
+        s = s.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        sum + (s >> 8) as f32 / (1u32 << 24) as f32
+    })
+}
+
+/// `rgb` as a sensor at `iso` would record it.
+fn noisy(rgb: Rgb, iso: u32, x: usize, y: usize) -> Rgb {
+    let model = NoiseModel::from_iso(Some(iso));
+    std::array::from_fn(|c| rgb[c] + model.sigma(rgb[c]) * noise(x, y, c))
+}
+
+fn chroma([r, g, b]: Rgb) -> [f32; 2] {
+    let y = (r + 2. * g + b) / 4.;
+    [r - y, b - y]
+}
+
+fn distance(a: [f32; 2], b: [f32; 2]) -> f32 {
+    ((a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2)).sqrt()
+}
+
+#[test]
+fn color_noise_goes_and_strong_colors_keep_their_saturation() {
+    for rgb in [[0.16, 0.10, 0.04], [0.15; 3], [0.02, 0.05, 0.03]] {
+        let photo = |x, y| noisy(rgb, 12800, x, y);
+        let p = planes(128, 12800, photo);
+        let pass = pass(&p, 25., &edit(), 128);
+        let (mut before, mut after, mut mean) = (0., 0., [0f32; 2]);
+        for y in 32..96 {
+            for x in 32..96 {
+                let source = photo(x, y);
+                let guide = (rgb[0] + 2. * rgb[1] + rgb[2]) / 4.;
+                let color = chroma(pass.apply_guided(x, y, source, Some(guide)));
+                before += distance(chroma(source), chroma(rgb)).powi(2);
+                after += distance(color, chroma(rgb)).powi(2);
+                (0..2).for_each(|c| mean[c] += color[c] / 4096.);
+            }
+        }
+        // What is left on strong colors follows the noise in brightness.
+        assert!(after < 0.05 * before, "{rgb:?}: {after} of {before}");
+        assert!(distance(mean, chroma(rgb)) < 8e-4, "{rgb:?}: {mean:?}");
+    }
+}
+
+#[test]
+fn wide_blotches_melt_but_equally_bright_colors_stay_apart() {
+    // Both sides have a brightness of 0.15. Blotches 24 px wide lie on both.
+    let (red, violet) = ([0.36, 0.10, 0.04], [0.15, 0.09, 0.27]);
+    let photo = |x: usize, y: usize| {
+        let wave = |v: usize| (v as f32 * std::f32::consts::TAU / 48.).sin();
+        let blotch = 0.02 * wave(x) * wave(y);
+        let [r, g, b] = if x < 96 { red } else { violet };
+        [r + blotch, g, b - blotch]
+    };
+    let p = planes(192, 12800, photo);
+    let pass = pass(&p, 25., &edit(), 192);
+    let rms = |from: usize, to: usize, clean: Rgb| {
+        let mut sums = [0f32; 2];
+        for y in 48..144 {
+            for x in from..to {
+                let source = photo(x, y);
+                sums[0] += distance(chroma(source), chroma(clean)).powi(2);
+                sums[1] += distance(chroma(pass.apply(x, y, source)), chroma(clean)).powi(2);
+            }
+        }
+        (sums[1] / sums[0]).sqrt()
+    };
+    assert!(rms(24, 80, red) < 0.4, "{}", rms(24, 80, red));
+    assert!(rms(112, 168, violet) < 0.4, "{}", rms(112, 168, violet));
+    // Colors four pixels from the boundary stay closer to their own side.
+    let apart = distance(chroma(red), chroma(violet));
+    for y in 60..130 {
+        for (x, own) in [(91, red), (100, violet)] {
+            let color = chroma(pass.apply(x, y, photo(x, y)));
+            assert!(distance(color, chroma(own)) < 0.2 * apart, "{x} {y}");
+        }
+    }
+}
+
+#[test]
+fn small_colored_details_survive_in_clean_photos_only() {
+    // A yellow spot 8 px wide on equally bright gray.
+    let (gray, yellow) = ([0.2; 3], [0.26, 0.23, 0.08]);
+    let photo = |x: usize, y: usize| {
+        let inside = (60..68).contains(&x) && (60..68).contains(&y);
+        if inside {
+            yellow
+        } else {
+            gray
+        }
+    };
+    let kept = |iso| {
+        let p = planes(128, iso, photo);
+        let color = chroma(pass(&p, 25., &edit(), 128).apply(64, 64, yellow));
+        distance(color, [0.; 2]) / distance(chroma(yellow), [0.; 2])
+    };
+    assert!(kept(100) > 0.9, "{}", kept(100));
+    assert!(kept(25600) < kept(100) - 0.1, "{}", kept(25600));
+}
+
+#[test]
+fn fringes_and_false_color_on_brightness_edges_go() {
+    // A lens adds blue to the last 2 px of a bright area.
+    let (dark, bright) = ([0.04; 3], [0.6; 3]);
+    let photo = |x: usize, _: usize| match x {
+        0..=61 => dark,
+        62..=63 => [0.25, 0.3, 0.5],
+        _ => bright,
+    };
+    let p = planes(128, 400, photo);
+    let pass = pass(&p, 25., &edit(), 128);
+    for y in 40..80 {
+        for x in 56..72 {
+            let source = photo(x, y);
+            let [cr, cb] = chroma(pass.apply(x, y, source));
+            assert!(cr.abs() < 0.012 && cb.abs() < 0.012, "{x}: {cr} {cb}");
+        }
+    }
+}
+
+#[test]
+fn an_edge_keeps_the_color_of_its_own_side() {
+    // Bright yellow against white. Neither may leak into the other.
+    let (yellow, white) = ([0.75, 0.62, 0.03], [0.95; 3]);
+    let photo = |x: usize, _: usize| if x < 62 { yellow } else { white };
+    let p = planes(128, 6400, photo);
+    let pass = pass(&p, 60., &edit(), 128);
+    for y in 40..80 {
+        for x in 50..62 {
+            let color = chroma(pass.apply(x, y, yellow));
+            let lost = distance(color, chroma(yellow)) / distance(chroma(yellow), [0.; 2]);
+            assert!(lost < 0.15, "{x}: {lost}");
+        }
+        for x in 63..74 {
+            let color = chroma(pass.apply(x, y, white));
+            assert!(distance(color, [0.; 2]) < 0.05, "{x}: {color:?}");
+        }
+    }
+}
+
+#[test]
+fn shadows_do_not_take_on_the_full_color_of_a_bright_area() {
+    let (orange, dark) = ([0.55, 0.36, 0.04], [0.008; 3]);
+    let photo = |x: usize, y: usize| {
+        let (dx, dy) = (x as f32 - 64., y as f32 - 64.);
+        if dx * dx + dy * dy <= 400. {
+            orange
+        } else {
+            dark
+        }
+    };
+    let p = planes(128, 12800, photo);
+    let pass = pass(&p, 25., &edit(), 128);
+    for x in 86..96 {
+        let [r, g, b] = pass.apply(x, 64, dark);
+        assert!((r - b).abs().max((r - g).abs()) < 0.006, "{x}: {r} {g} {b}");
+    }
+}
+
+#[test]
+fn moire_from_fine_patterns_counts_as_noise() {
+    let photo = |x: usize, y: usize| {
+        let wave = (x as f32 * std::f32::consts::TAU / 24.).sin();
+        let tint = if (40..88).contains(&y) {
+            0.05 * wave
+        } else {
+            0.
+        };
+        [0.2 + tint, 0.2, 0.2 - tint]
+    };
+    let left = |pattern: f32| {
+        let mut p = planes(128, 100, photo);
+        p.set_nyquist(vec![pattern; 32 * 32]);
+        let pass = pass(&p, 25., &edit(), 128);
+        (40..88).fold(0f32, |most, x| {
+            most.max(distance(chroma(pass.apply(x, 64, photo(x, 64))), [0.; 2]))
+        })
+    };
+    assert!(left(0.02) < 0.7 * left(0.), "{} {}", left(0.02), left(0.));
+}
+
+#[test]
+fn every_control_moves_the_right_way() {
+    let photo = |x: usize, y: usize| {
+        let wave = |v: usize| (v as f32 * std::f32::consts::TAU / 64.).sin();
+        let tint = 0.12 * wave(x) * wave(y);
+        [0.2 + tint, 0.2 - tint / 2., 0.2]
+    };
+    let p = planes(192, 200, photo);
+    let left = |color: f32, detail: f32, smoothness: f32| {
+        let mut edit = edit();
+        (edit.color_detail, edit.color_smoothness) = (detail, smoothness);
+        let pass = pass(&p, color, &edit, 192);
+        let mut sum = 0.;
+        for y in (64..128).step_by(3) {
+            for x in (64..128).step_by(3) {
+                sum += distance(chroma(pass.apply(x, y, photo(x, y))), [0.; 2]);
+            }
+        }
+        sum
+    };
+    let normal = left(25., 50., 50.);
+    let above = [left(60., 50., 50.), left(100., 50., 50.)];
+    assert!(left(0., 50., 50.) > left(12., 50., 50.) && left(12., 50., 50.) > normal);
+    assert!(
+        above[0] < normal && above[1] < above[0],
+        "{normal} {above:?}"
+    );
+    assert!(left(25., 100., 50.) > normal && left(25., 0., 50.) < normal);
+    assert!(left(25., 50., 0.) > normal && left(25., 50., 100.) < normal);
+}
+
+#[test]
+fn crops_match_the_whole_photo_and_cancel_stops() {
+    let photo = |x: usize, y: usize| {
+        let base = if (x + 2 * y) % 90 < 40 {
+            [0.5, 0.3, 0.1]
+        } else {
+            [0.05, 0.07, 0.1]
+        };
+        noisy(base, 3200, x, y)
+    };
+    let p = planes(256, 3200, photo);
+    for smoothness in [0., 50., 80., 100.] {
+        let mut edit = edit();
+        edit.color_smoothness = smoothness;
+        let full = pass(&p, 60., &edit, 256);
+        for rows in [1, 7, 40, 63, 130] {
+            let part = pass(&p, 60., &edit, rows);
+            for y in rows.saturating_sub(9)..rows {
+                for x in 0..256 {
+                    let result =
+                        |pass: &DenoiseApply| pass.apply(x, y, photo(x, y)).map(f32::to_bits);
+                    assert_eq!(result(&full), result(&part), "{smoothness} {rows} {x} {y}");
+                }
+            }
+        }
+    }
+    let cancel = AtomicBool::new(true);
+    assert!(filter(&p, Reach::new(25., 0., 0.), 64, Some(&cancel)).is_none());
+}

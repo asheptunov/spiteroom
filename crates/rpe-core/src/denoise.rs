@@ -5,12 +5,12 @@ use crate::calibration::Calibration;
 use rayon::prelude::*;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-mod cells;
 mod chroma;
-mod chroma_pyramid;
+mod color_levels;
 mod guided;
 pub(crate) mod moire;
 pub(crate) mod noise_model;
+mod nonneg;
 mod radius;
 mod spread;
 mod stronger;
@@ -18,10 +18,11 @@ mod xtrans;
 pub(crate) use chroma::{chroma_sensitivity, chroma_variance, Tuning as ChromaTuning};
 mod box_blur;
 pub(crate) use box_blur::box_blur;
-pub(crate) use chroma_pyramid::defringe::project_nonneg_guided;
+pub(crate) use color_levels::{filter_preview, preview_support, Reach};
 pub(crate) use guided::guided_filter;
 use guided::guided_pair;
 pub(crate) use noise_model::NoiseModel;
+pub(crate) use nonneg::project_nonneg_guided;
 use radius::ColorFilter;
 pub(crate) use radius::{effective_color_amount, effective_luma_amount};
 
@@ -198,16 +199,15 @@ impl<'a> DenoiseApply<'a> {
         let luma_amount = effective_luma_amount(luma_nr);
         let base = calib.chroma_nr_strength.clamp(0.0, 1.0);
 
-        let stronger =
-            if !(filter.smooth && filter.chroma_pyramid) && color_amount > 25.0 && base > 0.0 {
-                let scale = color_amount / 25.0;
-                let radius = filter.reach(calib.chroma_nr_radius, scale);
-                let gain = filter.spread_gain(calib.chroma_nr_radius, radius);
-                let eps = (calib.chroma_nr_epsilon * scale).max(1e-8);
-                Some(planes.stronger_target(radius, eps, scope, gain, cancel)?)
-            } else {
-                None
-            };
+        let stronger = if !(filter.smooth && filter.levels) && color_amount > 25.0 && base > 0.0 {
+            let scale = color_amount / 25.0;
+            let radius = filter.reach(calib.chroma_nr_radius, scale);
+            let gain = filter.spread_gain(calib.chroma_nr_radius, radius);
+            let eps = (calib.chroma_nr_epsilon * scale).max(1e-8);
+            Some(planes.stronger_target(radius, eps, scope, gain, cancel)?)
+        } else {
+            None
+        };
         if is_cancelled(cancel) {
             return None;
         }
@@ -281,29 +281,26 @@ impl<'a> DenoiseApply<'a> {
         let p = self.planes;
         if self.color_amount > 0.0 && self.color_strength > 0.0 {
             let [cr_plane, cb_plane] = self.color_planes();
-            let y_bar = self.y_bar_plane();
-            let bilinear = match y_bar {
-                Some(yb) => p.sample_planes([cr_plane, cb_plane, yb], x, y),
-                None => {
-                    let [cr, cb] = p.sample_planes([cr_plane, cb_plane], x, y);
-                    [cr, cb, 0.0]
-                }
-            };
             let (rn, bn) = (cam[0] * p.wb[0], cam[2] * p.wb[1]);
             let y_pix = (rn + 2.0 * cam[1] + bn) / 4.0;
             let y_g = y_guide.unwrap_or(y_pix);
-            let [cr, cb] = match &self.edge_guard {
-                Some(g) => chroma_pyramid::apply_guard(
-                    p,
-                    g,
-                    (x, y),
-                    [y_pix, rn - y_pix, bn - y_pix],
-                    y_g,
-                    [cr_plane, cb_plane],
-                    y_bar,
-                    bilinear,
-                ),
-                None => [bilinear[0], bilinear[1]],
+            let planes = [cr_plane, cb_plane];
+            let mixed = self.mixed_plane();
+            let [cr, cb] = match (&self.edge_guard, mixed) {
+                (Some(guard), Some(mixed)) => color_levels::Blocks {
+                    planes: p,
+                    color: planes,
+                    mixed,
+                    center: guard.grid_center(),
+                }
+                .pixel((x, y), y_pix, y_g),
+                (Some(guard), None) => {
+                    let raw = [y_pix, rn - y_pix, bn - y_pix];
+                    let sampled = p.sample_planes(planes, x, y);
+                    let aligned = guard.align_target(p, (x, y), y_g, planes, sampled);
+                    guard.refine(p, (x - p.x0, y - p.y0), raw, aligned)
+                }
+                (None, _) => p.sample_planes(planes, x, y),
             };
             let smoothed = [
                 (y_pix + cr) / p.wb[0],
@@ -313,7 +310,7 @@ impl<'a> DenoiseApply<'a> {
             let s = self.color_strength;
             cam = std::array::from_fn(|i| cam[i] + (smoothed[i] - cam[i]) * s);
             if self.negative_weight < 1. {
-                if self.preserves_hue_on_clamp() {
+                if mixed.is_some() {
                     let clamped = project_nonneg_guided(cam, p.wb, y_g);
                     let w = self.negative_weight;
                     cam = std::array::from_fn(|i| clamped[i] + (cam[i] - clamped[i]) * w);

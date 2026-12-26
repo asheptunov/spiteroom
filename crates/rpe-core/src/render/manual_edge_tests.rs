@@ -388,7 +388,7 @@ fn xtrans_fit_uses_the_same_luminance_for_local_noise_and_the_global_sliders() {
 }
 
 #[test]
-fn non_multiple_of_four_crop_matches_full_export_with_y_bar_chroma() {
+fn non_multiple_of_four_crop_matches_full_export_with_edge_aware_color() {
     let (w, h) = (96usize, 80usize);
     let mut raw = synth_raw(w, h, 4095, [1.9, 1.0, 1.5, 1.0], None, |x, y| {
         let bright = (x as i32 - 48).pow(2) + (y as i32 - 40).pow(2) <= 18 * 18;

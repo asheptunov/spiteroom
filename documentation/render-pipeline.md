@@ -207,7 +207,8 @@ Radius 1 and Detail 25 (#715, `float_sharpen_response.rs`):
   is 1.5 times the typical detail nearby, so noise that stands out doesn't turn
   into bright and dark dots at any ISO.
 - X-Trans photos get 1.65 times as much, because their reconstruction is softer.
-- It scales red, green and blue together, which keeps the hue.
+- 60% of a brightness change scales red, green and blue together, and 40% adds
+  the same amount to each. Lightroom's color follows its sharpening this much.
 
 Other Amount, Radius and Detail values extend this response and haven't been
 compared with Lightroom. The response changes with app updates: edits store that
@@ -290,6 +291,40 @@ without replacing it. Color Smoothness blends into separate scratch space.
 A 50 MP frame uses about 60 MiB for the five planes and an additional
 24 MiB with the pair. Pairs above 32 MiB are processed without retention.
 Concurrent renders may still hold a previous pair until they finish.
+
+#### Color in current V2 edits
+
+Edits that have all current Color revision flags (new V2 upgrades, or recent V2
+edits after a Color or mask Noise change) use `denoise/color_levels.rs` instead of the guided
+filter (#715). Its tolerances were fitted to Lightroom exports of 22 photos at
+ISO 100 to 20,000.
+
+- It works on square roots of the channels, where sensor noise is equally strong
+  at every brightness, and on the same quarter-resolution blocks.
+- Four levels average the color of 5×5 blocks, 1, 2, 4 and 8 blocks apart. A block
+  counts only if its brightness and color are similar. All color detail finer
+  than a block is dropped at Color 25 and above.
+- The tolerances grow with the square root of the measured noise, so small
+  colored details survive in clean photos.
+- A block partway across a brightness edge has an unreliable color: a mix of both
+  sides, or a lens fringe. It takes its color from the nearer side and hardly
+  counts for others.
+- Each pixel then combines the 3×3 blocks around it, preferring those of its own
+  brightness. A pixel darker than those blocks gets less of their color.
+- Averages of square roots are too low by a share of the noise variance. The
+  filter adds that back. Without it, dark shadows turn green at high ISO.
+
+Below 25, Color blends the result of 25 in. Above, it widens the tolerances.
+Color Detail narrows them, and Color Smoothness changes the reach by up to one
+level. The filtered colors are cached with the guide, in three planes (about
+36 MiB at 50 MP). Previews run the same filter on their own pixels, starting at
+the level that matches their size, so they show the same colors as the export.
+
+The filter changes with app updates, because edits don't store a version of it.
+The rest of this section describes older saved edits, which keep the guided
+filter and its later corrections.
+
+#### Color in older edits, and Luminance
 
 Fresh upgrades set `limit_color_spread`. Missing means false, including
 for older V2 recipes. The cache for stronger targets distinguishes the two
@@ -374,8 +409,8 @@ The slider matches the share of one- to four-pixel grain that Lightroom keeps at
 25 and 50 (#715). At 100 it still leaves more coarse grain than Lightroom does.
 Local Noise retains its own strength and the neutral tuning defaults.
 
-At coarser scales V2 uses a short edge-aware filter pyramid. The radius
-depends on sensor scale and Color amount. Local Noise selects its own
+At coarser scales V2 uses a short edge-aware filter pyramid for Luminance, and
+for Color in older edits. The radius depends on sensor scale and Color amount. Local Noise selects its own
 absolute strengths, including in previews. AI denoise bypasses all manual
 passes in both versions. Reverting a V2 edit to V1 replaces an edge-aware
 working image with a standard one.
