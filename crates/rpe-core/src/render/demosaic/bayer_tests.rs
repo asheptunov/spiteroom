@@ -240,3 +240,106 @@ fn one_sided_green_non_multiple_of_4_crop_matches_full_frame() {
         }
     }
 }
+
+/// Repeatable noise between -0.5 and 0.5.
+fn speckle(x: usize, y: usize) -> f32 {
+    let mut s = (y as u64 + 1).wrapping_mul(0x9e37_79b9_7f4a_7c15) ^ (x as u64 + 1) << 17;
+    for _ in 0..3 {
+        s = (s ^ (s >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+    }
+    ((s >> 40) as f32) / 16_777_216. - 0.5
+}
+
+#[test]
+fn noisy_red_and_blue_samples_do_not_become_dots_in_green() {
+    // White balance amplifies weak red and blue samples, and their noise.
+    let (w, h) = (128usize, 128usize);
+    let gains = [3.0f32, 1.0, 2.5];
+    let mut raw = synth_raw(w, h, 16383, [3.0, 1.0, 2.5, 1.0], None, |x, y| {
+        let gain = gains[[0, 1, 1, 2][(y & 1) * 2 + (x & 1)]];
+        ((0.4 / gain + 0.04 * speckle(x, y)) * 16383.0).round() as u16
+    });
+    raw.metadata.iso = Some(3200);
+    let frame = Frame::new(&raw);
+    let mut cam = vec![[0.0f32; 3]; w * h];
+    let noise = NoiseModel::from_iso(Some(3200));
+    fill(&frame, &raw, (0, 0, w), noise, &mut cam, None).unwrap();
+    // Mean squared error where green was measured, and where it was filled in.
+    let mut errors = [(0.0f32, 0u32); 2];
+    for y in 16..h - 16 {
+        for x in 16..w - 16 {
+            let (sum, count) = &mut errors[usize::from(plane_at(&frame, x, y) != 1)];
+            *sum += (cam[y * w + x][1] - 0.4).powi(2);
+            *count += 1;
+        }
+    }
+    let [measured, filled] = errors.map(|(sum, count)| sum / count as f32);
+    let ratio = filled / measured;
+    assert!(ratio < 1.5, "filled-in green has {ratio} times the noise");
+}
+
+#[test]
+fn noise_does_not_line_up_with_the_mosaic() {
+    let (w, h) = (128usize, 128usize);
+    let mut raw = synth_raw(w, h, 16383, [1.0; 4], None, |x, y| {
+        ((0.25 + 0.06 * speckle(x, y)) * 16383.0).round() as u16
+    });
+    let mut cam = vec![[0.0f32; 3]; w * h];
+    let noise = NoiseModel::from_iso(Some(6400));
+    raw.metadata.iso = Some(6400);
+    fill(&Frame::new(&raw), &raw, (0, 0, w), noise, &mut cam, None).unwrap();
+    let luma = |x: usize, y: usize| {
+        let p = cam[y * w + x];
+        0.25 * p[0] + 0.5 * p[1] + 0.25 * p[2]
+    };
+    // Strength of one-pixel lines in 8x8 blocks, against all noise there.
+    let (mut lines, mut total) = (0.0f32, 0.0f32);
+    for by in (16..h - 16).step_by(8) {
+        for bx in (16..w - 16).step_by(8) {
+            let (mut across, mut down, mut sum, mut squares) = (0., 0., 0., 0.);
+            for y in by..by + 8 {
+                for x in bx..bx + 8 {
+                    let v = luma(x, y);
+                    across += if x % 2 == 0 { v } else { -v };
+                    down += if y % 2 == 0 { v } else { -v };
+                    sum += v;
+                    squares += v * v;
+                }
+            }
+            lines += across * across + down * down;
+            total += squares - sum * sum / 64.;
+        }
+    }
+    let share = lines / total;
+    assert!(share < 0.6, "one-pixel lines hold {share} of the noise");
+}
+
+#[test]
+fn noisy_crops_match_the_full_frame() {
+    let (w, h) = (112usize, 96usize);
+    let mut raw = synth_raw(w, h, 4095, [1.8, 1.0, 1.4, 1.0], None, |x, y| {
+        ((0.3 + 0.2 * speckle(x, y)) * 4095.0).round() as u16
+    });
+    let noise = NoiseModel::from_iso(Some(3200));
+    raw.metadata.iso = Some(3200);
+    let frame = Frame::new(&raw);
+    let mut full = vec![[0.0f32; 3]; w * h];
+    fill(&frame, &raw, (0, 0, w), noise, &mut full, None).unwrap();
+    for (x0, y0, cw, ch) in [
+        (0, 0, 9, 40),
+        (13, 19, 37, 41),
+        (71, 60, 41, 36),
+        (111, 95, 1, 1),
+    ] {
+        let mut crop = vec![[0.0f32; 3]; cw * ch];
+        fill(&frame, &raw, (x0, y0, cw), noise, &mut crop, None).unwrap();
+        for (i, pixel) in crop.iter().enumerate() {
+            let (x, y) = (x0 + i % cw, y0 + i / cw);
+            assert_eq!(
+                *pixel,
+                full[y * w + x],
+                "crop {cw}x{ch}+{x0}+{y0} at ({x}, {y})"
+            );
+        }
+    }
+}

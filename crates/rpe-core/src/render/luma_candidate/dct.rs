@@ -305,10 +305,12 @@ pub(in crate::render) fn correction(
         * (1. - controls.detail.max(0.));
     let flat_strength = match spectrum {
         Spectrum::EdgeXTrans => (strength, strength),
-        Spectrum::Bayer if controls.smooth_bayer_shadows => (0., strength),
+        _ if spectrum.is_bayer() && controls.smooth_bayer_shadows => (0., strength),
         _ => (0., 0.),
     };
-    let scales = inverse_noise_scales(&forward, box_demosaic);
+    let scales = spectrum
+        .known_scales()
+        .unwrap_or_else(|| inverse_noise_scales(&forward, box_demosaic));
     let amount = controls.amount;
     let blend = blend_weight(amount);
     let knee = if box_demosaic {

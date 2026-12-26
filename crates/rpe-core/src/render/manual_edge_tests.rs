@@ -79,7 +79,7 @@ fn bayer_chart() -> DecodedRaw {
 
 #[test]
 fn bayer_shadows_keep_coherent_detail_and_lose_broad_grain() {
-    check_filter(bayer_chart(), dct::Spectrum::Bayer, true, 0.96, 0.97);
+    check_filter(bayer_chart(), dct::Spectrum::EdgeBayer, true, 0.96, 0.97);
 }
 
 fn check_filter(
@@ -109,7 +109,7 @@ fn check_filter(
                 detail,
                 contrast,
                 smooth_mottling: smooth_mottling && filter == dct::Spectrum::EdgeXTrans,
-                smooth_bayer_shadows: smooth_mottling && filter == dct::Spectrum::Bayer,
+                smooth_bayer_shadows: smooth_mottling && filter == dct::Spectrum::EdgeBayer,
             },
             model,
             head.denoise.as_ref().map(|p| p.noise_model()),
@@ -118,10 +118,12 @@ fn check_filter(
         .unwrap()
     };
     use dct::Spectrum::White;
+    // Edge-aware Bayer has its own noise shape. X-Trans shares the plain one.
+    let plain = if filter.is_bayer() { filter } else { White };
     // Leave low settings and explicit detail/contrast retention alone.
     for (amount, detail, contrast) in [(0.5, 0., 0.), (0.6, 0., 0.), (1., 1., 0.), (1., 0., 1.)] {
         assert!(
-            compare(White, amount, detail, contrast, false)
+            compare(plain, amount, detail, contrast, false)
                 == compare(filter, amount, detail, contrast, revised)
         );
     }

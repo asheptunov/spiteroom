@@ -143,6 +143,19 @@ impl NoiseModel {
         })
     }
 
+    /// Limit the estimate to the ISO prior, for filters that must not mistake
+    /// detail for noise. A frame with texture everywhere can read as several
+    /// times its real noise. Of 37 raw files checked for #715, one read above
+    /// the prior.
+    pub(crate) fn at_most_prior(self, iso: Option<u32>) -> Self {
+        let prior = Self::from_iso(iso);
+        if self.a > prior.a {
+            prior
+        } else {
+            self
+        }
+    }
+
     #[inline]
     pub(crate) fn variance(self, y: f32) -> f32 {
         (self.a * y.max(0.0) + self.b).max(1e-12)
