@@ -27,7 +27,7 @@ fn stored_cells_match_working_them_out_per_pixel() {
     let p = planes();
     for rows in [p.qh, 7] {
         let targets = [&p.default_cr[..rows * p.qw], &p.default_cb[..rows * p.qw]];
-        let cells = Cells::build(&p, targets, None).unwrap();
+        let cells = Cells::build(&p, targets, None, None).unwrap();
         let mut fringes = 0;
         for j in 0..p.qh {
             for i in 0..p.qw {
@@ -40,7 +40,7 @@ fn stored_cells_match_working_them_out_per_pixel() {
                     80.,
                 );
                 assert_eq!(stored, cell_purity(&p, i, j, 300., 80.));
-                let direct = defringe::cell(&p, targets, i, j).filter(|_| j < rows);
+                let direct = defringe::cell(&p, targets, None, i, j).filter(|_| j < rows);
                 assert_eq!(cells.fringe(k).is_some(), direct.is_some());
                 if let (Some(a), Some(b)) = (cells.fringe(k), direct) {
                     fringes += 1;
@@ -58,5 +58,5 @@ fn stored_cells_match_working_them_out_per_pixel() {
 fn building_cells_stops_when_cancelled() {
     let p = planes();
     let stop = AtomicBool::new(true);
-    assert!(Cells::build(&p, [&p.default_cr, &p.default_cb], Some(&stop)).is_none());
+    assert!(Cells::build(&p, [&p.default_cr, &p.default_cb], None, Some(&stop)).is_none());
 }

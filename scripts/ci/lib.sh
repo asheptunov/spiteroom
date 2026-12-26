@@ -1,13 +1,25 @@
 #!/usr/bin/env bash
 set -uo pipefail
 
-RPE_CI_LIB_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# Minimal Windows bash shells (e.g. non-login Git Bash / busybox invocations)
+# can omit /usr/bin from PATH, breaking external coreutils like `dirname`.
+if ! command -v dirname >/dev/null 2>&1; then
+	for _rpe_bin in /usr/bin /bin; do
+		[[ -d "$_rpe_bin" ]] && PATH="$PATH:$_rpe_bin"
+	done
+	export PATH
+fi
+
+_rpe_lib_src="${BASH_SOURCE[0]}"
+_rpe_lib_dir="${_rpe_lib_src%/*}"
+[[ "$_rpe_lib_dir" == "$_rpe_lib_src" ]] && _rpe_lib_dir="."
+RPE_CI_LIB_DIR="$(cd "$_rpe_lib_dir" && pwd)"
 RPE_REPO_ROOT="$(cd "$RPE_CI_LIB_DIR/../.." && pwd)"
 source "$RPE_REPO_ROOT/scripts/ci/tool-versions.env"
 source "$RPE_REPO_ROOT/scripts/ci/python.sh"
 
 export CARGO_TERM_COLOR=always
-export RUSTFLAGS="-D warnings"
+export RUSTFLAGS="${RUSTFLAGS:+$RUSTFLAGS }-D warnings"
 
 ci_section() { printf '\n\033[1;34m=== %s ===\033[0m\n' "$1"; }
 ci_fail() { printf '\033[1;31m[%s] FAILED: %s\033[0m\n' "$1" "$2" >&2; exit 1; }

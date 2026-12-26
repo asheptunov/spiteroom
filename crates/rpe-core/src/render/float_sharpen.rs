@@ -80,10 +80,9 @@ pub(super) fn support(s: &DevelopSettings, downsample: usize) -> usize {
 /// Standard keeps the existing gain, knee, preview cut-off and endpoint
 /// protection. Precision has a noise-relative isotropic detail response and
 /// local-extrema halo limit (#666).
-#[derive(Clone, Copy)]
 enum Response {
     Standard,
-    Precision { noise_sigma: f32 },
+    Precision { wiener: Box<wiener::WienerModel> },
 }
 
 pub(super) struct SharpenPlan {
@@ -99,6 +98,7 @@ pub(super) fn plan(
     working: &WorkingImage,
     locals: &[LocalPass<'_>],
     overlay: bool,
+    neutral_luma: impl Fn(f32) -> f32,
 ) -> Option<SharpenPlan> {
     let precision = settings.uses_float_sharpen();
     let standard = settings.bounded_sharpen && smooth_low_bit_edges(settings, raw);
@@ -109,7 +109,12 @@ pub(super) fn plan(
         (
             global(settings, calib, working),
             Response::Precision {
-                noise_sigma: wiener::post_nr_noise_sigma(settings, raw, working),
+                wiener: Box::new(wiener::WienerModel::build(
+                    settings,
+                    raw,
+                    working,
+                    neutral_luma,
+                )),
             },
         )
     } else if overlay {
@@ -144,7 +149,7 @@ impl Strip {
     fn apply(
         &mut self,
         pass: &SharpenPass,
-        response: Response,
+        response: &Response,
         local: Option<&LocalPass<'_>>,
         overlay: bool,
         cancel: Option<&AtomicBool>,
@@ -161,11 +166,12 @@ impl Strip {
             Some(t) => Some(pass.mask_weights(&blurred, w, h, t, cancel)?),
             None => None,
         };
-        let energy = match response {
-            Response::Precision { noise_sigma } if !overlay && noise_sigma > 0. => {
-                Some(wiener::pooled_hp_energy(&luma, &blurred, w, h))
-            }
-            _ => None,
+        let (energy, hp_share) = match response {
+            Response::Precision { wiener } if !overlay && wiener.has_noise() => (
+                Some(wiener::pooled_hp_energy(&luma, &blurred, w, h)),
+                wiener::hp_share(pass.sigma),
+            ),
+            _ => (None, 1.0),
         };
         self.pixels
             .par_chunks_mut(w)
@@ -199,10 +205,10 @@ impl Strip {
                             let upper = (254. / 255. - max).max(0.);
                             coverage * delta.max(lower).min(upper)
                         }
-                        Response::Precision { noise_sigma } => {
+                        Response::Precision { wiener } => {
                             // Noise-relative isotropic sharpening bounded by the 3x3
                             // local extrema: preserves diagonal subpixel anti-aliasing
-                            // (no shock plateauing) and smooth bokeh grain (#666).
+                            // (no shock plateauing) and smooth bokeh grain (#666, #676).
                             let gain = pass.gain * mask * coverage;
                             let ym = y.saturating_sub(1) * w;
                             let y0 = y * w;
@@ -214,8 +220,6 @@ impl Strip {
                             let (ul, ur, dl, dr) =
                                 (luma[ym + xm], luma[ym + xp], luma[yp + xm], luma[yp + xp]);
                             let c = luma[i];
-                            // Isotropic 3x3 Laplacian: equal gain at (pi, 0) and (pi, pi)
-                            // so diagonal edges never get 2x zipper amplification.
                             let lap = c
                                 - (4. * c + 2. * (left + right + up + down) + ul + ur + dl + dr)
                                     * (1. / 16.);
@@ -240,20 +244,19 @@ impl Strip {
                             let ridge_valley =
                                 v_h.max(v_v).max(v_d1).max(v_d2) - v_h.min(v_v).min(v_d1).min(v_d2);
                             let ridge = ridge_peak.max(ridge_valley);
-                            let wiener = if noise_sigma > 0. {
-                                let e = energy.as_ref().map_or(hp * hp, |buf| buf[i]);
-                                let n2 = noise_sigma * noise_sigma;
-                                e / (e + 4.5 * n2)
-                            } else {
-                                1.0
+                            let sigma_d = wiener.sigma_at(blurred[i]);
+                            let g = match &energy {
+                                Some(buf) => wiener.gain(buf[i], sigma_d, hp_share),
+                                None => 1.0,
                             };
-                            let micro_w = super::smoothstep(0.008, 0.024, ridge) * wiener;
+                            let ridge_lo = (2.0 * sigma_d).max(0.008);
+                            let micro_w = super::smoothstep(ridge_lo, 3.0 * ridge_lo, ridge);
                             let fine = (hp * (2.50 + 2.05 * pass.detail)
                                 + lap * micro_w * (0.45 + 0.55 * pass.detail))
-                                * wiener;
+                                * g;
                             let delta = gain * fine / (1. + fine.abs() / (pass.knee * 4.20));
                             let margin = pass.knee * (0.08 + 0.25 * pass.detail) * gain.min(1.);
-                            let ext_scale = (0.45 + 0.65 * pass.detail) * gain.min(1.5);
+                            let ext_scale = (0.45 + 0.65 * pass.detail) * gain.min(1.5) * g;
                             let hi_ext = ridge_peak * micro_w * ext_scale;
                             let lo_ext = ridge_valley * micro_w * ext_scale;
                             let lo = n_min.min(c) - c - margin - lo_ext;
@@ -339,14 +342,17 @@ pub(super) fn render(
         }
         for &(local, pass) in &local_passes {
             if strip
-                .apply(pass, response, Some(local), false, cancel)
+                .apply(pass, &response, Some(local), false, cancel)
                 .is_none()
             {
                 return Ok(None);
             }
         }
         if let Some(pass) = &global {
-            if strip.apply(pass, response, None, overlay, cancel).is_none() {
+            if strip
+                .apply(pass, &response, None, overlay, cancel)
+                .is_none()
+            {
                 return Ok(None);
             }
         }
@@ -403,7 +409,9 @@ mod tests {
             strip
                 .apply(
                     &pass,
-                    Response::Precision { noise_sigma: 0.003 },
+                    &Response::Precision {
+                        wiener: Box::new(wiener::WienerModel::constant(0.003, wiener::FLOOR_L35)),
+                    },
                     None,
                     false,
                     None,
@@ -442,7 +450,9 @@ mod tests {
         strip
             .apply(
                 &pass,
-                Response::Precision { noise_sigma: 0.0 },
+                &Response::Precision {
+                    wiener: Box::new(wiener::WienerModel::constant(0.0, 1.0)),
+                },
                 None,
                 false,
                 None,
@@ -471,7 +481,7 @@ mod tests {
         // 1. Soft optical edge (tanh width 1.6px): Precision should beat Standard slope
         //    without ringing past the local plateau.
         let edge_src = |x: usize| 0.5 + 0.25 * ((x as f32 - 15.5) / 1.6).tanh();
-        let run = |resp: Response, px: Vec<Pixel>| {
+        let run = |resp: &Response, px: Vec<Pixel>| {
             let mut s = Strip {
                 width: w,
                 start: 0,
@@ -480,10 +490,12 @@ mod tests {
             s.apply(&pass, resp, None, false, None).unwrap();
             s.pixels
         };
-        let prec = Response::Precision { noise_sigma: 0.003 };
+        let prec = Response::Precision {
+            wiener: Box::new(wiener::WienerModel::constant(0.003, wiener::FLOOR_L35)),
+        };
         let edge_px: Vec<Pixel> = (0..w * h).map(|i| [edge_src(i % w); 3]).collect();
-        let std_out = run(Response::Standard, edge_px.clone());
-        let prec_out = run(prec, edge_px);
+        let std_out = run(&Response::Standard, edge_px.clone());
+        let prec_out = run(&prec, edge_px);
         let slope = |p: &[Pixel]| p[8 * w + 17][0] - p[8 * w + 14][0];
         assert!(
             slope(&prec_out) > slope(&std_out) * 1.07,
@@ -507,8 +519,8 @@ mod tests {
         for k in 4..12 {
             diag_px[k * w + (k + 8)] = [0.56; 3];
         }
-        let spike_lift = run(prec, spike_px)[8 * w + 16][0] - 0.56;
-        let diag_lift = run(prec, diag_px)[8 * w + 16][0] - 0.56;
+        let spike_lift = run(&prec, spike_px)[8 * w + 16][0] - 0.56;
+        let diag_lift = run(&prec, diag_px)[8 * w + 16][0] - 0.56;
         assert!(
             diag_lift > spike_lift + 0.005,
             "diag_lift={diag_lift} spike_lift={spike_lift}"
@@ -525,8 +537,18 @@ mod tests {
                 grain_px[y * w + x] = [0.5 + s; 3];
             }
         }
-        let low_iso = run(Response::Precision { noise_sigma: 0.002 }, grain_px.clone());
-        let high_iso = run(Response::Precision { noise_sigma: 0.025 }, grain_px);
+        let low_iso = run(
+            &Response::Precision {
+                wiener: Box::new(wiener::WienerModel::constant(0.002, wiener::FLOOR_L35)),
+            },
+            grain_px.clone(),
+        );
+        let high_iso = run(
+            &Response::Precision {
+                wiener: Box::new(wiener::WienerModel::constant(0.025, wiener::FLOOR_L35)),
+            },
+            grain_px,
+        );
         let rms = |p: &[Pixel]| {
             let mut sum = 0.0f32;
             let mut n = 0.0f32;

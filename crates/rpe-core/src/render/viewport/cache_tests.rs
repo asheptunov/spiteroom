@@ -201,6 +201,7 @@ fn native_strong_color_follows_the_guide_across_pans_edits_and_masks() {
         let raw = source(xtrans);
         for v2 in [false, true] {
             let base_planes = if v2 && !xtrans { 6 } else { 5 };
+            let extra_planes = if v2 { 3 } else { 2 };
             let mut cache = NativeHeadCache::default();
             let mut s = DevelopSettings::default();
             if v2 {
@@ -224,7 +225,10 @@ fn native_strong_color_follows_the_guide_across_pans_edits_and_masks() {
             s.color_nr = 60.;
             compare(&mut cache, &cpu, &raw, &s, first);
             let head = &cache.head.as_ref().unwrap().1;
-            assert_eq!(head.native_guide_bytes(), (base_planes + 2) * bytes);
+            assert_eq!(
+                head.native_guide_bytes(),
+                (base_planes + extra_planes) * bytes
+            );
             let pair = head.denoise.as_ref().unwrap().retained_color();
             s.exposure = 1.;
             s.luma_nr = 35.;
@@ -245,7 +249,10 @@ fn native_strong_color_follows_the_guide_across_pans_edits_and_masks() {
             compare(&mut cache, &cpu, &raw, &s, second);
             assert!(pair.upgrade().is_none());
             let head = &cache.head.as_ref().unwrap().1;
-            assert_eq!(head.native_guide_bytes(), (base_planes + 2) * bytes);
+            assert_eq!(
+                head.native_guide_bytes(),
+                (base_planes + extra_planes) * bytes
+            );
             let latest = head.denoise.as_ref().unwrap().retained_color();
             let replacement = source(xtrans);
             let stop = AtomicBool::new(true);

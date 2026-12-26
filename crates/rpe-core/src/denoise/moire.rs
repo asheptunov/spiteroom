@@ -141,27 +141,34 @@ pub(super) fn step_capped(acc: &mut [f32; 2], extra: [f32; 2], nyq: f32) -> [f32
 
 /// Evaluate one quarter-res cell in an à-trous chroma pyramid level, combining
 /// standard noise-scaled smoothing with Nyquist variance inflation capped to
-/// `K_CAP * A_nyq` (#668).
+/// `K_CAP * A_nyq` (#668) and co-diffusing the iterated `y_bar` plane with the
+/// exact base weights `wb` (#675). The capped moiré shift does not carry `y_bar`.
 #[inline]
 #[allow(clippy::too_many_arguments)]
 pub(super) fn pyramid_pixel(
     p: &DenoisePlanes,
-    cr: &[f32],
-    cb: &[f32],
+    planes: [&[f32]; 3],
     purity: &[f32],
     row_ids: [usize; 3],
     (x, w, step): (usize, usize, usize),
     (sensitivity, detail_scale, noise_decay, floor_decay, frac): (f32, f32, f32, f32, f32),
     moire_acc: Option<&mut [f32; 2]>,
-) -> [f32; 2] {
+) -> [f32; 3] {
+    let [cr, cb, y_bar] = planes;
     let k = row_ids[1] + x;
     let l = p.y[k];
     let lp = l.max(0.0);
-    let (c0, b0) = (cr[k], cb[k]);
+    let (c0, b0, y0) = (cr[k], cb[k], y_bar[k]);
     let var_lvl = chroma_variance(sensitivity, lp) * noise_decay;
     let nyq = amplitude(p, k);
     let nyq_var = (K_NYQ * nyq) * (K_NYQ * nyq);
-    let y_scale = ((0.12 * lp + 0.004).powi(2) + 0.5 * var_lvl).recip();
+    let nm = p.noise_model();
+    let y_var_lvl = if nm.calibrated {
+        nm.variance(lp) * noise_decay
+    } else {
+        var_lvl
+    };
+    let y_scale = ((0.12 * lp + 0.004).powi(2) + 0.5 * y_var_lvl).recip();
     let c_floor = (0.022 + 0.085 * lp) * floor_decay;
     let c_base = ((c_floor * c_floor + 24.0 * var_lvl) * detail_scale)
         .max(1e-12)
@@ -174,7 +181,8 @@ pub(super) fn pyramid_pixel(
         c_base
     };
     let col_ids = [x.saturating_sub(step), x, (x + step).min(w - 1)];
-    let (mut dr_sum, mut db_sum, mut er_sum, mut eb_sum) = (0.0f32, 0.0f32, 0.0f32, 0.0f32);
+    let (mut dr_sum, mut db_sum, mut dy_sum, mut er_sum, mut eb_sum) =
+        (0.0f32, 0.0f32, 0.0f32, 0.0f32, 0.0f32);
     for (j, &ry) in row_ids.iter().enumerate() {
         for (i, &cx) in col_ids.iter().enumerate() {
             if (i, j) == (1, 1) {
@@ -192,6 +200,7 @@ pub(super) fn pyramid_pixel(
             let wb = common * wc_b;
             dr_sum += wb * dr;
             db_sum += wb * db;
+            dy_sum += wb * (y_bar[idx] - y0);
             if nyq_var > 0.0 {
                 let wc_e = 1.0 - crate::render::smoothstep(1.0, 4.0, c_eff * dc2);
                 let we = common * (wc_e - wc_b).max(0.0);
@@ -200,7 +209,7 @@ pub(super) fn pyramid_pixel(
             }
         }
     }
-    let mut out = [c0 + frac * dr_sum, b0 + frac * db_sum];
+    let mut out = [c0 + frac * dr_sum, b0 + frac * db_sum, y0 + frac * dy_sum];
     if let Some(acc) = moire_acc {
         let [smr, smb] = step_capped(acc, [frac * er_sum, frac * eb_sum], nyq);
         out[0] += smr;
