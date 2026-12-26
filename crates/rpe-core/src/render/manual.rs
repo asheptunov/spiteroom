@@ -113,9 +113,36 @@ pub(super) fn support(raw: &DecodedRaw, settings: &DevelopSettings, ds: usize) -
         } else {
             dct::SUPPORT
         }
+    } else if settings.color_nr > 0. && settings.smooth_halo_guard && settings.smooth_edge_support {
+        // Reserve 1 px border for the 3x3 binomial luminance guide (#683) so
+        // 1:1 cropped renders match whole-frame exports bit-for-bit at Luma 0.
+        1
     } else {
         0
     }
+}
+
+#[inline]
+fn binomial3_luma(head: &WorkingImage, wb: [f32; 2], x: usize, y: usize, sigma_y: f32) -> f32 {
+    let (w, h) = (head.width, head.height);
+    let y_at = |px: usize, py: usize| -> f32 {
+        let c = head.cam[py * w + px];
+        (c[0] * wb[0] + 2.0 * c[1] + c[2] * wb[1]) * 0.25
+    };
+    let l0 = y_at(x, y);
+    let xm = x.saturating_sub(1);
+    let xp = (x + 1).min(w - 1);
+    let ym = y.saturating_sub(1);
+    let yp = (y + 1).min(h - 1);
+    let avg = (4.0 * l0
+        + 2.0 * (y_at(xm, y) + y_at(xp, y) + y_at(x, ym) + y_at(x, yp))
+        + y_at(xm, ym)
+        + y_at(xp, ym)
+        + y_at(xm, yp)
+        + y_at(xp, yp))
+        * (1.0 / 16.0);
+    let lim = 2.0 * sigma_y;
+    avg.clamp(l0 - lim, l0 + lim)
 }
 
 impl<'a> ManualNr<'a> {
@@ -218,8 +245,9 @@ impl<'a> ManualNr<'a> {
                 (pass, delta)
             }
         };
-        let preserve_hue_clamp =
-            settings.process_version == ProcessVersion::V2 && settings.smooth_halo_guard;
+        let preserve_hue_clamp = settings.process_version == ProcessVersion::V2
+            && settings.smooth_halo_guard
+            && settings.smooth_edge_support;
         Some(Some(Self::Native {
             pass,
             luma,
@@ -241,18 +269,38 @@ impl<'a> ManualNr<'a> {
                 preserve_hue_clamp,
             } => (pass, luma, wb, *preserve_hue_clamp),
         };
-        let p = pass.apply_relative(
-            head.origin.0 as usize + x,
-            head.origin.1 as usize + y,
-            head.cam[index],
-        );
+        let p = if preserve_hue_clamp {
+            let sig = head.denoise.as_ref().map_or(0.0, |pl| {
+                let c = head.cam[index];
+                let l = (c[0] * wb[0] + 2.0 * c[1] + c[2] * wb[1]) * 0.25;
+                pl.noise_model().sigma(l)
+            });
+            let y_g = binomial3_luma(head, *wb, x, y, sig);
+            pass.apply_relative_guided(
+                head.origin.0 as usize + x,
+                head.origin.1 as usize + y,
+                head.cam[index],
+                y_g,
+            )
+        } else {
+            pass.apply_relative(
+                head.origin.0 as usize + x,
+                head.origin.1 as usize + y,
+                head.cam[index],
+            )
+        };
         let Some(delta) = luma else {
             return p;
         };
         let d = delta[index];
         let rgb = [p[0] - d / wb[0], p[1] - d, p[2] - d / wb[1]];
         if preserve_hue_clamp {
-            denoise::project_nonneg(rgb, *wb)
+            let sig = head.denoise.as_ref().map_or(0.0, |pl| {
+                let l = (rgb[0] * wb[0] + 2.0 * rgb[1] + rgb[2] * wb[1]) * 0.25;
+                pl.noise_model().sigma(l)
+            });
+            let y_g = binomial3_luma(head, *wb, x, y, sig) - d;
+            denoise::project_nonneg_guided(rgb, *wb, y_g)
         } else {
             rgb.map(|v| v.max(0.))
         }
@@ -354,6 +402,45 @@ mod tests {
                 };
                 assert!(*actual == expected(correct));
                 assert!(*actual != expected(wrong));
+            }
+        }
+    }
+
+    #[test]
+    fn color_only_v2_crop_matches_full_frame_with_binomial_guide() {
+        let raw = synth_raw(72, 60, 4095, [1.8, 1.0, 1.5, 1.0], None, |x, y| {
+            let v = if x + y >= 66 { 2800 } else { 700 };
+            (v + ((x * 37 + y * 53) % 190)) as u16
+        });
+        let cpu = CpuRenderer::default();
+        let mut settings = DevelopSettings {
+            color_nr: 60.,
+            luma_nr: 0.,
+            ..Default::default()
+        };
+        settings.upgrade_process();
+        assert!(support(&raw, &settings, 1) >= 1);
+        let full = cpu.render(&raw, &settings, &RenderParams::full()).unwrap();
+        let rect = (13usize, 17usize, 31usize, 29usize);
+        let crop = cpu
+            .render(
+                &raw,
+                &settings,
+                &RenderParams {
+                    downsample: 1,
+                    region: Some(rect),
+                },
+            )
+            .unwrap();
+        for y in 0..rect.3 {
+            for x in 0..rect.2 {
+                let fi = ((rect.1 + y) * full.image.width + (rect.0 + x)) * 4;
+                let ci = (y * crop.image.width + x) * 4;
+                assert_eq!(
+                    &full.image.rgba[fi..fi + 4],
+                    &crop.image.rgba[ci..ci + 4],
+                    "Luma=0 Color=60 crop mismatch at ({x},{y})"
+                );
             }
         }
     }

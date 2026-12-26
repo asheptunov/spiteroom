@@ -16,7 +16,9 @@ mod spread;
 mod stronger;
 mod xtrans;
 pub(crate) use chroma::{chroma_sensitivity, chroma_variance, Tuning as ChromaTuning};
-pub(crate) use chroma_pyramid::defringe::project_nonneg;
+mod box_blur;
+pub(crate) use box_blur::box_blur;
+pub(crate) use chroma_pyramid::defringe::project_nonneg_guided;
 pub(crate) use guided::guided_filter;
 use guided::guided_pair;
 pub(crate) use noise_model::NoiseModel;
@@ -248,13 +250,35 @@ impl<'a> DenoiseApply<'a> {
 
     #[inline]
     pub(crate) fn apply_relative(&self, x: usize, y: usize, cam: [f32; 3]) -> [f32; 3] {
-        self.apply(self.planes.x0 + x, self.planes.y0 + y, cam)
+        self.apply_guided(self.planes.x0 + x, self.planes.y0 + y, cam, None)
     }
 
     #[inline]
+    pub(crate) fn apply_relative_guided(
+        &self,
+        x: usize,
+        y: usize,
+        cam: [f32; 3],
+        y_g: f32,
+    ) -> [f32; 3] {
+        self.apply_guided(self.planes.x0 + x, self.planes.y0 + y, cam, Some(y_g))
+    }
+
+    #[cfg(test)]
+    #[inline]
     pub(crate) fn apply(&self, x: usize, y: usize, cam: [f32; 3]) -> [f32; 3] {
+        self.apply_guided(x, y, cam, None)
+    }
+
+    #[inline]
+    fn apply_guided(
+        &self,
+        x: usize,
+        y: usize,
+        mut cam: [f32; 3],
+        y_guide: Option<f32>,
+    ) -> [f32; 3] {
         let p = self.planes;
-        let mut cam = cam;
         if self.color_amount > 0.0 && self.color_strength > 0.0 {
             let [cr_plane, cb_plane] = self.color_planes();
             let y_bar = self.y_bar_plane();
@@ -267,12 +291,14 @@ impl<'a> DenoiseApply<'a> {
             };
             let (rn, bn) = (cam[0] * p.wb[0], cam[2] * p.wb[1]);
             let y_pix = (rn + 2.0 * cam[1] + bn) / 4.0;
+            let y_g = y_guide.unwrap_or(y_pix);
             let [cr, cb] = match &self.edge_guard {
                 Some(g) => chroma_pyramid::apply_guard(
                     p,
                     g,
                     (x, y),
                     [y_pix, rn - y_pix, bn - y_pix],
+                    y_g,
                     [cr_plane, cb_plane],
                     y_bar,
                     bilinear,
@@ -288,7 +314,7 @@ impl<'a> DenoiseApply<'a> {
             cam = std::array::from_fn(|i| cam[i] + (smoothed[i] - cam[i]) * s);
             if self.negative_weight < 1. {
                 if self.preserves_hue_on_clamp() {
-                    let clamped = project_nonneg(cam, p.wb);
+                    let clamped = project_nonneg_guided(cam, p.wb, y_g);
                     let w = self.negative_weight;
                     cam = std::array::from_fn(|i| clamped[i] + (cam[i] - clamped[i]) * w);
                 } else if self.negative_weight == 0. {
@@ -311,83 +337,6 @@ impl<'a> DenoiseApply<'a> {
             ];
         }
         cam
-    }
-}
-
-/// Separable box mean with radius `r` (window `2r+1`, clamped at borders and
-/// normalized by the actual window size). O(n) via running sums.
-pub(crate) fn box_blur(
-    src: &[f32],
-    w: usize,
-    h: usize,
-    r: usize,
-    cancel: Option<&AtomicBool>,
-) -> Option<Vec<f32>> {
-    if is_cancelled(cancel) {
-        return None;
-    }
-    // Horizontal pass, rows in parallel.
-    let mut tmp = vec![0.0f32; w * h];
-    tmp.par_chunks_mut(w).enumerate().for_each(|(y, row)| {
-        if is_cancelled(cancel) {
-            return;
-        }
-        let src_row = &src[y * w..][..w];
-        let mut acc = 0.0f32;
-        let mut cnt = r.min(w);
-        for v in &src_row[..cnt] {
-            acc += v;
-        }
-        for x in 0..w {
-            if x + r < w {
-                acc += src_row[x + r];
-                cnt += 1;
-            }
-            row[x] = acc / cnt as f32;
-            if x >= r {
-                acc -= src_row[x - r];
-                cnt -= 1;
-            }
-        }
-    });
-    if is_cancelled(cancel) {
-        return None;
-    }
-    // Vertical pass: slide a running column-sum window down the rows.
-    let mut out = vec![0.0f32; w * h];
-    let mut acc = vec![0.0f32; w];
-    let mut cnt = 0usize;
-    for y in 0..r.min(h) {
-        for (a, v) in acc.iter_mut().zip(&tmp[y * w..][..w]) {
-            *a += v;
-        }
-        cnt += 1;
-    }
-    for y in 0..h {
-        if y % 16 == 0 && is_cancelled(cancel) {
-            return None;
-        }
-        if y + r < h {
-            for (a, v) in acc.iter_mut().zip(&tmp[(y + r) * w..][..w]) {
-                *a += v;
-            }
-            cnt += 1;
-        }
-        let inv = 1.0 / cnt as f32;
-        for (o, a) in out[y * w..][..w].iter_mut().zip(&acc) {
-            *o = a * inv;
-        }
-        if y >= r {
-            for (a, v) in acc.iter_mut().zip(&tmp[(y - r) * w..][..w]) {
-                *a -= v;
-            }
-            cnt -= 1;
-        }
-    }
-    if is_cancelled(cancel) {
-        None
-    } else {
-        Some(out)
     }
 }
 
