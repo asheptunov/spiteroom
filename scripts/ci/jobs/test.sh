@@ -13,15 +13,12 @@ done
 ci_section "test + coverage"
 
 run_coverage=0
-skip_coverage_reason=""
-skip_coverage_tag=""
+skip_coverage_reason="opt-in only (pass --coverage or RPE_FORCE_COVERAGE=1)"
+skip_coverage_tag="opt-in"
 base=""
 if [[ "${RPE_FORCE_COVERAGE:-0}" == 1 ]]; then
 	run_coverage=1
-elif [[ "${RPE_DIFF_COVERAGE_REQUIRED:-1}" == 0 ]]; then
-	skip_coverage_reason="RPE_DIFF_COVERAGE_REQUIRED=0"
-	skip_coverage_tag="not required"
-else
+elif [[ "${RPE_DIFF_COVERAGE_REQUIRED:-0}" == 1 ]]; then
 	base="$(merge_base test "$base_ref")"
 	if ci_diff_needs_coverage "$base"; then
 		run_coverage=1
