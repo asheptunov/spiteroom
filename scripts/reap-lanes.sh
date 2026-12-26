@@ -37,6 +37,7 @@ REPO="${RPE_REPO:-$DEFAULT_REPO}"
 CACHE_DIR="${RPE_CACHE_DIR:-$HOME/.cache}"
 LOG_DIR="${RPE_LOG_DIR:-$HOME/scratch/rpe-cleanup}"
 ARCHIVE_DIR="${RPE_ARCHIVE_DIR:-$HOME/scratch/rpe-lane-archive}"
+MIN_AGE_SECS="${RPE_REAP_MIN_AGE_SECS:-1800}"
 
 mkdir -p "$LOG_DIR" || { echo "cannot create log directory: $LOG_DIR" >&2; exit 1; }
 LOG="$LOG_DIR/reap-$(date +%Y-%m-%d).log"
@@ -265,6 +266,16 @@ if [[ "$primary_seen" -ne 1 ]]; then
   exit 1
 fi
 
+case "$(uname -s)" in
+  MINGW*|MSYS*|CYGWIN*) ;;
+  *)
+    if grep -qE '^[A-Za-z]:/' "$WORKTREES"; then
+      log "FAIL: repository has Windows-path worktrees that Linux/WSL git cannot inspect; run via Git Bash (scripts/reap-lanes-windows.ps1)"
+      exit 1
+    fi
+    ;;
+esac
+
 # gh performs paginated JSON parsing. We still validate every TSV field so
 # malformed, truncated, or surprising provider output cannot authorize deletion.
 if ! gh api --paginate --method GET \
@@ -296,23 +307,76 @@ if ! git -C "$REPO" rev-parse --verify 'refs/heads/main^{commit}' >/dev/null 2>>
   exit 1
 fi
 
-has_open_pr() {
-  local wanted="$1" number state branch oid
-  while IFS=$'\t' read -r number state branch oid; do
-    [[ "$branch" == "$wanted" && "$state" == "OPEN" ]] && return 0
-  done <"$PRS"
+origin_main_oid="$(git -C "$REPO" rev-parse --verify 'refs/remotes/origin/main^{commit}' 2>>"$LOG" || true)"
+
+# Return 0 if a path's mtime is older than MIN_AGE_SECS (portable across GNU/BSD/Git Bash).
+is_older_than_grace() {
+  local target="$1" now mtime
+  [[ "$MIN_AGE_SECS" -le 0 ]] && return 0
+  now="$(date +%s)"
+  mtime="$(stat -c %Y "$target" 2>/dev/null || stat -f %m "$target" 2>/dev/null || true)"
+  case "$mtime" in ''|*[!0-9]*) return 1 ;; esac
+  [[ $((now - mtime)) -ge "$MIN_AGE_SECS" ]]
+}
+
+# Return 0 if a branch reflog shows work beyond initial branch creation
+# (e.g., a commit/rebase/merge was made on this branch).
+branch_has_recorded_work() {
+  local br="$1" count
+  count="$(git -C "$REPO" reflog show --format=%H "refs/heads/$br" 2>/dev/null | wc -l | tr -d ' ')"
+  case "$count" in ''|*[!0-9]*) return 1 ;; esac
+  [[ "$count" -gt 1 ]]
+}
+
+# Check whether a clean branch/worktree HEAD is already landed on origin/main:
+#   1. Ancestor of origin/main (direct push / fast-forward / merge commit),
+#      provided a worktree isn't a freshly created empty lane (< MIN_AGE_SECS
+#      old with no recorded commits yet).
+#   2. Every commit ahead of origin/main is patch-equivalent on origin/main
+#      (`git cherry origin/main <head>` has >=1 `-` and 0 `+`, covering
+#      rebased or cherry-picked landings).
+# Prints the proof tag ("origin/main-ancestor" or "origin/main-cherry") on stdout.
+landed_on_origin_main() {
+  local br="$1" head="$2" wt="${3:-}" cherry_out applied=0 unapplied=0 line
+  [[ -n "$origin_main_oid" ]] || return 1
+  if git -C "$REPO" merge-base --is-ancestor "$head" "$origin_main_oid" >/dev/null 2>>"$LOG"; then
+    if [[ -z "$wt" ]] || branch_has_recorded_work "$br" || is_older_than_grace "$wt/.git"; then
+      printf 'origin/main-ancestor\n'
+      return 0
+    fi
+    return 1
+  fi
+  cherry_out="$(git -C "$REPO" cherry "$origin_main_oid" "$head" 2>>"$LOG")" || return 1
+  while IFS= read -r line; do
+    case "$line" in
+      "- "*) applied=$((applied + 1)) ;;
+      "+ "*) unapplied=$((unapplied + 1)) ;;
+    esac
+  done <<EOF
+$cherry_out
+EOF
+  if [[ "$applied" -gt 0 && "$unapplied" -eq 0 ]]; then
+    printf 'origin/main-cherry\n'
+    return 0
+  fi
   return 1
 }
 
+OPEN_PR_BRANCHES="$STATE_DIR/open-prs.branches"
+awk -F '\t' '$2 == "OPEN" { print $3 }' "$PRS" >"$OPEN_PR_BRANCHES"
+
+has_open_pr() {
+  grep -Fqx -- "$1" "$OPEN_PR_BRANCHES"
+}
+
 terminal_state_for_oid() {
-  local wanted_branch="$1" wanted_oid="$2" number state branch oid found=""
-  while IFS=$'\t' read -r number state branch oid; do
-    [[ "$branch" == "$wanted_branch" && "$oid" == "$wanted_oid" ]] || continue
-    [[ "$state" == "MERGED" ]] && { printf 'MERGED\n'; return 0; }
-    [[ "$state" == "CLOSED" ]] && found="CLOSED"
-  done <"$PRS"
-  [[ -n "$found" ]] && { printf '%s\n' "$found"; return 0; }
-  return 1
+  awk -F '\t' -v b="$1" -v o="$2" '
+    $3 == b && $4 == o {
+      if ($2 == "MERGED") { print "MERGED"; found=1; exit 0 }
+      if ($2 == "CLOSED") { closed=1 }
+    }
+    END { if (!found && closed) { print "CLOSED"; exit 0 } if (!found) exit 1 }
+  ' "$PRS"
 }
 
 # Extract an issue number from a lane, per docs/parallel-lanes.md's branch
@@ -526,7 +590,7 @@ while IFS=$'\t' read -r wt head br kind cache; do
       :
     elif [[ "$upstream_lines" -gt 1 ]]; then
       keep_reason="ambiguous upstream"
-    elif [[ -n "$upstream_ref" ]]; then
+    elif [[ -n "$upstream_ref" && "$upstream_ref" != "refs/remotes/origin/main" ]]; then
       if [[ "$upstream_ref" != "refs/remotes/origin/$br" ]]; then
 		keep_reason="upstream does not match the fetched origin branch"
 		upstream_oid=""
@@ -541,35 +605,39 @@ while IFS=$'\t' read -r wt head br kind cache; do
 		else
 		  # Configured upstream whose remote-tracking ref is gone: the normal
 		  # end state once a PR merges and origin's branch is deleted. Fall
-		  # back to the exact-HEAD terminal-PR proof, the same standard applied
-		  # to branches that never had an upstream.
-		  proof_state="$(terminal_state_for_oid "$br" "$head" || true)"
+		  # back to exact-HEAD terminal-PR proof or landed-on-origin/main proof.
+		  proof_state="$(terminal_state_for_oid "$br" "$head" || landed_on_origin_main "$br" "$head" "$wt" || true)"
 		  proof_oid="$head"
-		  [[ -n "$proof_state" ]] || keep_reason="upstream deleted and no terminal PR exactly matches local HEAD"
+		  [[ -n "$proof_state" ]] || keep_reason="upstream deleted and no terminal PR or origin/main proof matches local HEAD"
 		fi
       elif ! git -C "$REPO" merge-base --is-ancestor "$head" "$upstream_oid" >/dev/null 2>>"$LOG"; then
-		keep_reason="local HEAD is ahead of or unrelated to upstream"
+		proof_state="$(landed_on_origin_main "$br" "$head" "$wt" || true)"
+		proof_oid="$head"
+		[[ -n "$proof_state" ]] || keep_reason="local HEAD is ahead of or unrelated to upstream"
       else
-		proof_state="$(terminal_state_for_oid "$br" "$upstream_oid" || true)"
+		proof_state="$(terminal_state_for_oid "$br" "$upstream_oid" || landed_on_origin_main "$br" "$head" "$wt" || true)"
 		proof_oid="$upstream_oid"
-		[[ -n "$proof_state" ]] || keep_reason="no terminal PR exactly matches fetched upstream"
+		[[ -n "$proof_state" ]] || keep_reason="no terminal PR or origin/main proof matches fetched upstream"
       fi
     else
-      proof_state="$(terminal_state_for_oid "$br" "$head" || true)"
+      # No feature-branch upstream (or auto-tracked refs/remotes/origin/main
+      # from `git worktree add -b <br> origin/main`).
+      proof_state="$(terminal_state_for_oid "$br" "$head" || landed_on_origin_main "$br" "$head" "$wt" || true)"
       proof_oid="$head"
-      [[ -n "$proof_state" ]] || keep_reason="no upstream and no terminal PR exactly matches local HEAD"
+      [[ -n "$proof_state" ]] || keep_reason="no upstream and no terminal PR or origin/main proof matches local HEAD"
     fi
   fi
 
-  # Clean lane, but no terminal PR proof: fall back to issue proof (still
-  # opt-in only). Issue proof never overrides a keep reason already set above
-  # (e.g. ambiguous/unreadable upstream, HEAD ahead of upstream) -- those are
-  # "still in flight" or "can't tell" signals, not "no PR proof".
+  # Clean lane, but no terminal PR or origin/main proof: fall back to issue
+  # proof (still opt-in only). Issue proof never overrides a keep reason
+  # already set above (e.g. ambiguous/unreadable upstream, HEAD ahead of
+  # upstream) -- those are "still in flight" or "can't tell" signals, not
+  # "no proof".
   if [[ -n "$keep_reason" && "$ISSUE_PROOF" -eq 1 && -z "$issue_num" ]]; then
     case "$keep_reason" in
-      "no terminal PR exactly matches fetched upstream"|\
-      "no upstream and no terminal PR exactly matches local HEAD"|\
-      "upstream deleted and no terminal PR exactly matches local HEAD")
+      "no terminal PR or origin/main proof matches fetched upstream"|\
+      "no upstream and no terminal PR or origin/main proof matches local HEAD"|\
+      "upstream deleted and no terminal PR or origin/main proof matches local HEAD")
         issue_num="$(issue_number_for_lane "$br" "$name" || true)"
         [[ -n "$issue_num" ]] && issue_state="$(issue_state_for_number "$issue_num" || true)"
         ;;
@@ -577,9 +645,9 @@ while IFS=$'\t' read -r wt head br kind cache; do
   fi
   if [[ -n "$keep_reason" && "$ISSUE_PROOF" -eq 1 && -n "$issue_num" ]]; then
     case "$keep_reason" in
-      "no terminal PR exactly matches fetched upstream"|\
-      "no upstream and no terminal PR exactly matches local HEAD"|\
-      "upstream deleted and no terminal PR exactly matches local HEAD")
+      "no terminal PR or origin/main proof matches fetched upstream"|\
+      "no upstream and no terminal PR or origin/main proof matches local HEAD"|\
+      "upstream deleted and no terminal PR or origin/main proof matches local HEAD")
         if [[ "$issue_state" == "OPEN" ]]; then
           keep_reason="issue #$issue_num is OPEN (positive signal to keep, not just absent proof)"
         elif [[ "$issue_state" == "CLOSED" ]]; then
@@ -642,15 +710,13 @@ if ! git -C "$REPO" for-each-ref --format='%(refname)' refs/heads/ >"$branch_ref
   log "FAIL: local branch enumeration failed; branches retained"
   ACTION_FAILURE=1
 else
+  remaining_branches="$STATE_DIR/remaining.branches"
+  awk -F '\t' 'FILENAME == ARGV[1] { rem[$0]=1; next } !($1 in rem) && $4 == "branch" && $3 != "-" { print $3 }' \
+    "$REMOVED" "$WORKTREES" >"$remaining_branches"
   while IFS= read -r ref || [[ -n "$ref" ]]; do
     case "$ref" in refs/heads/*) br="${ref#refs/heads/}" ;; *) log "KEEP malformed local branch record: $ref"; continue ;; esac
     [[ "$br" == "main" ]] && continue
-    checked_out=0
-    while IFS=$'\t' read -r wt head checked_br kind cache; do
-      is_removed "$wt" && continue
-      [[ "$kind" == "branch" && "$checked_br" == "$br" ]] && checked_out=1
-    done <"$WORKTREES"
-    if [[ "$checked_out" -eq 1 ]]; then
+    if grep -Fqx -- "$br" "$remaining_branches"; then
       log "KEEP branch $br: checked out in a remaining worktree"
       continue
     fi
@@ -660,16 +726,24 @@ else
     fi
     tip="$(git -C "$REPO" rev-parse --verify "$ref^{commit}" 2>>"$LOG" || true)"
     [[ -n "$tip" ]] || { log "KEEP branch $br: tip unreadable"; continue; }
+    branch_proof=""
     merged_state="$(terminal_state_for_oid "$br" "$tip" || true)"
-    if [[ "$merged_state" != "MERGED" ]]; then
-      log "KEEP branch $br: exact tip lacks MERGED PR proof"
-      continue
+    if [[ "$merged_state" == "MERGED" ]]; then
+      if git -C "$REPO" merge-base --is-ancestor "$tip" refs/heads/main >/dev/null 2>>"$LOG" \
+         || { [[ -n "$origin_main_oid" ]] && git -C "$REPO" merge-base --is-ancestor "$tip" "$origin_main_oid" >/dev/null 2>>"$LOG"; }; then
+        branch_proof="MERGED"
+      else
+        log "KEEP branch $br: exact merged tip is not an ancestor of main or origin/main"
+        continue
+      fi
+    else
+      branch_proof="$(landed_on_origin_main "$br" "$tip" || true)"
+      if [[ -z "$branch_proof" ]]; then
+        log "KEEP branch $br: exact tip lacks MERGED PR or origin/main proof"
+        continue
+      fi
     fi
-    if ! git -C "$REPO" merge-base --is-ancestor "$tip" refs/heads/main >/dev/null 2>>"$LOG"; then
-      log "KEEP branch $br: exact merged tip is not an ancestor of local main"
-      continue
-    fi
-    log "REAP branch $br (head=$tip restore: git branch $br $tip)"
+    log "REAP branch $br (proof=$branch_proof head=$tip restore: git branch $br $tip)"
     if [[ "$DRY_RUN" -eq 1 ]]; then
       log "DRY-RUN would: git branch -D $br"
     elif git -C "$REPO" branch -D -- "$br" >>"$LOG" 2>&1; then
