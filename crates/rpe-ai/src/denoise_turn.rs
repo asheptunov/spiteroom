@@ -117,6 +117,10 @@ mod object {
 #[cfg(not(windows))]
 mod object {
     pub(super) struct Object;
+    /// Ending a turn is an explicit drop everywhere, though there is nothing to release here.
+    impl Drop for Object {
+        fn drop(&mut self) {}
+    }
     #[allow(dead_code)] // Only Windows creates turns.
     pub(super) enum Created {
         New(Object),
