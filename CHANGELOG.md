@@ -8,7 +8,7 @@ SemVer with `vX.Y.Z` Git tags.
 
 No user-facing changes yet.
 
-## 0.6.0 - 2026-12-23
+## 0.6.0 - 2026-12-25
 
 ### Added
 
@@ -34,6 +34,7 @@ No user-facing changes yet.
 
 ### Changed
 
+- Develop: AI Denoise frees memory when idle, keeps results when you return to recent photos, and finishes much faster on Windows PCs with limited graphics memory.
 - Library: If a catalog can’t open, recovery options now stay above the error details, and you can see how many photos a backup holds before restoring it.
 - Library: In Classic UI with thousands of photos, the grid scrolls much more smoothly, and painting masks in Develop is smoother too.
 - Performance: At 1:1, large photos usually update faster as you adjust sliders and masks, except with AI Denoise, Auto Mask brushes, clipping warnings or before/after comparison.
@@ -70,6 +71,7 @@ No user-facing changes yet.
 ### Known limitations
 
 - Compatibility: macOS builds support Apple Silicon only.
+- Compatibility: On macOS, this version has had only automated testing, so you may run into problems that haven’t been found yet.
 - Compatibility: Spiteroom 0.5.0 can’t open a catalog once this version has opened it, but it can open the backup made just before the upgrade.
 - Installation: If macOS blocks the first launch, you can allow the app to open in System Settings under Privacy & Security.
 - Installation: Windows may show an unknown-publisher warning during installation.
