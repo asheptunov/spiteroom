@@ -143,8 +143,8 @@ Every PR must include exactly one release-impact declaration in its body:
 A noted change adds `release-notes/fragments/<PR>.json` — **keyed by its own PR
 number, not the shared issue number**, or same-issue lanes collide on one
 filename and a rebase silently keeps just one (that is how PR #265's note was
-lost). Never edit the `CHANGELOG.md` `Unreleased` prose directly; generate it
-with `python scripts/release_notes.py render-unreleased`.
+lost). Never edit the `CHANGELOG.md` `Unreleased` prose directly; regenerate it in
+place with `python scripts/release_notes.py render-unreleased --write`.
 
 Follow `docs/RELEASE_NOTES.md`: one sentence, ≤28 words, a canonical visible
 application area, user outcome first, no implementation detail or roadmap
@@ -316,7 +316,10 @@ tearing down a lane. The invariants:
   widen parallelism because the DAG looks wide. Most agent stalls audited in
   this repo were a full disk, not a design problem.
 - **Leave the lane clean.** `scripts/reap-lanes.sh` only reclaims finished
-  (merged/closed) lanes; a dirty one pins its target-dir forever.
+  (merged/closed) lanes; a dirty one pins its target-dir forever. Check
+  `git worktree list` before reading paths in sibling worktrees.
+- **Batch GitHub queries.** Use `gh-graph` or a single `gh issue list --json`
+  query instead of dozens of per-issue MCP calls.
 
 Tooling is tiered — **Required** gates, **Recommended** conventions, **Optional**
 personal tooling (the reaper, the disk check, agent definitions). No required

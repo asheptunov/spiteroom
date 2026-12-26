@@ -331,6 +331,24 @@ new_repo "$r"
 check "test.sh change triggers coverage" 0 run_ci_command "$r" 'GH_TOKEN=fake bash scripts/ci-local.sh --base main test'
 check_contains "test.sh change runs instrumented runner" "$r/test-calls.log" "run_cov_tests --with-coverage"
 
+# Sourcing lib.sh without dirname on PATH must still resolve RPE_REPO_ROOT.
+check "lib.sh sources without dirname on PATH" 0 bash -c '
+	empty_bin="$1"
+	lib_path="$2"
+	expected_root="$3"
+	mkdir -p "$empty_bin"
+	PATH="$empty_bin" source "$lib_path"
+	[[ "$RPE_REPO_ROOT" == "$expected_root" ]]
+' _ "$tmp/empty-bin" "$repo_root/scripts/ci/lib.sh" "$repo_root"
+
+# Sourcing lib.sh preserves caller RUSTFLAGS while appending -D warnings.
+check "lib.sh preserves incoming RUSTFLAGS" 0 bash -c '
+	lib_path="$1"
+	export RUSTFLAGS="-C link-self-contained=yes"
+	source "$lib_path"
+	[[ "$RUSTFLAGS" == "-C link-self-contained=yes -D warnings" ]]
+' _ "$repo_root/scripts/ci/lib.sh"
+
 if [[ ${#failures[@]} -gt 0 ]]; then
 	printf 'FAILED:\n' >&2
 	printf '  - %s\n' "${failures[@]}" >&2

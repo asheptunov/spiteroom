@@ -472,11 +472,30 @@ def render_unreleased(fragments: list[Fragment], config: dict[str, Any]) -> str:
     return "\n".join(lines) + "\n"
 
 
+UNRELEASED_SECTION_RE = re.compile(
+    r"(?ms)^## Unreleased\s*\n.*?(?=^## \d+\.\d+\.\d+(?:\s+-.*)?$|\Z)"
+)
+
+
 def unreleased_section(text: str) -> str:
-    match = re.search(r"(?ms)^## Unreleased\s*\n.*?(?=^## \d+\.\d+\.\d+(?:\s+-.*)?$|\Z)", text)
+    match = UNRELEASED_SECTION_RE.search(text)
     if not match:
         raise ValueError("CHANGELOG.md has no Unreleased section")
     return match.group(0).rstrip() + "\n"
+
+
+def replace_unreleased_section(text: str, rendered: str) -> str:
+    match = UNRELEASED_SECTION_RE.search(text)
+    if not match:
+        raise ValueError("CHANGELOG.md has no Unreleased section")
+    newline = "\r\n" if "\r\n" in text else "\n"
+    replacement = rendered.rstrip("\r\n") + newline
+    tail = text[match.end() :]
+    if tail:
+        replacement += newline
+    if newline == "\r\n":
+        replacement = replacement.replace("\r\n", "\n").replace("\n", "\r\n")
+    return text[: match.start()] + replacement + tail
 
 
 def version_review_path(root: Path, version: str) -> Path:
@@ -568,7 +587,7 @@ def validate_repository(root: Path) -> list[str]:
     if actual != expected:
         errors.append(
             "CHANGELOG.md Unreleased section is not generated from release-note fragments; "
-            "run 'python scripts/release_notes.py render-unreleased' and apply the output"
+            "run 'python scripts/release_notes.py render-unreleased --write'"
         )
 
     versions = ["Unreleased", workspace_version(root)]
@@ -757,7 +776,9 @@ def main() -> int:
     verify_parser.add_argument("--allow-revise", action="store_true")
 
     render_parser = subparsers.add_parser("render-unreleased", help="render Unreleased from fragments")
-    render_parser.add_argument("--check", action="store_true")
+    render_mode = render_parser.add_mutually_exclusive_group()
+    render_mode.add_argument("--check", action="store_true", help="exit non-zero if CHANGELOG.md Unreleased is stale")
+    render_mode.add_argument("--write", action="store_true", help="update CHANGELOG.md Unreleased section in place")
 
     args = parser.parse_args()
     root = args.root.resolve()
@@ -860,12 +881,21 @@ def main() -> int:
                     print(error, file=sys.stderr)
                 return 1
             rendered = render_unreleased(fragments, config)
+            target_changelog = changelog_path
             if args.check:
-                actual = unreleased_section((root / CHANGELOG_PATH).read_text(encoding="utf-8"))
+                actual = unreleased_section(target_changelog.read_text(encoding="utf-8"))
                 if actual != rendered:
                     print("CHANGELOG.md Unreleased section is stale", file=sys.stderr)
                     return 1
                 print("Unreleased section is current")
+            elif args.write:
+                existing = target_changelog.read_text(encoding="utf-8")
+                updated = replace_unreleased_section(existing, rendered)
+                if updated != existing:
+                    target_changelog.write_text(updated, encoding="utf-8", newline="")
+                    print(f"Updated Unreleased section in {target_changelog.name}")
+                else:
+                    print("Unreleased section is already current")
             else:
                 print(rendered, end="")
             return 0
