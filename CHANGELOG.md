@@ -59,6 +59,7 @@ SemVer with `vX.Y.Z` Git tags.
 - Develop: In V2, Precision sharpening brings out crisper fine detail in feathers, fur and foliage without adding edge halos or background grain.
 - Develop: In V2, Recover fine detail produces cleaner high-contrast edges and reduces fine-texture gridding and color moiré on Bayer cameras.
 - Develop: In V2, camera profiles preserve brighter highlight detail and open up deep shadows, while high positive Vibrance keeps bright neutral textures calmer.
+- Develop: AI Denoise frees memory when idle, keeps results when you return to recent photos, and finishes much faster on Windows PCs with limited graphics memory.
 - Library: Spiteroom 2.0 uses larger text and controls across the library, editing panels and menus.
 - Library: In Spiteroom 2.0, double-click photos and collections to open them, compare two selections, and check brightness with the waveform.
 - Library: Spiteroom 2.0 remembers your theme and interface size when you reopen the app.
