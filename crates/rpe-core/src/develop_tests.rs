@@ -991,26 +991,3 @@ fn mask_name_is_optional_and_unnamed_recipe_bytes_are_stable() {
     restored.name = None;
     assert_eq!(serde_json::to_string(&restored).unwrap(), original);
 }
-
-#[test]
-fn ai_denoise_new_edits_store_and_restore_the_previous_noise_controls() {
-    let mut s = DevelopSettings {
-        color_nr: 37.,
-        luma_nr: 14.,
-        ..Default::default()
-    };
-    s.set_ai_denoise(true);
-    assert_eq!((s.ai_denoise.amount, s.luma_nr, s.color_nr), (30., 0., 0.));
-    s.set_slider("ai_denoise_amount", 0.);
-    assert_eq!(s.ai_denoise.amount, 1.);
-    s.set_slider("ai_denoise_amount", 115.);
-    assert_eq!(s.ai_denoise.amount, 100.);
-    s.color_nr = 21.;
-    s.set_ai_denoise(true);
-    assert_eq!(s.color_nr, 21.);
-    let mut loaded = DevelopSettings::from_json(&s.to_json().unwrap()).unwrap();
-    assert_eq!(s, loaded);
-    loaded.set_ai_denoise(false);
-    assert_eq!((loaded.luma_nr, loaded.color_nr), (14., 37.));
-    assert!(!loaded.ai_denoise.requested());
-}

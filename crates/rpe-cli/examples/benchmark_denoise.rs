@@ -52,7 +52,7 @@ fn main() -> Result<()> {
     if args.iter().any(|s| s == "sweep") {
         let mut edit = DevelopSettings::default();
         edit.upgrade_process();
-        edit.set_ai_denoise(true);
+        rpe_core::develop::set_ai_denoise(&mut edit, true);
         let model_path = denoise_store::verified(std::path::Path::new(&args[1]))?;
         let started = Instant::now();
         let mut model = Model::load(&model_path, cpu)?;

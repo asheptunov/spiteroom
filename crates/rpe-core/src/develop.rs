@@ -294,6 +294,24 @@ pub struct AiDenoise {
     pub prior_manual: Option<[f32; 2]>,
 }
 
+/// Enabling AI starts a fresh blend. A repeated enable (for example
+/// on retry) must not overwrite the manual settings saved before it.
+pub fn set_ai_denoise(settings: &mut DevelopSettings, enabled: bool) {
+    if settings.ai_denoise.enabled == enabled {
+        return;
+    }
+    if enabled {
+        settings.ai_denoise.prior_manual = Some([settings.luma_nr, settings.color_nr]);
+        settings.ai_denoise.amount = AiDenoise::START_AMOUNT;
+        settings.luma_nr = 0.;
+        settings.color_nr = 0.;
+    } else if let Some([luma, color]) = settings.ai_denoise.prior_manual.take() {
+        settings.luma_nr = luma;
+        settings.color_nr = color;
+    }
+    settings.ai_denoise.enabled = enabled;
+}
+
 impl AiDenoise {
     /// Starting strength for a new activation without a user override.
     pub const START_AMOUNT: f32 = 30.;
@@ -1555,24 +1573,6 @@ impl DevelopSettings {
         };
         self.adaptive_tone_version = if enabled { fixed } else { normal };
         true
-    }
-
-    /// Enabling AI starts a fresh blend. A repeated enable (for example
-    /// on retry) must not overwrite the manual settings saved before it.
-    pub fn set_ai_denoise(&mut self, enabled: bool) {
-        if self.ai_denoise.enabled == enabled {
-            return;
-        }
-        if enabled {
-            self.ai_denoise.prior_manual = Some([self.luma_nr, self.color_nr]);
-            self.ai_denoise.amount = AiDenoise::START_AMOUNT;
-            self.luma_nr = 0.;
-            self.color_nr = 0.;
-        } else if let Some([luma, color]) = self.ai_denoise.prior_manual.take() {
-            self.luma_nr = luma;
-            self.color_nr = color;
-        }
-        self.ai_denoise.enabled = enabled;
     }
 
     pub fn uses_edge_demosaic(&self) -> bool {

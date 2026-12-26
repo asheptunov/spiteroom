@@ -169,7 +169,7 @@ mod tests {
         let cpu = CpuRenderer::default();
         let mut s = DevelopSettings::default();
         s.upgrade_process();
-        s.set_ai_denoise(true);
+        crate::develop::set_ai_denoise(&mut s, true);
         let mut head = cpu
             .working_image_for_settings(&raw, &RenderParams::full(), &s, None)
             .unwrap();
@@ -217,5 +217,27 @@ mod tests {
             pixel(&head, &s, 0, 0),
             std::array::from_fn(|c| original[c] + (target[c] - original[c]) * 0.5)
         );
+    }
+    #[test]
+    fn ai_denoise_new_edits_store_and_restore_the_previous_noise_controls() {
+        let mut s = DevelopSettings {
+            color_nr: 37.,
+            luma_nr: 14.,
+            ..Default::default()
+        };
+        crate::develop::set_ai_denoise(&mut s, true);
+        assert_eq!((s.ai_denoise.amount, s.luma_nr, s.color_nr), (30., 0., 0.));
+        s.set_slider("ai_denoise_amount", 0.);
+        assert_eq!(s.ai_denoise.amount, 1.);
+        s.set_slider("ai_denoise_amount", 115.);
+        assert_eq!(s.ai_denoise.amount, 100.);
+        s.color_nr = 21.;
+        crate::develop::set_ai_denoise(&mut s, true);
+        assert_eq!(s.color_nr, 21.);
+        let mut loaded = DevelopSettings::from_json(&s.to_json().unwrap()).unwrap();
+        assert_eq!(s, loaded);
+        crate::develop::set_ai_denoise(&mut loaded, false);
+        assert_eq!((loaded.luma_nr, loaded.color_nr), (14., 37.));
+        assert!(!loaded.ai_denoise.requested());
     }
 }

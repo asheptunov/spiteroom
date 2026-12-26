@@ -64,7 +64,7 @@ pub(super) fn render_settings(
     // model is loading or its plate is unavailable.
     effective.edge_demosaic &= !requested(settings);
     if !requested(settings) || *status != DenoiseStatus::Applied {
-        effective.set_ai_denoise(false);
+        rpe_core::develop::set_ai_denoise(&mut effective, false);
     }
     effective
 }

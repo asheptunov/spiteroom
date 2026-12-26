@@ -1002,7 +1002,7 @@ fn cmd_develop(catalog: &Catalog, action: DevelopAction) -> Result<()> {
                 d.sharpen.masking = v;
             }
             if let Some(v) = ai_denoise {
-                d.set_ai_denoise(v);
+                rpe_core::develop::set_ai_denoise(&mut d, v);
             }
             if let Some(v) = color_nr {
                 d.set_slider("color_nr", v);
