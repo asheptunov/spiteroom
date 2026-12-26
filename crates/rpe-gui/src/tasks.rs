@@ -14,13 +14,22 @@ pub struct TaskStatus {
     pub cancelable: bool,
 }
 
+pub(crate) fn cancel_button(ui: &mut egui::Ui, label: &str) -> bool {
+    let stroke = egui::Stroke::new(1., ui.visuals().error_fg_color);
+    ui.add(egui::Button::new(label).stroke(stroke)).clicked()
+}
+
 /// Render the active tasks inline (status-bar style). Returns the index of a
 /// task whose Cancel button was clicked this frame, if any.
 pub fn tasks_ui(ui: &mut egui::Ui, tasks: &[TaskStatus]) -> Option<usize> {
     let mut cancelled = None;
     for (i, task) in tasks.iter().enumerate() {
         ui.horizontal(|ui| {
-            ui.label(&task.label);
+            let room = (ui.available_width() - 230.).max(64.);
+            ui.scope(|ui| {
+                ui.set_max_width(room);
+                ui.add(egui::Label::new(&task.label).truncate());
+            });
             match task.progress {
                 Some((done, total)) => {
                     let frac = done as f32 / total.max(1) as f32;
@@ -34,7 +43,7 @@ pub fn tasks_ui(ui: &mut egui::Ui, tasks: &[TaskStatus]) -> Option<usize> {
                     ui.add(egui::Spinner::new());
                 }
             }
-            if task.cancelable && ui.small_button("Cancel").clicked() {
+            if task.cancelable && cancel_button(ui, "Cancel") {
                 cancelled = Some(i);
             }
         });
