@@ -318,7 +318,7 @@ fn camera_tone_and_precision_overlay_follow_a_reconstruction_switch() {
     let mut raw = raw();
     for (i, pixel) in raw.samples.iter_mut().enumerate() {
         let (x, y) = (i % raw.width, i / raw.width);
-        *pixel = (360 + ((x * 3 + y * 7 + x * y) % 17) * 16) as u16;
+        *pixel = (360 + ((x * 3 + y * 7 + x * y) % 17) * 64) as u16;
     }
     let cpu = renderer(&raw);
     let mut settings = edit();

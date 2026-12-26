@@ -26,6 +26,19 @@ const EDGE_BAYER_NOISE: [[f32; 8]; 8] = [
     [0.22, 0.31, 0.38, 0.43, 0.40, 0.31, 0.18, 0.09],
 ];
 
+/// The same for edge-aware X-Trans reconstruction and its filter, measured the
+/// same way with three white balances and put on the same scale.
+const EDGE_XTRANS_NOISE: [[f32; 8]; 8] = [
+    [1.01, 0.98, 0.91, 0.77, 0.65, 0.51, 0.36, 0.21],
+    [0.98, 0.88, 0.85, 0.75, 0.62, 0.49, 0.33, 0.20],
+    [0.91, 0.85, 0.77, 0.69, 0.57, 0.45, 0.31, 0.20],
+    [0.77, 0.75, 0.69, 0.61, 0.52, 0.40, 0.28, 0.18],
+    [0.65, 0.62, 0.57, 0.52, 0.45, 0.36, 0.25, 0.16],
+    [0.51, 0.49, 0.45, 0.40, 0.36, 0.28, 0.20, 0.14],
+    [0.36, 0.33, 0.31, 0.28, 0.25, 0.20, 0.17, 0.13],
+    [0.21, 0.20, 0.20, 0.18, 0.16, 0.14, 0.13, 0.12],
+];
+
 impl Spectrum {
     pub(in crate::render) fn is_bayer(self) -> bool {
         matches!(self, Self::Bayer | Self::EdgeBayer)
@@ -33,7 +46,12 @@ impl Spectrum {
 
     /// Factors that bring expected noise in every cosine term to one level.
     pub(super) fn known_scales(self) -> Option<[[f32; 8]; 8]> {
-        (self == Self::EdgeBayer).then(|| EDGE_BAYER_NOISE.map(|row| row.map(f32::recip)))
+        let noise = match self {
+            Self::EdgeBayer => EDGE_BAYER_NOISE,
+            Self::EdgeXTrans => EDGE_XTRANS_NOISE,
+            _ => return None,
+        };
+        Some(noise.map(|row| row.map(f32::recip)))
     }
 
     // Probe heads always use edge reconstruction, even with the switch off.

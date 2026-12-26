@@ -3058,26 +3058,7 @@ fn render_prepared(
 
         disp
     };
-    let neutral_luma = |y_lin: f32| {
-        let wb = working.denoise.as_ref().map_or_else(
-            || {
-                let c = raw.metadata.wb_coeffs;
-                let g = if c[1] > 1e-6 { c[1] } else { 1.0 };
-                [(c[0] / g).clamp(0.1, 10.0), (c[2] / g).clamp(0.1, 10.0)]
-            },
-            |p| p.neutral_gains(),
-        );
-        let cam = [y_lin / wb[0], y_lin, y_lin / wb[1]];
-        let rgb = if pipeline.working_space == color::WorkingSpace::LinearProPhoto {
-            pipeline.wide_pixel(working, (0, 0), cam, None, None, &[])
-        } else {
-            pipeline.apply(0, 0, cam, None, None)
-        };
-        0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2]
-    };
-    if let Some(plan) =
-        float_sharpen::plan(settings, raw, calib, working, locals, overlay, neutral_luma)
-    {
+    if let Some(plan) = float_sharpen::plan(settings, raw, calib, working, locals, overlay) {
         return float_sharpen::render(working, locals, plan, pixel, output, cancel);
     }
 

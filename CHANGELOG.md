@@ -9,6 +9,7 @@ SemVer with `vX.Y.Z` Git tags.
 ### Changed
 
 - Develop: In V2, turning on Camera tone for a local profile now gives smoother highlights, deeper blacks in hazy photos, and white clouds where clipping turned them pink.
+- Develop: In V2, including saved edits, Precision sharpening shows crisper fine detail and Luminance noise reduction leaves fewer stray bright and dark dots.
 
 ### Fixed
 

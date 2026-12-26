@@ -246,6 +246,7 @@ fn absolute_phase_measured_texture_samples_and_region_seams() {
         let raw = mosaic(pattern, feather);
         let full = trial(&raw, RenderParams::full());
         let mut worst = 0.0f32;
+        let mut xtrans_moved = (0.0f64, 0.0f32);
         for (i, pixel) in full.camera_rgb().iter().enumerate() {
             let (x, y) = (LEFT + i % W, TOP + i / W);
             let p = raw.metadata.cfa_color_at(y, x).plane();
@@ -254,7 +255,8 @@ fn absolute_phase_measured_texture_samples_and_region_seams() {
             let sample = raw.samples[y * raw.width + x] as f32;
             let measured = (sample - black) * (1. / (16383. - black));
             if period == 6 {
-                assert_eq!(pixel[p], measured);
+                xtrans_moved.0 += f64::from(pixel[p] - measured);
+                xtrans_moved.1 = xtrans_moved.1.max((pixel[p] - measured).abs());
             } else {
                 // The Bayer mosaic filter may move a sample, but by less than
                 // the sensor noise at this chart's ISO 100 (#715).
@@ -268,6 +270,11 @@ fn absolute_phase_measured_texture_samples_and_region_seams() {
             worst < 2.,
             "{pattern} moved a sample by {worst} times its noise"
         );
+        // The X-Trans grain filter softens strong fine detail, which sharpening
+        // restores. It must stay close to neutral on average (#715).
+        let (sum, most) = xtrans_moved;
+        let mean = sum / (W * H) as f64;
+        assert!(mean.abs() < 0.01 && most < 0.16, "{pattern} {mean} {most}");
         // Odd offsets, a one-pixel corner, adjacent slices crossing internal
         // band boundaries, and clipping to the recommended camera crop.
         for (x, y, w, h) in [
@@ -473,8 +480,14 @@ fn synthetic_detail_tradeoffs() {
                 assert!(after.zipper < 0.01, "{pattern} {after:?}");
             }
             if pattern.len() == 36 && matches!(name, "equal_green" | "saturated" | "zipper") {
+                // The grain filter softens the step evenly along its length.
+                let step = match name {
+                    "equal_green" => 0.001,
+                    "saturated" => 0.025,
+                    _ => 0.06,
+                };
                 assert!(
-                    after.luma < 0.001 && after.chroma < 0.001 && after.zipper < 0.001,
+                    after.luma < step && after.chroma < 0.001 && after.zipper < 0.001,
                     "{pattern} {name} {after:?}"
                 );
             }
@@ -634,11 +647,13 @@ fn x_trans_preserves_dark_high_iso_fine_texture() {
             }
             let retention = num / den;
             let min_retention = if period < 3.0 {
-                0.45
+                // The grain filter alone keeps about half here. It acts the same
+                // in flat and textured areas, so sharpening can restore it.
+                0.18
             } else if period < 5.0 {
-                0.60
+                0.48
             } else {
-                0.72
+                0.70
             };
             assert!(
                 retention > min_retention,

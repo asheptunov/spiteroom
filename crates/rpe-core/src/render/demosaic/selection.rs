@@ -1,7 +1,7 @@
 //! Resolution-independent selection, cache identity and fit rendering.
 use super::{
-    build_working, fill_with_phases, is_cancelled, phases, roi, CpuRenderer, DecodedRaw, Frame,
-    RenderParams, WorkingImage, BAND,
+    build_working, fill, is_cancelled, roi, CpuRenderer, DecodedRaw, Frame, RenderParams,
+    WorkingImage, BAND,
 };
 use crate::{DevelopSettings, ImageMetadata};
 use rayon::prelude::*;
@@ -301,7 +301,6 @@ pub(in crate::render) fn reduce(
     let (rx, ry, rw, rh) = roi(raw);
     let pitch = width.saturating_mul(ds).min(rx + rw - x);
     let group = (BAND / ds).max(1);
-    let phases = phases(frame, pitch);
     let noise = crate::denoise::NoiseModel::estimate_mosaic(
         (rx, ry, rw, rh),
         raw.metadata.iso,
@@ -320,15 +319,7 @@ pub(in crate::render) fn reduce(
                     return None;
                 }
                 let rows = &mut pixels[..pitch * (height - first).min(BAND)];
-                fill_with_phases(
-                    frame,
-                    raw,
-                    (x, top + first, pitch),
-                    noise,
-                    rows,
-                    cancel,
-                    &phases,
-                )?;
+                fill(frame, raw, (x, top + first, pitch), noise, rows, cancel)?;
                 for (j, row) in rows.chunks_exact(pitch).enumerate() {
                     let base = (first + j) / ds * width;
                     for (dst, block) in out[base..].iter_mut().zip(row.chunks(ds)) {

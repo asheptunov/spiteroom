@@ -282,7 +282,7 @@ fn starts(origin: usize, length: usize) -> impl Iterator<Item = isize> {
 
 // Ease in extra blending near zero. Reserve the upper half for outliers.
 pub(in crate::render) fn blend_weight(amount: f32) -> f32 {
-    amount + 0.35 * (1.0 - amount) * smoothstep(0.0, 0.25, amount)
+    amount + 0.31 * (1.0 - amount) * smoothstep(0.0, 0.25, amount)
 }
 
 /// One scalar delta per pixel. The source head remains immutable and its
@@ -313,11 +313,7 @@ pub(in crate::render) fn correction(
         .unwrap_or_else(|| inverse_noise_scales(&forward, box_demosaic));
     let amount = controls.amount;
     let blend = blend_weight(amount);
-    let knee = if box_demosaic {
-        3.5
-    } else {
-        3.5 + 1.2 * smoothstep(0.5, 1.0, amount)
-    };
+    let knee = 3.5;
     // Contrast retains wavelengths of at least eight pixels, Detail the rest.
     // Neither affects the noise estimate or the input block mean.
     let knees: Block = std::array::from_fn(|j| {

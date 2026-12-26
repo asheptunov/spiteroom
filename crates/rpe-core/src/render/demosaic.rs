@@ -9,6 +9,7 @@ use std::sync::atomic::AtomicBool;
 mod bayer;
 mod flat;
 mod selection;
+mod xtrans;
 pub use selection::supported;
 use selection::x_trans;
 pub(super) use selection::{guide_sampling, lens_opcodes, matching, reduce, GuideSampling, Head};
@@ -258,7 +259,6 @@ impl Phase {
 }
 
 // The tap offsets depend only on the row stride and sensor pattern.
-// Fit rendering processes one short band at a time with the same stride.
 fn phases(frame: &Frame<'_>, w: usize) -> Vec<Phase> {
     (0..frame.cfa_plane.len())
         .map(|p| Phase::new(frame, p, (w + 2 * PAD) as isize))
@@ -273,31 +273,25 @@ pub(super) fn fill(
     cam: &mut [[f32; 3]],
     cancel: Option<&AtomicBool>,
 ) -> Option<()> {
-    fill_with_phases(
-        frame,
-        raw,
-        region,
-        noise,
-        cam,
-        cancel,
-        &phases(frame, region.2),
-    )
-}
-
-fn fill_with_phases(
-    frame: &Frame<'_>,
-    raw: &DecodedRaw,
-    region: (usize, usize, usize),
-    noise: crate::denoise::NoiseModel,
-    cam: &mut [[f32; 3]],
-    cancel: Option<&AtomicBool>,
-    phases: &[Phase],
-) -> Option<()> {
     if frame.bayer {
         bayer::fill(frame, raw, region, noise, cam, cancel)
     } else {
-        fill_tiled::<6>(frame, raw, region, cam, cancel, phases)
+        xtrans::fill(frame, raw, region, cam, cancel)
     }
+}
+
+/// As-shot white balance relative to green.
+fn neutral_gains(raw: &DecodedRaw) -> [f32; 3] {
+    let wb = raw.metadata.wb_coeffs;
+    let gain = |c: usize| {
+        let g = wb[c] / wb[1];
+        if g.is_finite() && g > 0. {
+            g.clamp(0.1, 10.)
+        } else {
+            1.
+        }
+    };
+    [gain(0), 1., gain(2)]
 }
 
 fn fill_tiled<const N: usize>(
@@ -309,16 +303,7 @@ fn fill_tiled<const N: usize>(
     phases: &[Phase],
 ) -> Option<()> {
     let (rx, ry, rw, rh) = roi(raw);
-    let wb = raw.metadata.wb_coeffs;
-    let gain = |c: usize| {
-        let g = wb[c] / wb[1];
-        if g.is_finite() && g > 0. {
-            g.clamp(0.1, 10.)
-        } else {
-            1.
-        }
-    };
-    let gains = [gain(0), 1., gain(2)];
+    let gains = neutral_gains(raw);
     let pitch = w + 2 * PAD;
 
     cam.par_chunks_mut(w * BAND)
