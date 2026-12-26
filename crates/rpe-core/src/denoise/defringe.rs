@@ -17,10 +17,65 @@ pub(in crate::denoise) struct Fringe {
     cb: [f32; 2],
 }
 
+/// Scale diffused linear chroma `[cr, cb]` from its source luminance `y_bar`
+/// down to native pixel luminance `y_pix`, gated on the noise z-score
+/// `(y_bar - y_pix) / sigma_y` so flat noisy patches keep >= 98% saturation
+/// while real bright-to-dark leaks scale by the full physical `y_pix / y_bar`
+/// ratio without an artificial pedestal (#675).
+#[inline]
+pub(in crate::denoise) fn scale_chroma(
+    chroma: [f32; 2],
+    y_pix: f32,
+    y_bar: f32,
+    sigma_y: f32,
+) -> [f32; 2] {
+    let yp = y_pix.max(0.0);
+    let yb = y_bar.max(0.0);
+    if yb <= yp {
+        return chroma;
+    }
+    let e = (0.25 * sigma_y).max(2e-4);
+    let e2 = e * e;
+    let r_raw = ((yp * yb + e2) / (yb * yb + e2)).min(1.0);
+    let gate = if sigma_y > 1e-7 {
+        smoothstep(1.35, 2.65, (yb - yp) / sigma_y)
+    } else {
+        1.0
+    };
+    let ratio = 1.0 + gate * (r_raw - 1.0);
+    [chroma[0] * ratio, chroma[1] * ratio]
+}
+
+/// Project camera RGB onto `[0, +inf)^3` while preserving neutralized luminance
+/// `y = (rn + 2*g + bn) / 4` and hue `(rn - y, g - y, bn - y)`. Avoids the
+/// brightness lift and red/yellow halo created by clamping negative channels
+/// independently to zero (#675).
+#[inline]
+pub(crate) fn project_nonneg(cam: [f32; 3], wb: [f32; 2]) -> [f32; 3] {
+    if cam[0] >= 0.0 && cam[1] >= 0.0 && cam[2] >= 0.0 {
+        return cam;
+    }
+    let rn = cam[0] * wb[0];
+    let g = cam[1];
+    let bn = cam[2] * wb[1];
+    let y = (rn + 2.0 * g + bn) * 0.25;
+    if y <= 0.0 {
+        return [0.0; 3];
+    }
+    let min_c = rn.min(g).min(bn);
+    let t = (y / (y - min_c)).clamp(0.0, 1.0);
+    [
+        ((y + t * (rn - y)) / wb[0]).max(0.0),
+        (y + t * (g - y)).max(0.0),
+        ((y + t * (bn - y)) / wb[1]).max(0.0),
+    ]
+}
+
 /// `None` when no pixel of cell `(ix, iy)` needs clamping.
 pub(in crate::denoise) fn cell(
     p: &DenoisePlanes,
     planes: [&[f32]; 2],
+    y_bar: Option<&[f32]>,
     ix: usize,
     iy: usize,
 ) -> Option<Fringe> {
@@ -38,10 +93,11 @@ pub(in crate::denoise) fn cell(
         (ix, iy + 1),
         (ix + 1, iy + 1),
     ];
-    let mut pts = [(0.0f32, 0.0f32, 0.0f32); 8];
+    let y_src = y_bar.unwrap_or(&p.y);
+    let mut pts = [(0.0f32, 0.0f32, 0.0f32, 0.0f32); 8];
     for (slot, (cx, cy)) in pts.iter_mut().zip(offsets) {
         let k = cy * p.qw + cx;
-        *slot = (p.y[k], planes[0][k], planes[1][k]);
+        *slot = (p.y[k], planes[0][k], planes[1][k], y_src[k]);
     }
     pts.sort_unstable_by(|a, b| a.0.total_cmp(&b.0));
     let y_lo = 0.5 * (pts[0].0 + pts[1].0);
@@ -53,8 +109,10 @@ pub(in crate::denoise) fn cell(
         return None;
     }
     let eps = 0.004 * y_ref + 1e-4;
-    let (yd0, yd1) = (pts[0].0.max(0.0) + eps, pts[1].0.max(0.0) + eps);
-    let (yb0, yb1) = (pts[6].0.max(0.0) + eps, pts[7].0.max(0.0) + eps);
+    // Divide filtered chroma by its diffused source luminance y_bar so leaked
+    // bright chroma into a dark cell does not inflate Cr/Y (#675).
+    let (yd0, yd1) = (pts[0].3.max(0.0) + eps, pts[1].3.max(0.0) + eps);
+    let (yb0, yb1) = (pts[6].3.max(0.0) + eps, pts[7].3.max(0.0) + eps);
     let rr_dk = 0.5 * (pts[0].1 / yd0 + pts[1].1 / yd1);
     let rr_br = 0.5 * (pts[6].1 / yb0 + pts[7].1 / yb1);
     let rb_dk = 0.5 * (pts[0].2 / yd0 + pts[1].2 / yd1);
@@ -96,7 +154,29 @@ mod tests {
         l: f32,
         out: [f32; 2],
     ) -> [f32; 2] {
-        cell(p, planes, x / 4, y / 4).map_or(out, |f| f.clamp(l, out))
+        cell(p, planes, None, x / 4, y / 4).map_or(out, |f| f.clamp(l, out))
+    }
+
+    #[test]
+    fn project_nonneg_preserves_luminance_and_hue() {
+        let wb = [2.0, 1.5];
+        // Neutralized: rn=0.04, g=0.005, bn=-0.02 => y=0.0075 > 0.
+        let cam = [0.04 / wb[0], 0.005, -0.02 / wb[1]];
+        let out = project_nonneg(cam, wb);
+        assert!(out.iter().all(|&v| v >= 0.0));
+        let (rn, g, bn) = (out[0] * wb[0], out[1], out[2] * wb[1]);
+        let y_out = (rn + 2.0 * g + bn) * 0.25;
+        assert!((y_out - 0.0075).abs() < 1e-6, "luminance drifted: {y_out}");
+        // Blue hit 0 and (rn-y)/(bn-y) ratio is preserved exactly.
+        assert!(bn.abs() < 1e-6);
+        let orig_ratio = (0.04 - 0.0075) / (-0.02 - 0.0075);
+        let new_ratio = (rn - y_out) / (bn - y_out);
+        assert!(
+            (orig_ratio - new_ratio).abs() < 1e-5,
+            "hue shifted: {orig_ratio} vs {new_ratio}"
+        );
+        // Non-positive luminance clamps to pure black.
+        assert_eq!(project_nonneg([-0.01, -0.02, 0.01], wb), [0.0; 3]);
     }
 
     #[test]

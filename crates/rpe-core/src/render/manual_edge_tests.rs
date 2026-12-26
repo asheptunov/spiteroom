@@ -372,3 +372,54 @@ fn xtrans_fit_uses_the_same_luminance_for_local_noise_and_the_global_sliders() {
         }
     }
 }
+
+#[test]
+fn non_multiple_of_four_crop_matches_full_export_with_y_bar_chroma() {
+    let (w, h) = (96usize, 80usize);
+    let mut raw = synth_raw(w, h, 4095, [1.9, 1.0, 1.5, 1.0], None, |x, y| {
+        let bright = (x as i32 - 48).pow(2) + (y as i32 - 40).pow(2) <= 18 * 18;
+        let ch = (y % 2) * 2 + (x % 2);
+        if bright {
+            match ch {
+                0 => 2200,
+                3 => 320,
+                _ => 1500,
+            }
+        } else {
+            260 + (((x * 37 + y * 53) % 70) as u16)
+        }
+    });
+    raw.metadata.black_levels = vec![200.0; 4];
+    raw.metadata.iso = Some(6400);
+
+    let mut edit = DevelopSettings::default();
+    assert!(edit.upgrade_process());
+    edit.color_nr = 25.0;
+    edit.luma_nr = 35.0;
+    edit.vibrance = 60.0;
+
+    let cpu = CpuRenderer::default();
+    let full = cpu.render(&raw, &edit, &RenderParams::full()).unwrap();
+    let (rx, ry, rw, rh) = (13usize, 19usize, 45usize, 37usize);
+    let crop = cpu
+        .render(
+            &raw,
+            &edit,
+            &RenderParams {
+                downsample: 1,
+                region: Some((rx, ry, rw, rh)),
+            },
+        )
+        .unwrap();
+    for y in 0..rh {
+        for x in 0..rw {
+            let fi = ((ry + y) * w + (rx + x)) * 4;
+            let ci = (y * rw + x) * 4;
+            assert_eq!(
+                &crop.image.rgba[ci..ci + 4],
+                &full.image.rgba[fi..fi + 4],
+                "crop/full mismatch at ({x},{y})"
+            );
+        }
+    }
+}

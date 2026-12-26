@@ -4,7 +4,42 @@ use super::{is_cancelled, AtomicBool, DenoiseApply, DenoisePlanes};
 use std::sync::{Arc, Mutex};
 
 const LIMIT: usize = 32 * 1024 * 1024;
-pub(super) type Pair = Arc<[Vec<f32>; 2]>;
+/// Three-plane chroma pyramid (`cr`, `cb`, `y_bar`) needs ~37.5 MiB on 50 MP
+/// sensors; keep a dedicated ceiling so high-MP full-res heads stay cached (#675).
+const PYRAMID_LIMIT: usize = 48 * 1024 * 1024;
+
+#[derive(Debug, PartialEq)]
+pub(crate) struct Targets {
+    pub(super) chroma: [Vec<f32>; 2],
+    /// Diffused quarter-res luminance co-filtered alongside `(cr, cb)` in the
+    /// V2 chroma pyramid (`None` for legacy guided filters).
+    pub(super) y_bar: Option<Vec<f32>>,
+}
+
+impl Targets {
+    pub(super) fn pair(chroma: [Vec<f32>; 2]) -> Self {
+        Self {
+            chroma,
+            y_bar: None,
+        }
+    }
+
+    pub(super) fn with_y_bar(chroma: [Vec<f32>; 2], y_bar: Vec<f32>) -> Self {
+        Self {
+            chroma,
+            y_bar: Some(y_bar),
+        }
+    }
+
+    fn capacity_sum(&self) -> usize {
+        self.chroma[0]
+            .capacity()
+            .saturating_add(self.chroma[1].capacity())
+            .saturating_add(self.y_bar.as_ref().map_or(0, Vec::capacity))
+    }
+}
+
+pub(super) type Pair = Arc<Targets>;
 
 #[derive(Clone, Copy, PartialEq)]
 struct Key {
@@ -65,8 +100,15 @@ impl std::fmt::Debug for Cache {
     }
 }
 
+fn fits_limit(planes: &[usize], limit: usize) -> bool {
+    planes
+        .iter()
+        .try_fold(0usize, |acc, &n| acc.checked_add(n))
+        .is_some_and(|n| n <= limit / size_of::<f32>())
+}
+
 fn fits(a: usize, b: usize) -> bool {
-    a.saturating_add(b) <= LIMIT / size_of::<f32>()
+    fits_limit(&[a, b], LIMIT)
 }
 
 impl Cache {
@@ -75,7 +117,7 @@ impl Cache {
         key: Key,
         retain: bool,
         cancel: Option<&AtomicBool>,
-        build: impl FnOnce() -> Option<[Vec<f32>; 2]>,
+        build: impl FnOnce() -> Option<Targets>,
     ) -> Option<Pair> {
         let hit = |slot: &Option<Entry>| {
             slot.as_ref()
@@ -97,7 +139,13 @@ impl Cache {
         if is_cancelled(cancel) {
             return None;
         }
-        if retain && fits(pair[0].capacity(), pair[1].capacity()) {
+        let limit = if key.pyramid { PYRAMID_LIMIT } else { LIMIT };
+        let caps = [
+            pair.chroma[0].capacity(),
+            pair.chroma[1].capacity(),
+            pair.y_bar.as_ref().map_or(0, Vec::capacity),
+        ];
+        if retain && fits_limit(&caps, limit) {
             let mut slot = self.0.lock().unwrap_or_else(|e| e.into_inner());
             if is_cancelled(cancel) {
                 return None;
@@ -151,14 +199,12 @@ impl DenoisePlanes {
         .map(Vec::capacity)
         .sum::<usize>();
         let slot = self.stronger.0.lock().unwrap_or_else(|e| e.into_inner());
-        let extra = slot
-            .as_ref()
-            .map_or(0, |e| e.pair[0].capacity() + e.pair[1].capacity());
+        let extra = slot.as_ref().map_or(0, |e| e.pair.capacity_sum());
         (values + extra) * size_of::<f32>()
     }
 
     #[cfg(test)]
-    pub(crate) fn retained_color(&self) -> std::sync::Weak<[Vec<f32>; 2]> {
+    pub(crate) fn retained_color(&self) -> std::sync::Weak<Targets> {
         let slot = self.stronger.0.lock().unwrap_or_else(|e| e.into_inner());
         Arc::downgrade(&slot.as_ref().unwrap().pair)
     }
@@ -176,6 +222,7 @@ impl DenoisePlanes {
         self.stronger.get_or_build(key, retain, cancel, || {
             let rows = if retain { self.qh } else { scope.rows };
             self.guided_color(radius, epsilon, key.spread_gain, rows, cancel)
+                .map(Targets::pair)
         })
     }
 }
@@ -189,7 +236,7 @@ pub(super) fn cached_pyramid(
     cancel: Option<&AtomicBool>,
 ) -> Option<Pair> {
     let key = Key::pyramid(radius, sensitivity, detail_scale);
-    let retain = scope.retain && fits(planes.y.len(), planes.y.len());
+    let retain = scope.retain && fits_limit(&[planes.y.len(); 3], PYRAMID_LIMIT);
     planes.stronger.get_or_build(key, retain, cancel, || {
         let rows = if retain { planes.qh } else { scope.rows };
         super::chroma_pyramid::filter(planes, radius, sensitivity, detail_scale, rows, cancel)
@@ -200,9 +247,21 @@ impl DenoiseApply<'_> {
     #[inline]
     pub(super) fn color_planes(&self) -> [&[f32]; 2] {
         match self.stronger.as_deref() {
-            Some([cr, cb]) => [cr, cb],
+            Some(t) => [&t.chroma[0], &t.chroma[1]],
             None => [&self.planes.default_cr, &self.planes.default_cb],
         }
+    }
+
+    #[inline]
+    pub(super) fn y_bar_plane(&self) -> Option<&[f32]> {
+        self.stronger.as_deref().and_then(|t| t.y_bar.as_deref())
+    }
+
+    #[inline]
+    pub(crate) fn preserves_hue_on_clamp(&self) -> bool {
+        self.edge_guard
+            .as_ref()
+            .is_some_and(|g| g.smooth_halo_guard)
     }
 }
 

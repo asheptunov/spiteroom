@@ -25,6 +25,7 @@ impl Cells {
     pub(super) fn build(
         p: &DenoisePlanes,
         planes: [&[f32]; 2],
+        y_bar: Option<&[f32]>,
         cancel: Option<&AtomicBool>,
     ) -> Option<Self> {
         let rows = (planes[0].len() / p.qw).min(p.qh);
@@ -48,7 +49,7 @@ impl Cells {
                     return None;
                 }
                 let row = (0..p.qw)
-                    .filter_map(|i| Some((j * p.qw + i, defringe::cell(p, planes, i, j)?)));
+                    .filter_map(|i| Some((j * p.qw + i, defringe::cell(p, planes, y_bar, i, j)?)));
                 Some(row.collect())
             })
             .collect::<Option<_>>()?;

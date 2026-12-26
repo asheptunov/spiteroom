@@ -21,7 +21,10 @@
 #   3 = selected checks were blocked by missing prerequisites or metadata
 set -uo pipefail
 
-repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+_rpe_script_src="${BASH_SOURCE[0]}"
+_rpe_script_dir="${_rpe_script_src%/*}"
+[[ "$_rpe_script_dir" == "$_rpe_script_src" ]] && _rpe_script_dir="."
+repo_root="$(cd "$_rpe_script_dir/.." && pwd)"
 cd "$repo_root"
 
 source "$repo_root/scripts/ci/lib.sh"

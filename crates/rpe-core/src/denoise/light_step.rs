@@ -225,11 +225,11 @@ impl EdgeGuard {
             // independently because the old guard could suppress both.
             let xy = (p.x0 + x, p.y0 + y);
             let planes: [&[f32]; 2] = match self.anchor.as_deref() {
-                Some([r, b]) => [r, b],
+                Some(t) => [&t.chroma[0], &t.chroma[1]],
                 None => [&p.default_cr, &p.default_cb],
             };
             let sample = p.sample_planes(planes, xy.0, xy.1);
-            let anchor = self.align_target(p, xy, l, planes, sample);
+            let anchor = self.align_target(p, xy, l, planes, None, sample);
             let offset = d2(p.raw_cr[k], anchor[0]) + d2(p.raw_cb[k], anchor[1]);
             let active = (!same_light || offset >= floor) && measure(anchor).1 > 0.;
             let direct = if active { amount } else { 0. };
