@@ -21,7 +21,7 @@ Options:
       --camera-tone <CAMERA_TONE>
           Use Camera default brightness and contrast with a V2 local profile that has no tone curve [possible values: true, false]
       --preserve-profile-hue <PRESERVE_PROFILE_HUE>
-          Preserve the profile’s hues when applying Camera tone. Enabling this also turns on Camera tone [possible values: true, false]
+          Preserve the profile’s hues in edits that use the earlier Camera tone. Enabling this also turns on Camera tone. The current version does not use it [possible values: true, false]
       --upgrade-v2
           Use V2 for this edit. The first use updates the catalog after a backup
       --working-space <srgb|prophoto>
