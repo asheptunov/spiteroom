@@ -51,6 +51,7 @@ impl EdgeGuard {
         (x, y): (usize, usize),
         luma: f32,
         chroma: [&[f32]; 2],
+        y_bar: Option<&[f32]>,
         original: [f32; 2],
     ) -> [f32; 2] {
         let Some(grid) = &self.xtrans_grid else {
@@ -84,14 +85,17 @@ impl EdgeGuard {
         let mix = crate::render::smoothstep(limit, 4. * limit, energy);
         let taps = taps(grid.center, grid.signed_dims);
         let sample = |plane: &[f32]| taps.iter().map(|&(i, w)| w * plane[i]).sum::<f32>();
-        // Linear Cr and Cb rise with brightness even for a constant tint.
-        // Bring a brighter guide down to native Y without amplifying either
-        // component. Regularize the ratio near black with the absolute
-        // brightness tolerance from the edge guard.
-        let guide = sample(&p.y).max(0.);
-        let floor = 0.01_f32.powi(2);
-        let scale = ((l * guide + floor) / (guide * guide + floor)).min(1.);
-        std::array::from_fn(|i| original[i] + mix * (sample(chroma[i]) * scale - original[i]))
+        let (guide, sigma) = match y_bar {
+            Some(yb) => (sample(yb), p.noise_model().sigma(luma)),
+            None => (sample(&p.y), 0.0),
+        };
+        let aligned = super::chroma_pyramid::defringe::scale_chroma(
+            [sample(chroma[0]), sample(chroma[1])],
+            luma,
+            guide,
+            sigma,
+        );
+        std::array::from_fn(|i| original[i] + mix * (aligned[i] - original[i]))
     }
 }
 
@@ -184,6 +188,7 @@ mod tests {
                                 (3 + x, 7 + y),
                                 1.,
                                 [&ramp[0], &ramp[1]],
+                                None,
                                 [0.; 2],
                             );
                             let expected = [
@@ -224,7 +229,7 @@ mod tests {
             // original footprint includes the darker previous block, so
             // its energy must still trigger the correction.
             assert_eq!(
-                guard.align_target(&p, (17, 17), 1., [&p.y, &p.y], [0.; 2]),
+                guard.align_target(&p, (17, 17), 1., [&p.y, &p.y], None, [0.; 2]),
                 [1.; 2]
             );
         }

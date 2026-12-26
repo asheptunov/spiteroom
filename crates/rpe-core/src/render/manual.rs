@@ -44,6 +44,7 @@ pub(super) enum ManualNr<'a> {
         pass: denoise::DenoiseApply<'a>,
         luma: Option<Arc<Vec<f32>>>,
         wb: [f32; 2],
+        preserve_hue_clamp: bool,
     },
     Preview(preview_nr::Filter),
     Blend(std::sync::Arc<Vec<[f32; 3]>>),
@@ -217,16 +218,28 @@ impl<'a> ManualNr<'a> {
                 (pass, delta)
             }
         };
-        Some(Some(Self::Native { pass, luma, wb }))
+        let preserve_hue_clamp =
+            settings.process_version == ProcessVersion::V2 && settings.smooth_halo_guard;
+        Some(Some(Self::Native {
+            pass,
+            luma,
+            wb,
+            preserve_hue_clamp,
+        }))
     }
 
     #[inline]
     pub(super) fn pixel(&self, head: &WorkingImage, x: usize, y: usize) -> [f32; 3] {
         let index = y * head.width + x;
-        let (pass, luma, wb) = match self {
+        let (pass, luma, wb, preserve_hue_clamp) = match self {
             Self::Blend(values) => return values[index],
             Self::Preview(filter) => return filter.pixel(index, head.cam[index]),
-            Self::Native { pass, luma, wb } => (pass, luma, wb),
+            Self::Native {
+                pass,
+                luma,
+                wb,
+                preserve_hue_clamp,
+            } => (pass, luma, wb, *preserve_hue_clamp),
         };
         let p = pass.apply_relative(
             head.origin.0 as usize + x,
@@ -237,11 +250,12 @@ impl<'a> ManualNr<'a> {
             return p;
         };
         let d = delta[index];
-        [
-            (p[0] - d / wb[0]).max(0.),
-            (p[1] - d).max(0.),
-            (p[2] - d / wb[1]).max(0.),
-        ]
+        let rgb = [p[0] - d / wb[0], p[1] - d, p[2] - d / wb[1]];
+        if preserve_hue_clamp {
+            denoise::project_nonneg(rgb, *wb)
+        } else {
+            rgb.map(|v| v.max(0.))
+        }
     }
 }
 

@@ -130,7 +130,9 @@ impl Tuning {
                 Some(())
             })?;
         // The smoothness blend belongs to this render only.
-        Some(std::sync::Arc::new([cr, cb]))
+        Some(std::sync::Arc::new(super::stronger::Targets::pair([
+            cr, cb,
+        ])))
     }
 }
 
