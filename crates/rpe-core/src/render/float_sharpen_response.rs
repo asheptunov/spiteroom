@@ -32,8 +32,8 @@ pub(super) const XTRANS: f32 = 1.65;
 /// Gain at Amount 40.
 const REFERENCE: f32 = 0.4;
 /// Detail stronger than this is lifted less and less, which limits halos.
-const LIGHT_LIMIT: f32 = 0.051;
-const DARK_LIMIT: f32 = 0.046;
+const LIGHT_LIMIT: f32 = 0.038;
+const DARK_LIMIT: f32 = 0.0345;
 /// Below this brightness the dark limit shrinks in proportion, so edges in
 /// shadows don't sink to black.
 const SHADOW: f32 = 0.46;

@@ -198,6 +198,21 @@ Unmanaged rendering is unchanged. Older edits still sharpen device RGB.
 Precision sharpening operates on floating-point samples and bypasses
 this step. The sharpening mask still comes from the blurred luma gradient.
 
+Precision follows the response measured in Lightroom at its default Amount 40,
+Radius 1 and Detail 25 (#715, `float_sharpen_response.rs`):
+
+- It lifts the difference from a Gaussian blur of 0.6 px times the Radius.
+- Midtones get the most and deep shadows very little.
+- Two limits level off strong detail. A fixed one keeps halos small. The other
+  is 1.5 times the typical detail nearby, so noise that stands out doesn't turn
+  into bright and dark dots at any ISO.
+- X-Trans photos get 1.65 times as much, because their reconstruction is softer.
+- It scales red, green and blue together, which keeps the hue.
+
+Other Amount, Radius and Detail values extend this response and haven't been
+compared with Lightroom. The response changes with app updates: edits store that
+Precision is on, not a version of it.
+
 ### Adaptive tone
 
 V2 also offers [Adaptive tone](../docs/scene-tone.md). After noise reduction
@@ -354,6 +369,9 @@ splits the cosine coefficients at an eight-pixel wavelength. Each slider
 adjusts the threshold for its own band and leaves the block mean alone.
 Fit previews approximate those bands using the first filter pass and the
 remaining correction, with progressively less fine detail at lower zoom.
+
+The slider matches the share of one- to four-pixel grain that Lightroom keeps at
+25 and 50 (#715). At 100 it still leaves more coarse grain than Lightroom does.
 Local Noise retains its own strength and the neutral tuning defaults.
 
 At coarser scales V2 uses a short edge-aware filter pyramid. The radius

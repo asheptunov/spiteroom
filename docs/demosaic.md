@@ -114,10 +114,13 @@ full-resolution Bayer or X-Trans mosaic. Cancellation yields `Ok(None)`.
    colors along the central row and column. Prefer the quieter line if
    the other crosses an edge. Both colors occur on every X-Trans row and
    column. This addresses zippering at horizontal and vertical steps.
-5. Demosaic preserves measured sensor sites and never substitutes a 9×9 flat
-   box average for luminance (#665). Noise suppression belongs to downstream
-   manual or AI NR so dark low-contrast textures (fur, fabric, fine lines)
-   remain sharp at `Luma NR = 0`.
+5. On X-Trans, filter brightness with one fixed 7×7 kernel
+   (`demosaic/xtrans.rs`, #715). It softens one- to three-pixel detail by the
+   same amount everywhere, to match Lightroom before sharpening. Precision
+   sharpening then lifts X-Trans detail more than Bayer detail. Together they
+   leave fewer bright and dark dots. The kernel never depends on whether an area
+   looks flat, because an earlier 9×9 average for flat areas erased dark, faint
+   textures (#665). Any further noise reduction belongs to manual or AI NR.
 6. Process 32-row bands with six extra pixels on each side, four for the
    green estimate and two for color interpolation. Each active band needs
    two float planes, at most `8 × (width + 12) × 44` bytes, plus small phase
@@ -135,8 +138,8 @@ The trial accepts translations and transposes of the 6×6 X-Trans layout.
 An invalid permutation with the same channel counts is rejected. The tests
 compare requested crops bit for bit with matching pixels from a whole
 trial head, including band joins, narrow regions, clipped corners and a
-noisy transition from flat to textured. They also check the measured
-channel on the feather chart, constant colors, cancellation and unsupported
+noisy transition from flat to textured. They also limit how far measured
+samples move on the feather chart, and check constant colors, cancellation and unsupported
 inputs.
 
 The printed scores are root mean square errors in normalized camera units.
@@ -165,19 +168,21 @@ all four Bayer orders and both X-Trans phases.
 
 | Chart and measure | RGGB | X-Trans |
 | --- | --- | --- |
-| Thin vertical lines, luma | 0.04314 → 0.00002 | 0.26363 → 0.00002 |
-| Feather, luma | 0.02153 → 0.01555 | 0.20010 → 0.00682 |
-| Feather, chroma | 0.04094 → 0.02641 | 0.03472 → 0.01163 |
-| Moiré sweep, chroma | 0.10987 → 0.06921 | 0.08311 → 0.05615 |
-| Diagonal stripes, luma | 0.03749 → 0.00002 | 0.30054 → 0.00007 |
-| Neutral edge, zipper | 0.05943 → 0.00001 | 0.00000 → 0.00004 |
-| Saturated edge, chroma | 0.18243 → 0.01032 | 0.26798 → 0.00044 |
-| Saturated edge, zipper | 0.10251 → 0.00088 | 0.00000 → 0.00014 |
-| Equal-green edge, luma | 0.07267 → 0.03992 | 0.00000 → 0.00001 |
+| Thin vertical lines, luma | 0.04314 → 0.00003 | 0.26363 → 0.04447 |
+| Feather, luma | 0.02153 → 0.00835 | 0.20010 → 0.04960 |
+| Feather, chroma | 0.04094 → 0.01233 | 0.03472 → 0.01163 |
+| Moiré sweep, chroma | 0.10987 → 0.04425 | 0.08311 → 0.05615 |
+| Diagonal stripes, luma | 0.03749 → 0.00171 | 0.30054 → 0.10370 |
+| Neutral edge, zipper | 0.05943 → 0.00005 | 0.00000 → 0.00002 |
+| Saturated edge, chroma | 0.18243 → 0.01016 | 0.26798 → 0.00044 |
+| Saturated edge, zipper | 0.10251 → 0.00002 | 0.00000 → 0.00009 |
+| Equal-green edge, luma | 0.07267 → 0.04470 | 0.00000 → 0.00001 |
 
 The X-Trans default blurs a vertical step equally along its length, which
 keeps the zipper score near zero. The trial restores detail while leaving a
-small nonzero zipper residual on these ideal vertical edges.
+small nonzero zipper residual on these ideal vertical edges. Its luma errors
+come from the fixed kernel in step 5, since the charts are scored before
+sharpening.
 
 ### Noise and detail
 
@@ -189,12 +194,12 @@ linear camera units. Results below use the first X-Trans phase.
 
 | σ | Flat Lab noise | Flat luma RMS | Flat chroma RMS | Grating luma RMS |
 | --- | --- | --- | --- | --- |
-| 0.004 | 0.154 → 0.074 | 0.00067 → 0.00056 | 0.00168 → 0.00138 | 0.04697 → 0.00419 |
-| 0.018 | 0.415 → 0.222 | 0.00303 → 0.00253 | 0.00758 → 0.00621 | 0.04707 → 0.01833 |
+| 0.004 | 0.154 → 0.304 | 0.00067 → 0.00179 | 0.00168 → 0.00319 | 0.04697 → 0.00548 |
+| 0.018 | 0.415 → 0.806 | 0.00303 → 0.00812 | 0.00758 → 0.01404 | 0.04707 → 0.01173 |
 
 An additional weak grating has 0.02 amplitude around 0.42 and σ of
 0.002. Projecting reconstructed green onto the known signal gives −0.048
-for the default and 0.800 for the trial. A score of one means the original
+for the default and 0.774 for the trial. A score of one means the original
 contrast survived in phase. This check distinguishes retained detail
 from sharp-looking random noise.
 
