@@ -2,10 +2,8 @@
   "schema_version": 1,
   "id": "726",
   "section": "Fixed",
-  "area": "Develop",
+  "area": "Export",
   "surface": "app",
-  "platforms": [
-    "all"
-  ],
-  "summary": "In V2, Recover fine detail no longer draws a false grid over feathers and other very fine lines in many Bayer RAW photos."
+  "platforms": ["all"],
+  "summary": "Export shows which photo AI Denoise is processing, updates progress as it works and lets you cancel the remaining exports."
 }

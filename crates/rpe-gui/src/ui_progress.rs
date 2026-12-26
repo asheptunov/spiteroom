@@ -97,7 +97,7 @@ pub(crate) fn show(app: &mut RpeApp, ctx: &Context) {
                                 .clicked()
                             {
                                 queue_denoise(app, DenoiseAction::Cancel);
-                                app.develop.working_mut().ai_denoise.enabled = false;
+                                rpe_core::develop::set_ai_denoise(app.develop.working_mut(), false);
                                 app.stage_working(crate::DevelopAction::Auto);
                             }
                         });
@@ -186,7 +186,12 @@ pub(crate) fn show(app: &mut RpeApp, ctx: &Context) {
                             |phase| format!("Exporting — {phase}"),
                         );
                         ui.push_id("export", |ui| {
-                            task(ui, &label, app.export_flow.exporter.progress(), "%")
+                            task(ui, &label, app.export_flow.exporter.progress(), "%");
+                            if app.export_flow.exporter.can_cancel()
+                                && crate::tasks::cancel_button(ui, "Cancel export")
+                            {
+                                app.export_flow.exporter.cancel();
+                            }
                         });
                     }
                 });

@@ -51,7 +51,7 @@ pub(crate) fn slider_description(label: &str) -> Option<&'static str> {
         "Radius" => "Radius — size of the sharpened edge detail",
         "Detail" => "Detail — how strongly sharpening affects fine texture vs. edges",
         "Masking" => "Masking — limits sharpening to edges, protecting flat areas",
-        "AI Amount" => "AI Amount — controls how much noise the model removes. Set to zero to use manual noise reduction.",
+        "AI Amount" => "AI Amount — reduce more noise at higher values. Turn off Denoise to restore your manual settings.",
         "Opacity" => "Opacity — overall strength multiplier for this mask's adjustments",
         "Color" => "Color — reduces colored speckle; 25 matches the automatic default. Best judged at 100% zoom.",
         "Color Detail" => "Color Detail — keeps fine color edges distinct. Higher values can leave more speckles.",
@@ -175,8 +175,9 @@ pub(crate) fn noise_tuning_slider(
     value: &mut f32,
     default: f32,
     fine: bool,
+    min: f32,
 ) -> bool {
-    let (changed, rail) = slider_with_response(ui, label, value, 0.0..=100.0, default, fine);
+    let (changed, rail) = slider_with_response(ui, label, value, min..=100.0, default, fine);
     if rail.has_focus() && !rail.hovered() && !rail.dragged() {
         if let Some(desc) = slider_description(label) {
             rail.show_tooltip_text(help_text(desc));
@@ -224,7 +225,7 @@ fn slider_with_clamping(
     // Wide unipolar ranges (only Temp today) get a log mapping, like
     // Lightroom's temperature control — linear would cram 2000–8000K, where
     // photos actually live, into the first sliver of travel.
-    let logarithmic = !signed && lo > 0.0 && hi / lo >= 10.0;
+    let logarithmic = label == "Temp (K)" && lo > 0.0;
     // Per-slider key for the drag anchor we stash across frames.
     let anchor_id = ui.id().with(label);
     // Measure pointer travel in points, even after the cursor leaves the rail.
