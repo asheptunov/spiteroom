@@ -22,6 +22,7 @@ pub(crate) fn chroma_variance(sensitivity: f32, level: f32) -> f32 {
 
 pub(crate) struct Tuning {
     pub variance: f32,
+    pub detail: f32,
     pub smoothness: f32,
     pub filter: ColorFilter,
     limit_edge_tint: bool,
@@ -43,6 +44,7 @@ impl Tuning {
         // Keep the noise estimate and the multiscale reach independent.
         Self {
             variance: (-2. * normalize(settings.color_detail)).exp2(),
+            detail: normalize(settings.color_detail),
             smoothness: normalize(settings.color_smoothness),
             limit_edge_tint: settings.limit_edge_tint,
             smooth_edge_support: settings.smooth_edge_support,
@@ -51,7 +53,7 @@ impl Tuning {
                     && settings.limit_color_spread,
                 smooth: settings.process_version == ProcessVersion::V2
                     && settings.smooth_color_steps,
-                chroma_pyramid: settings.process_version == ProcessVersion::V2
+                levels: settings.process_version == ProcessVersion::V2
                     && settings.balance_xtrans_guide
                     && settings.limit_color_spread
                     && settings.smooth_color_steps
@@ -145,11 +147,8 @@ pub(super) struct EdgeGuard {
     fade: f32,
     tint_strength: f32,
     smooth_edge_support: bool,
-    pub(super) smooth_halo_guard: bool,
     // Only non-neutral Smoothness needs another pair for the Color 25 anchor.
     anchor: Option<Pair>,
-    /// Built last, from the chroma targets the render samples.
-    pub(super) cells: Option<super::cells::Cells>,
     protect_fringes: bool,
     protect_points: bool,
 }
@@ -176,13 +175,16 @@ impl DenoiseApply<'_> {
         if pass.color_strength <= 0. {
             return Some(pass);
         }
+        if tuning.filter.levels {
+            pass.use_levels(&tuning, cancel)?;
+            return Some(pass);
+        }
         if let Some(guard) = pass.edge_guard.as_mut() {
             guard.sensitivity *= tuning.variance;
             guard.protect_fringes = tuning.protect_fringes;
             guard.protect_points = tuning.protect_points;
             if tuning.filter.smooth {
                 guard.smooth_edge_support = tuning.smooth_edge_support;
-                guard.smooth_halo_guard = tuning.filter.chroma_pyramid;
                 // Transition over approximately one default radius step.
                 guard.fade = ((pass.color_amount - 25.) / 8.).clamp(0., 1.);
                 if tuning.limit_edge_tint {
@@ -206,14 +208,6 @@ impl DenoiseApply<'_> {
                     )?);
                 }
             }
-        }
-        if pass
-            .edge_guard
-            .as_ref()
-            .is_some_and(|g| g.smooth_halo_guard)
-        {
-            super::chroma_pyramid::attach(&mut pass, iso, &tuning, calib, cancel)?;
-            return Some(pass);
         }
         if tuning.smoothness == 0. {
             return Some(pass);

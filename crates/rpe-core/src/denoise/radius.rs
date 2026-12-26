@@ -11,7 +11,8 @@ mod tests;
 pub(crate) struct ColorFilter {
     pub smooth: bool,
     pub limit_spread: bool,
-    pub chroma_pyramid: bool,
+    /// Use `color_levels` instead of the guided filter.
+    pub levels: bool,
 }
 
 pub(crate) fn effective_color_amount(v: f32) -> f32 {

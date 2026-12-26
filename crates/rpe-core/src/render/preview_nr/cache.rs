@@ -92,6 +92,7 @@ pub(super) struct Pyramid {
     pub(super) gains: [f32; 2],
     pub(super) color_variance: f32,
     pub(super) edge_variance: f32,
+    pub(super) reach: Option<denoise::Reach>,
     pub(super) target: Vec<Pixel>,
     pub(super) terminal: Option<Terminal>,
     pub(super) fine: Option<Vec<f32>>,
@@ -104,6 +105,9 @@ impl Pyramid {
         }
         if plan.color == 0. {
             return true;
+        }
+        if plan.reach.is_some() || self.reach.is_some() {
+            return self.reach == plan.reach;
         }
         // Whole-radius edits rarely change levels during a drag. Keep their
         // cached result cheap on unrelated edits, even after switching history.
@@ -127,7 +131,7 @@ impl Pyramid {
 impl Cache {
     pub(super) fn target(
         &self,
-        working: &WorkingImage,
+        (working, raw): (&WorkingImage, &DecodedRaw),
         plan: &Plan,
         gains: [f32; 2],
         store: bool,
@@ -164,6 +168,7 @@ impl Cache {
         };
         let target = Arc::new(build(
             working,
+            raw,
             plan,
             gains,
             store || tune,
@@ -205,6 +210,7 @@ mod tests {
         for ds in [3, 4] {
             let mut edit = DevelopSettings::default();
             edit.upgrade_process();
+            edit.smooth_halo_guard = false;
             edit.smooth_color_steps = false;
             assert!(Plan::new(&edit, ds)
                 .unwrap()
@@ -252,6 +258,7 @@ mod tests {
                 let data = Arc::new(
                     build(
                         &head,
+                        &raw,
                         &cold.plan,
                         cold.data.gains,
                         true,

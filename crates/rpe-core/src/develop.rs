@@ -1229,8 +1229,8 @@ pub struct DevelopSettings {
     /// a brightness edge. Older continuous Color edits opt in on adjustment.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub limit_edge_tint: bool,
-    /// Use full box luminance extrema and smooth chroma-aware edge gating
-    /// during native Color NR to eliminate block-grid halo artifacts (#480).
+    /// With the other revisions above, use the current Color filter
+    /// (`denoise/color_levels.rs`, #715) instead of the guided one.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub smooth_halo_guard: bool,
 

@@ -78,8 +78,16 @@ fn color_keeps_a_constant_tint_across_a_step_in_either_direction() {
                         tint,
                     )
                 };
+                let zero = measure(&settings(edge, 0.));
                 for amount in [25., 60.] {
-                    let edit = settings(edge, amount);
+                    // Current edits lose some of the tint next to a much
+                    // brighter area, about as much as without Color.
+                    let current = measure(&settings(edge, amount));
+                    let context = format!("ISO {iso}, edge {edge}, direction {direction}, Color {amount}, off {zero:.1} -> {current:.1}");
+                    println!("{context}");
+                    assert!(current < zero + 11. && current < 21., "{context}");
+                    let mut edit = settings(edge, amount);
+                    edit.smooth_halo_guard = false;
                     // Keep the reference on the original integer filter.
                     // The continuous guard itself can reduce a large cast,
                     // even with alignment deliberately disabled.
@@ -176,12 +184,16 @@ fn a_genuine_color_boundary_at_constant_brightness_is_unchanged() {
     // Leave the unexposed border of this synthetic mosaic outside the
     // standard reconstruction footprint.
     let params = RenderParams::for_region(8, 8, W - 16, H - 16);
-    let edit = settings(false, 60.);
+    let current = settings(false, 60.);
     let render = |s: &DevelopSettings| cpu.render(&raw, s, &params).unwrap().image;
-    let after = render(&edit);
-    assert_eq!(after, render(&prior(&edit)));
-    assert!(cast(&after, after.width / 2 - 12, after.height / 2) < -10.);
-    assert!(cast(&after, after.width / 2 + 12, after.height / 2) > 10.);
+    let mut edit = current.clone();
+    edit.smooth_halo_guard = false;
+    let legacy = render(&edit);
+    assert_eq!(legacy, render(&prior(&edit)));
+    for after in [legacy, render(&current)] {
+        assert!(cast(&after, after.width / 2 - 12, after.height / 2) < -10.);
+        assert!(cast(&after, after.width / 2 + 12, after.height / 2) > 10.);
+    }
 }
 
 #[test]

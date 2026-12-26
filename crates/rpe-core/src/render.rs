@@ -841,6 +841,17 @@ fn padded_region(
 /// crop when the decoder reported one (what in-camera JPEGs and Lightroom
 /// show — e.g. 8640×5760 on a sensor whose active area is 8672×5784), else
 /// the valid active area, else the full mosaic.
+/// Measured on the whole photo, so crops and previews agree.
+fn noise_model(raw: &DecodedRaw, frame: &Frame) -> denoise::NoiseModel {
+    denoise::NoiseModel::estimate_mosaic(
+        roi(raw),
+        raw.metadata.iso,
+        frame.bayer,
+        |x, y| frame.plane_at(x, y),
+        |x, y| frame.signed_at(x, y),
+    )
+}
+
 fn roi(raw: &DecodedRaw) -> (usize, usize, usize, usize) {
     [raw.metadata.crop_area, raw.metadata.active_area]
         .into_iter()
@@ -2322,13 +2333,7 @@ fn build_working<const EDGE_AWARE: bool>(
             },
             cancel,
         )?;
-        built.set_noise_model(denoise::NoiseModel::estimate_mosaic(
-            full_roi,
-            raw.metadata.iso,
-            frame.bayer,
-            |x, y| frame.plane_at(x, y),
-            |x, y| frame.signed_at(x, y),
-        ));
+        built.set_noise_model(noise_model(raw, &frame));
         if frame.bayer && sampling != demosaic::GuideSampling::Legacy {
             let (left, top, width, height) = full_roi;
             let (rx_end, ry_end) = (left + width, top + height);

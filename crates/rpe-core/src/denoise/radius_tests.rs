@@ -36,7 +36,7 @@ fn custom_calibration_reaches_start_at_the_actual_default_and_never_retreat() {
     let f = ColorFilter {
         limit_spread: true,
         smooth: true,
-        chroma_pyramid: false,
+        levels: false,
     };
     for base in [0.5, 1., 1.5, 2.25, 2.75, 3., 3.2, 4., 6.] {
         let mut last = f.reach(base, 1.);
@@ -108,6 +108,7 @@ fn positive_and_signed_camera_fields_cross_radius_and_guard_boundaries_smoothly(
         let p = DenoisePlanes::build((0, 0, w, h), [1., 1.], &c, field, None).unwrap();
         let mut edit = DevelopSettings::default();
         edit.upgrade_process();
+        edit.smooth_halo_guard = false;
         for (s, revised) in [0., 50., 100.]
             .into_iter()
             .flat_map(|s| [(s, false), (s, true)])
@@ -190,6 +191,7 @@ fn same_side_evidence_survives_crossing_the_noise_floor_and_the_end_of_the_fade(
     p.default_cb.fill(0.);
     let mut edit = DevelopSettings::default();
     edit.upgrade_process();
+    edit.smooth_halo_guard = false;
     let draw = |amount, ratio, smooth| {
         let mut tuning = ChromaTuning::new(&edit, None);
         tuning.filter.smooth = smooth;
