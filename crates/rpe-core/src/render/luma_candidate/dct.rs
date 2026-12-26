@@ -313,11 +313,7 @@ pub(in crate::render) fn correction(
         .unwrap_or_else(|| inverse_noise_scales(&forward, box_demosaic));
     let amount = controls.amount;
     let blend = blend_weight(amount);
-    let knee = if box_demosaic {
-        3.5
-    } else {
-        3.5 + 1.2 * smoothstep(0.5, 1.0, amount)
-    };
+    let knee = 3.5;
     // Contrast retains wavelengths of at least eight pixels, Detail the rest.
     // Neither affects the noise estimate or the input block mean.
     let knees: Block = std::array::from_fn(|j| {

@@ -65,7 +65,7 @@ pub(super) fn residual(
     let v_sig = v_mad.min(v_cap).max(1e-8);
 
     vf[0][0] = 0.0;
-    // Smooth rational shrinkage: the removed fraction is t^6 / (x^6 + t^6).
+    // Smooth rational shrinkage: the removed fraction is t^12 / (x^12 + t^12).
     // The turning point t sits well above the noise. At three times the noise
     // (#684) the strongest noise passed untouched and showed as stray dots once
     // sharpened, up to 1.6 times as strong as in Lightroom (#715).
@@ -77,16 +77,21 @@ pub(super) fn residual(
     {
         let x = coeff.abs() * weight / v_sig;
         let t = 1.6 * (knee - 0.50).max(0.5);
-        let ratio = (x / t) * (x / t);
-        *coeff /= 1. + ratio * ratio * ratio;
+        let ratio = ((x / t) * (x / t)).powi(3);
+        *coeff /= 1. + ratio * ratio;
     }
 
     let v_res = project(inverse, &project(inverse, &vf));
+    // Averaging noise stays inside the block's own range. Only ringing around a
+    // bright dot or edge leaves it, which would show as a dark halo.
+    let values = vst_in.as_flattened();
+    let low = values.iter().copied().fold(f32::INFINITY, f32::min);
+    let high = values.iter().copied().fold(f32::NEG_INFINITY, f32::max);
     let mut d = [[0.0f32; N]; N];
     let mut sum_d = 0.0f32;
     for j in 0..N {
         for i in 0..N {
-            let denoised_y = from_vst(vst_in[j][i] - v_res[j][i], c, sc, two_sc);
+            let denoised_y = from_vst((vst_in[j][i] - v_res[j][i]).clamp(low, high), c, sc, two_sc);
             let diff = input[j][i] - denoised_y;
             d[j][i] = diff;
             sum_d += diff;

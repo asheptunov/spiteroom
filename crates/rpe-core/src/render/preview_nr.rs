@@ -4,8 +4,8 @@
 //! a short pyramid of edge-aware low-pass filters, all on the preview grid.
 
 use super::{
-    demosaic::Head, denoise, is_cancelled, manual::Luminance, smoothstep, DecodedRaw,
-    DevelopSettings, WorkingImage,
+    demosaic::Head, denoise, is_cancelled, luma_candidate, manual::Luminance, smoothstep,
+    DecodedRaw, DevelopSettings, WorkingImage,
 };
 use rayon::prelude::*;
 use std::borrow::Cow;
@@ -41,11 +41,11 @@ impl Plan {
         let r = if smooth { radius } else { radius.round() } * tuning.smoothness.exp2();
         let scale = (ds as f32).recip().powi(2);
         Some(Self {
-            y_var: 6.0 * scale,
+            y_var: 9.0 * scale,
             smooth_color_steps: smooth,
             edge_variance: tuning.variance,
             c_var: (2.0 * 16.0 / 3.0) * r * (r + 1.0) * scale,
-            luminance: luma + 0.35 * (1.0 - luma) * smoothstep(0.0, 0.25, luma),
+            luminance: luma_candidate::dct::blend_weight(luma),
             color: (color / 25.0).min(1.0),
         })
     }
@@ -272,7 +272,7 @@ impl Filter {
             && xtrans
             && matches!(working.demosaic, Head::Cached { edge: true, .. })
         {
-            let fine = 0.85 + 0.12 * smoothstep(0.6, 1., controls.amount);
+            let fine = 0.97;
             plan.luminance *= fine + smoothstep(2., 8., working.downsample as f32) * (1. - fine);
         }
         let tune = controls.detail != 0. || controls.contrast != 0.;
