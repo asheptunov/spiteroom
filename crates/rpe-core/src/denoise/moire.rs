@@ -163,12 +163,8 @@ pub(super) fn pyramid_pixel(
     let nyq = amplitude(p, k);
     let nyq_var = (K_NYQ * nyq) * (K_NYQ * nyq);
     let nm = p.noise_model();
-    let y_var_lvl = if nm.calibrated {
-        nm.variance(lp) * noise_decay
-    } else {
-        var_lvl
-    };
-    let y_scale = ((0.12 * lp + 0.004).powi(2) + 0.5 * y_var_lvl).recip();
+    let sig_y = nm.sigma(lp);
+    let y_scale = ((0.12 * lp + 0.004).powi(2) + 0.5 * var_lvl).recip();
     let c_floor = (0.022 + 0.085 * lp) * floor_decay;
     let c_base = ((c_floor * c_floor + 24.0 * var_lvl) * detail_scale)
         .max(1e-12)
@@ -193,7 +189,8 @@ pub(super) fn pyramid_pixel(
             let dr = cr[idx] - c0;
             let db = cb[idx] - b0;
             let spatial = if i == 1 || j == 1 { 0.125 } else { 0.0625 };
-            let wy = 1.0 - crate::render::smoothstep(1.0, 4.0, y_scale * dy * dy);
+            let wy = (1.0 - crate::render::smoothstep(1.0, 4.0, y_scale * dy * dy))
+                * super::chroma_pyramid::defringe::ratio_stop(l, p.y[idx], sig_y);
             let dc2 = dr * dr + db * db;
             let wc_b = 1.0 - crate::render::smoothstep(1.0, 4.0, c_base * dc2);
             let common = spatial * (0.20 + 0.80 * purity[idx]) * wy;

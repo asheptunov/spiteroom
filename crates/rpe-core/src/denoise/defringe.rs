@@ -17,41 +17,46 @@ pub(in crate::denoise) struct Fringe {
     cb: [f32; 2],
 }
 
+/// Relative luminance ratio edge stop for the V2 chroma pyramid and bilateral
+/// upsampler (#683). Lets moderate-contrast creases (ratio < 1.8) denoise
+/// smoothly like flat regions while hard-stopping bright-to-dark halo bleed
+/// across high-contrast boundaries (ratio >= 3.2).
+#[inline]
+pub(in crate::denoise) fn ratio_stop(y_a: f32, y_b: f32, sigma_y: f32) -> f32 {
+    let a = y_a.max(0.0);
+    let b = y_b.max(0.0);
+    let e = 0.002 + 0.8 * sigma_y;
+    let r = (a.max(b) + e) / (a.min(b) + e);
+    1.0 - smoothstep(1.8, 3.2, r)
+}
+
 /// Scale diffused linear chroma `[cr, cb]` from its source luminance `y_bar`
-/// down to native pixel luminance `y_pix`, gated on the noise z-score
-/// `(y_bar - y_pix) / sigma_y` so flat noisy patches keep >= 98% saturation
-/// while real bright-to-dark leaks scale by the full physical `y_pix / y_bar`
-/// ratio without an artificial pedestal (#675).
+/// down to the Nyquist-zero binomial luminance guide `y_guide` using a smooth
+/// noise dead zone `y_eff = y_guide + 0.375 * sigma_y` (#675, #683).
 #[inline]
 pub(in crate::denoise) fn scale_chroma(
     chroma: [f32; 2],
-    y_pix: f32,
+    y_guide: f32,
     y_bar: f32,
     sigma_y: f32,
 ) -> [f32; 2] {
-    let yp = y_pix.max(0.0);
+    let yp = y_guide.max(0.0);
     let yb = y_bar.max(0.0);
-    if yb <= yp {
+    let y_eff = yp + 0.50 * sigma_y;
+    if yb <= y_eff {
         return chroma;
     }
     let e = (0.25 * sigma_y).max(2e-4);
     let e2 = e * e;
-    let r_raw = ((yp * yb + e2) / (yb * yb + e2)).min(1.0);
-    let gate = if sigma_y > 1e-7 {
-        smoothstep(1.35, 2.65, (yb - yp) / sigma_y)
-    } else {
-        1.0
-    };
-    let ratio = 1.0 + gate * (r_raw - 1.0);
+    let ratio = ((y_eff * yb + e2) / (yb * yb + e2)).min(1.0);
     [chroma[0] * ratio, chroma[1] * ratio]
 }
 
 /// Project camera RGB onto `[0, +inf)^3` while preserving neutralized luminance
-/// `y = (rn + 2*g + bn) / 4` and hue `(rn - y, g - y, bn - y)`. Avoids the
-/// brightness lift and red/yellow halo created by clamping negative channels
-/// independently to zero (#675).
+/// and hue, computing the desaturation factor from `y_guide` when provided so
+/// 1-px luminance noise does not trigger alternating chroma desaturation (#683).
 #[inline]
-pub(crate) fn project_nonneg(cam: [f32; 3], wb: [f32; 2]) -> [f32; 3] {
+pub(crate) fn project_nonneg_guided(cam: [f32; 3], wb: [f32; 2], y_guide: f32) -> [f32; 3] {
     if cam[0] >= 0.0 && cam[1] >= 0.0 && cam[2] >= 0.0 {
         return cam;
     }
@@ -63,12 +68,20 @@ pub(crate) fn project_nonneg(cam: [f32; 3], wb: [f32; 2]) -> [f32; 3] {
         return [0.0; 3];
     }
     let min_c = rn.min(g).min(bn);
-    let t = (y / (y - min_c)).clamp(0.0, 1.0);
+    let y_ref = y.max(y_guide.max(0.0));
+    let t = (y_ref / (y_ref - min_c)).clamp(0.0, 1.0);
     [
         ((y + t * (rn - y)) / wb[0]).max(0.0),
         (y + t * (g - y)).max(0.0),
         ((y + t * (bn - y)) / wb[1]).max(0.0),
     ]
+}
+
+#[cfg(test)]
+#[inline]
+pub(crate) fn project_nonneg(cam: [f32; 3], wb: [f32; 2]) -> [f32; 3] {
+    let y = (cam[0] * wb[0] + 2.0 * cam[1] + cam[2] * wb[1]) * 0.25;
+    project_nonneg_guided(cam, wb, y)
 }
 
 /// `None` when no pixel of cell `(ix, iy)` needs clamping.
@@ -177,6 +190,24 @@ mod tests {
         );
         // Non-positive luminance clamps to pure black.
         assert_eq!(project_nonneg([-0.01, -0.02, 0.01], wb), [0.0; 3]);
+    }
+
+    #[test]
+    fn ratio_stop_passes_moderate_creases_and_blocks_high_contrast_boundaries() {
+        // 1.5x moderate crease (e.g. fabric fold): ratio_stop stays 1.0
+        assert!(
+            ratio_stop(0.20, 0.30, 0.01) > 0.99,
+            "1.5x crease should denoise freely"
+        );
+        // 10x bright-to-dark boundary (e.g. eye rim): ratio_stop drops to 0.0
+        assert!(
+            ratio_stop(0.02, 0.40, 0.005) < 0.01,
+            "10x boundary must hard-stop halo bleed"
+        );
+        // Smooth noise dead zone in scale_chroma has no hard cliff
+        let a = scale_chroma([0.1, 0.0], 0.10, 0.105, 0.01)[0];
+        let b = scale_chroma([0.1, 0.0], 0.10, 0.106, 0.01)[0];
+        assert!((a - b).abs() < 0.01, "scale_chroma jumped: {a} -> {b}");
     }
 
     #[test]

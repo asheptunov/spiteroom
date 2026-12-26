@@ -131,9 +131,7 @@ pub(super) fn filter(
                 let k = y * w + x;
                 let lp = p.y[k].max(0.0);
                 let var = chroma_variance(sensitivity, lp);
-                let nm = p.noise_model();
-                let y_var = if nm.calibrated { nm.variance(lp) } else { var };
-                let y_inv = ((0.10 * lp + 0.004).powi(2) + 0.5 * y_var).recip();
+                let y_inv = ((0.10 * lp + 0.004).powi(2) + 0.5 * var).recip();
                 let c_floor = 0.022 + 0.085 * lp;
                 let c_var = var + super::moire::extra_variance(p, k);
                 let c_inv = ((c_floor * c_floor + 24.0 * c_var) * detail_scale)
@@ -298,9 +296,8 @@ pub(super) fn sample_bilateral(
     ];
     let lp = l.max(0.0);
     let nyq_var = super::moire::extra_variance_xy(p, rx, ry);
-    let nm = p.noise_model();
-    let y_var = if nm.calibrated { nm.variance(lp) } else { var };
-    let y_inv = ((0.10 * lp + 0.004).powi(2) + 0.5 * y_var).recip();
+    let sig_y = p.noise_model().sigma(lp);
+    let y_inv = ((0.10 * lp + 0.004).powi(2) + 0.5 * var).recip();
     let c_inv = ((0.018 + 0.075 * lp).powi(2) + 24.0 * (var + nyq_var)).recip();
     let (r0, b0, y0) = (planes[0][idx[0]], planes[1][idx[0]], p.y[idx[0]]);
     let (mut span_y, mut span_c) = (0.0f32, 0.0f32);
@@ -326,9 +323,10 @@ pub(super) fn sample_bilateral(
             let wp = 0.08 + 0.92 * purity(straddle_at(cells, p, i, j), y_inv, c_inv);
             let ws = (1.0 + 1.5 * ((i as f32 - u).powi(2) + dv2)).recip();
             let dy_n = (p.y[k] - l).powi(2) * y_inv;
+            let wr = 0.005 + 0.995 * defringe::ratio_stop(l, p.y[k], sig_y);
             let (pr, pb) = (planes[0][k], planes[1][k]);
             let dc_n = ((pr - cr).powi(2) + (pb - cb).powi(2)) * c_inv;
-            let w = ws * wp * (1.0 + dy_n * dy_n).recip() * (1.0 + dc_n * dc_n).recip();
+            let w = ws * wp * wr * (1.0 + dy_n * dy_n).recip() * (1.0 + dc_n * dc_n).recip();
             sum_r += w * pr;
             sum_b += w * pb;
             if let Some(yb) = y_bar {
@@ -350,11 +348,13 @@ pub(super) fn sample_bilateral(
 }
 
 #[inline]
+#[allow(clippy::too_many_arguments)]
 pub(super) fn apply_guard(
     p: &DenoisePlanes,
     guard: &super::chroma::EdgeGuard,
     xy: (usize, usize),
     raw_c: [f32; 3],
+    y_g: f32,
     planes: [&[f32]; 2],
     y_bar: Option<&[f32]>,
     bilinear: [f32; 3],
@@ -367,19 +367,19 @@ pub(super) fn apply_guard(
             y_bar,
             xy.0,
             xy.1,
-            raw_c,
-            guard.variance(raw_c[0]),
+            [y_g, raw_c[1], raw_c[2]],
+            guard.variance(y_g),
             bilinear,
         );
         if y_bar.is_some() {
-            defringe::scale_chroma([cr, cb], raw_c[0], yb, p.noise_model().sigma(raw_c[0]))
+            defringe::scale_chroma([cr, cb], y_g, yb, p.noise_model().sigma(y_g))
         } else {
             [cr, cb]
         }
     } else {
         [bilinear[0], bilinear[1]]
     };
-    let aligned = guard.align_target(p, xy, raw_c[0], planes, y_bar, base_t);
+    let aligned = guard.align_target(p, xy, y_g, planes, y_bar, base_t);
     let refined = guard.refine(p, (xy.0 - p.x0, xy.1 - p.y0), raw_c, aligned);
     if guard.smooth_halo_guard {
         let ix = ((xy.0 - p.x0) / super::SCALE).min(p.qw - 1);
