@@ -1,6 +1,7 @@
 //! Scope queued Develop work and preserve the last accepted render.
 
 use super::*;
+use crate::denoise_recent::Source;
 use std::sync::mpsc::TrySendError;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -162,6 +163,9 @@ impl worker::Caches {
     // A completed plate belongs to the decoded sensor data. Pending jobs,
     // errors and download permissions belong to one version in one catalog.
     pub(super) fn select(&mut self, req: &Request) -> Result<(), String> {
+        if self.catalog != req.catalog {
+            self.ai.forget_recent();
+        }
         self.ensure_decoded(req.id, &req.path, req.frame)?;
         if self.version != Some(req.version) || self.catalog != req.catalog {
             if self.ai.plate.is_none() {
@@ -171,6 +175,16 @@ impl worker::Caches {
             self.catalog.clone_from(&req.catalog);
         }
         Ok(())
+    }
+
+    fn source(&self) -> Option<Source> {
+        let (id, path, _) = self.decoded.as_ref()?;
+        Some(Source {
+            id: *id,
+            path: path.clone(),
+            frame: self.frame,
+            stamp: self.source_stamp?,
+        })
     }
 
     /// Decode `id` if it isn't already cached; clears stale heads on a switch.
@@ -187,13 +201,23 @@ impl worker::Caches {
             || frame != self.frame
             || stamp != self.source_stamp
         {
-            self.ai.reset();
-            let decoded = decode_editable(path, frame as usize).map_err(|e| e.to_string())?;
+            let previous = self.source();
+            self.ai.leave(previous.as_ref());
+            let decoded = match decode_editable(path, frame as usize) {
+                Ok(decoded) => decoded,
+                Err(e) => {
+                    // The previous photo stays decoded, so it keeps its result.
+                    self.ai.enter(previous.as_ref());
+                    return Err(e.to_string());
+                }
+            };
             self.decoded = Some((id, path.to_path_buf(), Arc::new(decoded)));
             self.heads.clear();
             self.native = Default::default();
             self.source_stamp = stamp;
             self.frame = frame;
+            let source = self.source();
+            self.ai.enter(source.as_ref());
         }
         Ok(())
     }

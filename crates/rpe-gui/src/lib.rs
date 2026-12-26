@@ -45,6 +45,7 @@ mod cull_toast;
 mod denoise_gate;
 mod denoise_job;
 mod denoise_preview;
+mod denoise_recent;
 mod develop_preview;
 mod develop_state;
 mod diagnostics;

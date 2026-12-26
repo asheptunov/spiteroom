@@ -100,7 +100,18 @@ impl Model {
         };
         if !cpu_only {
             if let Some(provider) = accelerated {
-                if let Ok(session) = session(path, Some(provider)) {
+                // Half precision needs about 7 GB of graphics memory instead of 11.
+                let half = if cfg!(windows) {
+                    crate::rtx_store::verified_graph()
+                } else {
+                    None
+                };
+                let loaded = half
+                    .iter()
+                    .map(PathBuf::as_path)
+                    .chain([path])
+                    .find_map(|graph| session(graph, Some(provider.clone())).ok());
+                if let Some(session) = loaded {
                     return Ok(Self {
                         runtime: Runtime::Native(session),
                         provider: if cfg!(target_os = "windows") {
