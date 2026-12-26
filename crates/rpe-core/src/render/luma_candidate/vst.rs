@@ -60,13 +60,25 @@ pub(super) fn residual(
     let v_sig = v_mad.min(v_cap).max(1e-8);
 
     vf[0][0] = 0.0;
+    // Smooth rational shrinkage: keep = x^12 / (x^12 + t^12), so removed fraction
+    // is t^12 / (x^12 + t^12) (#684). Replaces the piecewise-linear corner with a
+    // C-infinity rolloff that preserves low-contrast diagonal texture without
+    // patchy speckles while decaying fast enough above x = 3 to avoid disc ringing.
     for ((coeff, weight), knee) in vf
         .as_flattened_mut()
         .iter_mut()
         .zip(scales.as_flattened())
         .zip(knees.as_flattened())
     {
-        *coeff *= (knee - coeff.abs() * weight / v_sig).clamp(0.0, 1.0);
+        let x = coeff.abs() * weight / v_sig;
+        let t = (knee - 0.50).max(0.5);
+        let x2 = x * x;
+        let t2 = t * t;
+        let x4 = x2 * x2;
+        let t4 = t2 * t2;
+        let x12 = x4 * x4 * x4;
+        let t12 = t4 * t4 * t4;
+        *coeff *= t12 / (x12 + t12);
     }
 
     let v_res = project(inverse, &project(inverse, &vf));
@@ -296,5 +308,44 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn smooth_rational_shrinkage_preserves_low_contrast_diagonal_detail_without_patchiness() {
+        let (w, h) = (64usize, 64usize);
+        let mut nm = NoiseModel::from_iso(Some(3200));
+        nm.calibrated = true;
+        let base = 0.15f32;
+        let sig = nm.sigma(base);
+        let amp = 1.6 * sig;
+        let mut seed = 42u32;
+        let mut y = vec![0.0f32; w * h];
+        let mut clean = vec![0.0f32; w * h];
+        for j in 0..h {
+            for i in 0..w {
+                let wave = amp * (((i + j) as f32) * std::f32::consts::FRAC_PI_2).sin();
+                clean[j * w + i] = wave;
+                let mut sum = 0.0f32;
+                for _ in 0..4 {
+                    seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                    sum += ((seed >> 8) as f32) / (1u32 << 24) as f32 - 0.5;
+                }
+                y[j * w + i] = base + wave + sum * 1.732 * sig;
+            }
+        }
+        let removed = correction(&y, w, (0, 0), luma35(), Spectrum::Bayer, Some(nm), None).unwrap();
+        let (mut dot, mut norm) = (0.0f64, 0.0f64);
+        for j in 8..h - 8 {
+            for i in 8..w - 8 {
+                let k = j * w + i;
+                dot += f64::from(y[k] - removed[k] - base) * f64::from(clean[k]);
+                norm += f64::from(clean[k]) * f64::from(clean[k]);
+            }
+        }
+        let retained = dot / norm;
+        assert!(
+            retained > 0.55,
+            "low-contrast diagonal wave over-wiped: retained={retained:.3}"
+        );
     }
 }
