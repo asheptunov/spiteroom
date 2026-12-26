@@ -43,9 +43,9 @@ impl WienerModel {
     ) -> Self {
         let luma_amt =
             (crate::denoise::effective_luma_amount(settings.luma_nr) / 100.0).clamp(0.0, 1.0);
-        // Fitted against post-#674 DCT residual noise on flat high-ISO patches:
-        // L0=1.00, L35≈0.47, L60≈0.32, L100≈0.05..0.10.
-        let mut nr_keep = (1.0 - 0.90 * dct::blend_weight(luma_amt)).max(0.05);
+        // Fitted against post-#684 smooth rational DCT residual noise on flat
+        // high-ISO patches: L0=1.00, L35≈0.50, L60≈0.36, L100≈0.15.
+        let mut nr_keep = (1.0 - 0.85 * dct::blend_weight(luma_amt)).max(0.05);
         if settings.ai_denoise.enabled && settings.ai_denoise.amount > 0.0 {
             nr_keep *= 1.0 - 0.80 * (settings.ai_denoise.amount / 100.0).clamp(0.0, 1.0);
         }

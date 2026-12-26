@@ -135,8 +135,10 @@ impl NoiseModel {
             let slice = &mut diffs[..nd];
             slice.sort_by(f32::total_cmp);
             // MAD of pair differences -> per-sample green sigma -> demosaiced Y (~0.8x).
+            // The 1.15 factor corrects the ~15% downward bias of taking the 20th
+            // percentile across 24-sample patch MADs on flat frames (#684).
             let mad = slice[nd / 2];
-            let sig_y = mad * 1.4826 * std::f32::consts::FRAC_1_SQRT_2 * 0.80;
+            let sig_y = mad * 1.4826 * std::f32::consts::FRAC_1_SQRT_2 * 0.80 * 1.15;
             Some((sum / cnt as f32, sig_y))
         })
     }
@@ -165,12 +167,12 @@ impl NoiseModel {
     }
 
     /// Recommended upper-bound multiplier `k` for capping per-block MAD sigma:
-    /// tight (`1.65`) when calibrated from the full frame, conservative (`2.5`)
-    /// on ISO-only fallback.
+    /// tight (`1.25`) when calibrated from the full frame (#684), conservative
+    /// (`2.5`) on ISO-only fallback.
     #[inline]
     pub(crate) fn cap_multiplier(self) -> f32 {
         if self.calibrated {
-            1.65
+            1.25
         } else {
             2.5
         }
