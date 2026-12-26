@@ -206,6 +206,13 @@ fn camera_tone_is_saved_undoable_and_cleared_with_the_profile() {
         let history = &h.state().develop.develop_history;
         assert_eq!(history.len(), before + 1);
         assert_eq!(history[0].label, "Camera tone on");
+        // The current version places hues itself. Edits saved with the
+        // earlier one still offer the choice.
+        assert!(h.state().develop.working().dcp_scene_tone);
+        assert!(h.query_by_label("Preserve hue").is_none());
+        h.state_mut().develop.working_mut().dcp_scene_tone = false;
+        h.state_mut().commit_edit();
+        h.run();
         let hue = h.get_by_label("Preserve hue");
         assert!(hue.rect().right() <= 265.);
         hue.focus();
@@ -233,13 +240,19 @@ fn camera_tone_is_saved_undoable_and_cleared_with_the_profile() {
         assert!(!h.state().develop.working().dcp_preserve_hue);
         h.state_mut().undo();
         h.run();
+        assert!(h.state().develop.working().dcp_scene_tone);
+        h.state_mut().undo();
+        h.run();
         assert!(!h.state().develop.working().dcp_camera_tone);
         assert!(h.query_by_label("Preserve hue").is_none());
         h.state_mut().redo();
         h.run();
         assert!(h.state().develop.working().dcp_camera_tone);
-        h.get_by_label("Preserve hue").click();
+        assert!(h.query_by_label("Preserve hue").is_none());
+        h.state_mut().redo();
+        h.state_mut().redo();
         h.run();
+        assert!(h.query_by_label("Preserve hue").is_some());
         assert!(h.state().develop.working().dcp_preserve_hue);
         h.get_by_label("Clear profile").click();
         h.run();

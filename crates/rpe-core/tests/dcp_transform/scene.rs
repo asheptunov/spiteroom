@@ -220,3 +220,6 @@ mod camera_boundary;
 
 #[path = "mask_exposure.rs"]
 mod mask_exposure;
+
+#[path = "scene_tone.rs"]
+mod scene_tone;
