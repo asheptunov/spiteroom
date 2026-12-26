@@ -119,6 +119,9 @@ impl Agent {
             row["focal_length"] = json!(m.focal_length);
             row["version"] = json!(a.versions.active_version_name);
             row["edits"] = difference(&DevelopSettings::default(), &a.develop);
+            if !a.develop.masks.is_empty() {
+                row["masks"] = crate::masks::describe(&a.develop);
+            }
             if let Some(m) = measured.photos.get(&a.id) {
                 row["measured"] = json!({
                     "sharpness": number(m.sharpness),

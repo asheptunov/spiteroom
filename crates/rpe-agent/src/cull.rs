@@ -12,6 +12,8 @@ use crate::measure::Measurement;
 
 /// Layouts differing by more than this many of 64 bits are different pictures.
 const SAME_SCENE: u32 = 22;
+/// Within a burst, a layout this far from where the scene began starts another.
+const NEW_SCENE: u32 = 12;
 /// Two frames this close are equally sharp as far as this can tell.
 const CLOSE_CALL: f32 = 0.92;
 
@@ -21,8 +23,8 @@ pub struct Options {
     pub gap: f64,
     /// Reject frames with less than this share of the best frame's sharpness.
     pub reject_below: f32,
-    /// Also reject frames that are fine but not the best.
-    pub keep_only_best: bool,
+    /// Also reject fine frames beyond this many of the best.
+    pub keep_best: Option<usize>,
 }
 
 impl Default for Options {
@@ -30,7 +32,7 @@ impl Default for Options {
         Options {
             gap: 1.0,
             reject_below: 0.6,
-            keep_only_best: false,
+            keep_best: None,
         }
     }
 }
@@ -103,13 +105,40 @@ fn taken_at(asset: &Asset) -> Option<NaiveDateTime> {
         .ok()
 }
 
+/// Whether the user has already flagged or rated a frame.
+pub fn reviewed(burst: &[&Asset]) -> bool {
+    burst
+        .iter()
+        .any(|a| a.cull.flag != Flag::Unflagged || a.cull.rating > 0)
+}
+
+/// Split a burst where the camera moved on to something else, so each frame is
+/// compared with frames of the same view. None if a frame hasn't been measured.
+pub fn scenes<'a>(
+    burst: &[&'a Asset],
+    measured: &HashMap<AssetId, Measurement>,
+) -> Option<Vec<Vec<&'a Asset>>> {
+    let mut out: Vec<Vec<&Asset>> = Vec::new();
+    let mut began = 0;
+    for asset in burst {
+        let layout = measured.get(&asset.id)?.layout;
+        match out.last_mut() {
+            Some(scene) if (layout ^ began).count_ones() <= NEW_SCENE => scene.push(asset),
+            _ => {
+                began = layout;
+                out.push(vec![asset]);
+            }
+        }
+    }
+    Some(out)
+}
+
 pub fn judge(
     burst: &[&Asset],
     measured: &HashMap<AssetId, Measurement>,
     options: Options,
 ) -> Outcome {
-    let decided = |a: &&Asset| a.cull.flag != Flag::Unflagged || a.cull.rating > 0;
-    if burst.iter().any(decided) {
+    if reviewed(burst) {
         return Outcome::AlreadyReviewed;
     }
     let mut frames = Vec::with_capacity(burst.len());
@@ -131,7 +160,7 @@ pub fn judge(
             let percent = (relative * 100.0).round();
             let similar = (m.layout ^ best.layout).count_ones() <= SAME_SCENE;
             let (flag, reason) = if place == 0 {
-                let tied = frames[1].2 >= CLOSE_CALL * top;
+                let tied = frames.get(1).is_some_and(|f| f.2 >= CLOSE_CALL * top);
                 let note = if tied { ", but it's a close call" } else { "" };
                 (Flag::Pick, format!("Sharpest of {}{note}", frames.len()))
             } else if !similar {
@@ -140,7 +169,7 @@ pub fn judge(
             } else if relative < options.reject_below {
                 let reason = format!("Softer: {percent}% of the best frame's detail");
                 (Flag::Reject, reason)
-            } else if options.keep_only_best {
+            } else if options.keep_best.is_some_and(|n| place >= n) {
                 let reason = format!("Similar to the best frame, with {percent}% of its detail");
                 (Flag::Reject, reason)
             } else {

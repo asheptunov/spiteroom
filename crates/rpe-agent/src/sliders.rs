@@ -81,7 +81,50 @@ pub const SLIDERS: &[(&str, f32, f32, &str)] = &[
         100.0,
         "Positive favors the highlight color",
     ),
+    (
+        "grade_shadows_luma",
+        -100.0,
+        100.0,
+        "Brightness of the shadow color",
+    ),
+    (
+        "grade_midtones_luma",
+        -100.0,
+        100.0,
+        "Brightness of the midtone color",
+    ),
+    (
+        "grade_highlights_luma",
+        -100.0,
+        100.0,
+        "Brightness of the highlight color",
+    ),
+    ("grade_global_hue", 0.0, 360.0, "Color added everywhere"),
+    (
+        "grade_global_sat",
+        0.0,
+        100.0,
+        "Strength of the overall color",
+    ),
+    (
+        "grade_blending",
+        0.0,
+        100.0,
+        "Overlap between the shadow, midtone and highlight colors",
+    ),
     ("sharpen_amount", 0.0, 150.0, "Sharpening strength"),
+    (
+        "sharpen_radius",
+        0.5,
+        3.0,
+        "Width of sharpened edges in pixels",
+    ),
+    (
+        "sharpen_detail",
+        0.0,
+        100.0,
+        "Higher sharpens finer texture",
+    ),
     (
         "sharpen_masking",
         0.0,
@@ -94,9 +137,6 @@ pub const SLIDERS: &[(&str, f32, f32, &str)] = &[
 
 /// Set sliders by name. Fails without a partial result if any is unknown or out of range.
 pub fn set(settings: &DevelopSettings, values: &BTreeMap<String, f32>) -> Result<DevelopSettings> {
-    if values.is_empty() {
-        return Err(anyhow!("No slider values were given"));
-    }
     let mut out = settings.clone();
     for (name, value) in values {
         let (_, low, high, _) = SLIDERS
@@ -109,6 +149,30 @@ pub fn set(settings: &DevelopSettings, values: &BTreeMap<String, f32>) -> Result
         out.set_slider(name, *value);
     }
     Ok(out)
+}
+
+/// Move sliders from where they are, stopping at their limits.
+pub fn adjust(
+    settings: &DevelopSettings,
+    changes: &BTreeMap<String, f32>,
+) -> Result<DevelopSettings> {
+    let mut values = BTreeMap::new();
+    for (name, by) in changes {
+        let (_, low, high, _) = SLIDERS
+            .iter()
+            .find(|s| s.0 == name)
+            .ok_or_else(|| anyhow!("There is no slider called \"{name}\""))?;
+        if !by.is_finite() {
+            return Err(anyhow!("{name} needs a number"));
+        }
+        let now = value(settings, name).ok_or_else(|| {
+            anyhow!(
+                "White balance is as shot, so {name} has no number to move from. Set it in sliders"
+            )
+        })?;
+        values.insert(name.clone(), (now + by).clamp(*low, *high));
+    }
+    set(settings, &values)
 }
 
 fn value(settings: &DevelopSettings, name: &str) -> Option<f32> {
@@ -135,6 +199,14 @@ fn value(settings: &DevelopSettings, name: &str) -> Option<f32> {
         "grade_midtones_sat" => d.color_grade.midtones.sat,
         "grade_highlights_hue" => d.color_grade.highlights.hue,
         "grade_highlights_sat" => d.color_grade.highlights.sat,
+        "grade_shadows_luma" => d.color_grade.shadows.luma,
+        "grade_midtones_luma" => d.color_grade.midtones.luma,
+        "grade_highlights_luma" => d.color_grade.highlights.luma,
+        "grade_global_hue" => d.color_grade.global.hue,
+        "grade_global_sat" => d.color_grade.global.sat,
+        "grade_blending" => d.color_grade.blending,
+        "sharpen_radius" => d.sharpen.radius,
+        "sharpen_detail" => d.sharpen.detail,
         "grade_balance" => d.color_grade.balance,
         "sharpen_amount" => d.sharpen.amount,
         "sharpen_masking" => d.sharpen.masking,
@@ -185,6 +257,20 @@ mod tests {
             .unwrap();
             assert_eq!(value(&set, name), Some(*high), "{name}");
         }
+    }
+
+    #[test]
+    fn adjusting_moves_from_the_current_value_and_stops_at_the_limit() {
+        let start = DevelopSettings {
+            exposure: 0.5,
+            contrast: 90.0,
+            ..Default::default()
+        };
+        let by = |v: &[(&str, f32)]| v.iter().map(|(n, v)| (n.to_string(), *v)).collect();
+        let out = adjust(&start, &by(&[("exposure", -0.25), ("contrast", 20.0)])).unwrap();
+        assert_eq!((out.exposure, out.contrast), (0.25, 100.0));
+        let error = adjust(&start, &by(&[("temperature", 300.0)])).unwrap_err();
+        assert!(error.to_string().contains("as shot"));
     }
 
     #[test]

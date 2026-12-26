@@ -5,8 +5,8 @@
 //! - Tools that change anything only return a [`plan::Plan`]. A separate step
 //!   applies it, so the user can see what would happen first.
 //! - Nothing here can delete, move, rename or write a photo file.
-//! - Every edit goes into a new Develop version. Existing versions are never
-//!   written to.
+//! - The user's own edits are kept. An edit to a photo they have worked on goes
+//!   into a new Develop version, unless they ask for the current one.
 //! - Flags, ratings and labels the user has already set are kept.
 //! - Each applied plan is recorded and can be undone.
 //!
@@ -15,6 +15,7 @@
 pub mod baseline;
 pub mod cull;
 pub mod journal;
+pub mod masks;
 pub mod mcp;
 pub mod measure;
 pub mod pixels;

@@ -18,6 +18,8 @@ original photo files, and nothing here writes to those.
    - "What's in this catalog?"
    - "Cull the bursts from Saturday. Show me the plan first."
    - "Fix photos that are clearly too dark or noisy, and leave the rest."
+   - "Open the next photo and make it a bit warmer."
+   - "Darken everything around the bird."
    - "Give me three different looks for photo 12."
    - "Undo the last thing you did."
 
@@ -25,17 +27,20 @@ original photo files, and nothing here writes to those.
 
 - Delete, move, rename, export or write any photo file. No such tool exists.
   Rejecting a photo only sets its flag.
-- Change anything without a plan. The planning tools return a plan, and only
-  `apply_plan` carries one out. The agent is told to ask you first, but it is
-  the agent's own approval settings that enforce this.
-- Replace your edits. Every edit becomes a new Develop version.
+- Change many photos without a plan. For culls and edits to more than 10 photos,
+  the planning tools return a plan, and only `apply_plan` carries one out. The
+  agent is told to ask you first, but it is the agent's own approval settings
+  that enforce this. Edits you ask for on up to 10 photos are made right away.
+- Replace your edits unasked. If you have edited a photo, the agent makes one new
+  version and carries on in it. An unedited photo is edited as it is. Ask for the
+  current version or a new one to choose yourself.
 - Replace a flag, rating or label you set. A burst where you flagged or rated
   any frame is left alone.
 - Overwrite newer work. A photo you changed after the plan was made is skipped.
 - Upgrade a catalog's format, which could lock out your installed Spiteroom.
 
 The catalog is backed up to `<catalog>.agent/backups` before the first change in
-each session, and the last three are kept. Every applied plan can be undone. Undo
+each session, and the last three are kept. Every edit and applied plan can be undone. Undo
 keeps anything you changed since, and leaves the agent's versions in the version
 list because nothing here deletes.
 
@@ -46,7 +51,9 @@ folder paths, camera data and measurements, which go to whichever AI service
 runs the agent.
 
 - **Culling** compares fine detail between frames taken within a second of each
-  other by the same camera. It can't tell closed eyes, a bad expression, or
+  other by the same camera. If the camera moved to another view partway,
+  each view is judged by itself. Only clearly soft frames are rejected, unless
+  you ask to keep just the best few of each group. It can't tell closed eyes, a bad expression, or
   which subject matters. A sharp background can hide a blurred subject. In very
   grainy bursts it keeps blurry frames, because grain looks like fine detail.
 - **Baseline edits** render each photo, measure brightness and noise, and adjust
@@ -61,9 +68,11 @@ runs the agent.
 | `crates/rpe-agent/src/plan.rs` | The only code that changes a catalog |
 | `crates/rpe-agent/src/journal.rs` | The record of applied plans, and undo |
 | `crates/rpe-agent/src/cull.rs`, `baseline.rs` | How photos are judged |
-| `crates/rpe-gui/src/agent_watch.rs` | Showing changes in the open app |
+| `crates/rpe-agent/src/masks.rs` | Radial and linear masks |
+| `crates/rpe-catalog/src/app_link.rs` | How an agent asks the open app to show something |
+| `crates/rpe-gui/src/agent_watch.rs`, `agent_requests.rs` | Showing changes and carrying out requests in the open app |
 | `<catalog>.agent/` | Measurements and applied plans for one catalog |
 
 The open app looks for outside changes only when the `<catalog>.agent` folder
-exists. It waits while you are dragging, typing, cropping, masking or have an
-unsaved edit.
+exists. It waits while you are dragging, typing, cropping or have an unsaved edit.
+A change to the version on screen can be undone there like your own edits.

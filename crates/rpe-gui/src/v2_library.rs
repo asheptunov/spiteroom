@@ -36,7 +36,7 @@ mod sweep;
 pub(crate) use sweep::deselect;
 #[path = "v2_library_tiles.rs"]
 mod tiles;
-pub(crate) use review::{apply_mark, step, Review};
+pub(crate) use review::{apply_mark, open, start as start_review, step, Review};
 pub(crate) use select::{comparing, selected, source};
 #[cfg(test)]
 pub(crate) use tiles::filmstrip as filmstrip_for_test;

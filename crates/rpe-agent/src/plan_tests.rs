@@ -150,3 +150,32 @@ fn tags_and_collections_are_added_once_and_undone() {
     assert!(f.asset(1).cull.tags.is_empty());
     assert!(groups().values().all(|(_, photos)| photos.is_empty()));
 }
+
+#[test]
+fn an_edit_in_place_can_be_undone_even_after_moving_to_another_version() {
+    let f = fixture();
+    let change = Change::Edit {
+        settings: Box::new(DevelopSettings {
+            exposure: 1.0,
+            ..Default::default()
+        }),
+    };
+    let (id, applied) = f.apply(&f.plan(change));
+    assert_eq!(applied.done, 3);
+    assert_eq!(f.asset(0).develop.exposure, 1.0);
+    let versions = f.catalog.develop_versions(f.ids[0]).unwrap();
+    assert_eq!(versions.len(), 1, "no new version");
+    // The user keeps going on one photo and starts another version of the next.
+    let mut mine = f.asset(1).develop;
+    mine.contrast = 9.0;
+    f.catalog.update_develop(f.ids[1], &mine).unwrap();
+    f.catalog.create_develop_version(f.ids[2]).unwrap();
+
+    let undone = f.undo(id);
+    assert_eq!((undone.restored, undone.skipped.len()), (2, 1));
+    assert_eq!(f.asset(0).develop.exposure, 0.0);
+    assert_eq!(f.asset(1).develop, mine);
+    let versions = f.catalog.develop_versions(f.ids[2]).unwrap();
+    let light: Vec<_> = versions.iter().map(|v| v.develop.exposure).collect();
+    assert_eq!(light, [0.0, 1.0], "the user's copy is theirs");
+}

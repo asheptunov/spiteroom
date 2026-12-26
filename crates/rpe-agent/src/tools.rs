@@ -1,7 +1,9 @@
 //! The tools an agent can call. Each takes and returns JSON.
 
+mod app;
 mod changes;
 mod drafts;
+mod edits;
 mod listing;
 mod looking;
 
@@ -71,6 +73,8 @@ impl Agent {
             "plan_cull" => self.plan_cull(read(args)?),
             "plan_baseline_edits" => self.plan_baseline_edits(read(args)?),
             "plan_edits" => self.plan_edits(read(args)?),
+            "edit_photos" => self.edit_photos(read(args)?),
+            "show_in_app" => self.show_in_app(read(args)?),
             "plan_organize" => self.plan_organize(read(args)?),
             "apply_plan" => self.apply_plan(read(args)?),
             "list_batches" => self.list_batches(),
@@ -96,7 +100,7 @@ impl Agent {
         self.next_plan += 1;
         about["plan_id"] = json!(id);
         about["next"] = json!(
-            "Nothing has changed yet. Summarize this for the user, then call apply_plan once they agree."
+            "Nothing has changed yet. Sum this up for the user in a sentence or two, then call apply_plan once they agree."
         );
         self.plans.insert(id, plan);
         Ok(about)

@@ -13,6 +13,10 @@ pub enum Change {
     Label(ColorLabel),
     Tag(String),
     Collection(String),
+    /// Save an edit into the version the photo shows.
+    Edit {
+        settings: Box<DevelopSettings>,
+    },
     /// Save an edit as a new Develop version.
     Version {
         name: String,
@@ -174,6 +178,21 @@ fn apply_one(
                 None => rpe_catalog::collections::create(catalog, name, &[id])?,
             };
             Done::Collection { collection }
+        }
+        Change::Edit { settings } => {
+            if now.version != item.seen.version || now.develop != item.seen.develop {
+                return changed("Edit");
+            }
+            let saved =
+                catalog.commit_develop(now.version, settings, DevelopAction::ExternalUpdate)?;
+            if saved.is_none() {
+                return same();
+            }
+            Done::Edit {
+                version: now.version,
+                from: now.develop,
+                to: settings.clone(),
+            }
         }
         Change::Version {
             name,

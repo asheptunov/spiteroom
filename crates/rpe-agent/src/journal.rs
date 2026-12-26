@@ -1,9 +1,10 @@
 //! A record of every applied plan, so it can be undone.
 
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use anyhow::{anyhow, Context, Result};
-use rpe_catalog::{AssetId, Catalog, ColorLabel, DevelopVersionId, Flag};
+use rpe_catalog::{Asset, AssetId, Catalog, ColorLabel, DevelopAction, DevelopVersionId, Flag};
 use rpe_core::DevelopSettings;
 use serde::{Deserialize, Serialize};
 
@@ -29,6 +30,12 @@ pub enum Done {
     },
     Collection {
         collection: i64,
+    },
+    /// An edit saved into a version that was already there.
+    Edit {
+        version: DevelopVersionId,
+        from: Box<DevelopSettings>,
+        to: Box<DevelopSettings>,
     },
     Version {
         from: DevelopVersionId,
@@ -129,6 +136,35 @@ pub fn list(folder: &Path) -> Result<Vec<Batch>> {
     Ok(out)
 }
 
+/// Which versions agents have been working in.
+#[derive(Debug, Default)]
+pub struct Ours {
+    made: HashSet<DevelopVersionId>,
+    /// Versions agents didn't make, with what they last saved there.
+    left: HashMap<DevelopVersionId, DevelopSettings>,
+}
+
+impl Ours {
+    pub fn read(folder: &Path) -> Result<Ours> {
+        let mut out = Ours::default();
+        for entry in list(folder)?.into_iter().flat_map(|b| b.entries) {
+            match entry.done {
+                Done::Version { version, .. } => drop(out.made.insert(version)),
+                Done::Edit { version, to, .. } => drop(out.left.insert(version, *to)),
+                _ => {}
+            }
+        }
+        Ok(out)
+    }
+
+    /// Whether the version a photo shows is an agent's to carry on with. One an
+    /// agent didn't make stops being so once the user changes it.
+    pub fn has(&self, asset: &Asset) -> bool {
+        let shown = asset.versions.active_version_id;
+        self.made.contains(&shown) || self.left.get(&shown) == Some(&asset.develop)
+    }
+}
+
 #[derive(Debug, Default)]
 pub struct Undone {
     pub restored: usize,
@@ -182,6 +218,16 @@ pub fn undo(catalog: &Catalog, folder: &Path, id: u32) -> Result<Undone> {
             Done::Collection { collection } => {
                 rpe_catalog::collections::remove(catalog, *collection, &[entry.id])?;
                 true
+            }
+            Done::Edit { version, from, to } => {
+                let versions = catalog.develop_versions(entry.id)?;
+                let ours = versions
+                    .iter()
+                    .any(|v| v.id == *version && v.develop == **to);
+                if ours {
+                    catalog.commit_develop(*version, from, DevelopAction::ExternalUpdate)?;
+                }
+                ours
             }
             Done::Version {
                 from,

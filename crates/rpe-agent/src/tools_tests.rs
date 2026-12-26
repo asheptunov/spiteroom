@@ -156,3 +156,102 @@ fn the_server_answers_a_client() {
     assert_eq!(replies[3]["result"]["isError"], true);
     assert_eq!(replies[4]["error"]["code"], -32601);
 }
+
+fn brighter(agent: &mut Agent, id: i64, more: Value) -> Value {
+    let mut args = json!({"ids": [id], "adjust_by": {"exposure": 0.5}});
+    args.as_object_mut()
+        .unwrap()
+        .extend(more.as_object().unwrap().clone());
+    agent.call("edit_photos", args).unwrap()
+}
+
+#[test]
+fn edits_carry_on_in_one_version_and_keep_the_users_own() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut agent, catalog, ids) = shoot(dir.path(), [1.0; 4]);
+    let versions = |id| -> Vec<(String, f32)> {
+        let all = catalog.develop_versions(id).unwrap();
+        all.into_iter()
+            .map(|v| (v.name, v.develop.exposure))
+            .collect()
+    };
+    // Unedited: no version is needed to protect anything.
+    brighter(&mut agent, ids[0], json!({}));
+    brighter(&mut agent, ids[0], json!({}));
+    assert_eq!(versions(ids[0]).len(), 1);
+    assert_eq!(versions(ids[0])[0].1, 1.0);
+
+    // Edited by the user: one more version, then the agent stays in it, even
+    // in a new session and after the user adjusts it.
+    let mut mine = catalog.get(ids[1]).unwrap().unwrap().develop;
+    mine.contrast = 20.0;
+    catalog.update_develop(ids[1], &mine).unwrap();
+    brighter(&mut agent, ids[1], json!({}));
+    let mut tweaked = catalog.get(ids[1]).unwrap().unwrap().develop;
+    tweaked.shadows = 5.0;
+    catalog.update_develop(ids[1], &tweaked).unwrap();
+    let mut agent = Agent::open(catalog.path().unwrap()).unwrap();
+    brighter(&mut agent, ids[1], json!({}));
+    let all = versions(ids[1]);
+    assert_eq!(all.len(), 2, "{all:?}");
+    assert_eq!((all[0].1, all[1].1), (0.0, 1.0));
+    assert_eq!(all[1].0, "Agent edits");
+    assert_eq!(catalog.develop_versions(ids[1]).unwrap()[0].develop, mine);
+
+    // Once the user changes a version the agent only borrowed, it is theirs.
+    let mut mine = catalog.get(ids[0]).unwrap().unwrap().develop;
+    mine.contrast = 20.0;
+    catalog.update_develop(ids[0], &mine).unwrap();
+    brighter(&mut agent, ids[0], json!({}));
+    assert_eq!(versions(ids[0]).len(), 2);
+}
+
+#[test]
+fn the_user_can_ask_for_the_current_version_or_a_new_one() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut agent, catalog, ids) = shoot(dir.path(), [1.0; 4]);
+    let mut mine = catalog.get(ids[0]).unwrap().unwrap().develop;
+    mine.contrast = 20.0;
+    catalog.update_develop(ids[0], &mine).unwrap();
+    brighter(&mut agent, ids[0], json!({"version": "current"}));
+    let versions = catalog.develop_versions(ids[0]).unwrap();
+    assert_eq!(versions.len(), 1);
+    assert_eq!(versions[0].develop.contrast, 20.0);
+    assert_eq!(versions[0].develop.exposure, 0.5);
+    brighter(
+        &mut agent,
+        ids[1],
+        json!({"version": "new", "name": "Night"}),
+    );
+    let versions = catalog.develop_versions(ids[1]).unwrap();
+    assert_eq!((versions.len(), versions[1].name.as_str()), (2, "Night"));
+
+    // Without a number, undo takes back the latest and then the one before.
+    agent.call("undo_batch", json!({})).unwrap();
+    assert!(!catalog.get(ids[1]).unwrap().unwrap().is_edited());
+    agent.call("undo_batch", json!({})).unwrap();
+    assert_eq!(catalog.get(ids[0]).unwrap().unwrap().develop, mine);
+    assert!(agent.call("undo_batch", json!({})).is_err());
+}
+
+#[test]
+fn quick_edits_are_for_a_few_photos() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut agent, ..) = shoot(dir.path(), [1.0; 4]);
+    let many: Vec<i64> = (1..=11).collect();
+    let args = json!({"ids": many, "sliders": {"exposure": 1}});
+    let error = agent.call("edit_photos", args).unwrap_err().to_string();
+    assert!(error.contains("plan_edits"), "{error}");
+}
+
+#[test]
+fn a_cull_points_out_rejects_the_user_has_edited() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut agent, catalog, ids) = shoot(dir.path(), [50.0, 100.0, 85.0, 30.0]);
+    let mut mine = catalog.get(ids[0]).unwrap().unwrap().develop;
+    mine.contrast = 20.0;
+    catalog.update_develop(ids[0], &mine).unwrap();
+    let plan = agent.call("plan_cull", json!({})).unwrap();
+    let edited = &plan["rejects_the_user_has_edited"]["shown"];
+    assert_eq!(*edited, json!([[ids[0], "burst0.CR3"]]));
+}

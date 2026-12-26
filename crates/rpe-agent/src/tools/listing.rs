@@ -2,8 +2,8 @@
 
 use serde_json::{json, Value};
 
-use crate::select;
 use crate::sliders::SLIDERS;
+use crate::{masks, select};
 
 fn tool(name: &str, title: &str, about: &str, writes: bool, schema: Value) -> Value {
     json!({
@@ -39,7 +39,43 @@ pub fn list() -> Value {
             (name.to_string(), about)
         })
         .collect();
+    let edit = json!({
+        "ids": ids,
+        "sliders": {"type": "object", "properties": sliders, "additionalProperties": false, "description": "Values to set"},
+        "adjust_by": {"type": "object", "additionalProperties": {"type": "number"}, "description": "Amounts to add to the current values, with the same slider names. Use it for requests like a bit brighter"},
+        "masks": masks::schema(),
+        "version": {
+            "type": "string",
+            "enum": ["auto", "new", "current"],
+            "description": "Leave out unless the user says. auto keeps their edits in their own version and carries on in yours. new makes another version. current changes the version on screen even if the user edited it",
+        },
+        "name": {"type": "string", "description": "Name for a new version, such as Warm evening"},
+        "start_fresh": {"type": "boolean", "description": "Reset the sliders first. Crop and masks stay"},
+    });
     json!([
+        tool(
+            "show_in_app",
+            "Show in the app",
+            "See or change what the open app shows. look: what is open and selected. open: one photo. next, previous: \
+             step from the open photo. grid: back to all photos. select: select photos in the grid. \
+             review: step through just these photos.",
+            false,
+            object(
+                json!({
+                    "action": {"type": "string", "enum": ["look", "open", "next", "previous", "grid", "select", "review"]},
+                    "photos": photos,
+                }),
+                &["action"],
+            ),
+        ),
+        tool(
+            "edit_photos",
+            "Edit now",
+            "Make an edit the user asked for right away, without a plan. Up to 10 photos. \
+             Leave ids out to edit the photo open in the app.",
+            true,
+            object(edit.clone(), &[]),
+        ),
         tool(
             "library_overview",
             "Library overview",
@@ -75,7 +111,7 @@ pub fn list() -> Value {
                     "photos": photos,
                     "burst_gap_seconds": {"type": "number", "description": "Longest pause within a burst. Default 1"},
                     "reject_below_percent": {"type": "number", "description": "Reject frames with less than this share of the best frame's detail. Default 60"},
-                    "keep_only_best": {"type": "boolean", "description": "Also reject similar frames that are fine but not the best. Default false"},
+                    "keep_best": {"type": "integer", "minimum": 1, "description": "Keep this many of the best frames in each group of similar frames and reject the rest, even if they are sharp. Use it when the user wants bursts thinned out. Without it only soft frames are rejected"},
                 }),
                 &[],
             ),
@@ -95,19 +131,11 @@ pub fn list() -> Value {
         tool(
             "plan_edits",
             "Plan edits",
-            "Propose slider values of your choice, each saved as a named new version. Use it for looks the user \
-             describes. Give one photo several edits to offer variations. Changes nothing.",
+            "Propose edits to many photos, or several looks for one photo: give the same photo more than one edit and \
+             each becomes its own version. Changes nothing.",
             false,
             object(
-                json!({"edits": {"type": "array", "minItems": 1, "items": object(
-                    json!({
-                        "ids": ids,
-                        "name": {"type": "string", "description": "Version name the user will see, such as Warm evening"},
-                        "sliders": {"type": "object", "properties": sliders, "additionalProperties": false},
-                        "start_fresh": {"type": "boolean", "description": "Reset these sliders first instead of adjusting the current edit. Crop and masks stay"},
-                    }),
-                    &["ids", "name", "sliders"],
-                )}}),
+                json!({"edits": {"type": "array", "minItems": 1, "items": object(edit, &["ids", "name"])}}),
                 &["edits"],
             ),
         ),
@@ -153,9 +181,9 @@ pub fn list() -> Value {
         tool(
             "undo_batch",
             "Undo an applied plan",
-            "Put back what one applied plan changed. Anything the user changed since is left alone.",
+            "Put back what one edit or applied plan changed. Leave batch out for the latest. Anything the user changed since is left alone.",
             true,
-            object(json!({"batch": {"type": "integer"}}), &["batch"]),
+            object(json!({"batch": {"type": "integer"}}), &[]),
         ),
     ])
 }

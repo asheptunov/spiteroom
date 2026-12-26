@@ -88,7 +88,7 @@ fn the_sharpest_is_picked_and_only_soft_frames_are_rejected() {
 fn a_differently_framed_photo_is_never_rejected() {
     let rows = [(1, 100.0, 0), (2, 5.0, u64::MAX)];
     let options = Options {
-        keep_only_best: true,
+        keep_best: Some(1),
         ..Default::default()
     };
     assert_eq!(verdicts(&burst(2), &rows, options)[1].flag, Flag::Unflagged);
@@ -110,4 +110,44 @@ fn an_unmeasured_frame_stops_the_whole_burst() {
     let frames: Vec<&Asset> = photos.iter().collect();
     let outcome = judge(&frames, &measured(&[(1, 1.0, 0)]), Options::default());
     assert_eq!(outcome, Outcome::NotMeasured);
+}
+
+#[test]
+fn thinning_keeps_the_best_few_and_rejects_the_rest() {
+    let rows = [(1, 97.0, 0), (2, 100.0, 0), (3, 99.0, 0), (4, 98.0, 0)];
+    let options = Options {
+        keep_best: Some(2),
+        ..Default::default()
+    };
+    let got: Vec<_> = verdicts(&burst(4), &rows, options)
+        .iter()
+        .map(|v| (v.id, v.flag))
+        .collect();
+    use Flag::*;
+    assert_eq!(got, [(2, Pick), (3, Unflagged), (4, Reject), (1, Reject)]);
+}
+
+#[test]
+fn a_burst_that_moves_to_another_view_is_judged_as_two() {
+    let photos = burst(5);
+    let frames: Vec<&Asset> = photos.iter().collect();
+    let rows = [
+        (1, 90.0, 0),
+        (2, 80.0, 1),
+        (3, 50.0, 0xffff),
+        (4, 60.0, 0xfffe),
+        (5, 55.0, 0xffff),
+    ];
+    let measured = measured(&rows);
+    let views = scenes(&frames, &measured).unwrap();
+    let ids: Vec<Vec<i64>> = views
+        .iter()
+        .map(|v| v.iter().map(|a| a.id).collect())
+        .collect();
+    assert_eq!(ids, [vec![1, 2], vec![3, 4, 5]]);
+    let Outcome::Judged(second) = judge(&views[1], &measured, Options::default()) else {
+        panic!("not judged");
+    };
+    assert_eq!((second[0].id, second[0].flag), (4, Flag::Pick));
+    assert!(scenes(&frames, &HashMap::new()).is_none());
 }

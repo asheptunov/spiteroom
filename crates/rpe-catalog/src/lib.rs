@@ -5,6 +5,7 @@
 //! original RAW files plus cached metadata, non-destructive edits and cull
 //! state). A [`Session`] models the headless interface stages a view binds to.
 
+pub mod app_link;
 pub mod backup;
 pub mod backup_summary;
 pub mod batch;
