@@ -362,7 +362,7 @@ enum DevelopAction {
         /// Enable or disable AI denoise.
         #[arg(long)]
         ai_denoise: Option<bool>,
-        /// AI denoise amount, 0-100 (default 50 when enabled).
+        /// AI denoise amount, 1-100 (default 30 when enabled).
         #[arg(long)]
         ai_denoise_amount: Option<f32>,
         /// Custom white-balance temperature in Kelvin.
@@ -1001,17 +1001,17 @@ fn cmd_develop(catalog: &Catalog, action: DevelopAction) -> Result<()> {
             if let Some(v) = sharpen_masking {
                 d.sharpen.masking = v;
             }
+            if let Some(v) = ai_denoise {
+                d.set_ai_denoise(v);
+            }
             if let Some(v) = color_nr {
                 d.set_slider("color_nr", v);
             }
             if let Some(v) = luma_nr {
                 d.set_slider("luma_nr", v);
             }
-            if let Some(v) = ai_denoise {
-                d.ai_denoise.enabled = v;
-            }
             if let Some(v) = ai_denoise_amount {
-                d.ai_denoise.amount = v;
+                d.ai_denoise.set_amount(v);
             }
             if wb_asshot {
                 d.white_balance = WhiteBalance::AsShot;

@@ -11,6 +11,7 @@ SemVer with `vX.Y.Z` Git tags.
 - Develop: In V2, turning on Camera tone for a local profile now gives smoother highlights, deeper blacks in hazy photos, and white clouds where clipping turned them pink.
 - Develop: In V2, including saved edits, Precision sharpening shows crisper fine detail and Luminance noise reduction leaves fewer stray bright and dark dots.
 - Develop: In V2, including many saved edits, Color noise reduction leaves fewer color blotches in high-ISO photos, and zoomed-out previews match exports more closely.
+- Develop: New AI Denoise edits reduce color speckles at low amounts and let you adjust manual noise reduction and save a preferred starting amount.
 
 ### Fixed
 

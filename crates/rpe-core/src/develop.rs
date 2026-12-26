@@ -282,15 +282,32 @@ impl Default for Sharpen {
 /// the cached plate into the render.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct AiDenoise {
-    /// Whether the cached AI plate replaces the manual NR stage.
+    /// Whether AI denoise is enabled.
     #[serde(default)]
     pub enabled: bool,
-    /// Blend amount, 0..=100. The default is Lightroom's 50.
+    /// New edits use 1..=100. Legacy edits may contain zero.
     #[serde(default = "default_ai_denoise_amount")]
     pub amount: f32,
+    /// Luminance and Color to restore when switching AI off. Older edits
+    /// have no saved pair and retain the original RGB blend and NR bypass.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prior_manual: Option<[f32; 2]>,
 }
 
 impl AiDenoise {
+    /// Starting strength for a new activation without a user override.
+    pub const START_AMOUNT: f32 = 30.;
+    pub fn separate_chroma(self) -> bool {
+        self.prior_manual.is_some()
+    }
+
+    pub fn set_amount(&mut self, value: f32) {
+        let min = if self.separate_chroma() { 1. } else { 0. };
+        if value.is_finite() {
+            self.amount = value.clamp(min, 100.);
+        }
+    }
+
     /// At zero strength, keep the switch on but render with manual noise
     /// reduction. Only a positive blend needs an AI plate.
     pub fn requested(self) -> bool {
@@ -307,6 +324,7 @@ impl Default for AiDenoise {
         Self {
             enabled: false,
             amount: default_ai_denoise_amount(),
+            prior_manual: None,
         }
     }
 }
@@ -1180,7 +1198,7 @@ pub struct DevelopSettings {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub sharpen_before_output: bool,
 
-    /// AI denoise. Old catalogs load this as disabled with amount 50.
+    /// AI denoise. Missing controls load disabled.
     #[serde(default)]
     pub ai_denoise: AiDenoise,
 
@@ -1539,6 +1557,24 @@ impl DevelopSettings {
         true
     }
 
+    /// Enabling AI starts a fresh blend. A repeated enable (for example
+    /// on retry) must not overwrite the manual settings saved before it.
+    pub fn set_ai_denoise(&mut self, enabled: bool) {
+        if self.ai_denoise.enabled == enabled {
+            return;
+        }
+        if enabled {
+            self.ai_denoise.prior_manual = Some([self.luma_nr, self.color_nr]);
+            self.ai_denoise.amount = AiDenoise::START_AMOUNT;
+            self.luma_nr = 0.;
+            self.color_nr = 0.;
+        } else if let Some([luma, color]) = self.ai_denoise.prior_manual.take() {
+            self.luma_nr = luma;
+            self.color_nr = color;
+        }
+        self.ai_denoise.enabled = enabled;
+    }
+
     pub fn uses_edge_demosaic(&self) -> bool {
         self.process_version == ProcessVersion::V2
             && self.edge_demosaic
@@ -1657,7 +1693,7 @@ impl DevelopSettings {
             "sharpen_radius" => self.sharpen.radius = v,
             "sharpen_detail" => self.sharpen.detail = v,
             "sharpen_masking" => self.sharpen.masking = v,
-            "ai_denoise_amount" => self.ai_denoise.amount = v,
+            "ai_denoise_amount" => self.ai_denoise.set_amount(v),
             "color_nr" => self.color_nr = v,
             "color_detail" if self.process_version == ProcessVersion::V2 => self.color_detail = v,
             "color_smoothness" if self.process_version == ProcessVersion::V2 => {

@@ -7,7 +7,8 @@ pub(super) fn show(app: &mut RpeApp, ui: &mut egui::Ui, fine: bool) -> (DenoiseS
     let denoise_status = control_status(app, ui.ctx(), key);
     let mut result = (denoise_status.clone(), false);
     let mut controls = |ui: &mut egui::Ui| {
-        let d = DevelopSettings::default();
+        let default = app.settings_flow.settings.ai_denoise_amount.clamp(1., 100.);
+        let mut enabled = app.develop.working().ai_denoise.enabled;
         let w = app.develop.working_mut();
         let mut edited = false;
         ui.separator();
@@ -25,18 +26,31 @@ pub(super) fn show(app: &mut RpeApp, ui: &mut egui::Ui, fine: bool) -> (DenoiseS
                 ui.label("Denoise");
                 crate::v2::info(ui,&format!("Spiteroom downloads a model ({} MB) on first use to reduce noise on this computer.", bytes.div_ceil(1_000_000)));
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui|{
-                    crate::v2::switch(ui,&mut w.ai_denoise.enabled,"Denoise")
+                    crate::v2::switch(ui,&mut enabled,"Denoise")
                 }).inner
             }).inner
         } else {
-            crate::v2::toggle(ui, &mut w.ai_denoise.enabled, "Denoise")
+            crate::v2::toggle(ui, &mut enabled, "Denoise")
         };
+        if response.changed() {
+            w.set_ai_denoise(enabled);
+            if enabled {
+                w.ai_denoise.set_amount(default);
+            }
+        }
         edited |= response.changed();
         let mut retry_denoise = response.changed() && w.ai_denoise.enabled;
-        if retry_denoise && w.ai_denoise.amount == 0. {
-            w.ai_denoise.amount = d.ai_denoise.amount;
-        }
-        edited |= amount_slider(ui, &mut w.ai_denoise, installed, &denoise_status, fine);
+
+        edited |= amount_slider(
+            ui,
+            &mut w.ai_denoise,
+            installed,
+            &denoise_status,
+            fine,
+            default,
+        );
+        let selected = w.ai_denoise.amount;
+        let save = w.ai_denoise.requested() && default_action(ui, default, selected);
         let denoise_status = if !edited && matches!(denoise_status, DenoiseStatus::Unavailable(_)) {
             denoise_status.clone()
         } else if !denoise_preview::requested(w) {
@@ -77,9 +91,9 @@ pub(super) fn show(app: &mut RpeApp, ui: &mut egui::Ui, fine: bool) -> (DenoiseS
         }
         if download_denoise || retry_denoise {
             edited |= !w.ai_denoise.enabled || w.ai_denoise.amount == 0.;
-            w.ai_denoise.enabled = true;
-            if w.ai_denoise.amount == 0. {
-                w.ai_denoise.amount = d.ai_denoise.amount.max(1.);
+            if !w.ai_denoise.requested() {
+                w.set_ai_denoise(true);
+                w.ai_denoise.set_amount(default);
             }
         }
         if installed {
@@ -98,8 +112,11 @@ pub(super) fn show(app: &mut RpeApp, ui: &mut egui::Ui, fine: bool) -> (DenoiseS
                 )
                 .clicked();
         if cancel_denoise {
-            w.ai_denoise.enabled = false;
+            w.set_ai_denoise(false);
             edited = true;
+        }
+        if save {
+            save_default(app, selected);
         }
         if cancel_denoise || retry_denoise || download_denoise {
             ui.data_mut(|d| d.remove::<DenoiseStatus>(key));
@@ -128,6 +145,31 @@ pub(super) fn show(app: &mut RpeApp, ui: &mut egui::Ui, fine: bool) -> (DenoiseS
     result
 }
 
+fn default_action(ui: &mut egui::Ui, default: f32, amount: f32) -> bool {
+    ui.horizontal(|ui| {
+        ui.label(format!("Default amount {default:.0}"));
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            ui.add_enabled_ui(amount.round() != default, |ui| {
+                crate::v2::actions::action(ui, "Set as default", crate::v2::actions::Symbol::Star)
+                    .on_hover_text("Start new AI denoise edits at the current amount.")
+                    .clicked()
+            })
+            .inner
+        })
+        .inner
+    })
+    .inner
+}
+
+fn save_default(app: &mut RpeApp, amount: f32) {
+    let previous = app.settings_flow.settings.ai_denoise_amount;
+    app.settings_flow.settings.ai_denoise_amount = amount.round().clamp(1., 100.);
+    if let Err(e) = app.persist_settings() {
+        app.settings_flow.settings.ai_denoise_amount = previous;
+        app.status = format!("Could not save the default denoise amount. {e}");
+    }
+}
+
 fn control_status(app: &RpeApp, ctx: &egui::Context, key: egui::Id) -> DenoiseStatus {
     let current = status(app);
     // A failed attempt switches Denoise off. Undo can restore an enabled
@@ -149,21 +191,15 @@ fn amount_slider(
     installed: bool,
     status: &DenoiseStatus,
     fine: bool,
+    default: f32,
 ) -> bool {
+    let min = if ai.separate_chroma() { 1. } else { 0. };
     // Zero uses manual filtering, so there is no Applied status to wait for.
     let ready =
         *status == DenoiseStatus::Applied || (*status == DenoiseStatus::Off && ai.amount == 0.);
     ui.add_enabled_ui(
         !crate::v2::enabled(ui.ctx()) || (installed && ai.enabled && ready),
-        |ui| {
-            noise_tuning_slider(
-                ui,
-                "AI Amount",
-                &mut ai.amount,
-                rpe_core::develop::AiDenoise::default().amount,
-                fine,
-            )
-        },
+        |ui| noise_tuning_slider(ui, "AI Amount", &mut ai.amount, default, fine, min),
     )
     .inner
 }
@@ -213,7 +249,7 @@ pub(crate) fn settle(app: &mut RpeApp, ctx: &egui::Context) {
         if app.develop.history.run.is_some() {
             app.commit_edit();
         }
-        app.develop.working_mut().ai_denoise.enabled = false;
+        app.develop.working_mut().set_ai_denoise(false);
         app.stage_working(DevelopAction::Auto);
         ctx.request_repaint();
     }
@@ -277,7 +313,7 @@ fn zero_ai_amount_can_be_raised_and_undone_without_toggling_denoise() {
             |ui, app: &mut RpeApp| {
                 let status = control_status(app, ui.ctx(), attempt(app));
                 let ai = &mut app.develop.working_mut().ai_denoise;
-                if amount_slider(ui, ai, true, &status, false) {
+                if amount_slider(ui, ai, true, &status, false, 30.) {
                     app.stage_working(DevelopAction::Auto);
                 }
                 app.record_history(ui.ctx());
@@ -315,4 +351,57 @@ fn zero_ai_amount_can_be_raised_and_undone_without_toggling_denoise() {
         h.run();
         assert!(h.state().develop.working().ai_denoise.requested());
     }
+}
+
+#[test]
+fn denoise_default_is_personal_and_keyboard_accessible() {
+    use crate::smoke_helpers::app_in_develop;
+    use egui::accesskit::Role;
+    use egui_kittest::{kittest::Queryable, Harness};
+    for gallery in [false, true] {
+        let (mut app, _) = app_in_develop();
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.json");
+        app.settings_flow.settings_path = Some(path.clone());
+        let edit = app.develop.working_mut();
+        edit.set_ai_denoise(true);
+        edit.ai_denoise.set_amount(45.);
+        let saved = edit.clone();
+        let mut h = Harness::new_ui_state(
+            |ui, app: &mut RpeApp| {
+                let default = app.settings_flow.settings.ai_denoise_amount;
+                let amount = app.develop.working().ai_denoise.amount;
+                if default_action(ui, default, amount) {
+                    save_default(app, amount);
+                }
+            },
+            app,
+        );
+        crate::v2::enable(&h.ctx, gallery);
+        h.set_size(egui::vec2(285., 140.));
+        h.run();
+        h.get_by_role_and_label(Role::Button, "Set as default")
+            .focus();
+        h.run();
+        h.key_press(egui::Key::Enter);
+        h.run();
+        assert_eq!(
+            crate::settings::Settings::load_from(&path).ai_denoise_amount,
+            45.
+        );
+        assert_eq!(h.state().develop.working(), &saved);
+    }
+}
+
+#[test]
+fn denoise_manual_fallback_uses_the_pre_ai_strengths() {
+    let mut settings = DevelopSettings {
+        color_nr: 39.,
+        luma_nr: 11.,
+        ..Default::default()
+    };
+    settings.set_ai_denoise(true);
+    let fallback = denoise_preview::render_settings(&settings, &DenoiseStatus::Pending);
+    assert_eq!((fallback.color_nr, fallback.luma_nr), (39., 11.));
+    assert_eq!((settings.color_nr, settings.luma_nr), (0., 0.));
 }

@@ -97,7 +97,7 @@ pub(crate) fn show(app: &mut RpeApp, ctx: &Context) {
                                 .clicked()
                             {
                                 queue_denoise(app, DenoiseAction::Cancel);
-                                app.develop.working_mut().ai_denoise.enabled = false;
+                                app.develop.working_mut().set_ai_denoise(false);
                                 app.stage_working(crate::DevelopAction::Auto);
                             }
                         });
