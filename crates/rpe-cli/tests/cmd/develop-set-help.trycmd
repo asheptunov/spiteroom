@@ -109,7 +109,7 @@ Options:
       --ai-denoise <AI_DENOISE>
           Enable or disable AI denoise [possible values: true, false]
       --ai-denoise-amount <AI_DENOISE_AMOUNT>
-          AI denoise amount, 0-100 (default 50 when enabled)
+          AI denoise amount, 1-100 (default 30 when enabled)
       --wb-temp <WB_TEMP>
           Custom white-balance temperature in Kelvin
       --wb-tint <WB_TINT>

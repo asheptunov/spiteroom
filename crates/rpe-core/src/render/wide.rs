@@ -255,6 +255,10 @@ fn render_trial(
     let Some(pipeline) = Pipeline::prepare(cpu, head, raw, settings, cancel)? else {
         return Ok(None);
     };
+    let Some(input) = super::ai::manual_input(head, settings, &cpu.calibration, cancel) else {
+        return Ok(None);
+    };
+    let head = input.as_ref();
     let Some(denoise) = ManualNr::prepare(head, raw, settings, &cpu.calibration, None, cancel)
     else {
         return Ok(None);

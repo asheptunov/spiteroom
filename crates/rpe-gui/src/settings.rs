@@ -59,6 +59,7 @@ impl Channel {
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
+    pub ai_denoise_amount: f32,
     pub auto_check_updates: bool,
     pub channel: Channel,
     /// Library folder-tree nodes the user has collapsed, keyed by folder path so
@@ -81,6 +82,7 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Settings {
+            ai_denoise_amount: rpe_core::develop::AiDenoise::START_AMOUNT,
             auto_check_updates: true,
             channel: Channel::default(),
             collapsed_folders: BTreeSet::new(),

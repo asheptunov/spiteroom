@@ -1,11 +1,14 @@
-//! Release-mode RAW evaluation: RAW MODEL_DIR OUTPUT_DIR [cpu] [full].
+//! Release-mode RAW evaluation: RAW MODEL_DIR OUTPUT_DIR [cpu] [full] [sweep].
 use anyhow::{Context, Result};
 use rpe_ai::{denoise::Model, denoise_store, denoise_tiles};
 use rpe_core::{denoise_color::DenoiseColor, AiPlate, CpuRenderer, DevelopSettings, RenderParams};
 use std::{path::PathBuf, time::Instant};
 fn main() -> Result<()> {
     let args: Vec<_> = std::env::args().skip(1).collect();
-    anyhow::ensure!(args.len() >= 3, "RAW MODEL_DIR OUTPUT_DIR [cpu] [full]");
+    anyhow::ensure!(
+        args.len() >= 3,
+        "RAW MODEL_DIR OUTPUT_DIR [cpu] [full] [sweep]"
+    );
     let out = PathBuf::from(&args[2]);
     std::fs::create_dir_all(&out)?;
     let raw = rpe_core::decode(std::path::Path::new(&args[0])).context("decode evaluation RAW")?;
@@ -46,6 +49,75 @@ fn main() -> Result<()> {
         luma_nr: 35.0,
         ..Default::default()
     };
+    if args.iter().any(|s| s == "sweep") {
+        let mut edit = DevelopSettings::default();
+        edit.upgrade_process();
+        rpe_core::develop::set_ai_denoise(&mut edit, true);
+        let model_path = denoise_store::verified(std::path::Path::new(&args[1]))?;
+        let started = Instant::now();
+        let mut model = Model::load(&model_path, cpu)?;
+        println!(
+            "provider={} model_load_seconds={}",
+            model.provider,
+            started.elapsed().as_secs_f64()
+        );
+        let started = Instant::now();
+        let pixels = denoise_tiles::run_cached(
+            &mut model,
+            head.camera_rgb(),
+            (head.width, head.height),
+            |p| color.prepare(p),
+            |s, c, p| color.decode_prepared(s, c, p),
+            || false,
+            |p| {
+                if p.completed % 20 == 0 {
+                    eprintln!("tiles={}/{}", p.completed, p.total)
+                }
+            },
+        )?;
+        println!("inference_seconds={}", started.elapsed().as_secs_f64());
+        drop(model);
+        let plate = AiPlate::new(head.width, head.height, pixels).context("plate")?;
+        renderer.set_ai_plate(&mut head, Some(plate));
+        // Same plate, process and sharpening as the new edits. Zero
+        // reproduces the unfiltered sensor contribution for comparison.
+        let mut legacy = edit.clone();
+        legacy.ai_denoise.prior_manual = None;
+        for amount in [0, 50, 100] {
+            legacy.ai_denoise.set_amount(amount as f32);
+            let image = renderer
+                .render_working(&head, &raw, &legacy, None)
+                .context("legacy render")?;
+            save(&out.join(format!("ai-legacy-{amount}.png")), &image)?;
+        }
+        for (amount, luma, color) in [
+            (1, 0, 0),
+            (30, 0, 0),
+            (50, 0, 0),
+            (75, 0, 0),
+            (100, 0, 0),
+            (50, 50, 0),
+            (50, 0, 25),
+            (50, 50, 25),
+        ] {
+            edit.ai_denoise.set_amount(amount as f32);
+            edit.luma_nr = luma as f32;
+            edit.color_nr = color as f32;
+            let started = Instant::now();
+            let image = renderer
+                .render_working(&head, &raw, &edit, None)
+                .context("AI render")?;
+            println!(
+                "amount={amount} luma={luma} color={color} cached_render_seconds={}",
+                started.elapsed().as_secs_f64()
+            );
+            save(
+                &out.join(format!("ai-{amount}-luma-{luma}-color-{color}.png")),
+                &image,
+            )?;
+        }
+        return Ok(());
+    }
     let manual = renderer
         .render_working(&head, &raw, &settings, None)
         .context("ordinary render")?;

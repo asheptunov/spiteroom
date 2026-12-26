@@ -162,7 +162,9 @@ impl<'a> ManualNr<'a> {
         if is_cancelled(cancel) {
             return None;
         }
-        if settings.ai_denoise.requested() {
+        if settings.ai_denoise.requested()
+            && (local.is_some() || !ai::has_manual(settings) || head.ai_plate.is_some())
+        {
             return Some(None);
         }
         let Some(planes) = head.denoise.as_ref() else {
