@@ -275,7 +275,7 @@ mod tests {
         let middle = (PITCH / 2, PITCH / 2);
         let run = |odd: Option<usize>| {
             let mut c = Candidates::new(PITCH, PITCH, false);
-            for i in (0..len).filter(|i| (i % PITCH + i / PITCH) % 2 == 0) {
+            for i in (0..len).filter(|i| (i % PITCH + i / PITCH).is_multiple_of(2)) {
                 let sample = if odd == Some(i) { 0.9 } else { 0.4 };
                 c.set(i, [0.3, 0.45], sample, 1e-4, 0.5);
             }
