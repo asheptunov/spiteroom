@@ -435,7 +435,10 @@ expect_contains "Windows compatibility wrapper delegates to manager" "$wrapper" 
 expect_contains "Windows manager derives repository" "$manager" '$PSScriptRoot'
 expect_contains "Windows manager invokes explicit Git Bash" "$manager" "Git\usr\bin\bash.exe"
 expect_contains "Windows manager owns Task Scheduler action" "$manager" "New-ScheduledTaskAction"
-expect_contains "Windows manager hides scheduled PowerShell" "$manager" "-WindowStyle Hidden"
+expect_contains "Windows manager uses GUI pythonw launcher" "$manager" "reap-lanes-hidden.pyw"
+expect_contains "Windows manager keeps hidden PowerShell fallback" "$manager" "-WindowStyle Hidden"
+hidden_pyw="$(cat "$repo_root/scripts/reap-lanes-hidden.pyw")"
+expect_contains "Windows hidden launcher sets CREATE_NO_WINDOW" "$hidden_pyw" "CREATE_NO_WINDOW"
 expect_contains "Windows manager schedules hourly runs" "$manager" "RepetitionInterval"
 case "$wrapper" in *"/Users/"*|*"/c/Users/andri"*|*"Documents/RawPhotoEditor"*) fail "Windows wrapper contains a machine-specific checkout path" ;; esac
 case "$manager" in *"/Users/"*|*"/c/Users/andri"*|*"Documents/RawPhotoEditor"*) fail "Windows manager contains a machine-specific checkout path" ;; esac
