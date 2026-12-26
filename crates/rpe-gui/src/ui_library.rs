@@ -340,7 +340,8 @@ impl RpeApp {
                 cancelable: true,
             });
         }
-        if self.export_flow.exporter.is_busy() {
+        let export_task = self.export_flow.exporter.is_busy().then_some(active.len());
+        if export_task.is_some() {
             // Determinate, phase-labelled progress (#60): e.g.
             // "Exporting — Rendering" with the bar at that phase's
             // weight. Falls back to a bare "Exporting" spinner until
@@ -352,7 +353,7 @@ impl RpeApp {
             active.push(TaskStatus {
                 label,
                 progress: self.export_flow.exporter.progress(),
-                cancelable: false,
+                cancelable: self.export_flow.exporter.can_cancel(),
             });
         }
         let copy = &self.overlays.copy;
@@ -377,6 +378,7 @@ impl RpeApp {
         }
         match tasks::tasks_ui(ui, &active) {
             task @ Some(_) if task == import_task => self.import_flow.importer.cancel(),
+            task @ Some(_) if task == export_task => self.export_flow.exporter.cancel(),
             task @ Some(_) if task == copy_task => self.overlays.copy.cancel(),
             task @ Some(_) if task == rename_task => self.overlays.rename.cancel(),
             _ => {}

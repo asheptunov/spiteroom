@@ -6,7 +6,7 @@ use crate::denoise_reuse::Input;
 use rpe_ai::denoise_store;
 use rpe_core::{denoise_color::DenoiseColor, AiPlate, ImageMetadata, WorkingImage};
 use std::{
-    path::{Path, PathBuf},
+    path::PathBuf,
     sync::{
         atomic::{AtomicBool, Ordering},
         mpsc::{self, Receiver},
@@ -50,50 +50,9 @@ impl Drop for Job {
 
 const MAX_PIXELS: usize = 128_000_000;
 
-pub(crate) struct ExportInput {
-    pub photo: Option<Input>,
-    pub cancel: Arc<AtomicBool>,
-}
-
-/// A preview may finish while export waits for the model. Check again under the permit.
-pub(super) fn export_plate(
-    gate: &Arc<DenoiseGate>,
-    dir: &Path,
-    head: &WorkingImage,
-    metadata: &ImageMetadata,
-    request: ExportInput,
-) -> Result<AiPlate, String> {
-    let dims = (head.width, head.height);
-    if dims.0.saturating_mul(dims.1) > MAX_PIXELS {
-        return Err("This photo is too large for AI denoise.".into());
-    }
-    let reuse = || gate.plates.find(request.photo.as_ref()?, dir, dims);
-    if let Some(plate) = reuse() {
-        return Ok(plate);
-    }
-    let _permit = loop {
-        if request.cancel.load(Ordering::Relaxed) {
-            return Err("Export cancelled.".into());
-        }
-        if let Some(permit) = Permit::try_acquire(gate) {
-            break permit;
-        }
-        thread::sleep(std::time::Duration::from_millis(50));
-    };
-    if let Some(plate) = reuse() {
-        return Ok(plate);
-    }
-    run_job(
-        dir,
-        None,
-        request.cancel,
-        (head.camera_rgb(), dims, DenoiseColor::new(metadata)),
-        gate,
-        |_| {},
-    )
-    .map(|(plate, _)| plate)
-    .map_err(|failure| format!("{} Check Denoise in Develop.", failure.reason))
-}
+#[path = "denoise_job_export.rs"]
+mod export;
+pub(crate) use export::{export_plate, ExportInput};
 
 /// An explicit foreground action authorizes only the requested files.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

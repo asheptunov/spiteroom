@@ -133,16 +133,19 @@ fn missing_model_reports_the_source_preserves_existing_file_and_continues_batch(
 fn mismatched_plate_stops_before_encoding() {
     let dir = tempfile::tempdir().unwrap();
     let ai = job(dir.path(), "wrong_size", 100.);
-    let mut phases = Vec::new();
+    let phases = std::cell::RefCell::new(Vec::new());
     let result = run_export(
         &ai,
         JPEG,
         None,
-        |p| phases.push(p),
+        |p| phases.borrow_mut().push(p),
         |_, _, _| Ok(AiPlate::new(1, 1, vec![[0; 3]]).unwrap()),
     );
     assert!(result.unwrap_err().contains("size"));
-    assert_eq!(phases, [ExportPhase::Decoding, ExportPhase::Rendering]);
+    assert_eq!(
+        phases.into_inner(),
+        [ExportPhase::Decoding, ExportPhase::Rendering]
+    );
     assert!(!ai.dest.exists());
 }
 
@@ -328,4 +331,73 @@ fn abandoned_export_stops_while_waiting_for_inference() {
     );
     assert!(result.unwrap_err().contains("cancelled"));
     assert!(!ai.dest.exists());
+}
+
+#[test]
+fn export_progress_names_the_file_and_cancel_stops_only_the_remaining_batch() {
+    use denoise_preview::DenoiseStatus;
+    let dir = tempfile::tempdir().unwrap();
+    let done = job(dir.path(), "first", 0.);
+    let ai = job(dir.path(), "robin", 30.);
+    let last = job(dir.path(), "last", 0.);
+    let (tick, next) = mpsc::channel();
+    let (resume, step) = mpsc::channel();
+    let mut worker = Exporter::default();
+    worker.start_with_plate(
+        &Context::default(),
+        vec![done.clone(), ai.clone(), last.clone()],
+        JPEG,
+        None,
+        move |_, _, request| {
+            for status in [
+                DenoiseStatus::Pending,
+                DenoiseStatus::Loading,
+                DenoiseStatus::Processing {
+                    completed: 1,
+                    total: 4,
+                    provider: "test".into(),
+                },
+                DenoiseStatus::Processing {
+                    completed: 3,
+                    total: 4,
+                    provider: "test".into(),
+                },
+            ] {
+                (request.progress)(status);
+                tick.send(()).unwrap();
+                step.recv_timeout(Duration::from_secs(10)).unwrap();
+            }
+            assert!(request.cancel.load(Ordering::Acquire));
+            // Even an inference finishing concurrently with Cancel cannot publish the file.
+            Ok(AiPlate::new(32, 16, vec![[2000; 3]; 512]).unwrap())
+        },
+    );
+    for (label, percent) in [
+        ("Waiting to denoise", 38),
+        ("Loading AI Denoise for", 38),
+        ("Denoising", 43),
+        ("Denoising", 53),
+    ] {
+        next.recv_timeout(Duration::from_secs(30)).unwrap();
+        assert!(worker.poll().is_none());
+        let text = worker.phase_label().unwrap();
+        assert!(
+            text.starts_with(&format!("2/3 — {label} robin.dng")),
+            "{text}"
+        );
+        assert_eq!(worker.progress(), Some((percent, 100)));
+        assert!(worker.can_cancel());
+        if percent == 53 {
+            assert!(text.contains("3/4 tiles"));
+            worker.cancel();
+            assert!(!worker.can_cancel());
+            assert_eq!(worker.phase_label().unwrap(), "Canceling export");
+        }
+        resume.send(()).unwrap();
+    }
+    let result = wait(&mut worker);
+    assert!(result.canceled && result.failed.is_empty());
+    assert_eq!(result.exported, vec![done.dest]);
+    assert_eq!(result.summary(), "Export canceled. 1 exported, 0 failed.");
+    assert!(!ai.dest.exists() && !last.dest.exists());
 }
