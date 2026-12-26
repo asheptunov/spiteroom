@@ -60,14 +60,20 @@ pub(super) fn local(
     )
 }
 
+/// Neighbors that Precision needs on each side: first to find detail, then to
+/// compare it with the detail around it. The edge mask needs fewer, because it
+/// reads one blur at the full Radius and one more pixel.
+fn detail_reach(sigma: f32) -> usize {
+    gaussian_half_width(sigma) + gaussian_half_width(sigma * response::AROUND)
+}
+
 /// Each local pass reads the output of its predecessor. Region padding must
 /// account for the complete chain, even when a mask ends just outside a tile.
 pub(super) fn support(s: &DevelopSettings, downsample: usize) -> usize {
-    // The edge mask blurs at the full Radius, wider than the detail blur.
     let widest = |r: f32| (r / downsample.max(1) as f32).max(MIN_SIGMA / response::SIGMA);
-    let reach = |r: f32| gaussian_half_width(widest(r));
+    let reach = |r: f32| detail_reach(widest(r) * response::SIGMA);
     let global = if s.sharpen.amount > 0. {
-        reach(radius(s.sharpen.radius)) + usize::from(s.sharpen.masking > 0.)
+        reach(radius(s.sharpen.radius))
     } else {
         0
     };
@@ -84,11 +90,9 @@ pub(super) fn support(s: &DevelopSettings, downsample: usize) -> usize {
 #[derive(Clone, Copy, PartialEq)]
 enum Response {
     Standard,
-    /// `camera` is the sensor's strength. `noise_kept` is the share of the
-    /// noise that the global Luminance slider leaves.
+    /// `camera` is the sensor's strength.
     Precision {
         camera: f32,
-        noise_kept: f32,
     },
 }
 
@@ -114,11 +118,9 @@ pub(super) fn plan(
     let (global, response) = if precision {
         let xtrans = raw.metadata.cfa_dims() == (6, 6);
         let camera = if xtrans { response::XTRANS } else { 1. };
-        let luma = crate::denoise::effective_luma_amount(settings.luma_nr) / 100.;
-        let noise_kept = 1. - luma_candidate::dct::blend_weight(luma.clamp(0., 1.));
         (
             global(settings, calib, working),
-            Response::Precision { camera, noise_kept },
+            Response::Precision { camera },
         )
     } else if overlay {
         (
@@ -175,6 +177,17 @@ impl Strip {
             (Some(t), Response::Standard) => Some(pass.mask_weights(&blurred, w, h, t, cancel)?),
             (None, _) => None,
         };
+        // The mean square of the detail around each pixel.
+        let around = if overlay || response == Response::Standard {
+            Vec::new()
+        } else {
+            let square: Vec<f32> = luma
+                .par_iter()
+                .zip(&blurred)
+                .map(|(l, b)| (l - b) * (l - b))
+                .collect();
+            gaussian_blur(&square, w, h, pass.sigma * response::AROUND, cancel)?
+        };
         self.pixels
             .par_chunks_mut(w)
             .enumerate()
@@ -208,9 +221,9 @@ impl Strip {
                             let d = coverage * delta.max(lower).min(upper);
                             *rgb = rgb.map(|c| c + d);
                         }
-                        Response::Precision { camera, noise_kept } => {
+                        Response::Precision { camera } => {
                             let gain = pass.gain * mask * coverage * camera;
-                            let d = response::delta(hp, blurred[i], gain, pass.detail, noise_kept);
+                            let d = response::delta(hp, around[i], blurred[i], gain, pass.detail);
                             *rgb = response::apply(*rgb, luma[i], d);
                         }
                     }
@@ -253,13 +266,11 @@ pub(super) fn render(
         .filter_map(|l| l.sharpen.as_ref().map(|s| (l, s)))
         .collect();
     let reach = |pass: &SharpenPass| {
-        let masking = pass.mask_threshold.is_some();
-        let edges = if masking && response != Response::Standard {
-            pass.sigma / response::SIGMA
+        if response == Response::Standard {
+            gaussian_half_width(pass.sigma) + usize::from(pass.mask_threshold.is_some())
         } else {
-            pass.sigma
-        };
-        gaussian_half_width(edges) + usize::from(masking)
+            detail_reach(pass.sigma)
+        }
     };
     let pad = global.as_ref().map_or(0, reach)
         + local_passes.iter().map(|(_, p)| reach(p)).sum::<usize>();
