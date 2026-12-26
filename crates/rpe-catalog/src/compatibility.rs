@@ -10,8 +10,8 @@ pub const COMMIT: &str = env!("RPE_GIT_SHA");
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 // None means the schema has no public reader yet. During the first
 // release bump replace None with Some("X.Y.Z") using that exact tag version.
-const BASELINE: (i32, Option<&str>) = (8, None);
-const PROCESS_BASELINE: (i32, Option<&str>) = (9, None);
+const BASELINE: (i32, Option<&str>) = (8, Some("0.6.0"));
+const PROCESS_BASELINE: (i32, Option<&str>) = (9, Some("0.6.0"));
 const _: () = assert!(
     BASELINE.0 == SCHEMA_VERSION && PROCESS_BASELINE.0 == MAX_READABLE_SCHEMA,
     "Declare a reader baseline for the new catalog format"

@@ -3989,7 +3989,7 @@ dependencies = [
 
 [[package]]
 name = "rpe-ai"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "libloading",
  "ort",
@@ -4004,7 +4004,7 @@ dependencies = [
 
 [[package]]
 name = "rpe-catalog"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "chrono",
  "rayon",
@@ -4020,7 +4020,7 @@ dependencies = [
 
 [[package]]
 name = "rpe-cli"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "anyhow",
  "assert_cmd",
@@ -4044,7 +4044,7 @@ dependencies = [
 
 [[package]]
 name = "rpe-core"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "base64",
  "chrono",
@@ -4063,7 +4063,7 @@ dependencies = [
 
 [[package]]
 name = "rpe-diagnostics"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "crc32fast",
  "memory-stats",
@@ -4077,7 +4077,7 @@ dependencies = [
 
 [[package]]
 name = "rpe-gui"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "chrono",
  "eframe",
@@ -4105,7 +4105,7 @@ dependencies = [
 
 [[package]]
 name = "rpe-icc"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "moxcms",
  "objc2 0.6.4",
@@ -4117,7 +4117,7 @@ dependencies = [
 
 [[package]]
 name = "rpe-intake"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "chrono",
  "serde",
@@ -4132,7 +4132,7 @@ dependencies = [
 
 [[package]]
 name = "rpe-update"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "serde",
  "serde_json",

@@ -559,3 +559,48 @@ fn detail_panel_shows_reason_with_an_image_and_retry_preserves_edits() {
         .pending
         .is_some());
 }
+
+#[test]
+fn switching_photos_keeps_finished_results_and_a_failed_open_keeps_the_current_one() {
+    let dir = tempfile::tempdir().unwrap();
+    let photo = |id: AssetId| {
+        let mut req = request(settings(50.0));
+        req.id = id;
+        req.version = id;
+        req.path = dir.path().join(format!("{id}.dng"));
+        req
+    };
+    let (first, second, missing) = (photo(1), photo(2), photo(3));
+    for req in [&first, &second] {
+        std::fs::write(&req.path, rpe_core::test_support::dcp_pair().0).unwrap();
+    }
+    let plate = AiPlate::new(1, 1, vec![[7; 3]]).unwrap();
+    let mut caches = Caches::default();
+    caches.select(&first).unwrap();
+    caches.ai.plate = Some(plate.clone());
+
+    caches.select(&second).unwrap();
+    assert!(caches.ai.plate.is_none());
+    assert!(caches.select(&missing).is_err());
+    caches.select(&first).unwrap();
+    assert_eq!(caches.ai.plate.as_ref().unwrap().rgb, plate.rgb);
+
+    assert!(caches.select(&missing).is_err());
+    assert_eq!(caches.ai.plate.as_ref().unwrap().rgb, plate.rgb);
+
+    // An edited file is a different photo, even under the same name.
+    caches.select(&second).unwrap();
+    let mut changed = std::fs::read(&first.path).unwrap();
+    changed.push(0);
+    std::fs::write(&first.path, changed).unwrap();
+    caches.select(&first).unwrap();
+    assert!(caches.ai.plate.is_none());
+
+    // Another catalog may use the same numbers for other photos.
+    caches.ai.plate = Some(plate);
+    caches.select(&second).unwrap();
+    let mut elsewhere = first.clone();
+    elsewhere.catalog = Some(dir.path().join("other.rpedb"));
+    caches.select(&elsewhere).unwrap();
+    assert!(caches.ai.plate.is_none());
+}

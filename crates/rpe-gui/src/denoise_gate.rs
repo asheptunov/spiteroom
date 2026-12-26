@@ -6,8 +6,11 @@ use std::{
         Arc, Mutex,
     },
     thread,
-    time::Duration,
+    time::{Duration, Instant},
 };
+
+/// A loaded model holds several gigabytes. Loading it again takes seconds.
+const IDLE: Duration = Duration::from_secs(120);
 
 #[derive(Default)]
 pub(crate) struct DenoiseGate {
@@ -22,23 +25,36 @@ impl std::ops::Deref for DenoiseGate {
     }
 }
 
-/// Keeps the session for the next photo, but drops it between photos once another
-/// Spiteroom needs the graphics card (#624). Only Windows takes turns.
+/// Keeps the session for the next photo, but drops it between photos once it was idle
+/// for a while (#572) or another Spiteroom needs the graphics card (#624).
 pub(crate) fn watch(gate: &Arc<DenoiseGate>) {
-    if !cfg!(windows) || gate.watched.swap(true, Ordering::AcqRel) {
+    if gate.watched.swap(true, Ordering::AcqRel) {
         return;
     }
     let gate = Arc::downgrade(gate);
-    thread::spawn(move || loop {
-        thread::sleep(Duration::from_millis(250));
-        let Some(gate) = gate.upgrade() else { return };
-        give_up(&gate.session, denoise_turn::wanted());
+    thread::spawn(move || {
+        let mut used = Instant::now();
+        loop {
+            thread::sleep(Duration::from_millis(250));
+            let Some(gate) = gate.upgrade() else { return };
+            if gate.load(Ordering::Acquire) {
+                used = Instant::now();
+            }
+            give_up(
+                &gate.session,
+                unneeded(used.elapsed(), denoise_turn::wanted()),
+            );
+        }
     });
 }
 
+fn unneeded(idle: Duration, wanted: bool) -> bool {
+    wanted || idle >= IDLE
+}
+
 /// Never waits: a session that is working keeps its turn.
-fn give_up<T>(session: &Mutex<SessionSlot<T>>, wanted: bool) {
-    if wanted {
+fn give_up<T>(session: &Mutex<SessionSlot<T>>, unneeded: bool) {
+    if unneeded {
         if let Ok(mut session) = session.try_lock() {
             session.discard(false);
         }
@@ -48,6 +64,13 @@ fn give_up<T>(session: &Mutex<SessionSlot<T>>, wanted: bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_session_is_unloaded_when_idle_or_wanted_elsewhere() {
+        assert!(!unneeded(Duration::from_secs(60), false));
+        assert!(unneeded(Duration::from_secs(120), false));
+        assert!(unneeded(Duration::ZERO, true));
+    }
 
     #[test]
     fn only_an_idle_session_gives_up_the_graphics_card() {

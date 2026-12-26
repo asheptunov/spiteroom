@@ -1,6 +1,7 @@
 //! A photo-scoped inference job; ordinary rendering never waits for native inference.
 pub(crate) use crate::denoise_gate::DenoiseGate;
 use crate::denoise_preview::{DenoiseFailure, DenoiseStatus};
+use crate::denoise_recent::{Finished, Recent, Source};
 use rpe_ai::denoise_store;
 use rpe_core::{denoise_color::DenoiseColor, AiPlate, ImageMetadata, WorkingImage};
 use std::{
@@ -93,6 +94,7 @@ pub(super) struct DenoiseCache {
     dir: PathBuf,
     download: Option<Download>,
     model_stamp: Vec<(u64, Option<std::time::SystemTime>)>,
+    recent: Recent,
     pub(crate) gate: Arc<DenoiseGate>,
     #[cfg(test)]
     legacy: Option<legacy::LegacyCache>,
@@ -107,6 +109,7 @@ impl Default for DenoiseCache {
             dir: crate::app_paths::denoise_models_dir(),
             download: None,
             model_stamp: Vec::new(),
+            recent: Recent::default(),
             gate: Arc::new(DenoiseGate::default()),
             #[cfg(test)]
             legacy: None,
@@ -166,6 +169,30 @@ impl DenoiseCache {
         self.status = DenoiseStatus::Off;
         self.download = None;
         self.model_stamp.clear();
+    }
+    /// Another photo opens: stop this one's work, but keep its finished result.
+    pub fn leave(&mut self, source: Option<&Source>) {
+        if let (Some(source), Some(plate)) = (source, self.plate.take()) {
+            let finished = Finished {
+                plate,
+                lens: self.lens,
+                model: std::mem::take(&mut self.model_stamp),
+            };
+            self.recent.keep(source.clone(), finished);
+        }
+        self.reset();
+    }
+    /// Use the finished result of a photo opened earlier. `state_for` and
+    /// `match_lens` still drop it when the model or lens correction changed.
+    pub fn enter(&mut self, source: Option<&Source>) {
+        if let Some(finished) = source.and_then(|source| self.recent.take(source)) {
+            self.plate = Some(finished.plate);
+            self.lens = finished.lens;
+            self.model_stamp = finished.model;
+        }
+    }
+    pub fn forget_recent(&mut self) {
+        self.recent.clear();
     }
     pub fn retry(&mut self, download: Option<Download>) {
         self.reset();

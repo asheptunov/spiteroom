@@ -64,6 +64,10 @@ impl Screen {
         let mut texts = Vec::new();
         for clipped in &output.shapes {
             if let egui::Shape::Text(text) = &clipped.shape {
+                // Placeholders inside a cell change when background loading ends.
+                if matches!(text.galley.text(), "…" | "(no preview)") {
+                    continue;
+                }
                 let at = text.visual_bounding_rect();
                 if clipped.clip_rect.intersects(at) && screen.intersects(at) {
                     let at = [at.min.x.round() as i32, at.min.y.round() as i32];

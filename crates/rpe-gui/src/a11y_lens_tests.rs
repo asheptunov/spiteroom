@@ -99,11 +99,18 @@ fn tab_and_shift_tab_reach_every_lens_from_a_faded_gallery() {
     assert!(visibility(&h) < 0.01, "no input, no lenses");
     let forward = cycle(&mut h, Modifiers::NONE);
     has(&forward, &GALLERY);
-    let mut back = cycle(&mut h, Modifiers::SHIFT);
-    let mut forward = forward;
-    forward.sort();
-    back.sort();
-    assert_eq!(forward, back);
+    let back = cycle(&mut h, Modifiers::SHIFT);
+    // The photos do not exist. A background check adds that to their labels,
+    // possibly between the two rounds.
+    let sorted = |stops: Vec<String>| {
+        let mut names: Vec<String> = stops
+            .iter()
+            .map(|s| s.trim_end_matches(", file not found").to_string())
+            .collect();
+        names.sort();
+        names
+    };
+    assert_eq!(sorted(forward), sorted(back));
 }
 
 #[test]
