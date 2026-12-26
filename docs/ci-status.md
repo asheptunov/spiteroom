@@ -7,46 +7,55 @@ under it explain how to work with each state and carry the standing CI
 decisions, so read them too.
 
 <!-- CI-STATUS: START -->
-**Status: TAG-ONLY** (since 2026-09-11)
+**Status: ENABLED** (since 2026-12-26)
 
-Hosted GitHub Actions runs `release.yml` on `v*` tags only. Pushes and PRs still
-get **zero** workflow runs by design — do not watch `gh pr checks` for them. The
-per-PR merge gate remains a green full `scripts/ci-local.sh` run, exactly as
-under DISABLED.
+The repository is public, so standard GitHub-hosted Actions runners are free and
+unlimited. Hosted GitHub Actions runs `ci.yml` and `pr-gate.yml` automatically
+on every pull request (and `ci.yml` on pushes to `main`), in addition to
+`release.yml` on `v*` tags.
 
-Tag builds produce a draft. Publish the reviewed GitHub release after native installer QA.
-
-This assumes the owner has flipped Actions back on repo-wide (the manual step
-after #431). If a `v*` tag push produces no run whatsoever, that flip is missing
-and the real state is DISABLED — check Settings → Actions → General first.
-
-`ci.yml` and `pr-gate.yml` still exist, but trigger on `workflow_dispatch` only,
-so they never fire on push or PR. Run one by hand from the Actions tab when you
-specifically want hosted confirmation for a branch; expect it to cost billable
-minutes (private repo).
+All hosted checks must be green before merging (`gh pr checks <N> --watch`).
+**Do not run a full `scripts/ci-local.sh` locally before pushing** unless you
+are debugging a Windows/macOS-specific issue or hosted CI is unavailable — run
+the fast local pre-push check (`scripts/ci-local.sh gate arch lint --base
+origin/main --pr-body-file .git/pr-body.md` plus targeted `cargo test -p
+<crate>`), then push and let hosted CI run the full suite in parallel off your
+machine.
 <!-- CI-STATUS: END -->
 
 ## What this means for you (implementer or agent)
 
-While status is **TAG-ONLY** (or **DISABLED**), the merge gate is a green
-**full** local CI run:
+While status is **ENABLED**, hosted GitHub Actions is the merge gate:
+
+```bash
+cargo test -p <crate>                                                  # inner loop
+scripts/ci-local.sh gate arch lint --base origin/main --pr-body-file .git/pr-body.md
+```
+
+Then push, open/update the PR, and watch hosted checks (`gh pr checks <N>
+--watch`). Run `scripts/ci-local.sh parity` locally before pushing if you
+changed render/color code. Full local `scripts/ci-local.sh` remains available
+for offline work, Windows/macOS-specific verification, or if hosted CI goes
+down.
+
+While status is **TAG-ONLY** or **DISABLED**, the merge gate falls back to a
+green **full** local CI run:
 
 ```bash
 scripts/ci/bootstrap-tools.sh          # once per machine/lane
 scripts/ci-local.sh --pr-body-file .git/pr-body.md
 ```
 
-`scripts/ci-local.sh` mirrors every `.github/workflows/{ci,pr-gate}.yml` job, so
-a green full run is the stand-in for green hosted CI. State it in the PR body:
+State it in the PR body when falling back to local CI:
 
 ```
 local-ci: full run green; hosted Actions is tag-only (see docs/ci-status.md)
 ```
 
-Follow the user's global merge guidance. Do **not** loop on `gh pr checks`.
-If a local prerequisite genuinely BLOCKs the full run (missing `gh` auth,
-python3, or a pinned tool), name the exact blocked job and use the narrowest
-green result you *can* produce, per the outage convention in `AGENTS.md`.
+Follow the user's global merge guidance. If a local prerequisite genuinely
+BLOCKs a local run (missing `gh` auth, python3, or a pinned tool), name the
+exact blocked job and use the narrowest green result you *can* produce, per the
+outage convention in `AGENTS.md`.
 
 ## The other cause of zero checks: a CONFLICTING PR
 

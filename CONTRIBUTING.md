@@ -47,12 +47,9 @@ at all — not even the defaults in `.git/hooks` — without printing a warning,
 a broken pointer is otherwise invisible. Bypass in an emergency with
 `git push --no-verify`.
 
-**Enforcement on `main`:** the repo is private on a free plan, where GitHub's
-mechanical branch protection/rulesets aren't available. So enforcement is by
-**convention**: CI runs and is visible on every PR (don't merge red), `CODEOWNERS`
-auto-requests review, and we always branch → PR → green → review → squash. A
-ruleset (`scripts/`-prepared) can be enabled the moment the repo moves to GitHub
-Pro to make this mechanical.
+**Enforcement on `main`:** the repo is public, so GitHub rulesets mechanically
+protect `main` (PR required, required hosted CI status checks, up-to-date branch
+before merge, no force-push or deletion). We always branch → PR → green → squash.
 
 ## PR requirements (enforced by CI)
 
@@ -107,11 +104,9 @@ Unit tests alone are enough only for pure internal logic with no observable
 flow change; otherwise say why with `no-e2e: <reason>`.
 
 The **CI** check additionally requires: `cargo fmt --check`, `cargo clippy`
-(warnings = errors), all tests passing, and **≥80% diff coverage** on changed
-**engine** lines — `rpe-core`/`rpe-catalog` (`cargo-llvm-cov` + `diff-cover`).
-The binary/UI crates (`rpe-cli`, `rpe-gui`) are excluded from line coverage and
-verified by E2E tests, the GUI smoke test, `egui_kittest` (planned), and the
-required manual repro.
+(warnings = errors), and all workspace tests passing (uninstrumented by default;
+per-crate test coverage is enforced by the PR gate, and on-demand `llvm-cov` +
+`diff-cover` reports are available via `scripts/ci-local.sh --coverage`).
 
 The **parity** check gates render changes on non-regression vs a Lightroom
 reference, ratcheted against `crates/rpe-core/tests/parity_baseline.json` —

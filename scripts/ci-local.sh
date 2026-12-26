@@ -3,16 +3,17 @@
 # Run the GitHub Actions CI checks locally.
 #
 # Usage:
-#   scripts/ci-local.sh [--fast] [--solo] [--coverage] [--list] [--base REF]
-#                       [--pr-body-file PATH] [--pr-title TITLE] [JOB ...]
+#   scripts/ci-local.sh [--fast] [--solo] [--coverage] [--keep-going] [--list]
+#                       [--base REF] [--pr-body-file PATH] [--pr-title TITLE] [JOB ...]
 #
-#   (no args)   run the full CI parity jobs: lint arch test parity bench transcripts deny gate
-#   --fast      run local-only checkpoint jobs: lint arch quick-test transcripts deny gate
-#   --solo      raise per-run CPU cap (RPE_CPU_MAX_SLICE=8) for faster runs on an idle PC
-#   --coverage  force LLVM coverage + diff-cover even when no covered crate changed
-#   --list      print all selectable job names and exit
-#   --base REF  compare branch/ref for changed files and diff coverage [default: main]
-#   JOB ...     run only the named jobs, in the given order
+#   (no args)     run the full CI parity jobs: gate arch lint deny test parity bench transcripts
+#   --fast        run local-only checkpoint jobs: gate arch lint deny quick-test transcripts
+#   --solo        raise per-run CPU cap (RPE_CPU_MAX_SLICE=8) for faster runs on an idle PC
+#   --coverage    collect LLVM coverage + diff-cover (>= 80%) in the test job (off by default)
+#   --keep-going  continue running remaining jobs after a job fails (fail-fast is the default)
+#   --list        print all selectable job names and exit
+#   --base REF    compare branch/ref for changed files and diff coverage [default: main]
+#   JOB ...       run only the named jobs, in the given order
 #
 # Exit codes:
 #   0 = all selected checks executed and passed
@@ -30,12 +31,13 @@ cd "$repo_root"
 source "$repo_root/scripts/ci/lib.sh"
 orig_args=("$@")
 
-ALL_JOBS=(lint arch quick-test test parity bench transcripts deny gate)
-FULL_JOBS=(lint arch test parity bench transcripts deny gate)
-FAST_JOBS=(lint arch quick-test transcripts deny gate)
+ALL_JOBS=(gate arch lint deny quick-test test parity bench transcripts)
+FULL_JOBS=(gate arch lint deny test parity bench transcripts)
+FAST_JOBS=(gate arch lint deny quick-test transcripts)
 base_ref="$(default_base_ref)"
 pr_body_file=""
 pr_title=""
+keep_going=0
 jobs=()
 failures=()
 blockers=()
@@ -52,6 +54,7 @@ while [[ $# -gt 0 ]]; do
 	--fast) jobs+=("${FAST_JOBS[@]}"); shift ;;
 	--solo) export RPE_CPU_MAX_SLICE="${RPE_CPU_SOLO_SLICE:-8}"; shift ;;
 	--coverage) export RPE_FORCE_COVERAGE=1; shift ;;
+	--keep-going | --no-fail-fast) keep_going=1; shift ;;
 	--list) printf '%s\n' "${ALL_JOBS[@]}"; exit 0 ;;
 	--base) [[ $# -ge 2 && -n "$2" ]] || { echo "--base requires a ref" >&2; exit 2; }; base_ref="$2"; shift 2 ;;
 	--pr-body-file) [[ $# -ge 2 && -n "$2" ]] || { echo "--pr-body-file requires a path" >&2; exit 2; }; pr_body_file="$2"; shift 2 ;;
@@ -177,6 +180,10 @@ for job in "${jobs[@]}"; do
 	# jobserver (and would still miss libtest's threads); see issue #441.
 	rpe_cpu_claim "ci-local:$job"
 	run_job "$job"
+	if [[ "$keep_going" == 0 && ${#failures[@]} -gt 0 ]]; then
+		printf '\n\033[1;31m[ci-local] stopping early after %s failed (pass --keep-going to run remaining jobs)\033[0m\n' "$job" >&2
+		break
+	fi
 done
 
 # Report — never fail on — broken hook wiring. This is the only automated
