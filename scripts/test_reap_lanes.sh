@@ -495,6 +495,37 @@ expect_exists "foreign-upstream worktree kept" "$T_ROOT/wt/foreign-up"
 "$real_git" -C "$T_REPO" show-ref --verify --quiet refs/heads/feat/unpushed || fail "unpushed branch must remain"
 expect_contains "foreign upstream veto logged" "$LAST_OUTPUT" "upstream does not match the fetched origin branch"
 
+printf 'reaper: detached HEAD ancestor and grace period\n'
+new_fixture detached-rules
+base_head="$($real_git -C "$T_REPO" rev-parse main)"
+"$real_git" -C "$T_REPO" update-ref refs/remotes/origin/main "$base_head"
+
+# 1. Clean detached ancestor older than grace -> REAP
+"$real_git" -C "$T_REPO" worktree add -q --detach "$T_ROOT/wt/det-old" "$base_head"
+touch -d "2 days ago" "$T_ROOT/wt/det-old/.git" 2>/dev/null || touch -t 202001010000 "$T_ROOT/wt/det-old/.git"
+
+# 2. Clean detached ancestor within grace (fresh) -> KEEP
+"$real_git" -C "$T_REPO" worktree add -q --detach "$T_ROOT/wt/det-fresh" "$base_head"
+
+# 3. Dirty detached ancestor older than grace -> KEEP
+"$real_git" -C "$T_REPO" worktree add -q --detach "$T_ROOT/wt/det-dirty" "$base_head"
+printf 'dirty\n' >"$T_ROOT/wt/det-dirty/untracked.txt"
+touch -d "2 days ago" "$T_ROOT/wt/det-dirty/.git" 2>/dev/null || touch -t 202001010000 "$T_ROOT/wt/det-dirty/.git"
+
+# 4. Detached non-ancestor older than grace -> KEEP
+"$real_git" -C "$T_REPO" worktree add -q --detach "$T_ROOT/wt/det-unlanded" "$base_head"
+printf 'local\n' >"$T_ROOT/wt/det-unlanded/local.txt"
+"$real_git" -C "$T_ROOT/wt/det-unlanded" add local.txt
+"$real_git" -C "$T_ROOT/wt/det-unlanded" commit -q -m "detached unlanded"
+touch -d "2 days ago" "$T_ROOT/wt/det-unlanded/.git" 2>/dev/null || touch -t 202001010000 "$T_ROOT/wt/det-unlanded/.git"
+
+run_reaper
+expect_status "detached-rules pass" 0
+expect_absent "old clean detached ancestor reaped" "$T_ROOT/wt/det-old"
+expect_exists "fresh detached ancestor kept" "$T_ROOT/wt/det-fresh"
+expect_exists "dirty detached ancestor kept" "$T_ROOT/wt/det-dirty"
+expect_exists "unlanded detached commit kept" "$T_ROOT/wt/det-unlanded"
+
 if [[ "$failures" -ne 0 ]]; then
   printf '%s reaper test(s) failed\n' "$failures" >&2
   exit 1
