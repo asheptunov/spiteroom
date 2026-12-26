@@ -3,6 +3,7 @@
 //! Measured on Lightroom exports of 13 photos at ISO 100 to 12800 with its
 //! default sharpening. Strength depends on brightness and on how strong the
 //! detail already is. It doesn't depend on ISO, so there is no noise term.
+//! Amount, Radius and Detail away from their defaults are extrapolated.
 
 /// Gaussian width in pixels at a Radius of 1.
 pub(super) const SIGMA: f32 = 0.6;

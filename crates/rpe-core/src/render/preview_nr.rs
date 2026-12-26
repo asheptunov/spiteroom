@@ -301,7 +301,7 @@ impl Filter {
             data,
             plan,
             detail,
-            contrast: 0.65 * controls.contrast,
+            contrast: 0.35 * controls.contrast,
             fine_weight,
         }))
     }

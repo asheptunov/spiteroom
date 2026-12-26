@@ -34,7 +34,7 @@ fn kernel() -> [[f32; SIZE]; SIZE] {
 
 /// What to subtract from linear brightness, given its square root `value` and
 /// that root after filtering. Working on the root keeps bright edges from
-/// casting dark halos, and staying linear in the change keeps the average.
+/// casting dark halos, and staying linear in the change nearly keeps the average.
 fn shift(value: f32, filtered: f32) -> f32 {
     2. * filtered * (value - filtered)
 }
