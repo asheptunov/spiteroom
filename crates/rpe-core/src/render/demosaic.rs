@@ -10,6 +10,7 @@ mod bayer;
 mod flat;
 mod selection;
 pub use selection::supported;
+use selection::x_trans;
 pub(super) use selection::{guide_sampling, lens_opcodes, matching, reduce, GuideSampling, Head};
 
 /// Build a trial head for [CpuRenderer::render_working] in pre-orientation ROI coords.
@@ -57,21 +58,6 @@ pub fn working_image(
         head.demosaic = Head::Probe;
         head
     }))
-}
-
-// Accept translated and reflected layouts in either orientation. Validate
-// geometry before relying on two-pixel red and blue support at the corners.
-fn x_trans(pattern: &[u8]) -> bool {
-    const TILE: &[u8] = b"GGRGGBGGBGGRBRGRBGGGBGGRGGRGGBRBGBRG";
-    pattern.len() == 36
-        && (0..36).any(|origin| {
-            [false, true].into_iter().any(|swap| {
-                pattern.iter().enumerate().all(|(i, &p)| {
-                    let (x, y) = if swap { (i / 6, i % 6) } else { (i % 6, i / 6) };
-                    TILE[((origin / 6 + y) % 6) * 6 + (origin + x) % 6] == p
-                })
-            })
-        })
 }
 
 const BAND: usize = 32;
@@ -281,24 +267,32 @@ pub(super) fn fill(
     frame: &Frame<'_>,
     raw: &DecodedRaw,
     region: (usize, usize, usize),
+    noise: crate::denoise::NoiseModel,
     cam: &mut [[f32; 3]],
     cancel: Option<&AtomicBool>,
 ) -> Option<()> {
-    fill_with_phases(frame, raw, region, cam, cancel, &phases(frame, region.2))
+    fill_with_phases(
+        frame,
+        raw,
+        region,
+        noise,
+        cam,
+        cancel,
+        &phases(frame, region.2),
+    )
 }
 
 fn fill_with_phases(
     frame: &Frame<'_>,
     raw: &DecodedRaw,
     region: (usize, usize, usize),
+    noise: crate::denoise::NoiseModel,
     cam: &mut [[f32; 3]],
     cancel: Option<&AtomicBool>,
     phases: &[Phase],
 ) -> Option<()> {
-    // Both supported tiles are square. Specialize the inner loops once
-    // so phase arithmetic and the Bayer path need no dynamic division.
     if frame.bayer {
-        bayer::fill(frame, raw, region, cam, cancel)
+        bayer::fill(frame, raw, region, noise, cam, cancel)
     } else {
         fill_tiled::<6>(frame, raw, region, cam, cancel, phases)
     }
