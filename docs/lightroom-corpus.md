@@ -197,3 +197,17 @@ With the standard fixtures available it also checks both signs on public
 Bayer and X-Trans samples. These checks exercise the slider without
 requiring independent Lightroom exports of those photos. Keep the
 existing absolute Lightroom parity gate as a separate check.
+
+## Score open review asks
+
+The owner's repeated points are tracked in #715. The private directory also holds `lr-tracker.toml`,
+which links each ID to photos, crops, measures and target ranges. Save full-size renders as
+`RENDERS/<photo>_<case>.png`, then run:
+
+```sh
+python scripts/score_lr_asks.py "PATH_TO_SET" RENDERS
+```
+
+It exits with 1 while any target is missed. The table has no filenames or positions, so it can be posted.
+To turn a review screenshot into a crop, run `scripts/locate_screenshot.py`. It also finds spots drawn
+in a marker color. See `--help` for options. Keep its output private, because it lists filenames.

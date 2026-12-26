@@ -96,7 +96,65 @@ def rim_red(ours, ref):
     return float((ours[..., 1] - ref[..., 1])[CORE][rim].mean())
 
 
+def edges(ref):
+    """Strong straight edges of the reference, with the edge direction at each pixel."""
+    smooth = nd.gaussian_filter(ref[..., 0], 1)
+    gy, gx = nd.sobel(smooth, 0) / 8, nd.sobel(smooth, 1) / 8
+    xx, yy, xy = (nd.gaussian_filter(v, 2) for v in (gx * gx, gy * gy, gx * gy))
+    angle = .5 * np.arctan2(2 * xy, xx - yy) + np.pi / 2
+    straight = np.hypot(xx - yy, 2 * xy) / (xx + yy + 1e-9) > .8
+    return nd.binary_dilation((np.hypot(gx, gy) > 5) & straight), np.sin(angle), np.cos(angle)
+
+
+def edge_rough(ours, ref):
+    """Pixel-to-pixel change along strong edges: stair-steps and dotted lines, not blur across them."""
+    mask, dy, dx = edges(ref)
+    if mask[CORE].sum() < 50:
+        raise ValueError("edge-rough needs a strong straight edge")
+    rows, cols = np.indices(mask.shape)
+
+    def rough(plane):
+        a, b = (nd.map_coordinates(plane, [rows + k * dy, cols + k * dx], order=1, mode="nearest") for k in (1, -1))
+        return np.sqrt(((plane - (a + b) / 2)[CORE][mask[CORE]] ** 2).mean())
+    return ratio(rough(ours[..., 0]), rough(ref[..., 0]))
+
+
+def lines(ours, ref):
+    """Worst clusters of parallel 1 px lines that run vertically or horizontally for 5 px."""
+    def worst(plane):
+        found = []
+        for axis in (0, 1):
+            stripe = nd.uniform_filter1d(nd.convolve1d(plane, [-.25, .5, -.25], axis), 5, axis=1 - axis)
+            found.append(np.maximum(nd.uniform_filter(stripe ** 2, 9), 0)[CORE])
+        return np.sqrt(np.percentile(np.maximum(*found), 99.5))
+    return ratio(worst(ours[..., 0]), worst(ref[..., 0]))
+
+
+def spots(ours, ref):
+    """How far the most isolated 0.1% of pixels stand out beyond all eight neighbors."""
+    ring = np.ones((3, 3), bool)
+    ring[1, 1] = False
+
+    def worst(plane):
+        above = plane - nd.maximum_filter(plane, footprint=ring)
+        below = nd.minimum_filter(plane, footprint=ring) - plane
+        out = np.sort(np.maximum(np.maximum(above, below), 0)[CORE], axis=None)
+        return out[-max(out.size // 1000, 5):].mean()
+    return ratio(worst(ours[..., 0]), worst(ref[..., 0]))
+
+
+def color_blotch(ours, ref):
+    """Strength of color patches about 5 to 20 px wide."""
+    def energy(image):
+        return np.sqrt(sum((band(image[..., i], 2, 6)[CORE] ** 2).mean() for i in (1, 2)))
+    return ratio(energy(ours), energy(ref))
+
+
 MEASURES = {
+    "edge-rough": edge_rough,
+    "lines": lines,
+    "spots": spots,
+    "color-blotch": color_blotch,
     "checker": checker,
     "detail-2px": luma_band(.8, 1.6),
     "blotch-8px": luma_band(3.5, 8),

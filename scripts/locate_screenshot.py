@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Find where a screenshot sits in a full-size photo, and turn drawn circles into tracker checks.
 
-Draw a closed shape around each problem in pure magenta (255, 0, 255) or cyan
-(0, 255, 255), then run:
+Draw a closed shape around each problem in one saturated color, by default magenta
+(ff00ff) or cyan (00ffff). Pass --ink fd5500 for another color. Then run:
 
     python scripts/locate_screenshot.py PRIVATE_SET shot.png --photo PHOTO --case CASE
 
@@ -26,19 +26,26 @@ from scipy import ndimage as nd
 from scipy import signal
 
 ZOOMS = (.25, .33, .5, .67, .75, .8, .9, 1, 1.1, 1.25, 1.5, 1.75, 2, 2.5, 3, 3.5, 4, 5, 6, 7, 8, 10, 12)
+INKS = ((255, 0, 255), (0, 255, 255))
 COARSE = 4
 MIN_MATCH = .6
 # Windows with less texture than this (8-bit variance) can't produce a false perfect match.
 FLOOR = 40.
 
 
-def marks(rgb):
+def color(text):
+    value = text.lstrip("#")
+    if not re.fullmatch(r"[0-9a-fA-F]{6}", value):
+        raise argparse.ArgumentTypeError("use six hex digits, for example fd5500")
+    return tuple(bytes.fromhex(value))
+
+
+def marks(rgb, inks=INKS):
     """Boxes (x0, y0, x1, y1) of the drawn shapes, and a mask of the ink."""
     v = rgb.astype(np.int16)
-    r, g, b = v[..., 0], v[..., 1], v[..., 2]
-    low, high = 90, 200
-    boxes, ink = [], np.zeros(r.shape, bool)
-    for drawn in ((r > high) & (b > high) & (g < low), (g > high) & (b > high) & (r < low)):
+    boxes, ink = [], np.zeros(v.shape[:2], bool)
+    for wanted in inks:
+        drawn = np.abs(v - np.array(wanted)).max(axis=-1) < 60
         labels, _ = nd.label(nd.binary_dilation(drawn, iterations=2))
         for index, (ys, xs) in enumerate(nd.find_objects(labels), 1):
             part = labels[ys, xs] == index
@@ -160,6 +167,9 @@ def main(argv=None):
     parser.add_argument("shot", type=Path)
     parser.add_argument("--photo", required=True)
     parser.add_argument("--case", required=True, help="folder under Exports with the same slider settings")
+    parser.add_argument("--ink", type=color, help="hex color of the drawn shapes")
+    parser.add_argument("--in", dest="image", type=Path,
+                        help="full-size render the screenshot shows; needed for plain noise, which differs from the reference")
     parser.add_argument("--ask", help="save the circled spots under this ID, for example LR-05")
     parser.add_argument("--measure")
     parser.add_argument("--name", help="short label for the spots")
@@ -169,8 +179,8 @@ def main(argv=None):
         parser.error("--ask needs --measure and --name")
 
     shot = np.asarray(Image.open(args.shot).convert("RGB"))
-    boxes, ink = marks(shot)
-    with Image.open(args.set / "Exports" / args.case / f"{args.photo}.jpg") as image:
+    boxes, ink = marks(shot, (args.ink,) if args.ink else INKS)
+    with Image.open(args.image or args.set / "Exports" / args.case / f"{args.photo}.jpg") as image:
         photo, size = np.asarray(image.convert("RGB")), image.size
     score, zoom, x, y = locate(gray(photo), gray(shot, ink))
     if score < MIN_MATCH:
@@ -182,7 +192,7 @@ def main(argv=None):
     for number, crop in enumerate(crops, 1):
         print(f"  circle {number}: {crop}")
     if not crops:
-        print("  no closed magenta or cyan shape found")
+        print("  no closed shape in the ink color found")
     if not args.ask:
         return 0
     if not crops:

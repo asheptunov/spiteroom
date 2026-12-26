@@ -11,7 +11,7 @@ import numpy as np
 from PIL import Image, ImageDraw
 from scipy import ndimage as nd
 
-from locate_screenshot import COARSE, add_checks, at_zoom, gray, locate, main, marks, to_photo
+from locate_screenshot import COARSE, add_checks, at_zoom, color, gray, locate, main, marks, to_photo
 
 TRACKER = '''# private notes stay as they are
 [LR-01]
@@ -113,6 +113,13 @@ class LocateTests(unittest.TestCase):
         self.assertEqual(len(boxes), 2)
         self.assertTrue(ink[50, 21])
         self.assertFalse(ink[150, 50])
+
+    def test_another_ink_color_can_be_chosen(self):
+        image = Image.new("RGB", (200, 120), (90, 90, 90))
+        ImageDraw.Draw(image).ellipse((20, 20, 80, 80), outline=(253, 85, 0), width=4)
+        picture = np.asarray(image)
+        self.assertEqual(marks(picture)[0], [])
+        self.assertEqual(len(marks(picture, (color("#fd5500"),))[0]), 1)
 
     def test_small_circle_grows_and_stays_inside_the_photo(self):
         x0, y0, x1, y1 = to_photo((0, 40, 8, 48), 2, 0, 100, (900, 700))

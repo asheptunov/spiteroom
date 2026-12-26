@@ -5,6 +5,8 @@ use crate::{denoise::NoiseModel, DecodedRaw};
 use rayon::prelude::*;
 use std::sync::atomic::AtomicBool;
 
+#[path = "bayer_carrier.rs"]
+mod carrier;
 #[path = "bayer_chroma.rs"]
 mod chroma;
 #[path = "bayer_green.rs"]
@@ -15,8 +17,9 @@ mod tests;
 
 /// Padding around each band for: 5x5 directional energy (+2), 3x3 orientation
 /// smoothing (+1), 3x3 directional color-difference (+1), 3x3 luminance-guided
-/// false-color filter (+1), and stride-6 Nyquist beat moire suppression (+6) => 11 (12 for margin).
-const PAD: usize = 12;
+/// false-color filter (+1), and stride-6 Nyquist beat moire suppression (+6) => 11 (12 for margin),
+/// plus the finished pixels around each output pixel that the mosaic filter reads.
+const PAD: usize = 12 + carrier::MARGIN;
 
 #[inline]
 fn plane_at(frame: &Frame<'_>, x: usize, y: usize) -> usize {
@@ -232,24 +235,33 @@ pub(super) fn fill(
             let [fc_r, fc_b] = fill_color_diffs(frame, &data, &green, gains, dims);
             let band_chroma = chroma::BandChroma::build(&green, [&fc_r, &fc_b], (pitch, bh));
 
+            // Finish the pixels around this band too. The mosaic filter needs them.
+            const MARGIN: usize = carrier::MARGIN;
+            const EDGE: usize = PAD - MARGIN;
+            let full = w + 2 * MARGIN;
+            let mut finished = vec![([0.0f32; 3], [0.0f32; 3]); full * (bh - 2 * EDGE)];
+
             let mut checks = chroma::RowChecks::default();
-            for (v, row) in rows.chunks_mut(w).enumerate() {
+            for (v, row) in finished.chunks_mut(full).enumerate() {
                 if is_cancelled(cancel) {
                     return None;
                 }
-                let row_start = (v + PAD) * pitch + PAD;
+                let row_start = (v + EDGE) * pitch + EDGE;
                 checks.fill(
                     &data,
                     &green,
                     [&fc_r, &fc_b],
                     &band_chroma,
-                    (row_start, w, pitch),
+                    (row_start, full, pitch),
                 );
-                let sy = by0 + v;
-                for (u, pixel) in row.iter_mut().enumerate() {
+                let sy = (by0 + v).wrapping_sub(MARGIN);
+                for (u, (pixel, floor)) in row.iter_mut().enumerate() {
                     let i = row_start + u;
                     let c0 = data[i];
-                    let sx = x0 + u;
+                    if c0 == OUTSIDE {
+                        continue;
+                    }
+                    let sx = (x0 + u).wrapping_sub(MARGIN);
                     let own = plane_at(frame, sx, sy);
                     let (dr, db) =
                         chroma::refine_pixel(&data, &green, &fc_r, &fc_b, i, pitch, (&checks, u));
@@ -268,22 +280,46 @@ pub(super) fn fill(
                             }
                         }
                     }
+                    // Keep the edge-directed green estimate. Rebuilding it from this
+                    // one red or blue sample turned that sample's noise, amplified by
+                    // white balance, into light and dark dots (#715).
+                    let g = green[i].max(fl[1]);
                     *pixel = match own {
                         1 => [
                             ((c0 + dr) / gains[0]).max(fl[0]),
                             c0,
                             ((c0 + db) / gains[2]).max(fl[2]),
                         ],
-                        0 => {
-                            let g = (gains[0] * c0 - dr).max(fl[1]);
-                            [c0, g, ((g + db) / gains[2]).max(fl[2])]
-                        }
-                        _ => {
-                            let g = (gains[2] * c0 - db).max(fl[1]);
-                            [((g + dr) / gains[0]).max(fl[0]), g, c0]
-                        }
+                        0 => [c0, g, ((g + db) / gains[2]).max(fl[2])],
+                        _ => [((g + dr) / gains[0]).max(fl[0]), g, c0],
                     };
+                    *floor = fl;
                 }
+            }
+
+            // The render area within `finished`. It may end inside this band.
+            let inside = |origin: usize, len: usize, start: usize, size: usize| {
+                let lo = (start + MARGIN).saturating_sub(origin);
+                (lo.min(size - 1), (start + len + MARGIN - origin).min(size))
+            };
+            let (left, right) = inside(x0, rw, rx, full);
+            let (top, bottom) = inside(by0, rh, ry, bh - 2 * EDGE);
+            let luma = |u: usize, v: usize| {
+                let [r, g, b] = finished[v * full + u].0;
+                0.25 * (gains[0] * r + 2. * g + gains[2] * b)
+            };
+            let size = (w, rows.len() / w);
+            let found = carrier::pattern(luma, (left, right, top, bottom), size);
+            let share = (gains[0] * gains[0] + 2. + gains[2] * gains[2]) / 4.;
+            let at = |u: usize, v: usize| finished[(v + MARGIN) * full + MARGIN + u];
+            let pattern = carrier::weigh(&found, size, |u, v| {
+                share * noise.variance(at(u, v).0[1].max(0.)) / 0.64
+            });
+            for (i, (pixel, shift)) in rows.iter_mut().zip(pattern).enumerate() {
+                let (color, floor) = at(i % w, i / w);
+                *pixel = std::array::from_fn(|c| {
+                    (color[c] - shift / gains[c]).max(color[c].min(floor[c]))
+                });
             }
             Some(())
         })

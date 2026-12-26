@@ -165,6 +165,8 @@ the repo):
 | `scripts/score_persistent_halos.py` | Detect persistent edge overshoot on registered native flanks | [`scene-tone.md`](scene-tone.md) |
 | `scripts/score_lightroom_nr.py` | Measure 1:1 manual Luminance and Color NR against Lightroom exports | [`lightroom-nr.md`](lightroom-nr.md) |
 | `scripts/score_camera_looks.py` | Compare camera profiles/looks by color and lightness group against Lightroom | [`camera-looks.md`](camera-looks.md) |
+| `scripts/score_lr_asks.py` | Score every open Lightroom review ask on its private 1:1 crops (tests: `scripts/test_score_lr_asks.py`) | [`lightroom-corpus.md`](lightroom-corpus.md) |
+| `scripts/locate_screenshot.py` | Find where a review screenshot and its marked spots lie in a full-size export | [`lightroom-corpus.md`](lightroom-corpus.md) |
 | `scripts/score_vibrance.py` | Measure signed Vibrance and Saturation response per color group | [`lightroom-corpus.md`](lightroom-corpus.md) |
 
 ## Stress and endurance runs

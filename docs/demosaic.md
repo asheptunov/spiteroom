@@ -96,6 +96,15 @@ full-resolution Bayer or X-Trans mosaic. Cancellation yields `Ok(None)`.
    weighting spatial distance and green agreement. The sensor's as-shot
    gains put differences on comparable scales. Undo these gains before the
    edit-dependent white balance. Reconstructed channels have a zero floor.
+   On Bayer, keep the green estimate at red and blue sites. Do not rebuild it
+   from the filtered color difference: that adds the noise of a single red or
+   blue sample, amplified by white balance, as light and dark dots (#715).
+   Then remove what the mosaic leaves in brightness. It sits half a cycle per
+   pixel across, down and along both, and shows as one-pixel lines. The filter
+   in `bayer_carrier.rs` subtracts these bands only as far as sensor noise
+   explains them, so clear one-pixel detail such as feather barbs stays.
+   Luminance noise reduction uses the resulting noise shape, a table in
+   `luma_candidate/spectrum.rs`. Measure that table again if this filter changes.
 4. On X-Trans, reduce interpolation across strong green transitions. For a
    pronounced red or blue edge with little change in green, check both
    colors along the central row and column. Prefer the quieter line if
