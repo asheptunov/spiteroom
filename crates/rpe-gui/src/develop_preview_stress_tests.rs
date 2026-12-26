@@ -10,6 +10,7 @@ use super::*;
 
 fn request(generation: u64, id: AssetId, path: &Path, settings: DevelopSettings) -> Request {
     Request {
+        ticket: None,
         window: None,
         reuse_base: None,
         screen: None,
