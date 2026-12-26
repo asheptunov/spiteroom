@@ -266,6 +266,10 @@ fn action(status: &DenoiseStatus, installed: bool) -> Option<(&'static str, bool
     }
 }
 
+fn first_download(turned_on: bool, installed: bool) -> bool {
+    turned_on && !installed
+}
+
 #[cfg(test)]
 #[path = "ui_denoise_controls_tests.rs"]
 mod tests;

@@ -15,10 +15,6 @@ fn retry_matches_the_stage() {
     );
 }
 
-fn first_download(turned_on: bool, installed: bool) -> bool {
-    turned_on && !installed
-}
-
 #[test]
 fn only_an_explicit_enable_requests_a_missing_model() {
     assert!(first_download(true, false));
