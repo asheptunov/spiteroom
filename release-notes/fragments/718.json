@@ -1,0 +1,9 @@
+{
+  "schema_version": 1,
+  "id": "718",
+  "section": "Changed",
+  "area": "Develop",
+  "surface": "app",
+  "platforms": ["all"],
+  "summary": "In V2, turning on Camera tone for a local profile now gives smoother highlights, deeper blacks in hazy photos, and white clouds where clipping turned them pink."
+}

@@ -2,6 +2,7 @@
 //! See docs/dcp.md. Reading does not install a profile or alter any renders.
 
 mod binding;
+mod camera_tone;
 mod creative;
 mod directory;
 mod look_binding;
@@ -11,6 +12,7 @@ mod transform;
 
 pub(crate) use binding::NormalizedWhite;
 pub use binding::{ProfileId, ResolvedProfile};
+pub(crate) use camera_tone::{black, CameraTone};
 pub use creative::CreativeLook;
 pub use look_binding::{LookId, ResolvedLook};
 pub use mapping::PreparedProfile;

@@ -36,14 +36,18 @@ Use **Profile** to switch among compatible profiles. **Clear profile** returns
 to Camera default and keeps the local copy for history and other photos.
 
 **Camera tone** appears for local profiles without an embedded tone curve.
-It starts off. Turn it on to use the base exposure and contrast curve from
-Camera default while keeping the local profile's color transform. Changing
-or clearing the profile resets Camera tone. Reimporting the same profile
-preserves it. Copy **Profile** to include this choice when pasting edits.
+It starts off. Turn it on to add exposure and contrast while keeping the
+local profile's color transform. It sets black from the darkest part of the
+photo, keeps bright colors apart until the end and turns clipped clouds or
+reflections white instead of pink. Changing or clearing the profile resets
+Camera tone. Reimporting the same profile preserves it. Copy **Profile** to include this choice when pasting edits.
 
-With **Camera tone** on, enable **Preserve hue** to keep the profile's
-hues through the contrast curve. You can compare the two results without
-reimporting the profile. Turning off Camera tone hides this choice until
+Photos that already had Camera tone on keep their earlier rendering. To use
+the current version, turn Camera tone off and back on.
+
+**Preserve hue** appears on those earlier edits. Turn it on to keep the
+profile's hues through the contrast curve. You can compare the two results
+without reimporting the profile. Turning off Camera tone hides this choice until
 you turn Camera tone back on. Changing profiles clears both choices.
 Later slider and mask adjustments can still change the colors.
 
@@ -100,7 +104,27 @@ is offline. To clear the local profile and keep the other edits, run
 `cargo run -p rpe-cli -- --catalog photos.rpedb develop set 42 --profile camera`.
 The default render process for new edits is unchanged.
 
-Use `--preserve-profile-hue true` with `develop set` to enable both Camera
+Turning Camera tone on in V2 also stores `dcp_scene_tone`, which selects the
+version that works in scene light. An edit without it keeps the display curve
+and roll-off described above. In order, the current version:
+
+1. Raises channels clipped at the sensor to the selected white. A single
+   clipped channel beside dark ones is a real color and is left alone.
+2. Subtracts a black level measured from the darkest 1% of the whole photo,
+   with a small red and blue offset at high ISO. Every crop, zoom level and
+   export uses the same value, and it scales with Exposure.
+3. Applies the profile's look table, then the creative look's table at 0.78
+   of scene brightness.
+4. Maps the lightest and darkest channels through one fitted curve and places
+   the middle one between them, in linear light for dark colors and encoded
+   light for bright ones.
+5. Converts to sRGB and clips each channel.
+
+The curve and black level were fitted to Lightroom's rendering of 12 photos
+from two cameras and checked on 10 others. `dcp_preserve_hue` and
+`Calibration.base_curve` have no effect on this version.
+
+For edits with the earlier version, use `--preserve-profile-hue true` with `develop set` to enable both Camera
 tone and Preserve hue. Use `--preserve-profile-hue false` to return to the
 per-channel curve. Existing recipes omit `dcp_preserve_hue` and use the
 per-channel response. Both modes use the same base curve for the highest

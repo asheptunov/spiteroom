@@ -6,6 +6,10 @@ SemVer with `vX.Y.Z` Git tags.
 
 ## Unreleased
 
+### Changed
+
+- Develop: In V2, turning on Camera tone for a local profile now gives smoother highlights, deeper blacks in hazy photos, and white clouds where clipping turned them pink.
+
 ### Fixed
 
 - Develop: In V2, Recover fine detail leaves fewer stray dots, short lines and jagged edges in Bayer RAW photos.

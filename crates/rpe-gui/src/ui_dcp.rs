@@ -294,18 +294,18 @@ pub(crate) fn controls(app: &mut RpeApp, ui: &mut Ui, picker: impl FnOnce() -> O
         }
         if let Profile::Dcp(id) = before {
             if summary(app, ui.ctx(), id).is_some_and(|info| !info.has_tone_curve) {
-                let response = crate::v2::toggle(
-                    ui,
-                    &mut app.develop.working_mut().dcp_camera_tone,
-                    "Camera tone",
-                );
+                let mut on = app.develop.working().dcp_camera_tone;
+                let response = crate::v2::toggle(ui, &mut on, "Camera tone");
                 if response.changed() {
+                    rpe_core::develop::set_camera_tone(app.develop.working_mut(), on);
                     app.stage_working(DevelopAction::Auto);
                 }
                 let help =
                     "Use the brightness and contrast of Camera default with this profile’s colors.";
                 crate::v2::help(response, help);
-                if app.develop.working().dcp_camera_tone {
+                // The current version places the middle channel itself.
+                let edit = app.develop.working();
+                if edit.dcp_camera_tone && !edit.dcp_scene_tone {
                     let response = crate::v2::toggle(
                         ui,
                         &mut app.develop.working_mut().dcp_preserve_hue,

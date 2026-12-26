@@ -28,6 +28,13 @@ fn dcp_camera_tone_gets_its_own_label_unless_the_profile_changes() {
         DevelopAction::Auto.describe(&edit, &before),
         ("dcp_camera_tone", "Camera tone off".into())
     );
+    // Pasting the current version over an earlier one is a change of its own.
+    let mut current = edit.clone();
+    current.dcp_scene_tone = true;
+    assert_eq!(
+        DevelopAction::Auto.describe(&edit, &current),
+        ("dcp_camera_tone", "Camera tone on".into())
+    );
     let mut hue = edit.clone();
     hue.dcp_preserve_hue = true;
     assert_eq!(

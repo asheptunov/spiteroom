@@ -86,6 +86,7 @@ fn registration_distinguishes_repair_from_a_different_profile_with_the_same_name
         .unwrap();
     store.bind(&mut settings, &input(), &selected).unwrap();
     assert!(settings.dcp_camera_tone);
+    assert!(settings.dcp_scene_tone);
     assert!(!settings.dcp_highlights && !settings.dcp_camera_boundary);
     fs::write(&selected, synthetic::with_curve("Test Camera")).unwrap();
     let before = settings.clone();
@@ -100,6 +101,7 @@ fn registration_distinguishes_repair_from_a_different_profile_with_the_same_name
     assert!(settings.dcp_camera_boundary);
     assert!(store.summary(other).unwrap().has_tone_curve);
     assert!(!settings.dcp_camera_tone);
+    assert!(!settings.dcp_scene_tone);
     assert!(matches!(
         store.select(&mut settings, &input(), None, Some(true)),
         Err(ProfileError::EmbeddedTone)

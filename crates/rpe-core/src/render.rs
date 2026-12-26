@@ -86,6 +86,7 @@ use manual::ManualNr;
 pub use mask_preview::{render_mask_preview, MaskPreview};
 mod output;
 mod profile_tone;
+mod scene_black;
 pub use output::OutputTransform;
 pub use viewport::render_preview_pair;
 pub mod preview_nr;
@@ -2683,7 +2684,7 @@ impl<'a> DisplayPipeline<'a> {
         if let (Some(transform), Some(cl)) = (dcp.as_mut(), creative) {
             transform.attach_creative_look(&cl.table);
         }
-        let creative_curve = creative.map(|cl| {
+        let mut creative_curve = creative.map(|cl| {
             let xs: Vec<f32> = cl.tone_curve.iter().map(|p| p[0]).collect();
             let ys: Vec<f32> = cl.tone_curve.iter().map(|p| p[1]).collect();
             MonotoneSpline::new(&xs, &ys)
@@ -2692,7 +2693,8 @@ impl<'a> DisplayPipeline<'a> {
         let camera_tone =
             settings.dcp_camera_tone && dcp.as_ref().is_some_and(|p| !p.prepared.has_tone_curve());
         let mut profile_tone = None;
-        if camera_tone {
+        let scene_tone = camera_tone && settings.dcp_scene_tone;
+        if camera_tone && !scene_tone {
             let knots = if calib.base_curve == Calibration::default().base_curve {
                 &crate::calibration::DCP_DEFAULT_BASE_CURVE
             } else {
@@ -2720,6 +2722,15 @@ impl<'a> DisplayPipeline<'a> {
         } else {
             look.exposure_ev
         };
+        if let Some(transform) = dcp.as_mut().filter(|_| scene_tone) {
+            let gain = raw.display_gain(settings.profile, look_ev);
+            let dark = scene_black::darkest(raw, transform, gain);
+            let black = crate::dcp::black(dark, raw.metadata.iso).map(|v| v / gain);
+            let finish = creative_curve.take();
+            transform.tone = Some(crate::dcp::CameraTone::new(black, |v| {
+                finish.as_ref().map_or(v, |curve| curve.eval(v))
+            }));
+        }
         let exposure_gain = match settings.process_version {
             ProcessVersion::V1 => 2.0f32.powf(look_ev + settings.exposure),
             ProcessVersion::V2 => raw.display_gain(settings.profile, look_ev + settings.exposure),

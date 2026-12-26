@@ -1088,6 +1088,11 @@ pub struct DevelopSettings {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub dcp_camera_tone: bool,
 
+    /// Run Camera tone in scene light with a black point for each photo.
+    /// Set together with `dcp_camera_tone`. Older edits keep the display curve.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub dcp_scene_tone: bool,
+
     /// Map the two extreme channels through Camera tone and interpolate
     /// the middle one. Dormant when the local profile supplies its own curve.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -1302,6 +1307,7 @@ impl Default for DevelopSettings {
             profile_xy_white: false,
             creative_look: None,
             dcp_camera_tone: false,
+            dcp_scene_tone: false,
             dcp_preserve_hue: false,
             dcp_highlights: false,
             dcp_camera_boundary: false,
@@ -1405,6 +1411,15 @@ pub fn uses_fixed_recovery(edit: &DevelopSettings) -> bool {
         )
 }
 
+/// Turning Camera tone on selects its current version. An edit that already
+/// has it on keeps its version until it is turned off.
+pub fn set_camera_tone(edit: &mut DevelopSettings, enabled: bool) {
+    if edit.dcp_camera_tone != enabled {
+        edit.dcp_camera_tone = enabled;
+        edit.dcp_scene_tone = enabled && edit.process_version == ProcessVersion::V2;
+    }
+}
+
 /// Defaults for this photo, including its saved processing revisions.
 /// Reset availability and partial resets use the same values as a full reset.
 pub fn reset_defaults(edit: &DevelopSettings) -> DevelopSettings {
@@ -1449,7 +1464,7 @@ impl DevelopSettings {
         if self.profile != profile {
             self.profile = profile;
             self.creative_look = None;
-            self.dcp_camera_tone = false;
+            set_camera_tone(self, false);
             self.dcp_preserve_hue = false;
             self.dcp_highlights =
                 self.process_version == ProcessVersion::V2 && matches!(profile, Profile::Dcp(_));

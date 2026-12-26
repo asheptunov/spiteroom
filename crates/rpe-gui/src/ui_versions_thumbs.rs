@@ -328,7 +328,7 @@ pub(crate) fn show(ui: &mut Ui, app: &RpeApp, index: usize, snapshot: bool) -> e
         match recipe.profile {
             Profile::Dcp(id) => Some((
                 id,
-                recipe.dcp_camera_tone,
+                (recipe.dcp_camera_tone, recipe.dcp_scene_tone),
                 recipe.dcp_highlights,
                 recipe.dcp_camera_boundary,
                 recipe.dcp_preserve_hue,
