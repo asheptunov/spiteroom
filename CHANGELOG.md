@@ -14,6 +14,7 @@ SemVer with `vX.Y.Z` Git tags.
 ### Fixed
 
 - Develop: In V2, Recover fine detail leaves fewer stray dots, short lines and jagged edges in Bayer RAW photos.
+- Export: Export reuses finished AI Denoise results still available in Develop, even after you adjust Amount.
 
 ## 0.6.0 - 2026-12-25
 

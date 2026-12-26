@@ -209,13 +209,9 @@ impl Exporter {
         profile: Option<Output>,
         gate: Arc<denoise_job::DenoiseGate>,
     ) {
-        self.start_with_plate(ctx, jobs, format, profile, move |head, metadata| {
-            denoise_job::export_plate(
-                &gate,
-                &crate::app_paths::denoise_models_dir(),
-                head,
-                metadata,
-            )
+        let models = crate::app_paths::denoise_models_dir();
+        self.start_with_plate(ctx, jobs, format, profile, move |head, meta, input| {
+            denoise_job::export_plate(&gate, &models, head, meta, input)
         });
     }
 
@@ -225,7 +221,9 @@ impl Exporter {
         jobs: Vec<ExportJob>,
         format: ExportFormat,
         profile: Option<Output>,
-        infer: impl Fn(&WorkingImage, &ImageMetadata) -> Result<AiPlate, String> + Send + 'static,
+        infer: impl Fn(&WorkingImage, &ImageMetadata, denoise_job::ExportInput) -> Result<AiPlate, String>
+            + Send
+            + 'static,
     ) {
         if self.in_flight.is_some() || jobs.is_empty() {
             return;
@@ -238,6 +236,9 @@ impl Exporter {
             let total = jobs.len();
             let mut outcome = ExportOutcome::default();
             for (done, mut job) in jobs.into_iter().enumerate() {
+                if cancel.load(Ordering::Relaxed) {
+                    break;
+                }
                 job.cancel = cancel.clone();
                 // Report each phase as it starts; `request_repaint` wakes the UI
                 // so `poll` picks the transition up promptly.
@@ -292,7 +293,11 @@ fn run_export(
     format: ExportFormat,
     profile: Option<&Output>,
     mut report: impl FnMut(ExportPhase),
-    infer: impl FnOnce(&WorkingImage, &ImageMetadata) -> Result<AiPlate, String>,
+    infer: impl FnOnce(
+        &WorkingImage,
+        &ImageMetadata,
+        denoise_job::ExportInput,
+    ) -> Result<AiPlate, String>,
 ) -> Result<PathBuf, String> {
     let abandoned = || match job.cancel.load(Ordering::Relaxed) {
         true => Err("Export cancelled.".to_owned()),
@@ -304,6 +309,10 @@ fn run_export(
     }
     abandoned()?;
     report(ExportPhase::Decoding);
+    let stamp = denoise_preview::requested(&job.settings)
+        .then(|| std::fs::metadata(&job.src).ok())
+        .flatten()
+        .map(|m| (m.len(), m.modified().ok()));
     let decoded = decode_editable(&job.src, job.frame as usize).map_err(|e| e.to_string())?;
     report(ExportPhase::Rendering);
     let renderer =
@@ -316,7 +325,21 @@ fn run_export(
     // free of model access and avoid copying masks unless normalizing zero.
     let mut settings = std::borrow::Cow::Borrowed(&job.settings);
     if denoise_preview::requested(&settings) {
-        let plate = infer(&head, &decoded.metadata)?;
+        let plate = infer(
+            &head,
+            &decoded.metadata,
+            denoise_job::ExportInput {
+                photo: stamp.map(|stamp| crate::denoise_reuse::Input {
+                    catalog: job.catalog.clone(),
+                    path: job.src.clone(),
+                    frame: job.frame,
+                    stamp,
+                    lens: decoded.corrects_lens(&job.settings),
+                }),
+                cancel: job.cancel.clone(),
+            },
+        )?;
+        abandoned()?;
         if !renderer.set_ai_plate(&mut head, Some(plate)) {
             return Err("AI denoise returned the wrong image size.".into());
         }
@@ -406,16 +429,18 @@ mod tests {
             ..Default::default()
         };
         let jpeg = ExportFormat::Jpeg { quality: 94 };
-        run_export(&job, jpeg, None, |_| {}, |_, _| unreachable!()).unwrap();
+        run_export(&job, jpeg, None, |_| {}, |_, _, _| unreachable!()).unwrap();
         assert_eq!(
             std::fs::read(&job.dest).unwrap(),
             export::encode(&image, jpeg).unwrap()
         );
         std::fs::remove_file(dir.path().join("dcp-profiles").join(format!("{id}.dcp"))).unwrap();
         std::fs::write(&job.dest, b"prior file").unwrap();
-        assert!(run_export(&job, jpeg, None, |_| {}, |_, _| unreachable!())
-            .unwrap_err()
-            .contains("missing"));
+        assert!(
+            run_export(&job, jpeg, None, |_| {}, |_, _, _| unreachable!())
+                .unwrap_err()
+                .contains("missing")
+        );
         assert_eq!(std::fs::read(&job.dest).unwrap(), b"prior file");
     }
 

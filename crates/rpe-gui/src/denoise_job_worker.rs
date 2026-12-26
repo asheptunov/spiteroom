@@ -15,7 +15,7 @@ pub(super) fn run_job(
     image: (&[[f32; 3]], (usize, usize), DenoiseColor),
     gate: &DenoiseGate,
     send: impl Fn(DenoiseStatus),
-) -> Result<AiPlate, DenoiseFailure> {
+) -> Result<(AiPlate, Vec<crate::denoise_recent::Stamp>), DenoiseFailure> {
     let (input, dims, color) = image;
     let canceled = || cancel.load(Ordering::Relaxed);
     if let Some(request) = download {
@@ -112,7 +112,7 @@ pub(super) fn run_job(
     })?;
     let stamp = denoise_store::stamp(dir);
     let model = session
-        .acquire((path.clone(), stamp), |allow_rtx| {
+        .acquire((path.clone(), stamp.clone()), |allow_rtx| {
             Model::load_cancellable(&path, false, allow_rtx, cancel.clone())
         })
         .map_err(|e| {
@@ -159,11 +159,13 @@ pub(super) fn run_job(
             true,
         ));
     }
-    AiPlate::new(dims.0, dims.1, pixels).ok_or_else(|| {
-        DenoiseFailure::new(
-            "AI denoise produced an invalid image.",
-            "Choose Retry.",
-            true,
-        )
-    })
+    AiPlate::new(dims.0, dims.1, pixels)
+        .map(|plate| (plate, stamp))
+        .ok_or_else(|| {
+            DenoiseFailure::new(
+                "AI denoise produced an invalid image.",
+                "Choose Retry.",
+                true,
+            )
+        })
 }
