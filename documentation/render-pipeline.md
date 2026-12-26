@@ -294,8 +294,8 @@ Concurrent renders may still hold a previous pair until they finish.
 
 #### Color in current V2 edits
 
-Edits that have all current Color revision flags (new V2 upgrades, or saved
-edits after a Color change) use `denoise/color_levels.rs` instead of the guided
+Edits that have all current Color revision flags (new V2 upgrades, or recent V2
+edits after a Color or mask Noise change) use `denoise/color_levels.rs` instead of the guided
 filter (#715). Its tolerances were fitted to Lightroom exports of 22 photos at
 ISO 100 to 20,000.
 
