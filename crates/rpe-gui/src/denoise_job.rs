@@ -212,6 +212,11 @@ impl DenoiseCache {
         self.recent.clear();
     }
     pub fn retry(&mut self, download: Option<Download>) {
+        // Switching Denoise back on can reuse the same full-strength result.
+        if download.is_none() && self.plate.is_some() {
+            self.state_for(true);
+            return;
+        }
         self.reset();
         self.download = download;
         self.status = if download.is_some() || denoise_store::present(&self.dir) {

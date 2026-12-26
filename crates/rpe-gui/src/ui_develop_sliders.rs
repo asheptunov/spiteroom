@@ -277,7 +277,8 @@ impl RpeApp {
         self.preview_state.set_sharpen_mask_view(false);
         group(ui, "Manual noise reduction", &mut |ui| {
             ui.add_enabled_ui(
-                denoise_status != crate::denoise_preview::DenoiseStatus::Applied,
+                w.ai_denoise.separate_chroma()
+                    || denoise_status != crate::denoise_preview::DenoiseStatus::Applied,
                 |ui| {
                     let tuning =
                         |ui: &mut egui::Ui, enabled, controls: [(&str, &mut f32, f32); 2]| {
@@ -293,14 +294,25 @@ impl RpeApp {
                                 }
                                 let mut changed = false;
                                 for (label, value, default) in controls {
-                                    changed |= noise_tuning_slider(ui, label, value, default, fine);
+                                    changed |=
+                                        noise_tuning_slider(ui, label, value, default, fine, 0.);
                                 }
                                 changed
                             })
                             .inner
                         };
-                    let mut color_changed =
-                        slider(ui, "Color", &mut w.color_nr, 0.0..=100.0, d.color_nr, fine);
+                    let mut color_changed = slider(
+                        ui,
+                        "Color",
+                        &mut w.color_nr,
+                        0.0..=100.0,
+                        if w.ai_denoise.separate_chroma() {
+                            0.
+                        } else {
+                            d.color_nr
+                        },
+                        fine,
+                    );
                     color_changed |= tuning(
                         ui,
                         w.color_nr > 0.,

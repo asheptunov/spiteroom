@@ -91,6 +91,11 @@ fn success_is_cached_and_worker_failure_is_visible_without_auto_retry() {
     cache.state_for(true);
     assert_eq!(cache.status, DenoiseStatus::Applied);
     assert!(!cache.needs_head());
+    let cached = cache.plate.clone().unwrap();
+    cache.state_for(false);
+    cache.retry(None);
+    assert_eq!(cache.status, DenoiseStatus::Applied);
+    assert!(Arc::ptr_eq(&cached.rgb, &cache.plate.as_ref().unwrap().rgb));
     cache.reset();
     drop(pending(&mut cache));
     assert!(cache.poll());

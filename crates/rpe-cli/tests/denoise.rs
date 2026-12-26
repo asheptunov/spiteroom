@@ -1,7 +1,7 @@
 use assert_cmd::Command;
 use predicates::prelude::*;
 #[test]
-fn requested_ai_fails_clearly_but_zero_amount_requires_no_model() {
+fn requested_ai_fails_clearly_and_only_switching_off_bypasses_the_model() {
     let Some(paths) = rpe_core::test_support::fixtures_or_skip(&["canon.CR2"]) else {
         return;
     };
@@ -36,6 +36,11 @@ fn requested_ai_fails_clearly_but_zero_amount_requires_no_model() {
         ));
     command()
         .args(["develop", "set", "1", "--ai-denoise-amount", "0"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("enabled, amount 1"));
+    command()
+        .args(["develop", "set", "1", "--ai-denoise", "false"])
         .assert()
         .success();
     command()

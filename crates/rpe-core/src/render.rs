@@ -2567,24 +2567,8 @@ fn denoised_camera_pixel(
     denoise.pixel(working, x, y)
 }
 
-#[inline]
-fn ai_camera_pixel(
-    working: &WorkingImage,
-    settings: &DevelopSettings,
-    x: usize,
-    y: usize,
-) -> [f32; 3] {
-    let source = working.cam[y * working.width + x];
-    let Some(plate) = &working.ai_plate else {
-        return source;
-    };
-    if !settings.ai_denoise.requested() {
-        return source;
-    }
-    let target = plate.sample(x, y);
-    let amount = (settings.ai_denoise.amount / 100.0).clamp(0.0, 1.0);
-    std::array::from_fn(|channel| source[channel] + (target[channel] - source[channel]) * amount)
-}
+mod ai;
+use ai::pixel as ai_camera_pixel;
 
 /// Settings-dependent global develop math shared by the photo render and
 /// pixel-aware mask coverage. Keeping it in one object guarantees Auto Mask
@@ -2948,8 +2932,10 @@ fn develop_display(
     output: output::Target<'_>,
     cancel: Option<&AtomicBool>,
 ) -> Result<Option<RenderedImage>> {
-    let Some(prepared) =
-        mask_preview::Prepared::new(working, raw, settings, pipeline, None, cancel)
+    let Some(input) = ai::manual_input(working, settings, pipeline.calib, cancel) else {
+        return Ok(None);
+    };
+    let Some(prepared) = mask_preview::Prepared::new(&input, raw, settings, pipeline, None, cancel)
     else {
         return Ok(None);
     };
