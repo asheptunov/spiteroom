@@ -1,7 +1,7 @@
 //! Resolution-independent selection, cache identity and fit rendering.
 use super::{
-    build_working, fill_with_phases, is_cancelled, phases, roi, x_trans, CpuRenderer, DecodedRaw,
-    Frame, RenderParams, WorkingImage, BAND,
+    build_working, fill_with_phases, is_cancelled, phases, roi, CpuRenderer, DecodedRaw, Frame,
+    RenderParams, WorkingImage, BAND,
 };
 use crate::{DevelopSettings, ImageMetadata};
 use rayon::prelude::*;
@@ -45,6 +45,21 @@ pub(in crate::render) fn guide_sampling(
         }
     }
     GuideSampling::Signed
+}
+
+// Accept translated and reflected layouts in either orientation. Validate
+// geometry before relying on two-pixel red and blue support at the corners.
+pub(super) fn x_trans(pattern: &[u8]) -> bool {
+    const TILE: &[u8] = b"GGRGGBGGBGGRBRGRBGGGBGGRGGRGGBRBGBRG";
+    pattern.len() == 36
+        && (0..36).any(|origin| {
+            [false, true].into_iter().any(|swap| {
+                pattern.iter().enumerate().all(|(i, &p)| {
+                    let (x, y) = if swap { (i / 6, i % 6) } else { (i % 6, i / 6) };
+                    TILE[((origin / 6 + y) % 6) * 6 + (origin + x) % 6] == p
+                })
+            })
+        })
 }
 
 /// Sensor layouts supported by the V2 fine-detail reconstruction.
@@ -287,6 +302,13 @@ pub(in crate::render) fn reduce(
     let pitch = width.saturating_mul(ds).min(rx + rw - x);
     let group = (BAND / ds).max(1);
     let phases = phases(frame, pitch);
+    let noise = crate::denoise::NoiseModel::estimate_mosaic(
+        (rx, ry, rw, rh),
+        raw.metadata.iso,
+        frame.bayer,
+        |px, py| frame.plane_at(px, py),
+        |px, py| frame.signed_at(px, py),
+    );
     cam.par_chunks_mut(width * group)
         .enumerate()
         .try_for_each(|(index, out)| {
@@ -298,7 +320,15 @@ pub(in crate::render) fn reduce(
                     return None;
                 }
                 let rows = &mut pixels[..pitch * (height - first).min(BAND)];
-                fill_with_phases(frame, raw, (x, top + first, pitch), rows, cancel, &phases)?;
+                fill_with_phases(
+                    frame,
+                    raw,
+                    (x, top + first, pitch),
+                    noise,
+                    rows,
+                    cancel,
+                    &phases,
+                )?;
                 for (j, row) in rows.chunks_exact(pitch).enumerate() {
                     let base = (first + j) / ds * width;
                     for (dst, block) in out[base..].iter_mut().zip(row.chunks(ds)) {

@@ -2398,7 +2398,18 @@ fn build_working<const EDGE_AWARE: bool>(
     if EDGE_AWARE && ds > 1 {
         demosaic::reduce(&frame, raw, (src_x0, src_y0, src_w), ds, &mut cam, cancel)?;
     } else if EDGE_AWARE {
-        demosaic::fill(&frame, raw, (src_x0, src_y0, src_w), &mut cam, cancel)?;
+        let noise = guide.as_ref().map_or_else(
+            || denoise::NoiseModel::from_iso(raw.metadata.iso),
+            |g| g.noise_model(),
+        );
+        demosaic::fill(
+            &frame,
+            raw,
+            (src_x0, src_y0, src_w),
+            noise,
+            &mut cam,
+            cancel,
+        )?;
     } else {
         cam.par_chunks_mut(src_w).enumerate().for_each(|(oy, row)| {
             if is_cancelled(cancel) {
