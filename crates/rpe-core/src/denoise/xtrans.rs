@@ -30,6 +30,17 @@ fn axis(offset: usize, count: usize, center: f32, extent: Option<usize>) -> (usi
     (lo, (lo + 1).min(count - 1), u - lo as f32)
 }
 
+/// Reduce the color of a block of brightness `block` for a darker pixel.
+#[inline]
+fn shade(color: [f32; 2], pixel: f32, block: f32) -> [f32; 2] {
+    if block <= pixel {
+        return color;
+    }
+    let e2 = 2e-4_f32 * 2e-4;
+    let ratio = ((pixel * block + e2) / (block * block + e2)).min(1.);
+    color.map(|c| c * ratio)
+}
+
 impl DenoiseApply<'_> {
     pub(crate) fn align_xtrans(&mut self, box_head: bool, signed_dims: Option<(usize, usize)>) {
         // The guide block centered at +2.5 overlaps its neighbors. An
@@ -45,13 +56,17 @@ impl DenoiseApply<'_> {
 }
 
 impl EdgeGuard {
+    /// Position of a guide block's center from its first pixel.
+    pub(super) fn grid_center(&self) -> f32 {
+        self.xtrans_grid.as_ref().map_or(1.5, |g| g.center)
+    }
+
     pub(super) fn align_target(
         &self,
         p: &DenoisePlanes,
         (x, y): (usize, usize),
         luma: f32,
         chroma: [&[f32]; 2],
-        y_bar: Option<&[f32]>,
         original: [f32; 2],
     ) -> [f32; 2] {
         let Some(grid) = &self.xtrans_grid else {
@@ -85,16 +100,8 @@ impl EdgeGuard {
         let mix = crate::render::smoothstep(limit, 4. * limit, energy);
         let taps = taps(grid.center, grid.signed_dims);
         let sample = |plane: &[f32]| taps.iter().map(|&(i, w)| w * plane[i]).sum::<f32>();
-        let (guide, sigma) = match y_bar {
-            Some(yb) => (sample(yb), p.noise_model().sigma(luma)),
-            None => (sample(&p.y), 0.0),
-        };
-        let aligned = super::chroma_pyramid::defringe::scale_chroma(
-            [sample(chroma[0]), sample(chroma[1])],
-            luma,
-            guide,
-            sigma,
-        );
+        let color = [sample(chroma[0]), sample(chroma[1])];
+        let aligned = shade(color, luma.max(0.), sample(&p.y).max(0.));
         std::array::from_fn(|i| original[i] + mix * (aligned[i] - original[i]))
     }
 }
@@ -188,7 +195,6 @@ mod tests {
                                 (3 + x, 7 + y),
                                 1.,
                                 [&ramp[0], &ramp[1]],
-                                None,
                                 [0.; 2],
                             );
                             let expected = [
@@ -229,7 +235,7 @@ mod tests {
             // original footprint includes the darker previous block, so
             // its energy must still trigger the correction.
             assert_eq!(
-                guard.align_target(&p, (17, 17), 1., [&p.y, &p.y], None, [0.; 2]),
+                guard.align_target(&p, (17, 17), 1., [&p.y, &p.y], [0.; 2]),
                 [1.; 2]
             );
         }

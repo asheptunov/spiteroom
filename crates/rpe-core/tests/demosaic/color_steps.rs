@@ -146,6 +146,7 @@ fn smooth_steps_preserve_default_preview_ai_and_v1() {
     let cpu = CpuRenderer::default();
     let raw = chart("RGGB");
     let mut edit = selected();
+    edit.smooth_halo_guard = false;
     edit.color_nr = 25.;
     edit.color_smoothness = 100.;
     let preview = RenderParams {
