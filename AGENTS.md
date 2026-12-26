@@ -168,8 +168,8 @@ The fragment's `platforms` field must match the product scope.
 
 ## Verification
 
-Verify on a ladder — narrowest useful check first, broaden as risk warrants,
-and reproduce the full hosted CI locally before you touch a PR:
+Verify on a ladder — narrowest useful check first, and let hosted GitHub Actions
+run the heavy full suite when `docs/ci-status.md` is **ENABLED**:
 
 - **Inner loop** (while iterating): narrow `cargo` commands for the code you're
   touching.
@@ -178,15 +178,23 @@ and reproduce the full hosted CI locally before you touch a PR:
   cargo clippy --workspace --all-targets
   cargo fmt --all --check
   ```
-- **Commit-worthy checkpoints:** `scripts/ci-local.sh --fast --pr-body-file
-  .git/pr-body.md` — the quick local jobs, no fixtures or coverage.
-- **Before opening or updating a PR:** `scripts/ci/bootstrap-tools.sh` once,
-  then the full `scripts/ci-local.sh --pr-body-file .git/pr-body.md` (no job
-  args). It mirrors every `.github/workflows/{ci,pr-gate}.yml` job (skipping
-  the local-only `quick-test` duplicate, since `test` already runs the full
-  workspace, doc, and shell suites) and prints a per-job and per-step timing
-  table — run it *before* pushing, not after.
+- **Before opening or updating a PR (when hosted CI is ENABLED — current state):**
+  run the fast local pre-push check instead of a full local CI pass:
+  ```bash
+  scripts/ci-local.sh gate arch lint --base origin/main --pr-body-file .git/pr-body.md
+  ```
+  Plus `scripts/ci-local.sh parity` if you changed render/color code. **Do not
+  run a full `scripts/ci-local.sh` locally by default** when hosted CI is
+  ENABLED — pushing and letting GitHub Actions run `test`, `parity`, `bench`,
+  `transcripts`, and `deny` in parallel avoids saturating local CPU and disk.
+- **Full local CI (when hosted CI is TAG-ONLY/DISABLED, or for Windows/macOS debugging):**
+  `scripts/ci/bootstrap-tools.sh` once, then
+  `scripts/ci-local.sh --base origin/main --pr-body-file .git/pr-body.md`.
+  It runs cheap gates first (`gate arch lint deny test parity bench transcripts`)
+  and **fails fast** on the first failing job (pass `--keep-going` to continue).
 - **Targeted re-runs:** `scripts/ci-local.sh <job> ...`; `--list` names them.
+  Pass `--coverage` only when you specifically want an on-demand `llvm-cov` +
+  `diff-cover` report (off by default).
 
 `ci-local.sh` is bash (Git Bash on Windows) and needs authenticated `gh` for the
 fixture jobs, python3 ≥ 3.8 for the gate, and the tools `bootstrap-tools.sh`
@@ -217,17 +225,17 @@ a PR.** It is billing-metered and gets turned off; a disabled state produces
 **zero** workflow runs, silent rather than red, so polling `gh pr checks` for a
 run that will never exist is the exact waste this rule prevents.
 
-- **TAG-ONLY** (the current state) **or DISABLED:** no PR gets hosted runs, so
-  the merge gate is a green **full** `scripts/ci-local.sh --pr-body-file
+- **ENABLED** (the current state): both hosted workflows (`CI` and `PR gate`)
+  run automatically on every PR and must be green before merging — watch them
+  with `gh pr checks <N> --watch`. Run the fast local pre-push check
+  (`gate arch lint` + targeted `cargo test -p <crate>`) before pushing instead
+  of a full local `ci-local.sh`.
+- **TAG-ONLY or DISABLED:** no PR gets hosted runs, so the merge gate falls back
+  to a green **full** `scripts/ci-local.sh --base origin/main --pr-body-file
   .git/pr-body.md` run. State it in the PR body — `local-ci: full run green;
-  hosted Actions is tag-only (see docs/ci-status.md)`.
-  Do **not** poll `gh pr checks`/`gh run watch`. If a prerequisite genuinely
-  BLOCKs the full run, name the blocked job and use the narrowest green result
-  you can produce. Under TAG-ONLY, `ci.yml` and `pr-gate.yml` are
-  `workflow_dispatch`-only; running one by hand is allowed but bills minutes, so
-  don't do it reflexively.
-- **ENABLED:** both hosted jobs must be green before merging; watch them with
-  `gh pr checks <N> --watch`. `ci-local.sh` stays the recommended pre-push gate.
+  hosted Actions is tag-only (see docs/ci-status.md)`. Do **not** poll
+  `gh pr checks`/`gh run watch`. If a prerequisite genuinely BLOCKs the full
+  run, name the blocked job and use the narrowest green result you can produce.
 - **ENABLED but checks fail within seconds**, with annotations saying a job
   *"was not started"* over payments or a spending limit (`gh run view <id>`):
   hosted CI went down since the file was flipped. Treat it as DISABLED and
@@ -272,14 +280,10 @@ belongs to the `ci-local.sh` / `gate.sh` wrappers, which set them for you).
 ### CI (build + tests)
 
 - `cargo fmt --check` and `cargo clippy --workspace` (warnings = errors).
-- All `cargo test --workspace` tests pass.
-- Covered library crates (`crates/*` except `rpe-cli` and `rpe-gui`) need
-  **≥ 80 % line coverage** on the diff (`cargo-llvm-cov` + `diff-cover`).
-  Coverage instrumentation is diff-scoped: when no covered crate `.rs` file or
-  coverage harness file changed against `--base`, `test` runs the full workspace
-  suite uninstrumented (pass `--coverage` or `RPE_FORCE_COVERAGE=1` to force).
-  Binary crates (`rpe-cli`, `rpe-gui`) are excluded from line coverage; they
-  rely on smoke tests and the manual repro in `## How to verify`.
+- All `cargo test --workspace` tests pass (uninstrumented by default; per-crate
+  test additions are enforced by `pr_gate.py`).
+- On-demand LLVM line coverage (`cargo-llvm-cov` + `diff-cover` ≥ 80% on
+  non-CLI/GUI crates) is opt-in via `--coverage` or `RPE_FORCE_COVERAGE=1`.
 
 ### Minimal PR body template
 

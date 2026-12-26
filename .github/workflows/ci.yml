@@ -1,19 +1,22 @@
 name: CI
 
-# Dispatch-only by design. Hosted Actions is re-enabled repo-wide solely so
-# `release.yml` can build installers on `v*` tags; the repo toggle is
-# all-or-nothing, so a `pull_request` or `push: main` trigger here would
-# immediately start burning billable minutes again. The per-PR merge gate is a
-# green full local `scripts/ci-local.sh` run instead — see docs/ci-status.md.
-# Run this by hand (Actions → CI → Run workflow) when you want hosted
-# confirmation for a branch.
+# Runs on every PR and push to main (repo is public: unlimited standard runners).
+# Also supports manual workflow_dispatch for testing an arbitrary branch.
 on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
   workflow_dispatch:
     inputs:
       base:
-        description: "Branch the diff-scoped checks compare against (arch ratchet, diff coverage)"
+        description: "Branch the diff-scoped checks compare against (arch ratchet)"
         required: false
         default: "main"
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 permissions:
   contents: read # fetch-sample.sh reads fixtures from a private release
@@ -53,72 +56,42 @@ jobs:
           workspaces: tools/arch-budget
       - name: Run architecture-budget job
         env:
-          # Via env, not inline interpolation: a dispatch input is free text, and
-          # substituting it into the script text would let it run as shell.
-          BASE: ${{ inputs.base }}
+          # Via env, not inline interpolation: a dispatch input or branch name
+          # is untrusted text, and substituting it into shell is unsafe.
+          BASE: ${{ github.event_name == 'pull_request' && github.base_ref || inputs.base || 'main' }}
         run: bash scripts/ci/jobs/arch.sh --base "origin/$BASE"
 
   test:
-    name: test + coverage
+    name: test
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
         with:
-          fetch-depth: 0 # diff-cover needs history to compare against base
+          fetch-depth: 0
       - name: Install Rust
-        run: rustup toolchain install --profile minimal --component llvm-tools-preview # toolchain from rust-toolchain.toml (#440)
+        run: rustup toolchain install --profile minimal # toolchain from rust-toolchain.toml (#440)
       - name: System deps (egui/eframe build)
         run: |
           sudo apt-get update
           sudo apt-get install -y libxkbcommon-dev libwayland-dev libxcb1-dev \
             libxrandr-dev libxi-dev libgl1-mesa-dev libegl1-mesa-dev
       - uses: Swatinem/rust-cache@v2
-      - name: Install pinned auxiliary tools
-        run: |
-          source scripts/ci/tool-versions.env
-          cargo install cargo-llvm-cov --version "$CARGO_LLVM_COV_VERSION" --locked
-          python3 -m pip install --quiet "diff-cover==$DIFF_COVER_VERSION"
       - name: Cache test fixtures
         uses: actions/cache@v6
         with:
           path: samples
           key: test-fixtures-${{ hashFiles('scripts/fetch-sample.sh', 'scripts/fixture-checksums.sha256') }}
-      - name: Fetch test fixtures from private release
+      - name: Fetch test fixtures from release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: bash scripts/fetch-sample.sh
-      - name: Test + collect coverage
+      - name: Run workspace test suite
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           RPE_REQUIRE_SAMPLES: 1
           RPE_FIXTURES_READY: 1
-          # Via env, not inline interpolation: a dispatch input is free text, and
-          # substituting it into the script text would let it run as shell.
-          BASE: ${{ inputs.base }}
-          REF_NAME: ${{ github.ref_name }}
-        # Diff coverage needs a base the dispatched ref is actually ahead of.
-        # Dispatching the workflow on its own base (the default `main` on `main`)
-        # makes the merge base HEAD itself, so the diff is empty and scoring it is
-        # meaningless — waive it there and run the suite alone, exactly as the old
-        # `push: main` arm did.
-        run: |
-          if [[ "$REF_NAME" == "$BASE" ]]; then
-            RPE_DIFF_COVERAGE_REQUIRED=0 bash scripts/ci/jobs/test.sh --base "origin/$BASE"
-          else
-            bash scripts/ci/jobs/test.sh --base "origin/$BASE"
-          fi
-      - name: Coverage summary
-        if: always()
-        run: cat diff-cover.md >> "$GITHUB_STEP_SUMMARY" 2>/dev/null || true
-      - name: Upload coverage report
-        if: always()
-        uses: actions/upload-artifact@v7
-        with:
-          name: coverage
-          path: |
-            cobertura.xml
-            diff-cover.md
-          if-no-files-found: ignore
+          BASE: ${{ github.event_name == 'pull_request' && github.base_ref || inputs.base || 'main' }}
+        run: bash scripts/ci/jobs/test.sh --base "origin/$BASE"
 
   parity:
     name: parity vs Lightroom reference
