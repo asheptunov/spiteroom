@@ -260,9 +260,19 @@ pub(super) fn worker_loop_cached(
                 }
             }
             if let Some((_, _, head)) = caches.heads.iter().find(|(_, ds, _)| *ds == 1) {
-                caches
-                    .ai
-                    .begin(head, &caches.decoded.as_ref().expect("decoded").2.metadata);
+                caches.ai.begin(
+                    head,
+                    &caches.decoded.as_ref().expect("decoded").2.metadata,
+                    caches
+                        .source_stamp
+                        .map(|stamp| crate::denoise_reuse::Input {
+                            catalog: req.catalog.clone(),
+                            path: req.path.clone(),
+                            frame: req.frame,
+                            stamp,
+                            lens,
+                        }),
+                );
                 let _ = tx.send(Response::status(req.generation, caches.ai.status.clone()));
                 ctx.request_repaint();
             }

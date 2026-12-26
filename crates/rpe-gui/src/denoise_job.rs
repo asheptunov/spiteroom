@@ -2,6 +2,7 @@
 pub(crate) use crate::denoise_gate::DenoiseGate;
 use crate::denoise_preview::{DenoiseFailure, DenoiseStatus};
 use crate::denoise_recent::{Finished, Recent, Source};
+use crate::denoise_reuse::Input;
 use rpe_ai::denoise_store;
 use rpe_core::{denoise_color::DenoiseColor, AiPlate, ImageMetadata, WorkingImage};
 use std::{
@@ -49,32 +50,48 @@ impl Drop for Job {
 
 const MAX_PIXELS: usize = 128_000_000;
 
-/// Runs on the serial export thread. Wait for any active preview or download,
-/// then reuse its verified session. Never download or borrow a preview plate.
+pub(crate) struct ExportInput {
+    pub photo: Option<Input>,
+    pub cancel: Arc<AtomicBool>,
+}
+
+/// A preview may finish while export waits for the model. Check again under the permit.
 pub(super) fn export_plate(
     gate: &Arc<DenoiseGate>,
     dir: &Path,
     head: &WorkingImage,
     metadata: &ImageMetadata,
+    request: ExportInput,
 ) -> Result<AiPlate, String> {
     let dims = (head.width, head.height);
     if dims.0.saturating_mul(dims.1) > MAX_PIXELS {
         return Err("This photo is too large for AI denoise.".into());
     }
+    let reuse = || gate.plates.find(request.photo.as_ref()?, dir, dims);
+    if let Some(plate) = reuse() {
+        return Ok(plate);
+    }
     let _permit = loop {
+        if request.cancel.load(Ordering::Relaxed) {
+            return Err("Export cancelled.".into());
+        }
         if let Some(permit) = Permit::try_acquire(gate) {
             break permit;
         }
         thread::sleep(std::time::Duration::from_millis(50));
     };
+    if let Some(plate) = reuse() {
+        return Ok(plate);
+    }
     run_job(
         dir,
         None,
-        Arc::new(AtomicBool::new(false)),
+        request.cancel,
         (head.camera_rgb(), dims, DenoiseColor::new(metadata)),
         gate,
         |_| {},
     )
+    .map(|(plate, _)| plate)
     .map_err(|failure| format!("{} Check Denoise in Develop.", failure.reason))
 }
 
@@ -270,7 +287,7 @@ impl DenoiseCache {
         }
         self.status != before
     }
-    pub fn begin(&mut self, head: &WorkingImage, metadata: &ImageMetadata) {
+    pub fn begin(&mut self, head: &WorkingImage, metadata: &ImageMetadata, photo: Option<Input>) {
         if self.job.is_some()
             || self.plate.is_some()
             || matches!(
@@ -315,8 +332,27 @@ impl DenoiseCache {
             let send = |status| {
                 let _ = tx.send(Message::Phase(status));
             };
-            let result = run_job(&dir, download, flag, (&input, dims, color), &gate, send);
-            let _ = tx.send(Message::Done(result));
+            let result = run_job(
+                &dir,
+                download,
+                flag.clone(),
+                (&input, dims, color),
+                &gate,
+                send,
+            );
+            match result {
+                Ok((plate, stamp)) => {
+                    let active = !flag.load(Ordering::Relaxed);
+                    if tx.send(Message::Done(Ok(plate.clone()))).is_ok() {
+                        if let Some(input) = photo.filter(|_| active) {
+                            gate.plates.publish(input, dir, stamp, &plate);
+                        }
+                    }
+                }
+                Err(error) => {
+                    let _ = tx.send(Message::Done(Err(error)));
+                }
+            }
         });
     }
     fn installed_stamp(&self) -> Vec<(u64, Option<std::time::SystemTime>)> {

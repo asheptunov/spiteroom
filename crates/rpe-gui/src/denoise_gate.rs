@@ -14,6 +14,7 @@ const IDLE: Duration = Duration::from_secs(120);
 
 #[derive(Default)]
 pub(crate) struct DenoiseGate {
+    pub plates: crate::denoise_reuse::Plates,
     busy: AtomicBool,
     watched: AtomicBool,
     pub session: Mutex<SessionSlot<Model>>,
