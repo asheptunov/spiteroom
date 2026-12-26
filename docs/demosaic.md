@@ -96,9 +96,13 @@ full-resolution Bayer or X-Trans mosaic. Cancellation yields `Ok(None)`.
    weighting spatial distance and green agreement. The sensor's as-shot
    gains put differences on comparable scales. Undo these gains before the
    edit-dependent white balance. Reconstructed channels have a zero floor.
-   On Bayer, keep the green estimate at red and blue sites. Do not rebuild it
-   from the filtered color difference: that adds the noise of a single red or
-   blue sample, amplified by white balance, as light and dark dots (#715).
+   On Bayer, start from the edge-directed green estimate at red and blue
+   sites. A site's own sample suggests a second, sharper value, but it also
+   turns that sample's noise and fine color changes into light and dark dots
+   and jagged edges (#715). Move towards it only where neighboring red and blue
+   sites agree, since only brightness detail shows up in both, and where the
+   difference exceeds sensor noise (`bayer_sample.rs`). Requiring agreement
+   costs some accuracy on test charts whose channels all share one shape.
    Then remove what the mosaic leaves in brightness. It sits half a cycle per
    pixel across, down and along both, and shows as one-pixel lines. The filter
    in `bayer_carrier.rs` subtracts these bands only as far as sensor noise

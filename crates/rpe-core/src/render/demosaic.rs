@@ -60,7 +60,9 @@ pub fn working_image(
     }))
 }
 
-const BAND: usize = 32;
+/// Rows per parallel strip. Bayer strips also compute 18 rows on each side, so
+/// short strips repeat much of that work. Output does not depend on this.
+const BAND: usize = 96;
 // Every finite sensor value, including -1, can be a real measurement.
 const OUTSIDE: f32 = f32::NEG_INFINITY;
 const RADIUS: isize = 4;

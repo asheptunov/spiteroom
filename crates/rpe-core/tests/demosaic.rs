@@ -39,7 +39,9 @@ fn mosaic(pattern: &str, fill: impl Fn(usize, usize) -> Rgb) -> DecodedRaw {
     let metadata = serde_json::from_value(serde_json::json!({
         "make":"Test", "model":"Synthetic", "orientation":"Normal", "width":width,
         "height":height, "cfa_pattern":pattern, "bits_per_sample":14, "white_level":16383,
-        "black_levels":black, "wb_coeffs":[1.,1.,1.,1.], "crop_area":[LEFT,TOP,W,H]
+        "black_levels":black, "wb_coeffs":[1.,1.,1.,1.], "crop_area":[LEFT,TOP,W,H],
+        // These charts have no noise. Without an ISO, the engine expects ISO 400 noise.
+        "iso":100
     }))
     .unwrap();
     let mut samples = vec![0; width * height];
@@ -243,15 +245,29 @@ fn absolute_phase_measured_texture_samples_and_region_seams() {
     for pattern in PATTERNS {
         let raw = mosaic(pattern, feather);
         let full = trial(&raw, RenderParams::full());
+        let mut worst = 0.0f32;
         for (i, pixel) in full.camera_rgb().iter().enumerate() {
             let (x, y) = (LEFT + i % W, TOP + i / W);
             let p = raw.metadata.cfa_color_at(y, x).plane();
             let period = raw.metadata.cfa_dims().0;
             let black = raw.metadata.black_levels[(y % period) * period + x % period];
             let sample = raw.samples[y * raw.width + x] as f32;
-            assert_eq!(pixel[p], (sample - black) * (1. / (16383. - black)));
+            let measured = (sample - black) * (1. / (16383. - black));
+            if period == 6 {
+                assert_eq!(pixel[p], measured);
+            } else {
+                // The Bayer mosaic filter may move a sample, but by less than
+                // the sensor noise at this chart's ISO 100 (#715).
+                let noise = (3.8e-5 * measured / 0.64).sqrt();
+                worst = worst.max((pixel[p] - measured).abs() / noise);
+            }
             assert!(pixel.iter().all(|v| v.is_finite() && *v >= 0.));
         }
+        println!("{pattern} moved samples by {worst} times their noise");
+        assert!(
+            worst < 2.,
+            "{pattern} moved a sample by {worst} times its noise"
+        );
         // Odd offsets, a one-pixel corner, adjacent slices crossing internal
         // band boundaries, and clipping to the recommended camera crop.
         for (x, y, w, h) in [
@@ -464,8 +480,11 @@ fn synthetic_detail_tradeoffs() {
             }
             if pattern.len() == 4 {
                 if name == "feather" {
+                    // Copying each red and blue sample into green scores 0.005 here,
+                    // because this chart has the same detail in every channel. In
+                    // photos it also copies color detail, as jagged edges (#715).
                     assert!(
-                        after.luma < 0.006 && after.chroma < 0.012 && after.zipper < 0.010,
+                        after.luma < 0.009 && after.chroma < 0.013 && after.zipper < 0.014,
                         "{pattern} {name} {after:?}"
                     );
                 } else if name == "moire" {

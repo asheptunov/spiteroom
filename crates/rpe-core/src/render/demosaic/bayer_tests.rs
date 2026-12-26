@@ -255,10 +255,11 @@ fn noisy_red_and_blue_samples_do_not_become_dots_in_green() {
     // White balance amplifies weak red and blue samples, and their noise.
     let (w, h) = (128usize, 128usize);
     let gains = [3.0f32, 1.0, 2.5];
-    let raw = synth_raw(w, h, 16383, [3.0, 1.0, 2.5, 1.0], None, |x, y| {
+    let mut raw = synth_raw(w, h, 16383, [3.0, 1.0, 2.5, 1.0], None, |x, y| {
         let gain = gains[[0, 1, 1, 2][(y & 1) * 2 + (x & 1)]];
         ((0.4 / gain + 0.04 * speckle(x, y)) * 16383.0).round() as u16
     });
+    raw.metadata.iso = Some(3200);
     let frame = Frame::new(&raw);
     let mut cam = vec![[0.0f32; 3]; w * h];
     let noise = NoiseModel::from_iso(Some(3200));
@@ -280,11 +281,12 @@ fn noisy_red_and_blue_samples_do_not_become_dots_in_green() {
 #[test]
 fn noise_does_not_line_up_with_the_mosaic() {
     let (w, h) = (128usize, 128usize);
-    let raw = synth_raw(w, h, 16383, [1.0; 4], None, |x, y| {
+    let mut raw = synth_raw(w, h, 16383, [1.0; 4], None, |x, y| {
         ((0.25 + 0.06 * speckle(x, y)) * 16383.0).round() as u16
     });
     let mut cam = vec![[0.0f32; 3]; w * h];
     let noise = NoiseModel::from_iso(Some(6400));
+    raw.metadata.iso = Some(6400);
     fill(&Frame::new(&raw), &raw, (0, 0, w), noise, &mut cam, None).unwrap();
     let luma = |x: usize, y: usize| {
         let p = cam[y * w + x];
@@ -315,10 +317,11 @@ fn noise_does_not_line_up_with_the_mosaic() {
 #[test]
 fn noisy_crops_match_the_full_frame() {
     let (w, h) = (112usize, 96usize);
-    let raw = synth_raw(w, h, 4095, [1.8, 1.0, 1.4, 1.0], None, |x, y| {
+    let mut raw = synth_raw(w, h, 4095, [1.8, 1.0, 1.4, 1.0], None, |x, y| {
         ((0.3 + 0.2 * speckle(x, y)) * 4095.0).round() as u16
     });
     let noise = NoiseModel::from_iso(Some(3200));
+    raw.metadata.iso = Some(3200);
     let frame = Frame::new(&raw);
     let mut full = vec![[0.0f32; 3]; w * h];
     fill(&frame, &raw, (0, 0, w), noise, &mut full, None).unwrap();

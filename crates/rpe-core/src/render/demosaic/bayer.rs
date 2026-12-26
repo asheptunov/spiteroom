@@ -11,6 +11,8 @@ mod carrier;
 mod chroma;
 #[path = "bayer_green.rs"]
 mod green;
+#[path = "bayer_sample.rs"]
+mod sample;
 #[cfg(test)]
 #[path = "bayer_tests.rs"]
 mod tests;
@@ -18,8 +20,11 @@ mod tests;
 /// Padding around each band for: 5x5 directional energy (+2), 3x3 orientation
 /// smoothing (+1), 3x3 directional color-difference (+1), 3x3 luminance-guided
 /// false-color filter (+1), and stride-6 Nyquist beat moire suppression (+6) => 11 (12 for margin),
-/// plus the finished pixels around each output pixel that the mosaic filter reads.
-const PAD: usize = 12 + carrier::MARGIN;
+/// plus the finished pixels around each output pixel that the last two filters read.
+const PAD: usize = 12 + MARGIN;
+const MARGIN: usize = carrier::MARGIN + sample::REACH;
+/// The noise model describes finished brightness. One raw sample has more.
+const DEMOSAIC_NOISE: f32 = 0.64;
 
 #[inline]
 fn plane_at(frame: &Frame<'_>, x: usize, y: usize) -> usize {
@@ -207,6 +212,7 @@ pub(super) fn fill(
     let gains = [gain(0), 1., gain(2)];
     let pitch = w + 2 * PAD;
     let p = pitch as isize;
+    let expected = noise.at_most_prior(raw.metadata.iso);
 
     cam.par_chunks_mut(w * BAND)
         .enumerate()
@@ -235,11 +241,10 @@ pub(super) fn fill(
             let [fc_r, fc_b] = fill_color_diffs(frame, &data, &green, gains, dims);
             let band_chroma = chroma::BandChroma::build(&green, [&fc_r, &fc_b], (pitch, bh));
 
-            // Finish the pixels around this band too. The mosaic filter needs them.
-            const MARGIN: usize = carrier::MARGIN;
+            // Finish the pixels around this band too. The last two filters need them.
             const EDGE: usize = PAD - MARGIN;
             let full = w + 2 * MARGIN;
-            let mut finished = vec![([0.0f32; 3], [0.0f32; 3]); full * (bh - 2 * EDGE)];
+            let mut finished = vec![sample::Pixel::default(); full * (bh - 2 * EDGE)];
 
             let mut checks = chroma::RowChecks::default();
             for (v, row) in finished.chunks_mut(full).enumerate() {
@@ -255,7 +260,7 @@ pub(super) fn fill(
                     (row_start, full, pitch),
                 );
                 let sy = (by0 + v).wrapping_sub(MARGIN);
-                for (u, (pixel, floor)) in row.iter_mut().enumerate() {
+                for (u, pixel) in row.iter_mut().enumerate() {
                     let i = row_start + u;
                     let c0 = data[i];
                     if c0 == OUTSIDE {
@@ -280,11 +285,8 @@ pub(super) fn fill(
                             }
                         }
                     }
-                    // Keep the edge-directed green estimate. Rebuilding it from this
-                    // one red or blue sample turned that sample's noise, amplified by
-                    // white balance, into light and dark dots (#715).
                     let g = green[i].max(fl[1]);
-                    *pixel = match own {
+                    let color = match own {
                         1 => [
                             ((c0 + dr) / gains[0]).max(fl[0]),
                             c0,
@@ -293,19 +295,37 @@ pub(super) fn fill(
                         0 => [c0, g, ((g + db) / gains[2]).max(fl[2])],
                         _ => [((g + dr) / gains[0]).max(fl[0]), g, c0],
                     };
-                    *floor = fl;
+                    let (gap, spread) = if own == 1 {
+                        (0., 0.)
+                    } else {
+                        let level = expected.variance(c0.max(0.)) * gains[own].powi(2);
+                        (
+                            gains[own] * c0 - [dr, 0., db][own] - green[i],
+                            (level + 0.5 * expected.variance(g.max(0.))) / DEMOSAIC_NOISE,
+                        )
+                    };
+                    *pixel = sample::Pixel {
+                        color,
+                        floor: fl,
+                        gap,
+                        noise: spread,
+                        own,
+                    };
                 }
             }
+            sample::restore(&mut finished, full, gains);
 
             // The render area within `finished`. It may end inside this band.
+            let skip = sample::REACH;
             let inside = |origin: usize, len: usize, start: usize, size: usize| {
-                let lo = (start + MARGIN).saturating_sub(origin);
-                (lo.min(size - 1), (start + len + MARGIN - origin).min(size))
+                let lo = (start + MARGIN).saturating_sub(origin + skip);
+                let hi = start + len + MARGIN - origin - skip;
+                (lo.min(size - 1), hi.min(size))
             };
-            let (left, right) = inside(x0, rw, rx, full);
-            let (top, bottom) = inside(by0, rh, ry, bh - 2 * EDGE);
+            let (left, right) = inside(x0, rw, rx, full - 2 * skip);
+            let (top, bottom) = inside(by0, rh, ry, bh - 2 * (EDGE + skip));
             let luma = |u: usize, v: usize| {
-                let [r, g, b] = finished[v * full + u].0;
+                let [r, g, b] = finished[(v + skip) * full + u + skip].color;
                 0.25 * (gains[0] * r + 2. * g + gains[2] * b)
             };
             let size = (w, rows.len() / w);
@@ -313,10 +333,10 @@ pub(super) fn fill(
             let share = (gains[0] * gains[0] + 2. + gains[2] * gains[2]) / 4.;
             let at = |u: usize, v: usize| finished[(v + MARGIN) * full + MARGIN + u];
             let pattern = carrier::weigh(&found, size, |u, v| {
-                share * noise.variance(at(u, v).0[1].max(0.)) / 0.64
+                share * expected.variance(at(u, v).color[1].max(0.)) / DEMOSAIC_NOISE
             });
             for (i, (pixel, shift)) in rows.iter_mut().zip(pattern).enumerate() {
-                let (color, floor) = at(i % w, i / w);
+                let sample::Pixel { color, floor, .. } = at(i % w, i / w);
                 *pixel = std::array::from_fn(|c| {
                     (color[c] - shift / gains[c]).max(color[c].min(floor[c]))
                 });
