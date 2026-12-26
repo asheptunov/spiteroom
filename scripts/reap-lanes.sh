@@ -38,6 +38,7 @@ CACHE_DIR="${RPE_CACHE_DIR:-$HOME/.cache}"
 LOG_DIR="${RPE_LOG_DIR:-$HOME/scratch/rpe-cleanup}"
 ARCHIVE_DIR="${RPE_ARCHIVE_DIR:-$HOME/scratch/rpe-lane-archive}"
 MIN_AGE_SECS="${RPE_REAP_MIN_AGE_SECS:-1800}"
+DETACHED_MIN_AGE_SECS="${RPE_REAP_DETACHED_MIN_AGE_SECS:-86400}"
 
 mkdir -p "$LOG_DIR" || { echo "cannot create log directory: $LOG_DIR" >&2; exit 1; }
 LOG="$LOG_DIR/reap-$(date +%Y-%m-%d).log"
@@ -309,14 +310,15 @@ fi
 
 origin_main_oid="$(git -C "$REPO" rev-parse --verify 'refs/remotes/origin/main^{commit}' 2>>"$LOG" || true)"
 
-# Return 0 if a path's mtime is older than MIN_AGE_SECS (portable across GNU/BSD/Git Bash).
+# Return 0 if a path's mtime is older than the given age in seconds (default
+# MIN_AGE_SECS). Portable across GNU/BSD/Git Bash.
 is_older_than_grace() {
-  local target="$1" now mtime
-  [[ "$MIN_AGE_SECS" -le 0 ]] && return 0
+  local target="$1" min_secs="${2:-$MIN_AGE_SECS}" now mtime
+  [[ "$min_secs" -le 0 ]] && return 0
   now="$(date +%s)"
   mtime="$(stat -c %Y "$target" 2>/dev/null || stat -f %m "$target" 2>/dev/null || true)"
   case "$mtime" in ''|*[!0-9]*) return 1 ;; esac
-  [[ $((now - mtime)) -ge "$MIN_AGE_SECS" ]]
+  [[ $((now - mtime)) -ge "$min_secs" ]]
 }
 
 # Return 0 if a branch reflog shows work beyond initial branch creation
@@ -409,7 +411,7 @@ issue_number_for_lane() {
 # inconclusive for this lane; issue state never overrides a PR signal.
 issue_state_for_number() {
   local n="$1" out state
-  out="$(gh issue view "$n" --json state,closedAt,title 2>>"$LOG")" || return 1
+  out="$(gh issue view "$n" --repo asheptunov/spiteroom --json state,closedAt,title 2>>"$LOG")" || return 1
   state="$(printf '%s' "$out" | tr ',' '\n' | sed -n 's/.*"state"[[:space:]]*:[[:space:]]*"\([A-Z]*\)".*/\1/p' | head -n1)"
   case "$state" in OPEN|CLOSED) printf '%s\n' "$state"; return 0 ;; esac
   return 1
@@ -513,10 +515,32 @@ while IFS=$'\t' read -r wt head br kind cache; do
 
   [[ "$wt" == "$REPO" ]] && keep_reason="is primary checkout"
   [[ -z "$keep_reason" && -n "$script_repo" && "$wt" == "$script_repo" ]] && keep_reason="contains the running cleanup script"
-  if [[ -z "$keep_reason" && ( "$kind" != "branch" || -z "$br" ) ]]; then keep_reason="detached, bare, or unreadable HEAD"; fi
-  [[ -z "$keep_reason" && "$br" == "main" ]] && keep_reason="is main"
+  if [[ -z "$keep_reason" && "$kind" == "detached" ]]; then
+    # A clean detached-HEAD worktree whose commit is already on origin/main and
+    # older than DETACHED_MIN_AGE_SECS (default 24h) is a completed tag/baseline
+    # checkout and safe to reclaim. Fresh, dirty, or unlanded detached trees stay.
+    if [[ -z "$origin_main_oid" ]] || ! git -C "$REPO" merge-base --is-ancestor "$head" "$origin_main_oid" >/dev/null 2>>"$LOG"; then
+      keep_reason="detached HEAD is not an ancestor of origin/main"
+    elif ! is_older_than_grace "$wt/.git" "$DETACHED_MIN_AGE_SECS"; then
+      keep_reason="detached HEAD is within grace period"
+    else
+      status_output="$STATE_DIR/status.$$"
+      if ! git -C "$wt" status --porcelain --untracked-files=all >"$status_output" 2>>"$LOG"; then
+        keep_reason="worktree status unreadable"
+      elif [[ -s "$status_output" ]]; then
+        keep_reason="dirty tracked or untracked content"
+      else
+        proof_state="detached-origin/main-ancestor"
+        proof_oid="$head"
+      fi
+      rm -f "$status_output"
+    fi
+  elif [[ -z "$keep_reason" && ( "$kind" != "branch" || -z "$br" ) ]]; then
+    keep_reason="detached, bare, or unreadable HEAD"
+  fi
+  [[ -z "$keep_reason" && "$kind" == "branch" && "$br" == "main" ]] && keep_reason="is main"
 
-  if [[ -z "$keep_reason" ]] && has_open_pr "$br"; then
+  if [[ -z "$keep_reason" && "$kind" == "branch" ]] && has_open_pr "$br"; then
     keep_reason="OPEN PR with the same branch name"
   fi
 
@@ -527,7 +551,7 @@ while IFS=$'\t' read -r wt head br kind cache; do
   # no-terminal-PR path further down can use the same lookup.
   issue_num=""
   issue_state=""
-  if [[ -z "$keep_reason" && "$ISSUE_PROOF" -eq 1 ]]; then
+  if [[ -z "$keep_reason" && "$kind" == "branch" && "$ISSUE_PROOF" -eq 1 ]]; then
     issue_num="$(issue_number_for_lane "$br" "$name" || true)"
     if [[ -n "$issue_num" ]]; then
       issue_state="$(issue_state_for_number "$issue_num" || true)"
@@ -537,7 +561,7 @@ while IFS=$'\t' read -r wt head br kind cache; do
     fi
   fi
 
-  if [[ -z "$keep_reason" ]]; then
+  if [[ -z "$keep_reason" && "$kind" == "branch" ]]; then
     status_output="$STATE_DIR/status.$$"
     if ! git -C "$wt" status --porcelain --untracked-files=all >"$status_output" 2>>"$LOG"; then
       keep_reason="worktree status unreadable"
@@ -575,7 +599,7 @@ while IFS=$'\t' read -r wt head br kind cache; do
     rm -f "$status_output"
   fi
 
-  if [[ -z "$keep_reason" ]]; then
+  if [[ -z "$keep_reason" && "$kind" == "branch" ]]; then
     upstream_file="$STATE_DIR/upstream.$$"
     if ! git -C "$REPO" for-each-ref --format='%(upstream)' "refs/heads/$br" >"$upstream_file" 2>>"$LOG"; then
       keep_reason="upstream metadata is unreadable"
@@ -676,7 +700,7 @@ while IFS=$'\t' read -r wt head br kind cache; do
     continue
   fi
 
-  log "REAP worktree $name (path=$wt branch=$br pr=$proof_state proof=$proof_oid head=$head)"
+  log "REAP worktree $name (path=$wt branch=${br:-DETACHED} pr=$proof_state proof=$proof_oid head=$head)"
   if [[ "$DRY_RUN" -eq 1 ]]; then
     log "DRY-RUN would: git worktree remove --force $wt"
     printf '%s\n' "$wt" >>"$REMOVED"
