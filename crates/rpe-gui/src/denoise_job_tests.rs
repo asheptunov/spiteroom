@@ -147,3 +147,47 @@ fn lens_correction_changes_discard_misaligned_plates() {
     cache.match_lens(false);
     assert_eq!(cache.status, DenoiseStatus::Canceled);
 }
+#[test]
+fn returning_to_a_denoised_photo_reuses_its_result_and_unfinished_work_is_dropped() {
+    let source = |id| Source {
+        id,
+        path: format!("{id}.arw").into(),
+        frame: 0,
+        stamp: (1, None),
+    };
+    let (mut cache, _dir) = cache();
+    let tx = pending(&mut cache);
+    tx.send(Message::Done(Ok(AiPlate::new(1, 1, vec![[7; 3]]).unwrap())))
+        .unwrap();
+    assert!(cache.poll());
+
+    cache.leave(Some(&source(1)));
+    cache.enter(Some(&source(2)));
+    assert!(cache.plate.is_none(), "one photo's result on another");
+    let tx = pending(&mut cache);
+
+    cache.leave(Some(&source(2)));
+    cache.enter(Some(&source(1)));
+    cache.match_lens(false);
+    cache.state_for(true);
+    assert_eq!(cache.status, DenoiseStatus::Applied);
+    assert_eq!(cache.plate.as_ref().unwrap().rgb[0], [7; 3]);
+    tx.send(Message::Done(Ok(AiPlate::new(1, 1, vec![[9; 3]]).unwrap())))
+        .unwrap();
+    cache.poll();
+    assert_eq!(cache.plate.as_ref().unwrap().rgb[0], [7; 3]);
+
+    // Lens correction moves pixels, so the kept result no longer fits.
+    cache.leave(Some(&source(1)));
+    cache.enter(Some(&source(1)));
+    cache.match_lens(true);
+    assert!(cache.plate.is_none());
+
+    // So does a different model.
+    cache.plate = AiPlate::new(1, 1, vec![[7; 3]]);
+    cache.model_stamp = vec![(1, None)];
+    cache.leave(Some(&source(1)));
+    cache.enter(Some(&source(1)));
+    cache.state_for(true);
+    assert!(cache.plate.is_none());
+}
