@@ -79,6 +79,17 @@ fn main() -> Result<()> {
         drop(model);
         let plate = AiPlate::new(head.width, head.height, pixels).context("plate")?;
         renderer.set_ai_plate(&mut head, Some(plate));
+        // Same plate, process and sharpening as the new edits. Zero
+        // reproduces the unfiltered sensor contribution for comparison.
+        let mut legacy = edit.clone();
+        legacy.ai_denoise.prior_manual = None;
+        for amount in [0, 50, 100] {
+            legacy.ai_denoise.set_amount(amount as f32);
+            let image = renderer
+                .render_working(&head, &raw, &legacy, None)
+                .context("legacy render")?;
+            save(&out.join(format!("ai-legacy-{amount}.png")), &image)?;
+        }
         for (amount, luma, color) in [
             (1, 0, 0),
             (30, 0, 0),

@@ -12,7 +12,11 @@ fn blend(source: [f32; 3], clean: [f32; 3], amount: f32, wb: [f32; 2]) -> [f32; 
     // The display white balance remains editable after this operation.
     let luma = |p: [f32; 3]| (p[0] * wb[0] + 2. * p[1] + p[2] * wb[1]) * 0.25;
     let base = luma(clean);
-    let y = (base + (luma(source) - base) * (1. - amount)).max(0.);
+    // A linear mix left too much grain at intermediate strengths (#693).
+    // Fit the retained brightness residual to the ISO 5000 shadow sweep:
+    // about 56%, 36% and 16% at Amount 30, 50 and 75 respectively.
+    let residual = (1. - amount) / (1. + 0.8 * amount);
+    let y = (base + (luma(source) - base) * residual).max(0.);
     // Fade towards neutral near black, where a single code value in the
     // 16-bit plate would otherwise determine the hue of a bright residual.
     let scale = y / base.max(8. / 65535.);
@@ -144,6 +148,9 @@ mod tests {
             let residual = energy / 256.;
             if amount == 0.01 {
                 assert!(residual > 0.0035);
+            }
+            if amount == 0.5 {
+                assert!((0.34..0.38).contains(&(residual / 0.004)));
             }
             assert!(residual < last);
             last = residual;
