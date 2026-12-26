@@ -199,3 +199,62 @@ fn denoise_queue_cancel_from_either_interface_edits_only_the_displayed_job() {
         resume.send(()).unwrap();
     }
 }
+
+#[test]
+fn denoise_queue_real_model_publishes_two_matching_results_for_export() {
+    let Some(dir) = std::env::var_os("RPE_DENOISE_MODELS_DIR").map(PathBuf::from) else {
+        assert!(std::env::var_os("RPE_DENOISE_REQUIRE_MODEL").is_none());
+        return;
+    };
+    let tmp = tempfile::tempdir().unwrap();
+    let queue = Queue::default();
+    let gate = Arc::new(DenoiseGate::default());
+    let first = owner(1, tmp.path());
+    let second = owner(2, tmp.path());
+    let (raw, _) = rpe_core::test_support::dcp_pair();
+    for photo in [&first, &second] {
+        std::fs::write(&photo.path, &raw).unwrap();
+    }
+    let (tx, rx) = mpsc::channel();
+    let (go, hold) = mpsc::channel();
+    let shared = gate.clone();
+    queue
+        .enqueue(first.clone(), &edit(), &dir, None, move |ticket, dir| {
+            if ticket.owner().id == 1 {
+                hold.recv_timeout(Duration::from_secs(15)).unwrap();
+            }
+            tx.send(ticket.owner().id).unwrap();
+            runner::run(ticket, &shared, dir)
+        })
+        .unwrap();
+    let subscribe = |photo: Owner| {
+        queue
+            .enqueue(photo, &edit(), &dir, None, |_, _| {
+                panic!("unexpected inference")
+            })
+            .unwrap()
+    };
+    subscribe(second.clone());
+    go.send(()).unwrap();
+    for id in [1, 2] {
+        assert_eq!(rx.recv_timeout(Duration::from_secs(300)).unwrap(), id);
+    }
+    assert!(matches!(
+        rx.recv_timeout(Duration::from_secs(300)),
+        Err(mpsc::RecvTimeoutError::Disconnected)
+    ));
+    for photo in [first, second] {
+        let job = subscribe(photo.clone());
+        let (status, plate, _) = job.snapshot(stamp(&photo.path));
+        assert_eq!(status, DenoiseStatus::Applied);
+        let input = crate::denoise_reuse::Input {
+            catalog: None,
+            frame: 0,
+            stamp: stamp(&photo.path).unwrap(),
+            path: photo.path,
+            lens: false,
+        };
+        let export = gate.plates.find(&input, &dir, (32, 16)).unwrap();
+        assert!(Arc::ptr_eq(&plate.unwrap().rgb, &export.rgb));
+    }
+}
