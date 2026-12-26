@@ -6,7 +6,9 @@ SemVer with `vX.Y.Z` Git tags.
 
 ## Unreleased
 
-No user-facing changes yet.
+### Fixed
+
+- Develop: In V2, Recover fine detail leaves fewer stray dots, short lines and jagged edges in Bayer RAW photos.
 
 ## 0.6.0 - 2026-12-25
 
