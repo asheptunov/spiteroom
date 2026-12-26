@@ -1,6 +1,5 @@
 //! Full-frame linear luminance noise variance model `Var(y) = a * max(y, 0) + b`
-//! shared across V2 DCT luminance NR, chroma luminance scaling, and Wiener
-//! sharpening (#674).
+//! shared across V2 DCT luminance NR and chroma luminance scaling (#674).
 //!
 //! Estimated once on a sparse, full-ROI grid of raw same-color green pairs so
 //! 1:1 cropped renders and whole-frame exports share the exact same parameters.
@@ -12,9 +11,6 @@ pub(crate) struct NoiseModel {
     pub a: f32,
     /// Read-noise floor (`b` in `Var = a * y + b`).
     pub b: f32,
-    /// True when calibrated from full-frame raw samples; false when falling back
-    /// to the ISO-only prior (which uses a slightly looser cap multiplier).
-    pub calibrated: bool,
 }
 
 impl Default for NoiseModel {
@@ -29,11 +25,7 @@ impl NoiseModel {
         let sens = (iso.unwrap_or(400) as f32 / 100.0).clamp(0.5, 512.0);
         let a = 3.8e-5 * sens;
         let b = 1.5e-7 * sens + 1.0e-9 * sens * sens;
-        Self {
-            a,
-            b,
-            calibrated: false,
-        }
+        Self { a, b }
     }
 
     /// Estimate a single camera-specific scalar `q` from a sparse 32×24 full-ROI
@@ -84,7 +76,6 @@ impl NoiseModel {
         Self {
             a: base.a * q2,
             b: base.b * q2,
-            calibrated: true,
         }
     }
 
@@ -178,18 +169,6 @@ impl NoiseModel {
     pub(crate) fn vst_sigma(self) -> f32 {
         0.5 * self.a.max(1e-12).sqrt()
     }
-
-    /// Recommended upper-bound multiplier `k` for capping per-block MAD sigma:
-    /// tight (`1.25`) when calibrated from the full frame (#684), conservative
-    /// (`2.5`) on ISO-only fallback.
-    #[inline]
-    pub(crate) fn cap_multiplier(self) -> f32 {
-        if self.calibrated {
-            1.25
-        } else {
-            2.5
-        }
-    }
 }
 
 #[cfg(test)]
@@ -207,7 +186,6 @@ mod tests {
             let sig = prior.sigma(y) * if textured { 12.0 } else { 0.70 };
             Some((y, sig))
         });
-        assert!(model.calibrated);
         let ratio = model.sigma(0.10) / prior.sigma(0.10);
         assert!(
             (ratio - 0.70).abs() < 0.05,
@@ -218,7 +196,6 @@ mod tests {
     #[test]
     fn estimate_falls_back_cleanly_on_tiny_or_clipped_frames() {
         let model = NoiseModel::estimate((0, 0, 8, 8), Some(800), |_, _| Some((0.2, 0.01)));
-        assert!(!model.calibrated);
-        assert_eq!(model.cap_multiplier(), 2.5);
+        assert_eq!(model, NoiseModel::from_iso(Some(800)));
     }
 }

@@ -282,7 +282,7 @@ fn starts(origin: usize, length: usize) -> impl Iterator<Item = isize> {
 
 // Ease in extra blending near zero. Reserve the upper half for outliers.
 pub(in crate::render) fn blend_weight(amount: f32) -> f32 {
-    amount + 0.35 * (1.0 - amount) * smoothstep(0.0, 0.25, amount)
+    amount + 0.31 * (1.0 - amount) * smoothstep(0.0, 0.25, amount)
 }
 
 /// One scalar delta per pixel. The source head remains immutable and its

@@ -11,6 +11,11 @@
 use super::{bayer, flat_weight, midband, project, wide_delta, Block, N};
 use crate::denoise::NoiseModel;
 
+/// Limit on a block's own noise reading, relative to the full-frame model.
+/// Lightroom also smooths fine texture somewhat above the noise, most visibly
+/// at low ISO (#715).
+const CAP: f32 = 2.5;
+
 #[inline]
 fn to_vst(v: f32, c: f32, sc: f32, inv2sc: f32) -> f32 {
     if v >= 0.0 {
@@ -56,14 +61,14 @@ pub(super) fn residual(
     let vac = &mut vm.as_flattened_mut()[1..];
     let vmed = *vac.select_nth_unstable_by(31, f32::total_cmp).1;
     let v_mad = (1.4826 * vmed).max(1e-8);
-    let v_cap = nm.cap_multiplier() * nm.vst_sigma();
+    let v_cap = CAP * nm.vst_sigma();
     let v_sig = v_mad.min(v_cap).max(1e-8);
 
     vf[0][0] = 0.0;
-    // Smooth rational shrinkage: keep = x^12 / (x^12 + t^12), so removed fraction
-    // is t^12 / (x^12 + t^12) (#684). Replaces the piecewise-linear corner with a
-    // C-infinity rolloff that preserves low-contrast diagonal texture without
-    // patchy speckles while decaying fast enough above x = 3 to avoid disc ringing.
+    // Smooth rational shrinkage: the removed fraction is t^6 / (x^6 + t^6).
+    // The turning point t sits well above the noise. At three times the noise
+    // (#684) the strongest noise passed untouched and showed as stray dots once
+    // sharpened, up to 1.6 times as strong as in Lightroom (#715).
     for ((coeff, weight), knee) in vf
         .as_flattened_mut()
         .iter_mut()
@@ -71,14 +76,9 @@ pub(super) fn residual(
         .zip(knees.as_flattened())
     {
         let x = coeff.abs() * weight / v_sig;
-        let t = (knee - 0.50).max(0.5);
-        let x2 = x * x;
-        let t2 = t * t;
-        let x4 = x2 * x2;
-        let t4 = t2 * t2;
-        let x12 = x4 * x4 * x4;
-        let t12 = t4 * t4 * t4;
-        *coeff *= t12 / (x12 + t12);
+        let t = 1.6 * (knee - 0.50).max(0.5);
+        let ratio = (x / t) * (x / t);
+        *coeff /= 1. + ratio * ratio * ratio;
     }
 
     let v_res = project(inverse, &project(inverse, &vf));
@@ -112,9 +112,7 @@ pub(super) fn residual(
     let mad_sigma = (1.4826 * *ac.select_nth_unstable_by(31, f32::total_cmp).1).max(1e-8);
     let original_dc = freq[0][0];
     let mean = original_dc * 0.125;
-    let cap_sigma = mad_sigma
-        .min(nm.cap_multiplier() * nm.sigma(mean))
-        .max(1e-8);
+    let cap_sigma = mad_sigma.min(CAP * nm.sigma(mean)).max(1e-8);
     let bayer_dc = if bayer_strength > 0. {
         bayer_strength * bayer::correction(&area, &freq, cap_sigma)
     } else {
@@ -313,8 +311,7 @@ mod tests {
     #[test]
     fn smooth_rational_shrinkage_preserves_low_contrast_diagonal_detail_without_patchiness() {
         let (w, h) = (64usize, 64usize);
-        let mut nm = NoiseModel::from_iso(Some(3200));
-        nm.calibrated = true;
+        let nm = NoiseModel::from_iso(Some(3200));
         let base = 0.15f32;
         let sig = nm.sigma(base);
         let amp = 1.6 * sig;
