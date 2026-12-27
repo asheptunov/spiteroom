@@ -1,5 +1,5 @@
 //! One inference permit and one healthy session shared across preview/catalog lifetimes.
-#[path="denoise_acceleration.rs"]
+#[path = "denoise_acceleration.rs"]
 pub(crate) mod acceleration;
 use rpe_ai::{denoise::Model, denoise_session::SessionSlot, denoise_turn};
 use std::{
