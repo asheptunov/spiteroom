@@ -52,7 +52,8 @@ new_repo() {
 	for stub_script in \
 		fetch-sample.sh test_fetch_sample.sh \
 		test_reap_lanes.sh test_check_hooks.sh \
-		test_make_macos_bundle.sh test_cpu_semaphore.sh; do
+		test_make_macos_bundle.sh test_cpu_semaphore.sh \
+		test_toolchain_warning.sh; do
 		cat >"$dir/scripts/$stub_script" <<'SH'
 #!/usr/bin/env bash
 exit 0
@@ -97,7 +98,10 @@ SH
 #!/usr/bin/env bash
 case "$1" in
 fmt) exit "${CARGO_FMT_STATUS:-0}" ;;
-clippy) exit "${CARGO_CLIPPY_STATUS:-0}" ;;
+clippy)
+	echo "cargo $*" >> test-calls.log
+	exit "${CARGO_CLIPPY_STATUS:-0}"
+	;;
 test)
 	echo "cargo $*" >> test-calls.log
 	exit "${CARGO_TEST_STATUS:-0}"
@@ -146,6 +150,8 @@ run_ci() {
 		cd "$dir"
 		unset PY
 		export RPE_DISK_CHECK=0
+		export RPE_CPU_SEM_DIR="$tmp/cpu-sem" # never the machine's real claims
+		export RPE_CI_THROTTLE=0 # low priority starves these stubs on a busy machine
 		export PATH="$dir/bin:$PATH"
 		bash scripts/ci-local.sh "$@"
 	)
@@ -157,6 +163,8 @@ run_ci_command() {
 		cd "$dir"
 		unset PY
 		export RPE_DISK_CHECK=0
+		export RPE_CPU_SEM_DIR="$tmp/cpu-sem" # never the machine's real claims
+		export RPE_CI_THROTTLE=0 # low priority starves these stubs on a busy machine
 		export PATH="$dir/bin:$PATH"
 		bash -c "$command"
 	)
@@ -169,6 +177,10 @@ check_contains "list quick-test" "$tmp/out" "quick-test"
 check "help" 0 run_ci "$r" --help
 check_contains "help mentions body file" "$tmp/out" "--pr-body-file"
 check "unknown option" 2 run_ci "$r" --bogus
+
+# Windows restarts the script once to share a console; arguments must survive.
+check "restart keeps arguments" 2 run_ci_command "$r" 'unset RPE_SHARED_CONSOLE; OSTYPE=msys bash scripts/ci-local.sh --list-nothing "a b"'
+check_contains "restart keeps arguments" "$tmp/err" "unknown argument: --list-nothing"
 
 r="$tmp/repo-blocked"
 new_repo "$r"
@@ -353,13 +365,26 @@ check "lib.sh sources without dirname on PATH" 0 bash -c '
 	[[ "$RPE_REPO_ROOT" == "$expected_root" ]]
 ' _ "$tmp/empty-bin" "$repo_root/scripts/ci/lib.sh" "$repo_root"
 
-# Sourcing lib.sh preserves caller RUSTFLAGS while appending -D warnings.
-check "lib.sh preserves incoming RUSTFLAGS" 0 bash -c '
+# lib.sh leaves RUSTFLAGS alone, or cargo rebuilds every dependency.
+check "lib.sh leaves RUSTFLAGS unchanged" 0 bash -c '
 	lib_path="$1"
 	export RUSTFLAGS="-C link-self-contained=yes"
 	source "$lib_path"
-	[[ "$RUSTFLAGS" == "-C link-self-contained=yes -D warnings" ]]
+	[[ "$RUSTFLAGS" == "-C link-self-contained=yes" ]]
 ' _ "$repo_root/scripts/ci/lib.sh"
+
+# Warnings still fail lint, through clippy's own arguments.
+r="$tmp/repo-deny-warnings"
+new_repo "$r"
+check "lint passes" 0 run_ci_command "$r" 'bash scripts/ci-local.sh lint'
+check_contains "lint denies warnings" "$r/test-calls.log" "cargo clippy --workspace --all-targets -- -D warnings"
+
+# A gate-only run compiles nothing, so it takes no CPU claim; other jobs do.
+printf 'body\n' >"$r/body.md"
+check "gate alone passes" 0 run_ci_command "$r" 'bash scripts/ci-local.sh --base main --pr-body-file body.md gate'
+check_not_contains "gate alone takes no claim" "$tmp/err" "[cpu]"
+check "gate with lint passes" 0 run_ci_command "$r" 'bash scripts/ci-local.sh --base main --pr-body-file body.md gate lint'
+check_contains "gate with lint claims" "$tmp/err" "[cpu]"
 
 if [[ ${#failures[@]} -gt 0 ]]; then
 	printf 'FAILED:\n' >&2

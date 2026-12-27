@@ -22,6 +22,20 @@
 #   3 = selected checks were blocked by missing prerequisites or metadata
 set -uo pipefail
 
+# On Windows, restart once so that the whole run shares one hidden console.
+# Agent tools start Git Bash without any console. Every subprocess then makes a
+# hidden one of its own, through a helper program that has 10 seconds to answer.
+# On a busy machine some miss that, and Git Bash opens a visible, empty terminal
+# window instead. The exec makes one console, which everything after it inherits.
+case "${OSTYPE:-}" in
+msys* | cygwin*)
+	if [[ -z "${RPE_SHARED_CONSOLE:-}" ]]; then
+		export RPE_SHARED_CONSOLE=1
+		exec "$BASH" "$0" "$@"
+	fi
+	;;
+esac
+
 _rpe_script_src="${BASH_SOURCE[0]}"
 _rpe_script_dir="${_rpe_script_src%/*}"
 [[ "$_rpe_script_dir" == "$_rpe_script_src" ]] && _rpe_script_dir="."
@@ -70,7 +84,13 @@ done
 # exit above without ever touching priority or CARGO_BUILD_JOBS, so they stay
 # fast and side-effect-free. Pass the original argv (before the parsing loop
 # above shifted it away) so a Darwin/Linux re-exec replays the same invocation.
-rpe_throttle ${orig_args[@]+"${orig_args[@]}"}
+#
+# A gate-only run, which the pre-push hook starts on every push, compiles
+# nothing. It skips this, the disk check and the CPU claim: on a busy machine
+# the small programs those start took minutes.
+builds=1
+[[ "${jobs[*]}" != gate ]] || builds=0
+((builds == 0)) || rpe_throttle ${orig_args[@]+"${orig_args[@]}"}
 
 # Collect per-job and per-step wall-clock durations across child job scripts.
 # Created after rpe_throttle so a Darwin/Linux re-exec never leaks a temp file,
@@ -89,13 +109,16 @@ disk_check_path="$RPE_REPO_ROOT"
 if [[ -n "${CARGO_TARGET_DIR:-}" && -d "${CARGO_TARGET_DIR}" ]]; then
 	disk_check_path="$CARGO_TARGET_DIR"
 fi
-rpe_require_free_space "ci-local" "$((RPE_DISK_RESERVE_GB + RPE_DISK_LANE_BUDGET_GB))" "$disk_check_path"
+((builds == 0)) || rpe_require_free_space "ci-local" "$((RPE_DISK_RESERVE_GB + RPE_DISK_LANE_BUDGET_GB))" "$disk_check_path"
 
 # Claim a share of the machine's CPU budget, coordinated with any other run in
 # progress (see rpe_cpu_claim() in scripts/ci/lib.sh). The claim arms its own
 # EXIT/INT/TERM cleanup, so a Ctrl-C'd run doesn't leave a phantom claim
 # shrinking everyone else's slice until the TTL expires.
-rpe_cpu_claim "ci-local"
+if ((builds)); then
+	rpe_cpu_claim "ci-local"
+	rpe_warn_toolchain_mismatch
+fi
 
 ensure_fixtures_once() {
 	local job="$1"
@@ -178,7 +201,7 @@ for job in "${jobs[@]}"; do
 	# a job we hold whatever we claimed, so the total can briefly exceed the
 	# budget when another run starts mid-job. Fixing that exactly would need a
 	# jobserver (and would still miss libtest's threads); see issue #441.
-	rpe_cpu_claim "ci-local:$job"
+	((builds == 0)) || rpe_cpu_claim "ci-local:$job"
 	run_job "$job"
 	if [[ "$keep_going" == 0 && ${#failures[@]} -gt 0 ]]; then
 		printf '\n\033[1;31m[ci-local] stopping early after %s failed (pass --keep-going to run remaining jobs)\033[0m\n' "$job" >&2

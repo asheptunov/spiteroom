@@ -36,6 +36,8 @@ Cargo.lock.bak
 /samples/*.jpg
 /samples/*.jpeg
 /samples/*.png
+# fetch-sample.sh's work directory, if a run was killed before it could clean up.
+/samples/.fetch.*/
 
 # Coverage + bench outputs from CI or scripts/ci-local.sh (regenerated each run,
 # uploaded as CI artifacts; never committed)

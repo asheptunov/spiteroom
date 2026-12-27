@@ -17,8 +17,18 @@
 # sha256-verified, whether freshly downloaded or already cached — a corrupt or
 # partial file left over from a previous run is detected, not silently reused.
 # On a checksum mismatch the file is deleted and re-fetched once; if it still
-# doesn't verify, the script hard-errors (this is different from a fixture
-# being absent, which stays a soft warning).
+# doesn't verify, the script hard-errors. A fixture that is merely absent is a
+# soft warning, unless RPE_REQUIRE_SAMPLES is set: then the first file that
+# cannot be fetched stops the run with an error.
+#
+# Files that are not in samples/ yet are first copied from another worktree of
+# this clone when one has them, then downloaded several at a time:
+#
+#   RPE_FIXTURE_JOBS=8         downloads running at once
+#   RPE_FIXTURE_ATTEMPTS=3     tries per file
+#   RPE_FIXTURE_STALL_SECS=20  give up on a try that receives nothing for this long
+#   RPE_FIXTURE_MAX_SECS=600   give up on a try that takes longer than this
+#   RPE_FIXTURE_REUSE=0        never copy from another worktree (always off in CI)
 #
 # Adding or replacing a fixture: upload/replace the asset on the
 # '$RELEASE_TAG' release, then regenerate the manifest in the SAME PR:
@@ -32,6 +42,11 @@ RELEASE_TAG="test-fixtures"
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 DEST_DIR="$REPO_ROOT/samples"
 MANIFEST="$REPO_ROOT/scripts/fixture-checksums.sha256"
+JOBS="${RPE_FIXTURE_JOBS:-8}"
+ATTEMPTS="${RPE_FIXTURE_ATTEMPTS:-3}"
+RETRY_DELAY="${RPE_FIXTURE_RETRY_DELAY:-1}"
+STALL_SECS="${RPE_FIXTURE_STALL_SECS:-20}"
+MAX_SECS="${RPE_FIXTURE_MAX_SECS:-600}"
 
 # Formats we claim to support, used only to report per-extension presence
 # below. RAF is Fuji X-Trans (non-Bayer) — the case that exercises the
@@ -61,12 +76,138 @@ lc() {
   printf '%s' "$1" | tr '[:upper:]' '[:lower:]'
 }
 
-# gh release download refuses to overwrite an existing file without
-# --clobber, so callers must remove a stale/corrupt file before re-fetching.
-download_asset() {
-  local name="$1"
-  gh release download "$RELEASE_TAG" --repo "$REPO" --pattern "$name" --dir "$DEST_DIR" 2>/dev/null
+# Print the sha256 of each argument, one per line and in order, from a single
+# process: a fork per file is slow on Windows Git Bash.
+sha256_all() {
+  local hash _rest
+  if command -v sha256sum >/dev/null 2>&1; then
+    sha256sum "$@"
+  else
+    shasum -a 256 "$@"
+  fi | while read -r hash _rest; do
+    printf '%s\n' "${hash#\\}" # sha256sum marks an escaped file name with a backslash
+  done
 }
+
+# stop_process PID: end a download, forcibly if it ignores the first request.
+stop_process() {
+  local pid="$1" tries=0
+  kill "$pid" 2>/dev/null || true
+  while kill -0 "$pid" 2>/dev/null && [[ $tries -lt 10 ]]; do
+    sleep 0.2
+    tries=$((tries + 1))
+  done
+  kill -9 "$pid" 2>/dev/null || true
+  wait "$pid" 2>/dev/null || true
+}
+
+# download_asset NAME DIR LOG: download one asset into DIR, leaving gh's own
+# output (or why we stopped it) in LOG. The main limit is on time without
+# progress, so a large file on a slow line can finish while a stalled one is
+# dropped. A polling loop, because macOS has no timeout(1).
+download_asset() {
+  local name="$1" dir="$2" log="$3"
+  local pid size last_size=0 started="$SECONDS" progressed="$SECONDS" checked="$SECONDS"
+  gh release download "$RELEASE_TAG" --repo "$REPO" --pattern "$name" --dir "$dir" \
+    </dev/null >"$log" 2>&1 &
+  pid=$!
+  download_pid="$pid"
+  while kill -0 "$pid" 2>/dev/null; do
+    sleep 0.2
+    [[ "$SECONDS" -ne "$checked" ]] || continue
+    checked="$SECONDS"
+    size=0
+    [[ ! -f "$dir/$name" ]] || size="$(wc -c <"$dir/$name" | tr -d ' ')"
+    if [[ "$size" != "$last_size" ]]; then
+      last_size="$size"
+      progressed="$SECONDS"
+    fi
+    if [[ $((SECONDS - progressed)) -ge "$STALL_SECS" ]]; then
+      stop_process "$pid"
+      echo "timed out: no data for ${STALL_SECS}s (stopped at $last_size bytes)" >"$log"
+      return 1
+    fi
+    if [[ $((SECONDS - started)) -ge "$MAX_SECS" ]]; then
+      stop_process "$pid"
+      echo "timed out: not finished after ${MAX_SECS}s" >"$log"
+      return 1
+    fi
+  done
+  wait "$pid" || return 1
+  [[ -f "$dir/$name" ]] || { echo "gh reported success but wrote no file" >"$log"; return 1; }
+}
+
+# fetch_one NAME HASH NOTE: download, verify and install one file. HASH "-"
+# accepts any content (--write-manifest). Runs in its own process under xargs,
+# so the outcome is reported through a marker file in $RPE_FETCH_WORK.
+fetch_one() {
+  local name="$1" expected="$2" note="$3"
+  local part="$RPE_FETCH_WORK/files/$name" log="$RPE_FETCH_WORK/log/$name"
+  local attempt=1 mismatches=0 actual reason
+  while :; do
+    rm -f "$part"
+    if download_asset "$name" "$RPE_FETCH_WORK/files" "$log"; then
+      actual="$(sha256_of "$part")"
+      if [[ "$expected" == "-" || "$actual" == "$expected" ]]; then
+        # Only a verified file is renamed into samples/, so an interrupted run
+        # never leaves a partial one there.
+        mv -f "$part" "$DEST_DIR/$name" || return 1
+        : >"$RPE_FETCH_WORK/ok/$name"
+        echo "fetched: $name$note"
+        return 0
+      fi
+      mismatches=$((mismatches + 1))
+      reason="checksum mismatch"
+      # Wrong bytes twice means the asset changed, not that the network failed.
+      if [[ $mismatches -ge 2 ]]; then
+        printf 'error: checksum mismatch for %s%s\n  expected: %s\n  actual:   %s\n' \
+          "$name" "$note" "$expected" "$actual" >&2
+        break
+      fi
+    else
+      reason="$(tr '\r\n' '  ' <"$log")"
+    fi
+    if [[ $attempt -ge "$ATTEMPTS" ]]; then
+      echo "error: could not fetch '$name' after $attempt attempt(s): $reason" >&2
+      break
+    fi
+    echo "retrying '$name' (attempt $attempt of $ATTEMPTS failed: $reason)" >&2
+    sleep $((attempt * RETRY_DELAY))
+    attempt=$((attempt + 1))
+  done
+  rm -f "$part"
+  [[ $mismatches -eq 0 ]] || : >"$RPE_FETCH_WORK/mismatch/$name"
+  return 1
+}
+
+# fetch_all: run fetch_one for every NAME HASH NOTE triple on stdin
+# (NUL-separated), $JOBS at a time. xargs rather than background jobs: bash 3.2
+# has no `wait -n`, and background jobs of a script ignore Ctrl-C.
+fetch_all() {
+  xargs -0 -n 3 -P "$JOBS" bash "$REPO_ROOT/scripts/fetch-sample.sh" --fetch-one || true
+}
+
+make_work_dir() {
+  # Inside samples/ so that installing a file is a rename, not a copy.
+  RPE_FETCH_WORK="$(mktemp -d "$DEST_DIR/.fetch.XXXXXX")"
+  export RPE_FETCH_WORK
+  trap 'rm -rf "$RPE_FETCH_WORK"' EXIT
+  trap 'exit 130' HUP INT TERM
+  mkdir "$RPE_FETCH_WORK/files" "$RPE_FETCH_WORK/log" "$RPE_FETCH_WORK/ok" \
+    "$RPE_FETCH_WORK/mismatch"
+}
+
+if [[ "${1:-}" == "--fetch-one" ]]; then
+  shift
+  # The download is a background job, which would outlive a Ctrl-C otherwise.
+  download_pid=""
+  trap '[[ -z "$download_pid" ]] || kill "$download_pid" 2>/dev/null; exit 130' HUP INT TERM
+  if fetch_one "$@"; then exit 0; fi
+  # 255 tells xargs to start nothing more: when every fixture is required, one
+  # failure already decides the run.
+  [[ -z "${RPE_REQUIRE_SAMPLES+x}" ]] || exit 255
+  exit 1
+fi
 
 if [[ "${1:-}" == "--write-manifest" ]]; then
   echo "samples dir: $DEST_DIR"
@@ -84,10 +225,12 @@ if [[ "${1:-}" == "--write-manifest" ]]; then
   # Always re-fetch from the release, even if a same-named file already sits
   # in $DEST_DIR: a stale local copy of a since-replaced asset must not get
   # hashed into the "ground truth" manifest.
+  make_work_dir
   for name in "${assets[@]}"; do
-    echo "fetching for manifest: $name"
-    rm -f "$DEST_DIR/$name"
-    if ! download_asset "$name"; then
+    printf '%s\0-\0 (for manifest)\0' "$name"
+  done | fetch_all
+  for name in "${assets[@]}"; do
+    if [[ ! -f "$RPE_FETCH_WORK/ok/$name" ]]; then
       echo "error: failed to download '$name' while writing manifest" >&2
       exit 1
     fi
@@ -108,27 +251,6 @@ if [[ ! -f "$MANIFEST" ]]; then
   echo "error: fixture manifest not found: $MANIFEST" >&2
   exit 1
 fi
-
-# Compares the freshly (re)fetched $dest against $expected_hash: reports and
-# counts a match, or deletes the bad file and queues a hard error. Shared by
-# both the "was missing" and "was cached but mismatched" branches below,
-# which differ only in how many attempts led here and their log message.
-report_fetch_result() {
-  local name="$1" dest="$2" expected_hash="$3" log_prefix="$4"
-  local actual_hash
-  actual_hash="$(sha256_of "$dest")"
-  if [[ "$actual_hash" == "$expected_hash" ]]; then
-    echo "fetched: $name$log_prefix"
-    fetched=$((fetched + 1))
-    return 0
-  fi
-  rm -f "$dest"
-  echo "error: checksum mismatch for $name$log_prefix" >&2
-  echo "  expected: $expected_hash" >&2
-  echo "  actual:   $actual_hash" >&2
-  mismatched_hard+=("$name")
-  return 1
-}
 
 manifest_names=()
 manifest_hashes=()
@@ -163,52 +285,120 @@ done
 
 present_actual=()
 if [[ ${#present_paths[@]} -gt 0 ]]; then
-  if command -v sha256sum >/dev/null 2>&1; then
-    hash_out="$(sha256sum "${present_paths[@]}")"
-  else
-    hash_out="$(shasum -a 256 "${present_paths[@]}")"
-  fi
-  while read -r actual_hash _rest; do
-    actual_hash="${actual_hash#\\}"
+  while IFS= read -r actual_hash; do
     present_actual+=("$actual_hash")
-  done <<EOF
-$hash_out
-EOF
+  done < <(sha256_all "${present_paths[@]}")
 fi
 
+# What is absent or no longer verifies, as three parallel arrays (bash 3.2 has
+# no associative ones).
+needed=()
+needed_hashes=()
+needed_notes=()
 p_idx=0
 i=0
 while [[ $i -lt ${#manifest_names[@]} ]]; do
   name="${manifest_names[$i]}"
   expected_hash="${manifest_hashes[$i]}"
-  dest="$DEST_DIR/$name"
-
+  note=" (freshly downloaded)"
   if [[ $p_idx -lt ${#present_indices[@]} && ${present_indices[$p_idx]} -eq $i ]]; then
-    actual_hash="${present_actual[$p_idx]}"
+    actual_hash="${present_actual[$p_idx]:-}"
     p_idx=$((p_idx + 1))
     if [[ "$actual_hash" == "$expected_hash" ]]; then
       i=$((i + 1))
       continue
     fi
     echo "checksum mismatch for cached '$name', re-fetching" >&2
-    rm -f "$dest"
-    if download_asset "$name"; then
-      report_fetch_result "$name" "$dest" "$expected_hash" " (after re-fetch)" || true
-    else
-      echo "error: checksum mismatch for '$name' persisted after re-fetch (re-download failed)" >&2
-      echo "  expected: $expected_hash" >&2
-      mismatched_hard+=("$name")
-    fi
-  else
-    if download_asset "$name"; then
-      report_fetch_result "$name" "$dest" "$expected_hash" " (freshly downloaded)" || true
-    else
-      missing+=("$name")
-      echo "WARNING: no fixture '$name' (its tests will skip)" >&2
-    fi
+    rm -f "$DEST_DIR/$name"
+    note=" (after re-fetch)"
   fi
+  needed+=("$name")
+  needed_hashes+=("$expected_hash")
+  needed_notes+=("$note")
   i=$((i + 1))
 done
+
+# reuse_from DIR: copy the needed files that DIR has into samples/ and drop them
+# from the needed list. The copy is what gets hashed, not the original, so a
+# file another lane is still writing cannot slip through. A real copy, never a
+# hard link: lanes must not share a writable file.
+reuse_from() {
+  local dir="$1" idx=0 pos=0 hash
+  local names=() hashes=() notes=() found=() copies=() good=() actual=()
+  while [[ $idx -lt ${#needed[@]} ]]; do
+    if [[ -f "$dir/${needed[$idx]}" ]]; then
+      found+=("$dir/${needed[$idx]}")
+      copies+=("$RPE_FETCH_WORK/files/${needed[$idx]}")
+    fi
+    idx=$((idx + 1))
+  done
+  [[ ${#found[@]} -gt 0 ]] || return 0
+  if ! cp "${found[@]}" "$RPE_FETCH_WORK/files/"; then
+    echo "WARNING: could not copy fixtures from $dir" >&2
+    rm -f "${copies[@]}"
+    return 0
+  fi
+  while IFS= read -r hash; do
+    actual+=("$hash")
+  done < <(sha256_all "${copies[@]}")
+  idx=0
+  while [[ $idx -lt ${#needed[@]} ]]; do
+    hash=""
+    if [[ $pos -lt ${#copies[@]} && "${copies[$pos]}" == "$RPE_FETCH_WORK/files/${needed[$idx]}" ]]; then
+      hash="${actual[$pos]:-}"
+      pos=$((pos + 1))
+    fi
+    if [[ "$hash" == "${needed_hashes[$idx]}" ]]; then
+      good+=("$RPE_FETCH_WORK/files/${needed[$idx]}")
+    else
+      names+=("${needed[$idx]}")
+      hashes+=("${needed_hashes[$idx]}")
+      notes+=("${needed_notes[$idx]}")
+    fi
+    idx=$((idx + 1))
+  done
+  [[ ${#good[@]} -gt 0 ]] || return 0
+  mv -f "${good[@]}" "$DEST_DIR/"
+  copied=$((copied + ${#good[@]}))
+  echo "copied: ${#good[@]} verified fixture(s) from $dir"
+  # The +-expansion keeps bash 3.2's `set -u` from rejecting an empty array.
+  needed=(${names[@]+"${names[@]}"})
+  needed_hashes=(${hashes[@]+"${hashes[@]}"})
+  needed_notes=(${notes[@]+"${notes[@]}"})
+}
+
+copied=0
+if [[ ${#needed[@]} -gt 0 ]]; then
+  make_work_dir
+  if [[ "${RPE_FIXTURE_REUSE:-1}" != 0 && -z "${CI:-}" ]]; then
+    while IFS= read -r tree; do
+      tree="${tree%$'\r'}"
+      [[ -d "$tree/samples" && ! "$tree/samples" -ef "$DEST_DIR" ]] || continue
+      reuse_from "$tree/samples"
+      [[ ${#needed[@]} -gt 0 ]] || break
+    done < <(git -C "$REPO_ROOT" worktree list --porcelain 2>/dev/null | sed -n 's/^worktree //p')
+  fi
+fi
+if [[ ${#needed[@]} -gt 0 ]]; then
+  echo "downloading ${#needed[@]} fixture(s), up to $JOBS at a time"
+  i=0
+  while [[ $i -lt ${#needed[@]} ]]; do
+    printf '%s\0%s\0%s\0' "${needed[$i]}" "${needed_hashes[$i]}" "${needed_notes[$i]}"
+    i=$((i + 1))
+  done | fetch_all
+  i=0
+  while [[ $i -lt ${#needed[@]} ]]; do
+    name="${needed[$i]}"
+    if [[ -f "$RPE_FETCH_WORK/ok/$name" ]]; then
+      fetched=$((fetched + 1))
+    elif [[ -f "$RPE_FETCH_WORK/mismatch/$name" || "${needed_notes[$i]}" == *re-fetch* ]]; then
+      mismatched_hard+=("$name")
+    else
+      missing+=("$name")
+    fi
+    i=$((i + 1))
+  done
+fi
 
 if [[ ${#mismatched_hard[@]} -gt 0 ]]; then
   echo "error: unresolved checksum mismatches: ${mismatched_hard[*]}" >&2
@@ -257,12 +447,18 @@ for path in "$DEST_DIR"/*; do
 done
 
 verified=$((${#manifest_names[@]} - ${#missing[@]}))
-echo "fixtures verified: $verified/${#manifest_names[@]} ($fetched newly fetched) in $DEST_DIR"
+copied_note=""
+[[ $copied -eq 0 ]] || copied_note=", $copied copied from other worktrees"
+echo "fixtures verified: $verified/${#manifest_names[@]} ($fetched newly fetched$copied_note) in $DEST_DIR"
 echo "formats present: $present_formats/${#FORMATS[@]}"
 echo "unmanaged local files: $unmanaged (left untouched)"
 if [[ ${#missing_formats[@]} -gt 0 ]]; then
   echo "WARNING: no fixture for: ${missing_formats[*]} (their format's tests will skip)" >&2
 fi
 if [[ ${#missing[@]} -gt 0 ]]; then
+  if [[ -n "${RPE_REQUIRE_SAMPLES+x}" ]]; then
+    echo "error: RPE_REQUIRE_SAMPLES is set but ${#missing[@]} fixture(s) are missing: ${missing[*]}" >&2
+    exit 1
+  fi
   echo "WARNING: missing fixtures: ${missing[*]} (their tests will skip)" >&2
 fi
