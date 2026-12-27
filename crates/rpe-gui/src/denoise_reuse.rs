@@ -1,7 +1,9 @@
-//! A weak index over live preview results. Only the open photo and Recent
-//! own pixels between renders. Export can borrow either without consuming it.
+//! Weak index over live results with catalog-scoped backing for selections.
+#[path = "denoise_spool.rs"]
+mod spool;
 use crate::denoise_recent::Stamp;
 use rpe_core::AiPlate;
+pub(crate) use spool::Session;
 use std::{
     path::{Path, PathBuf},
     sync::{Arc, Mutex, Weak},
@@ -25,26 +27,65 @@ struct Entry {
 }
 
 #[derive(Default)]
-pub(crate) struct Plates(Mutex<Vec<Entry>>);
+pub(crate) struct Plates(Mutex<Vec<Entry>>, Mutex<Weak<Session>>);
 
 impl Plates {
+    fn session(&self) -> Option<Arc<Session>> {
+        self.1.lock().ok()?.upgrade()
+    }
+
+    // Include already completed previews without blocking the selection UI.
+    pub fn select(&self, session: &Arc<Session>, path: &Path, frame: u32) {
+        *self.1.lock().unwrap() = Arc::downgrade(session);
+        if !session.select(path, frame) {
+            return;
+        }
+        let entries = self.0.lock().unwrap();
+        if let Some((input, dir, model, plate)) = entries.iter().rev().find_map(|e| {
+            if e.input.path != path || e.input.frame != frame {
+                return None;
+            }
+            Some((
+                e.input.clone(),
+                e.dir.clone(),
+                e.model.clone(),
+                AiPlate {
+                    width: e.size.0,
+                    height: e.size.1,
+                    rgb: e.rgb.upgrade()?,
+                },
+            ))
+        }) {
+            let session = Arc::downgrade(session);
+            std::thread::spawn(move || {
+                if let Some(s) = session.upgrade() {
+                    s.save(&input, &dir, &model, &plate);
+                }
+            });
+        }
+    }
+
     pub fn publish(&self, input: Input, dir: PathBuf, model: Vec<Stamp>, plate: &AiPlate) {
         let Ok(mut entries) = self.0.lock() else {
             return;
         };
         entries.retain(|item| item.rgb.strong_count() != 0);
         entries.push(Entry {
-            input,
-            dir,
-            model,
+            input: input.clone(),
+            dir: dir.clone(),
+            model: model.clone(),
             size: (plate.width, plate.height),
             rgb: Arc::downgrade(&plate.rgb),
         });
+        drop(entries);
+        if let Some(session) = self.session() {
+            session.save(&input, &dir, &model, plate);
+        }
     }
 
     pub fn find(&self, input: &Input, dir: &Path, size: (usize, usize)) -> Option<AiPlate> {
         let model = rpe_ai::denoise_store::stamp(dir);
-        self.0.lock().ok()?.iter().rev().find_map(|entry| {
+        let hot = self.0.lock().ok()?.iter().rev().find_map(|entry| {
             if entry.input != *input
                 || entry.dir != dir
                 || entry.size != size
@@ -57,7 +98,8 @@ impl Plates {
                 height: size.1,
                 rgb: entry.rgb.upgrade()?,
             })
-        })
+        });
+        hot.or_else(|| self.session()?.load(input, dir, &model, size))
     }
 }
 

@@ -48,6 +48,7 @@ mod denoise_preview;
 mod denoise_queue;
 mod denoise_recent;
 mod denoise_reuse;
+mod denoise_selection;
 mod develop_preview;
 mod develop_state;
 mod diagnostics;
@@ -195,11 +196,7 @@ use update_install::InstallOutcome;
 /// Start the GUI: parse args, open (or offer to recover) the catalog, and run
 /// the eframe event loop. The binary's `main` is a one-line call to this.
 pub fn run() -> eframe::Result<()> {
-    if let Some(result) = rpe_ai::denoise_worker::entry() {
-        if let Err(error) = result {
-            eprintln!("{error}");
-            std::process::exit(1);
-        }
+    if denoise_selection::handle_command() {
         return Ok(());
     }
     if std::env::args().any(|a| a == "--print-keybindings") {

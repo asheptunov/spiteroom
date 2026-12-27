@@ -101,6 +101,8 @@ pub(crate) fn run_job(
     model.set_cancel(cancel.clone());
     let provider = model.provider.clone();
     let isolated = model.is_isolated();
+    #[cfg(feature = "stress-harness")]
+    gate.runs.fetch_add(1, Ordering::Relaxed);
     let pixels = denoise_tiles::run_cached(
         model,
         input,

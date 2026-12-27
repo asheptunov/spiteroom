@@ -16,6 +16,8 @@ const IDLE: Duration = Duration::from_secs(120);
 
 #[derive(Default)]
 pub(crate) struct DenoiseGate {
+    #[cfg(feature = "stress-harness")]
+    pub runs: std::sync::atomic::AtomicUsize,
     pub last_provider: Mutex<Option<String>>,
     #[cfg(any(windows, test))]
     pub install: acceleration::Install,

@@ -29,6 +29,7 @@ fn task(ui: &mut Ui, label: &str, progress: Option<(usize, usize)>, unit: &str) 
 }
 
 pub(crate) fn show(app: &mut RpeApp, ctx: &Context) {
+    crate::denoise_selection::warnings(app);
     let import = app.import_flow.importer.progress();
     let export = app.export_flow.exporter.is_busy();
     let mask = app.subject.status();
