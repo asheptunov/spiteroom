@@ -76,6 +76,10 @@ jobs:
           # is untrusted text, and substituting it into shell is unsafe.
           BASE: ${{ github.event_name == 'pull_request' && github.base_ref || inputs.base || 'main' }}
         run: bash scripts/ci/jobs/arch.sh --base "origin/$BASE"
+      # Runs scripts/ci-local.sh against stand-in tools, so it needs no build. It
+      # lives here because this job is quick.
+      - name: Test the local CI script
+        run: bash scripts/test_ci_local.sh
 
   test:
     name: test
