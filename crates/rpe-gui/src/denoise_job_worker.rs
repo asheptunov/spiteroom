@@ -89,7 +89,7 @@ pub(crate) fn run_job(
     let stamp = denoise_store::stamp(dir);
     let model = session
         .acquire((path.clone(), stamp.clone()), |allow_rtx| {
-            Model::load_cancellable(&path, false, allow_rtx, cancel.clone())
+            Model::load_with_runtime(&path, Some(dir), false, allow_rtx, cancel.clone())
         })
         .map_err(|e| {
             DenoiseFailure::new(

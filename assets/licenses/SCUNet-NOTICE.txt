@@ -1,0 +1,13 @@
+SCUNet real-photo PSNR denoising model
+Kai Zhang and the SCUNet contributors, Apache License 2.0
+https://github.com/cszn/SCUNet
+
+Heliosoph converted the original weights to ONNX. Spiteroom includes the
+ONNX graph and external weights from the following revision unchanged.
+https://huggingface.co/Heliosoph/scunet-onnx/tree/6d11417ee2fbcc73783c502a238ac115097754fe
+
+On Windows, Spiteroom also distributes a modified graph, scunet-fp16.onnx.
+Spiteroom fixed the input and output dimensions and converted the internal
+operations to half precision while retaining the original I/O precision.
+
+See SCUNet-Apache-2.0.txt for the license.
