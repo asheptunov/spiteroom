@@ -215,9 +215,10 @@ needs the same settings in its own `.cargo/config.toml`.
 
 What to expect:
 
-- A second fresh lane at the same commit reused 639 of 640 cacheable compiles, and
-  `scripts/ci-local.sh arch lint parity` took 6m 41s instead of 9m 45s (i9-12900H,
-  Windows, 2026-12-27, with some other work running).
+- In a second fresh lane at the same commit, `scripts/ci-local.sh arch lint parity`
+  took 6m 41s instead of 9m 45s, and building all tests took 7m 22s instead of
+  10m 28s. Those are single runs on an i9-12900H with Windows and some other work
+  running (2026-12-27). Running the tests takes as long as before.
 - It helps new lanes, not everyday edits. Cargo already reuses a lane's own builds.
 - Programs, tests, and clippy on our own crates are never cached.
 - Turning sccache on or off does not force a rebuild. On Windows, setting the linker
