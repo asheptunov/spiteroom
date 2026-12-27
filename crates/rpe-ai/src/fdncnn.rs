@@ -153,7 +153,7 @@ impl Fdncnn {
         #[cfg(target_os = "macos")]
         {
             let handle = native::load(path.as_ref()).ok_or(FdncnnError::Load)?;
-            return Ok(Self { handle });
+            Ok(Self { handle })
         }
         #[cfg(not(target_os = "macos"))]
         {
@@ -175,7 +175,7 @@ impl Fdncnn {
             if code != 0 {
                 return Err(FdncnnError::Inference);
             }
-            return Ok(output);
+            Ok(output)
         }
         #[cfg(not(target_os = "macos"))]
         {
