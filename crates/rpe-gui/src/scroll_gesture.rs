@@ -9,6 +9,10 @@
 use super::*;
 use egui::{Context, Id, Modifiers, MouseWheelUnit, TouchPhase, Vec2};
 
+#[cfg(windows)]
+#[path = "touchpad.rs"]
+pub(crate) mod touchpad;
+
 /// Scroll events further apart than this belong to separate gestures.
 const QUIET: f64 = 0.15;
 /// macOS starts momentum this soon after the fingers lift.
@@ -201,6 +205,12 @@ pub(crate) fn apply(
     if !resp.contains_pointer() {
         return;
     }
+    #[cfg(windows)]
+    touchpad::over_photo(
+        ui.ctx(),
+        app.preview_state.zoom().overflows()
+            && keymap::scroll::turns_photos(&app.settings_flow.keymap, Modifiers::NONE).is_none(),
+    );
     let reverse = app.settings_flow.settings.scroll_reverse;
     let pan = if reverse.moving {
         -scroll.pan
