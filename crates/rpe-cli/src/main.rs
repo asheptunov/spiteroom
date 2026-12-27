@@ -70,7 +70,8 @@ enum Command {
         action: CatalogAction,
     },
     /// Re-check originals on disk and flag any that are now missing (or have
-    /// reappeared). Never reads pixels or modifies originals.
+    /// reappeared). Reads each reappeared file in full to confirm it is the
+    /// imported one. Never modifies originals.
     Rescan,
     /// Re-point missing originals to moved/renamed copies, matched by content hash.
     Relink(RelinkArgs),
