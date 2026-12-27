@@ -48,6 +48,8 @@ impl RpeApp {
             );
             // A click in the strip has already opened another photo.
             active_id = self.session.active_id().unwrap_or(active_id);
+            // A strip click may have changed the photo since the frame began.
+            self.sync_working();
 
             egui::Panel::right("develop_panel")
                 .resizable(true)
@@ -105,6 +107,12 @@ impl RpeApp {
         active_id: AssetId,
         gallery: bool,
     ) {
+        // Filmstrip and keyboard navigation can happen after sync_working.
+        // Never submit the next file with the previous edit and version.
+        if self.develop.working_id != Some(active_id) {
+            ctx.request_repaint();
+            return;
+        }
         crate::ui_screen::poll(&mut self.preview_state, ctx);
         let managed = self.preview_state.screen.active();
         let Some((path, frame, original_missing)) = self
