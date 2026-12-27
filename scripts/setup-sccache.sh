@@ -76,6 +76,9 @@ settings() {
 	# BASEDIRS_GIT_ROOT lets worktrees share results. VERBATIM_ENV_DEPS keeps
 	# crates apart when their code contains the path of their own worktree;
 	# without it a test could read another worktree's files.
+	# sccache counts CARGO_TERM_COLOR as part of a compile. ci-local.sh sets it and
+	# a plain cargo command does not, so without one fixed value they share nothing.
+	# Only the compiler sees this value; cargo's own output keeps its colors.
 	cat <<TOML
 [build]
 rustc-wrapper = "$(native_path "$bin")"
@@ -88,6 +91,7 @@ SCCACHE_CACHE_PROC_MACROS = "1"
 SCCACHE_ALLOW_INCREMENTAL = "cache"
 SCCACHE_BASEDIRS_GIT_ROOT = "true"
 SCCACHE_BASEDIRS_VERBATIM_ENV_DEPS = "CARGO_MANIFEST_DIR,CARGO_MANIFEST_PATH"
+CARGO_TERM_COLOR = { value = "auto", force = true }
 TOML
 	# Rust's windows-gnu toolchain links with its own GNU ld, which leaves some
 	# Windows functions out of the import table. Programs then crash when they call

@@ -219,6 +219,9 @@ What to expect:
   took 6m 41s instead of 9m 45s, and building all tests took 7m 22s instead of
   10m 28s. Those are single runs on an i9-12900H with Windows and some other work
   running (2026-12-27). Running the tests takes as long as before.
+- A full test build reused 418 of 420 cacheable compiles. If `--show-stats` shows
+  far fewer, compare the `CARGO_*` environment variables of the two builds: sccache
+  treats some of them as part of a compile.
 - It helps new lanes, not everyday edits. Cargo already reuses a lane's own builds.
 - Programs, tests, and clippy on our own crates are never cached.
 - Turning sccache on or off does not force a rebuild. On Windows, setting the linker
@@ -237,8 +240,9 @@ toolchain links with its own GNU ld 2.42, which leaves some Windows functions ou
 of a program's import table. The program then crashes with an access violation when
 it calls one, such as `MapViewOfFile`. The script points cargo at
 `x86_64-w64-mingw32-clang` from [llvm-mingw](https://github.com/mstorsjo/llvm-mingw),
-which links with LLD and does not have the problem. It must be on `PATH` when you
-run the script. Don't switch a lane to the `x86_64-pc-windows-gnullvm` toolchain to
+which links with LLD and does not have the problem. Download and unpack a llvm-mingw
+release for `ucrt-x86_64`, and put its `bin` folder on `PATH` before you run the
+script. Without it, the script says so and leaves cargo on GNU ld. Don't switch a lane to the `x86_64-pc-windows-gnullvm` toolchain to
 get around the crashes: lanes on different toolchains share nothing.
 
 The config names the programs by their full paths. If another environment reads the

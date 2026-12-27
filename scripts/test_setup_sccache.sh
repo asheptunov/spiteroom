@@ -51,6 +51,7 @@ out="$(run_setup fresh "$tmp/fresh/.claude/worktrees/lane")" || fail "fresh: exi
 config="$(cat "$tmp/fresh/.cargo/config.toml" 2>/dev/null)"
 expect_contains "fresh: turns the wrapper on" "$config" 'rustc-wrapper = "'
 expect_contains "fresh: keeps the cargo aliases" "$config" 'include = ["aliases.toml"]'
+expect_contains "fresh: shares builds between ci-local and plain cargo" "$config" 'CARGO_TERM_COLOR = { value = "auto", force = true }'
 expect_contains "fresh: keeps worktree paths apart" "$config" 'VERBATIM_ENV_DEPS = "CARGO_MANIFEST_DIR,CARGO_MANIFEST_PATH"'
 if command -v cygpath >/dev/null 2>&1; then
 	expect_contains "fresh: sets a working linker on Windows" "$config" "linker = \"$(cygpath -m "$tmp/stubs/x86_64-w64-mingw32-clang")"
