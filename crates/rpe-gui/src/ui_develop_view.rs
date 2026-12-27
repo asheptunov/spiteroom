@@ -75,7 +75,11 @@ impl RpeApp {
         self.preview_state.clip_mut().resolve(clip_hold);
 
         let image_area = egui::CentralPanel::default()
-            .show_inside(ui, |ui| self.photo_surface(ui, ctx, active_id, false))
+            .show_inside(ui, |ui| {
+                let area = ui.max_rect();
+                self.photo_surface(ui, ctx, active_id, false);
+                crate::ui_process::invite::show(self, ui, area);
+            })
             .response
             .rect;
 
