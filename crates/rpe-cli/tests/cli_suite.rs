@@ -7,6 +7,7 @@ mod cli;
 mod denoise;
 mod icc;
 mod rename;
+mod restore;
 
 #[test]
 fn all_integration_test_files_are_wired() {
@@ -21,6 +22,7 @@ fn all_integration_test_files_are_wired() {
         "denoise.rs",
         "icc.rs",
         "rename.rs",
+        "restore.rs",
     ]
     .into_iter()
     .collect();
