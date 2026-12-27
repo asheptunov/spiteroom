@@ -115,6 +115,7 @@ pub(super) fn show(app: &mut RpeApp, ui: &mut egui::Ui, fine: bool) -> (DenoiseS
             rpe_core::develop::set_ai_denoise(w, false);
             edited = true;
         }
+        storage(app, ui, gate.plates.disk.usage());
         if save {
             save_default(app, selected);
         }
@@ -266,6 +267,48 @@ fn action(status: &DenoiseStatus, installed: bool) -> Option<(&'static str, bool
 
 fn first_download(turned_on: bool, installed: bool) -> bool {
     turned_on && !installed
+}
+
+fn storage(app: &mut RpeApp, ui: &mut egui::Ui, usage: crate::denoise_reuse::disk::Usage) {
+    if usage.low {
+        ui.colored_label(
+            ui.visuals().warn_fg_color,
+            "Disk space is low. Free up space to save more denoise results.",
+        );
+    } else if usage.failed {
+        ui.colored_label(
+            ui.visuals().warn_fg_color,
+            "Denoise storage is unavailable. Some photos may need to run again.",
+        );
+    }
+    ui.collapsing("Denoise storage", |ui| {
+        let size = |bytes: u64| {
+            if bytes >= 1 << 30 {
+                format!("{:.1} GiB", bytes as f64 / 1073741824.)
+            } else {
+                format!("{} MiB", bytes.div_ceil(1 << 20))
+            }
+        };
+        ui.label(format!("Enabled · {}", size(usage.protected)));
+        ui.label(format!("Unused · {}", size(usage.unused)));
+        let previous = app.settings_flow.settings.denoise_unused_gib;
+        let mut limit = previous;
+        egui::ComboBox::from_label("Unused storage limit")
+            .selected_text(format!("{limit} GiB"))
+            .show_ui(ui, |ui| {
+                for n in [0, 5, 10, 20, 50, 100] {
+                    ui.selectable_value(&mut limit, n, format!("{n} GiB"));
+                }
+            });
+        ui.weak("The oldest unused results are removed first across all catalogs.");
+        if previous != limit {
+            app.settings_flow.settings.denoise_unused_gib = limit;
+            if let Err(e) = app.persist_settings() {
+                app.settings_flow.settings.denoise_unused_gib = previous;
+                app.status = format!("Could not save the denoise storage limit. {e}");
+            }
+        }
+    });
 }
 
 #[cfg(test)]

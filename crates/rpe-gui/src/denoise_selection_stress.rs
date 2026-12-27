@@ -14,6 +14,12 @@ use std::{
 pub(crate) fn run() {
     let photos: Vec<_> = std::env::args_os().skip(2).map(PathBuf::from).collect();
     assert!(photos.len() >= 4 && photos.iter().all(|p| p.is_file()));
+    let catalog = std::env::var_os("RPE_MEASURE_CATALOG").map(PathBuf::from);
+    let expected = if std::env::var_os("RPE_MEASURE_REOPEN").is_some() {
+        0
+    } else {
+        photos.len()
+    };
     let gate = Arc::new(DenoiseGate::default());
     let queue = Queue::default();
     let tmp = tempfile::tempdir().unwrap();
@@ -28,7 +34,7 @@ pub(crate) fn run() {
             version: i as i64 + 1,
             path: path.clone(),
             frame: 0,
-            catalog: None,
+            catalog: catalog.clone(),
         };
         gate.plates.select(queue.session(), path, 0);
         queue
@@ -40,6 +46,7 @@ pub(crate) fn run() {
         settings.ai_denoise.set_amount(25. + i as f32);
         jobs.push(ExportJob {
             src: path.clone(),
+            catalog: catalog.clone(),
             dest: tmp.path().join(format!("{i}.jpg")),
             settings: settings.clone(),
             ..Default::default()
@@ -64,7 +71,7 @@ pub(crate) fn run() {
         count(),
         queue.session().take_warning()
     );
-    assert_eq!(count(), photos.len());
+    assert_eq!(count(), expected);
     let export = Instant::now();
     let mut worker = Exporter::default();
     worker.start(
@@ -87,5 +94,12 @@ pub(crate) fn run() {
         outcome.summary()
     );
     assert_eq!(outcome.exported.len(), photos.len());
-    assert_eq!(count(), photos.len());
+    use sha2::{Digest, Sha256};
+    for i in 0..photos.len() {
+        println!(
+            "jpeg {i} {:x}",
+            Sha256::digest(std::fs::read(tmp.path().join(format!("{i}.jpg"))).unwrap())
+        );
+    }
+    assert_eq!(count(), expected);
 }
