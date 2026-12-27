@@ -28,9 +28,9 @@ struct Job {
     cancel: Arc<AtomicBool>,
     obsolete: bool,
 }
-struct Permit(Arc<DenoiseGate>);
+pub(crate) struct Permit(Arc<DenoiseGate>);
 impl Permit {
-    fn try_acquire(gate: &Arc<DenoiseGate>) -> Option<Self> {
+    pub(crate) fn try_acquire(gate: &Arc<DenoiseGate>) -> Option<Self> {
         gate.compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
             .ok()
             .map(|_| Self(gate.clone()))
@@ -48,7 +48,7 @@ impl Drop for Job {
     }
 }
 
-const MAX_PIXELS: usize = 128_000_000;
+pub(crate) const MAX_PIXELS: usize = 128_000_000;
 
 #[path = "denoise_job_export.rs"]
 mod export;
@@ -58,7 +58,6 @@ pub(crate) use export::{export_plate, ExportInput};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Download {
     Model,
-    Acceleration,
 }
 
 pub(super) struct DenoiseCache {
@@ -69,7 +68,7 @@ pub(super) struct DenoiseCache {
     job: Option<Job>,
     dir: PathBuf,
     download: Option<Download>,
-    model_stamp: Vec<(u64, Option<std::time::SystemTime>)>,
+    pub(crate) model_stamp: Vec<(u64, Option<std::time::SystemTime>)>,
     recent: Recent,
     pub(crate) gate: Arc<DenoiseGate>,
     #[cfg(test)]
@@ -296,6 +295,12 @@ impl DenoiseCache {
             let send = |status| {
                 let _ = tx.send(Message::Phase(status));
             };
+            if download.is_none() {
+                if let Some(plate) = photo.as_ref().and_then(|p| gate.plates.find(p, &dir, dims)) {
+                    let _ = tx.send(Message::Done(Ok(plate)));
+                    return;
+                }
+            }
             let result = run_job(
                 &dir,
                 download,
@@ -307,11 +312,10 @@ impl DenoiseCache {
             match result {
                 Ok((plate, stamp)) => {
                     let active = !flag.load(Ordering::Relaxed);
-                    if tx.send(Message::Done(Ok(plate.clone()))).is_ok() {
-                        if let Some(input) = photo.filter(|_| active) {
-                            gate.plates.publish(input, dir, stamp, &plate);
-                        }
+                    if let Some(input) = photo.filter(|_| active) {
+                        gate.plates.publish(input, dir, stamp, &plate);
                     }
+                    let _ = tx.send(Message::Done(Ok(plate)));
                 }
                 Err(error) => {
                     let _ = tx.send(Message::Done(Err(error)));
@@ -354,4 +358,4 @@ mod tests;
 
 #[path = "denoise_job_worker.rs"]
 mod worker;
-use worker::run_job;
+pub(crate) use worker::run_job;

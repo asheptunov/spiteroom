@@ -72,6 +72,38 @@ class Measures(unittest.TestCase):
         self.assertLess(s.color_blotch(fine, ref), 1.1)
 
 
+    def test_cross_lines_find_a_grid_but_not_stronger_lines(self):
+        x = np.arange(SIZE)
+        upright = np.broadcast_to(4 * np.sin(2 * np.pi * x / 2.4), (SIZE, SIZE))
+        ref, strong, grid = patch(grain=.2), patch(grain=.2), patch(grain=.2)
+        ref[..., 0] += upright
+        strong[..., 0] += 1.5 * upright
+        grid[..., 0] += upright + .5 * upright.T
+        self.assertAlmostEqual(s.cross_lines(ref, ref), 1, places=6)
+        self.assertLess(s.cross_lines(strong, ref), 1.6)
+        self.assertGreater(s.cross_lines(grid, ref), 5)
+        with self.assertRaises(ValueError):
+            s.cross_lines(patch(), patch())
+
+    def test_bright_color_is_not_averaged_away_by_darker_areas(self):
+        ref = patch(level=40)
+        ref[50:60, 50:60, 0] = 90
+        ours = ref.copy()
+        ours[50:60, 50:60, 1] -= 4
+        self.assertAlmostEqual(s.bright_color(ours, ref), 4, places=6)
+        self.assertLess(s.MEASURES["color-error"](ours, ref), .5)
+
+    def test_edge_noise_only_counts_noise_beside_the_edge(self):
+        ref = slanted_edge() + patch(level=0, grain=1)
+        near, far = ref.copy(), ref.copy()
+        away = s.nd.distance_transform_edt(ref[..., 0] < 50)
+        extra = patch(level=0, grain=3, seed=9)[..., 0]
+        near[..., 0] += np.where((away > 2) & (away < 8), extra, 0)
+        far[..., 0] += np.where(away > 14, extra, 0)
+        self.assertGreater(s.edge_noise(near, ref), 2)
+        self.assertLess(s.edge_noise(far, ref), 1.1)
+
+
 class Runner(unittest.TestCase):
     def run_with(self, ours_level):
         with tempfile.TemporaryDirectory() as folder:

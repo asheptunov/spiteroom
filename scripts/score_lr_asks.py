@@ -143,6 +143,48 @@ def spots(ours, ref):
     return ratio(worst(ours[..., 0]), worst(ref[..., 0]))
 
 
+def cross_lines(ours, ref):
+    """Fine lines that run at right angles to the reference's, where those clearly run one way."""
+    def strength(plane):
+        return [nd.uniform_filter(nd.uniform_filter1d(nd.convolve1d(plane, [-.25, .5, -.25], axis), 5,
+                                                      axis=1 - axis) ** 2, 7)[CORE] for axis in (0, 1)]
+    a, b = strength(ours[..., 0]), strength(ref[..., 0])
+    clear = np.maximum(*b) > 3 * np.minimum(*b)
+    if clear.sum() < 50:
+        raise ValueError("cross-lines needs an area of clear fine lines")
+
+    def across(planes):
+        return np.sqrt(max(np.where(b[0] > b[1], planes[1], planes[0])[clear].mean(), 0))
+    return ratio(across(a), across(b))
+
+
+def bright_color(ours, ref):
+    """Average a*/b* difference in areas the reference shows brighter than L* 78."""
+    bright = (ref[..., 0] > 78)[CORE]
+    if bright.sum() < 50:
+        raise ValueError("bright-color needs a bright area")
+    return float(np.hypot(*(ours - ref)[CORE][bright][:, 1:].mean(0)))
+
+
+def edge_noise(ours, ref):
+    """Noise on the dark side of a strong edge, 3 to 6 px away from the bright side."""
+    smooth = nd.gaussian_filter(ref[..., 0], 1.5)
+    low, high = np.percentile(smooth, (5, 95))
+    if high - low < 15:
+        raise ValueError("edge-noise needs a dark and a bright side")
+    away = nd.distance_transform_edt(smooth < (low + high) / 2)
+    # Leave out other dark areas, such as the feathers behind a bright rim.
+    regions, _ = nd.label(away > 0)
+    largest = np.argmax(np.bincount(regions.ravel())[1:]) + 1
+    near = ((away > 3) & (away <= 6) & (regions == largest))[CORE]
+    # Blur within the dark side only. Otherwise the edge itself counts as noise.
+    side = (away > 2).astype(float)
+
+    def blur(plane, sigma):
+        return nd.gaussian_filter(plane * side, sigma) / np.maximum(nd.gaussian_filter(side, sigma), 1e-6)
+    return ratio(*((blur(v[..., 0], .8) - blur(v[..., 0], 2))[CORE][near].std() for v in (ours, ref)))
+
+
 def color_blotch(ours, ref):
     """Strength of color patches about 5 to 20 px wide."""
     def energy(image):
@@ -155,6 +197,9 @@ MEASURES = {
     "lines": lines,
     "spots": spots,
     "color-blotch": color_blotch,
+    "cross-lines": cross_lines,
+    "bright-color": bright_color,
+    "edge-noise": edge_noise,
     "checker": checker,
     "detail-2px": luma_band(.8, 1.6),
     "blotch-8px": luma_band(3.5, 8),
