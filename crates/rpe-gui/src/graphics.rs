@@ -58,6 +58,26 @@ fn rank(device: DeviceType, backend: Backend, power: PowerPreference) -> (u8, u8
     (device, backend)
 }
 
+/// The graphics API and adapter that draw the window.
+pub(crate) fn name(
+    wgpu: Option<&eframe::egui_wgpu::RenderState>,
+    gl: Option<&eframe::glow::Context>,
+) -> String {
+    if let Some(state) = wgpu {
+        let info = state.adapter.get_info();
+        format!("{:?} {} {}", info.backend, info.name, info.driver_info)
+            .trim_end()
+            .to_owned()
+    } else if let Some(gl) = gl {
+        use eframe::glow::HasContext;
+        // SAFETY: a parameter query on the context eframe is painting with.
+        let renderer = unsafe { gl.get_parameter_string(eframe::glow::RENDERER) };
+        format!("OpenGL {renderer}")
+    } else {
+        "unknown".into()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

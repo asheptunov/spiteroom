@@ -8,6 +8,7 @@ use egui_kittest::kittest::Queryable as _;
 use rpe_catalog::AssetId;
 
 const NONE: Modifiers = Modifiers::NONE;
+const ALT: Modifiers = Modifiers::ALT;
 const SHIFT: Modifiers = Modifiers::SHIFT;
 
 /// The middle of the photo in either interface.
@@ -76,13 +77,13 @@ impl Develop {
         assert!(self.h.state().preview_state.zoom().overflows());
     }
 
-    /// A trackpad event with Shift held.
+    /// A trackpad event with Alt held.
     fn wheel(delta: Vec2, phase: TouchPhase) -> Event {
         Event::MouseWheel {
             unit: MouseWheelUnit::Point,
             delta,
             phase,
-            modifiers: SHIFT,
+            modifiers: ALT,
         }
     }
 
@@ -197,12 +198,12 @@ fn scrolling_a_photo_that_fits_does_nothing() {
 }
 
 #[test]
-fn shift_scrolling_changes_photos_on_either_axis() {
+fn alt_scrolling_changes_photos_on_either_axis() {
     for ui in UIS {
         let mut d = Develop::open(ui);
         d.zoom_in();
         let ui = name(ui);
-        // Sideways is how macOS delivers Shift+wheel.
+        // Either axis counts while the key is held.
         for (delta, next) in [
             (vec2(0., -1.), 2),
             (vec2(0., 1.), 1),
@@ -210,31 +211,81 @@ fn shift_scrolling_changes_photos_on_either_axis() {
             (vec2(1., 0.), 1),
         ] {
             let centre = d.center();
-            d.notch(delta, SHIFT);
+            d.notch(delta, ALT);
             d.drawn();
             assert_eq!(d.photo(), next, "{ui} {delta:?}");
             assert_eq!(d.center(), centre, "{ui} {delta:?}");
         }
         // Points add up to one photo, on whichever axis moved furthest.
-        d.swipe(vec2(0., -70.), SHIFT);
+        d.swipe(vec2(0., -70.), ALT);
         assert_eq!(d.photo(), 1, "{ui}");
-        d.swipe(vec2(-60., 5.), SHIFT);
+        d.swipe(vec2(-60., 5.), ALT);
         assert_eq!(d.photo(), 2, "{ui}");
-        d.swipe(vec2(130., 0.), SHIFT);
+        d.swipe(vec2(130., 0.), ALT);
         assert_eq!(d.photo(), 1, "{ui}");
         // A Windows precision touchpad reports fractions of a line.
         for _ in 0..3 {
-            d.send(MouseWheelUnit::Line, vec2(0., -0.25), SHIFT);
+            d.send(MouseWheelUnit::Line, vec2(0., -0.25), ALT);
         }
         assert_eq!(d.photo(), 1, "{ui}");
-        d.send(MouseWheelUnit::Line, vec2(0., -0.25), SHIFT);
+        d.send(MouseWheelUnit::Line, vec2(0., -0.25), ALT);
         assert_eq!(d.photo(), 2, "{ui}");
         settle(&mut d.h);
         d.reverse(true, false);
-        d.notch(vec2(0., -1.), SHIFT);
+        d.notch(vec2(0., -1.), ALT);
         assert_eq!(d.photo(), 1, "{ui}");
-        d.notch(vec2(1., 0.), SHIFT);
+        d.notch(vec2(1., 0.), ALT);
         assert_eq!(d.photo(), 2, "{ui}");
+    }
+}
+
+/// The usual way to scroll sideways with a mouse wheel.
+#[test]
+fn shift_scrolling_moves_a_zoomed_photo_sideways() {
+    for ui in UIS {
+        let mut d = Develop::open(ui);
+        d.zoom_in();
+        let ui = name(ui);
+        // Windows and Linux report Shift+wheel upright, macOS sideways.
+        for (delta, centre) in [
+            (vec2(0., -1.), (1, 0)),
+            (vec2(0., 1.), (-1, 0)),
+            (vec2(-1., 0.), (1, 0)),
+            (vec2(1., 0.), (-1, 0)),
+        ] {
+            assert_eq!(d.moved(|d| d.notch(delta, SHIFT)), centre, "{ui} {delta:?}");
+        }
+        assert_eq!(d.moved(|d| d.swipe(vec2(5., 40.), SHIFT)), (-1, 0), "{ui}");
+        d.reverse(false, true);
+        assert_eq!(d.moved(|d| d.notch(vec2(0., -1.), SHIFT)), (-1, 0), "{ui}");
+        assert_eq!(d.photo(), 1, "{ui}");
+        // Someone who keeps Shift for photos gives this up.
+        d.gesture("Shift");
+        assert_eq!(d.moved(|d| d.notch(vec2(0., -1.), SHIFT)), (0, 0), "{ui}");
+        assert_eq!(d.photo(), 2, "{ui}");
+    }
+}
+
+#[test]
+fn the_zoom_help_names_the_current_keys() {
+    let hint = |binding: &str| {
+        let entry = ("develop.scroll-photos".into(), binding.into());
+        super::hint(&Keymap::from_entries(&[entry]).unwrap())
+    };
+    let default = super::hint(&Keymap::default());
+    assert!(default.contains("Alt+scroll changes photo"), "{default}");
+    for (binding, sideways) in [
+        ("Alt", true),
+        ("None", true),
+        ("Shift", false),
+        ("Scroll", false),
+    ] {
+        let text = hint(binding);
+        assert_eq!(
+            text.contains("Shift+scroll moves it sideways"),
+            sideways,
+            "{text}"
+        );
     }
 }
 
@@ -251,11 +302,11 @@ fn the_photo_changing_gesture_can_be_plain_scrolling_or_off() {
         assert_eq!(d.photo(), 2, "{ui}");
         // As before: sideways and held keys do nothing.
         d.swipe(vec2(300., 0.), NONE);
-        d.notch(vec2(0., 1.), SHIFT);
+        d.notch(vec2(0., 1.), ALT);
         assert_eq!(d.photo(), 2, "{ui}");
         assert_eq!(d.center(), centre, "{ui}");
         d.gesture("None");
-        d.notch(vec2(0., 1.), SHIFT);
+        d.notch(vec2(0., 1.), ALT);
         assert_eq!(d.center(), centre, "{ui}");
         assert_eq!(d.moved(|d| d.notch(vec2(0., 1.), NONE)), (0, -1), "{ui}");
         assert_eq!(d.photo(), 2, "{ui}");
@@ -263,12 +314,12 @@ fn the_photo_changing_gesture_can_be_plain_scrolling_or_off() {
 }
 
 #[test]
-fn momentum_after_shift_is_released_neither_moves_nor_skips() {
+fn momentum_after_the_key_is_released_neither_moves_nor_skips() {
     for ui in UIS {
         let mut d = Develop::open(ui);
         d.zoom_in();
         let ui = name(ui);
-        d.send(MouseWheelUnit::Point, vec2(0., -130.), SHIFT);
+        d.send(MouseWheelUnit::Point, vec2(0., -130.), ALT);
         assert_eq!(d.photo(), 2, "{ui}");
         let centre = d.center();
         for _ in 0..6 {
@@ -283,7 +334,7 @@ fn momentum_after_shift_is_released_neither_moves_nor_skips() {
 
 /// macOS marks where the fingers lift and momentum takes over.
 #[test]
-fn momentum_marked_by_the_system_skips_nothing_even_with_shift_held() {
+fn momentum_marked_by_the_system_skips_nothing_even_with_the_key_held() {
     use TouchPhase::{End, Move, Start};
     let mut d = Develop::open(false);
     d.phase(vec2(0., 0.), Start);
@@ -319,7 +370,7 @@ fn scrolling_over_a_panel_leaves_the_photo_alone() {
         d.hover(panel);
         let centre = d.center();
         d.swipe(vec2(40., -40.), NONE);
-        d.notch(vec2(0., -1.), SHIFT);
+        d.notch(vec2(0., -1.), ALT);
         assert_eq!(d.center(), centre, "{}", name(ui));
         assert_eq!(d.photo(), 1, "{}", name(ui));
 
@@ -328,7 +379,7 @@ fn scrolling_over_a_panel_leaves_the_photo_alone() {
         settle(&mut d.h);
         d.hover(PHOTO);
         d.swipe(vec2(40., -40.), NONE);
-        d.notch(vec2(0., -1.), SHIFT);
+        d.notch(vec2(0., -1.), ALT);
         assert_eq!(d.center(), centre, "{} Settings", name(ui));
         assert_eq!(d.photo(), 1, "{} Settings", name(ui));
     }
@@ -359,7 +410,7 @@ fn crop_and_mask_modes_move_the_photo_and_keep_it_open() {
                 let moved = d.moved(|d| d.swipe(vec2(40., 40.), NONE));
                 assert_eq!(moved, (-1, -1), "{} {mode}", name(ui));
             }
-            d.notch(vec2(0., -1.), SHIFT);
+            d.notch(vec2(0., -1.), ALT);
             assert_eq!(d.photo(), 1, "{} {mode}", name(ui));
         }
     }
@@ -389,11 +440,11 @@ fn old_settings_files_get_the_defaults() {
 
     let keymap = Keymap::from_config("develop.fine-adjust = Shift\n").unwrap();
     let label = |k: &Keymap| k.gesture_label(MouseGesture::ScrollPhotos);
-    assert_eq!(label(&keymap).as_deref(), Some("Shift"));
+    assert_eq!(label(&keymap).as_deref(), Some("Alt"));
     for (binding, shown) in [
         ("Scroll", Some("Scroll")),
         ("None", None),
-        ("Alt", Some("Alt")),
+        ("Shift", Some("Shift")),
     ] {
         let text = format!("develop.scroll-photos = {binding}\n");
         let keymap = Keymap::from_config(&text).unwrap();

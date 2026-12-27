@@ -200,18 +200,19 @@ fn each_kind_becomes_its_own_payload_with_consent_and_no_attachments() {
             kind,
             title: "T".into(),
             description: "D".into(),
+            ..Draft::default()
         };
-        let s = draft.submission(SHA);
+        let s = draft.submission(SHA, None);
         s.to_json_bytes(Utc::now()).unwrap();
         assert!(match &s.payload {
             Payload::BugReport(p) => kind == Kind::Problem && p.title == "T",
-            Payload::FeatureRequest(p) => kind == Kind::Idea && p.description == "D",
+            Payload::FeatureRequest(p) => kind == Kind::Suggestion && p.description == "D",
             _ => false,
         });
         assert!(s.consent.report_content && !s.consent.diagnostic_attachment);
         assert!(s.attachments.is_empty());
         assert_eq!(s.app.build_sha, SHA);
-        assert_eq!(Draft::from_payload(&s.payload), Some(draft));
+        assert!(Draft::from_payload(&s.payload).unwrap().same_report(&draft));
     }
 }
 
@@ -222,8 +223,16 @@ fn the_largest_report_fits_the_hosted_limit() {
         kind: Kind::Problem,
         title: "\u{1}".repeat(report::TITLE_BYTES),
         description: "\u{1}".repeat(report::DESCRIPTION_BYTES),
+        contact: true,
+        email: format!("a@b.{}", "c".repeat(report::EMAIL_BYTES - 4)),
+        with_log: true,
     };
-    let bytes = draft.submission(SHA).to_json_bytes(Utc::now()).unwrap();
+    let log = "\u{1}".repeat(report::LOG_BYTES);
+    assert_eq!(draft.missing(), None);
+    let bytes = draft
+        .submission(SHA, Some(&log))
+        .to_json_bytes(Utc::now())
+        .unwrap();
     assert!(bytes.len() < 256 * 1024, "{}", bytes.len());
 }
 
@@ -258,7 +267,8 @@ fn typing_and_pasting_past_a_limit_says_so_and_still_sends() {
     h.run_steps(2);
     h.event(Event::Paste(format!("a{}", "漢".repeat(6000))));
     h.run_steps(3);
-    assert_eq!(h.state().draft.description.len(), 1 + 5461 * 3);
+    let characters = (report::DESCRIPTION_BYTES - 1) / 3;
+    assert_eq!(h.state().draft.description.len(), 1 + characters * 3);
     h.get_by_label("The description is full. Some text didn't fit.");
     press(&mut h, "Send");
     until(&mut h, "sent", sent);
@@ -412,11 +422,12 @@ fn the_crash_report_queue_and_the_feedback_queue_stay_apart() {
         SpoolPolicy::default(),
     );
     let draft = Draft {
-        kind: Kind::Idea,
+        kind: Kind::Suggestion,
         title: "T".into(),
         description: "D".into(),
+        ..Draft::default()
     };
-    let crash = draft.submission(SHA);
+    let crash = draft.submission(SHA, None);
     crashes.enqueue(&crash, Utc::now()).unwrap();
     let mut h = opened(flow(dir.path(), &server));
     fill(&mut h, "Mine", "D");
@@ -427,7 +438,7 @@ fn the_crash_report_queue_and_the_feedback_queue_stay_apart() {
 
     // And the crash worker leaves a saved feedback report alone.
     let feedback = worker::spool(dir.path());
-    let mine = draft.submission(SHA);
+    let mine = draft.submission(SHA, None);
     feedback.enqueue(&mine, Utc::now()).unwrap();
     let crash_worker = crate::panic_worker::PanicWorker::spawn(
         crate::panic_worker::WorkerConfig {
@@ -447,6 +458,142 @@ fn the_crash_report_queue_and_the_feedback_queue_stay_apart() {
         feedback.submission(mine.submission_id, Utc::now()).unwrap(),
         Some(mine)
     );
+}
+
+#[test]
+fn an_email_address_goes_only_when_contact_is_allowed() {
+    let (dir, server) = (tempfile::tempdir().unwrap(), Server::start(ACCEPT));
+    let mut h = opened(flow(dir.path(), &server));
+    fill(&mut h, "T", "D");
+    assert!(h.query_by_label("Email").is_none(), "off by default");
+    press(&mut h, "Allow contacting me about this");
+    h.get_by_label("Add your email address.");
+    h.get_by_label("Email").focus();
+    h.run_steps(2);
+    h.event(Event::Text("me@example".into()));
+    h.run_steps(3);
+    h.get_by_label("Check your email address.");
+    assert!(h.get_by_label("Send").accesskit_node().is_disabled());
+    h.event(Event::Text(".com ".into()));
+    h.run_steps(3);
+    press(&mut h, "Send");
+    until(&mut h, "sent", sent);
+    // Each report asks again, and changing your mind leaves the address out.
+    press(&mut h, "Write More Feedback");
+    assert!(!h.state().draft.contact && h.state().draft.email.is_empty());
+    fill(&mut h, "T", "D");
+    h.state_mut().draft.email = "me@example.com".into();
+    press(&mut h, "Send");
+    until(&mut h, "sent", sent);
+    let words: Vec<_> = server
+        .received()
+        .iter()
+        .map(|s| match &s.payload {
+            Payload::BugReport(p) => p.description.clone(),
+            other => panic!("{other:?}"),
+        })
+        .collect();
+    assert_eq!(words, ["D\n\nContact allowed: me@example.com", "D"]);
+}
+
+#[test]
+fn addresses_with_a_slip_are_caught() {
+    for (email, fine) in [
+        ("a@b.co", true),
+        ("first.last+tag@mail.example.org", true),
+        ("jürgen@müller.example", true),
+        ("a", false),
+        ("a@b", false),
+        ("@b.co", false),
+        ("a@b.", false),
+        ("a@.co", false),
+        ("a b@c.co", false),
+        ("a@b@c.co", false),
+    ] {
+        let draft = Draft {
+            title: "T".into(),
+            description: "D".into(),
+            contact: true,
+            email: email.into(),
+            ..Draft::default()
+        };
+        assert_eq!(draft.missing().is_none(), fine, "{email}");
+        if fine {
+            let sent = draft.submission(SHA, None).payload;
+            assert_eq!(Draft::from_payload(&sent).unwrap().email, email);
+        }
+    }
+}
+
+/// A log as the app writes it, with things that must not leave the computer.
+fn write_log(dir: &std::path::Path, last: &str) {
+    let logs = dir.join("logs");
+    std::fs::create_dir_all(&logs).unwrap();
+    let at = "2026-01-02 03:04:05.678 -08:00 INFO ";
+    let text = format!(
+        "{at} opened catalog: C:\\Photos\\Smith\\a.rpedb\n\
+         {at} Created Develop version \"Smith wedding\".\n{at} {last}\n"
+    );
+    std::fs::write(logs.join("app.log"), text).unwrap();
+}
+
+fn sent_log(server: &Server) -> Option<String> {
+    let last = server.received().pop().unwrap();
+    let log = match last.payload {
+        Payload::BugReport(p) => p.actual,
+        Payload::FeatureRequest(_) => None,
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(last.consent.diagnostic_attachment, log.is_some());
+    log
+}
+
+#[test]
+fn a_problem_carries_the_log_exactly_as_shown() {
+    let (dir, server) = (tempfile::tempdir().unwrap(), Server::start(ACCEPT));
+    write_log(dir.path(), "Develop edit saved.");
+    let mut h = opened(flow(dir.path(), &server));
+    fill(&mut h, "T", "D");
+    h.get_by_label_contains("the app log, the time");
+    press(&mut h, "Show log");
+    let shown = h.get_by_role_and_label(Role::MultilineTextInput, "App log");
+    let shown = shown.accesskit_node().value().unwrap();
+    assert!(shown.starts_with("Classic UI, window "));
+    assert!(shown.contains("Develop edit saved.") && !shown.contains("Smith"));
+    // Whatever is logged meanwhile waits for the next report.
+    write_log(dir.path(), "Later.");
+    press(&mut h, "Send");
+    until(&mut h, "sent", sent);
+    assert_eq!(sent_log(&server).as_deref(), Some(shown.as_str()));
+
+    press(&mut h, "Write More Feedback");
+    fill(&mut h, "T", "D");
+    press(&mut h, "Send");
+    until(&mut h, "sent", sent);
+    assert!(sent_log(&server).unwrap().ends_with("Later."));
+}
+
+#[test]
+fn the_log_can_be_left_out_and_never_goes_with_a_suggestion() {
+    let (dir, server) = (tempfile::tempdir().unwrap(), Server::start(ACCEPT));
+    write_log(dir.path(), "Develop edit saved.");
+    let mut h = opened(flow(dir.path(), &server));
+    fill(&mut h, "T", "D");
+    press(&mut h, "Include the recent app log");
+    assert!(h.query_by_label("Show log").is_none());
+    assert!(h.query_by_label_contains("the app log, the time").is_none());
+    press(&mut h, "Send");
+    until(&mut h, "sent", sent);
+    assert_eq!(sent_log(&server), None);
+
+    press(&mut h, "Write More Feedback");
+    fill(&mut h, "T", "D");
+    press(&mut h, "Suggestion");
+    assert!(h.query_by_label("Include the recent app log").is_none());
+    assert!(h.query_by_label_contains("the app log, the time").is_none());
+    press(&mut h, "Send");
+    until(&mut h, "sent", sent);
+    assert_eq!(sent_log(&server), None);
 }
 
 #[test]
@@ -486,6 +633,7 @@ fn both_interfaces_open_it_from_the_file_menu_and_from_settings() {
         app_harness::click(&mut h, "File");
         let settings = if preview { "Settings" } else { "Settings..." };
         app_harness::click(&mut h, settings);
+        app_harness::click(&mut h, "Support");
         app_harness::click(&mut h, "Send Feedback…");
         assert!(is_open(&h), "{why}: Settings");
         // Escape closes this window and leaves Settings open under it.

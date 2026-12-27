@@ -8,10 +8,10 @@ SemVer with `vX.Y.Z` Git tags.
 
 ### Added
 
+- Compatibility: Report a problem or make a suggestion from the File menu, and choose whether to include the app log or your email address.
 - Develop: Keep AI Denoise results after closing Spiteroom and choose how much disk space unused results can take.
 - Develop: On photos not yet switched to V2, Develop invites you to try V2 image processing and asks you to confirm before anything changes.
 - Library: Select multiple photos in Library and start AI Denoise for the entire selection in one step.
-- Library: Send a problem or an idea from the File menu or Settings, and see exactly what gets shared before you send it.
 - Updates: Read what’s new in an update before installing it, from the update notice or Settings.
 
 ### Changed
@@ -24,7 +24,7 @@ SemVer with `vX.Y.Z` Git tags.
 - Develop: AI Denoise continues when you open another photo and processes additional photos in order.
 - Develop: AI Denoise shows which acceleration it used for the last photo.
 - Develop: Use AI Denoise offline immediately after installing Spiteroom.
-- Develop: Move around a zoomed photo with two fingers or a mouse wheel, and hold Shift while scrolling to change photos.
+- Develop: Move around a zoomed photo with two fingers or a mouse wheel, and hold Alt (Option on Mac) while scrolling to change photos.
 - Develop: Switching a photo to V2 now turns on its tone, color, detail and sharpening improvements together, with no extra switches to find.
 
 ### Fixed

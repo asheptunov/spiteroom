@@ -38,7 +38,7 @@ Repeat on Retina macOS, physical touch hardware, and a slower GPU at high interf
 | Area | Changes to check |
 | --- | --- |
 | Large previews | Browse an 8640-pixel photo on a device limited to 8192. Try portrait and landscape, clipping and mask overlays. Export still uses the source. |
-| Settings | File → Settings opens a full page. Try Interface, Catalog, Keyboard, Updates and Developer. Check Back, unsaved changes, catalog backups, diagnostic export and version. Classic retains its own dialogs. |
+| Settings | File → Settings opens a full page. Try Interface, Catalog, Keyboard, Updates and Support. Check Back, unsaved changes, catalog backups, diagnostic export and version. Classic retains its own dialogs. |
 | Interface | Test dark, light and system appearance, scale, motion, blur and immediate panel collapse. These visual preferences apply to the session. The clipping flash switch uses the existing settings store. |
 | Import | Open from + or drop folders and individual files. Review and cancel without importing. Check Back and Escape, including with a dropdown open. |
 | Controls | Check padding and hover on editor segments, toolbar icons, context menus, input hints and dropdowns. The pill follows local selection as sections expand. Try Compare without reopening the menu. |
@@ -60,7 +60,7 @@ Check both desktop scales and appearances. These are retest instructions, not a 
 | Navigation | Watch the menu open and close from its button. Check the title stays fixed as history changes. Verify File has Undo and Redo, grid actions retain Delete, and the redundant Add menu is gone. |
 | Editing | Check separate Crop, Adjust and Detail lenses, sticky section labels, Color Grading heading, no duplicate Detail label, and spacing on the floating numeric slider. Compare edits from Versions and sweep to the left edge. |
 | Crop | Check the full rotated print casts a shadow and the edge fades over one physical pixel. |
-| Settings | Relaunch with custom appearance and size. Check right-aligned toggles and dropdown, keyboard group headers, Updates ordering and Developer crash folder and review. Check the opaque icon and removal of the Developer drawing. |
+| Settings | Relaunch with custom appearance and size. Check right-aligned toggles and dropdown, keyboard group headers, Updates ordering and Support crash folder and review. Check the opaque icon and removal of the Developer drawing. |
 | Versions | Independently open Versions, History and Snapshots. Check active outline, one-line history, stable snapshot hover, inline rename, cancel, restore and saving history as a snapshot. |
 | Masks | Try thumbnails, rename, reorder, held eye, hover isolation, invert, delete, context menu, coverage switch and Add with nested AI detection. Check old unnamed masks and rename persistence. |
 | Mask gestures | Drag strokes and gradient handles quickly. Check symmetric linear handles, elliptical rotation, preview when leaving the image and coverage hidden until slider release. Check pixel refinements after drag. |
