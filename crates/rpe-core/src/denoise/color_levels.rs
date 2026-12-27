@@ -23,13 +23,19 @@ const COLOR_FALLOFF: f32 = 0.65;
 const NOISE: [f32; 6] = [2.58, 1.29, 0.29, 0.125, 0.0595, 0.0297];
 /// Brightness tolerance when a pixel picks among the blocks around it.
 const PICK: f32 = 0.07;
-/// Blocks at least this far between their neighbors in brightness lie on an
-/// edge. Their color is a mix of both sides, or a lens fringe.
+/// Below this share of blocks that match a pixel, look at the pixels around it.
+const KNOWN: f32 = 0.5;
+/// Blocks at least this far from two opposite neighbors in brightness lie on an
+/// edge or a thin line. Their color is a mix of both sides, or a lens fringe.
 const EDGE: f32 = 0.06;
+/// How much the difference counts on a thin line, compared to an edge.
+const LINE: f32 = 0.8;
 const TAPS: [f32; 5] = [1. / 16., 4. / 16., 6. / 16., 4. / 16., 1. / 16.];
 
 mod pass;
+mod surroundings;
 use pass::{Pass, Row};
+pub(crate) use surroundings::{Surroundings, REACH};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Reach {
@@ -104,8 +110,8 @@ fn falloff(x: f32) -> f32 {
     c * c
 }
 
-/// How far block `k` lies between two opposite neighbors in brightness, as a
-/// multiple of [`EDGE`].
+/// How far block `k` lies from two opposite neighbors in brightness: between
+/// them on an edge, above or below both on a thin line.
 fn between(y: &[f32], w: usize, h: usize, k: usize) -> f32 {
     let (i, j) = (k % w, k / w);
     if i == 0 || j == 0 || i + 1 >= w || j + 1 >= h {
@@ -113,11 +119,8 @@ fn between(y: &[f32], w: usize, h: usize, k: usize) -> f32 {
     }
     [1, w, w + 1, w - 1].into_iter().fold(0., |most, o| {
         let (a, b) = (y[k - o] - y[k], y[k] - y[k + o]);
-        if a * b > 0. {
-            f32::max(most, a.abs().min(b.abs()))
-        } else {
-            most
-        }
+        let part = if a * b > 0. { 1. } else { LINE };
+        f32::max(most, part * a.abs().min(b.abs()))
     })
 }
 
@@ -325,8 +328,15 @@ pub(super) struct Blocks<'a> {
 
 impl Blocks<'_> {
     /// Linear `Cr/Cb` for a pixel of brightness `l`. `guide` is its brightness
-    /// with less noise, which picks the blocks on its side of an edge.
-    pub(super) fn pixel(&self, (x, y): (usize, usize), l: f32, guide: f32) -> [f32; 2] {
+    /// with less noise, which picks the blocks on its side of an edge. Without
+    /// a match among them, `around` provides the color.
+    pub(super) fn pixel(
+        &self,
+        (x, y): (usize, usize),
+        l: f32,
+        guide: f32,
+        around: Option<Surroundings>,
+    ) -> [f32; 2] {
         let p = self.planes;
         let roots = Roots::new(p.noise_model());
         let own = roots.of(guide);
@@ -338,15 +348,15 @@ impl Blocks<'_> {
         let line = |j: isize| j.clamp(0, h as isize - 1) as usize * p.qw;
         let near = |distance: f32| (1.5 - distance.abs()).max(0.).powi(2);
         let by_y = 0.5 / brightness_limit(PICK, self.mixed[line(j) + column(i)]);
-        let (mut sum, mut total) = ([0f32; 3], 0f32);
+        let (mut sum, mut total, mut all) = ([0f32; 3], 0f32, 0f32);
         for b in j - 1..=j + 1 {
             for a in i - 1..=i + 1 {
                 let k = line(b) + column(a);
                 let block = roots.of(p.y[k]);
-                let weight = near(a as f32 - u)
-                    * near(b as f32 - v)
-                    * trust(self.mixed[k])
-                    * (falloff((block - own).powi(2) * by_y) + 1e-3);
+                let place = near(a as f32 - u) * near(b as f32 - v);
+                let weight =
+                    place * trust(self.mixed[k]) * (falloff((block - own).powi(2) * by_y) + 1e-3);
+                all += place;
                 total += weight;
                 sum[0] += weight * self.color[0][k];
                 sum[1] += weight * self.color[1][k];
@@ -356,8 +366,16 @@ impl Blocks<'_> {
         let [cr, cb, block] = sum.map(|s| s / total);
         // Shadows next to a bright area must not take on its full color.
         let shade = ((own + 1.5 * roots.noise) / block.max(1e-4)).min(1.);
+        let mut color = [cr, cb].map(|c| shade * c);
+        let unknown = smoothstep(0., 1., 1. - total / (all * KNOWN));
+        if let Some(around) = around.filter(|_| unknown > 0.) {
+            let (found, trust) = around.color(p.wb, roots, own);
+            for (c, found) in color.iter_mut().zip(found) {
+                *c += unknown * trust * (found - *c);
+            }
+        }
         let root = roots.of(l);
-        [cr, cb].map(|c| (root + shade * c).max(0.).powi(2) - root * root)
+        color.map(|c| (root + c).max(0.).powi(2) - root * root)
     }
 }
 
