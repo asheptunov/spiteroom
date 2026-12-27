@@ -13,7 +13,6 @@ SemVer with `vX.Y.Z` Git tags.
 - Develop: In V2, including many saved edits, Color noise reduction leaves fewer color blotches in high-ISO photos, and zoomed-out previews match exports more closely.
 - Develop: New AI Denoise edits reduce color speckles at low amounts and let you adjust manual noise reduction and save a preferred starting amount.
 - Develop: AI Denoise continues when you open another photo and processes additional photos in order.
-- Develop: AI Denoise shows which acceleration it used for the last photo.
 
 ### Fixed
 

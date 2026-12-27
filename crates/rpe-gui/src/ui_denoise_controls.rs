@@ -95,7 +95,7 @@ pub(super) fn show(app: &mut RpeApp, ui: &mut egui::Ui, fine: bool) -> (DenoiseS
                 w.ai_denoise.set_amount(default);
             }
         }
-        crate::denoise_acceleration::controls(ui, &gate, &denoise_status);
+        crate::denoise_gate::acceleration::controls(ui, &gate, &denoise_status);
         let cancel_denoise = !gallery
             && denoise_preview::running(&denoise_status)
             && ui

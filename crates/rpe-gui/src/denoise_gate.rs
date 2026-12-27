@@ -1,4 +1,6 @@
 //! One inference permit and one healthy session shared across preview/catalog lifetimes.
+#[path="denoise_acceleration.rs"]
+pub(crate) mod acceleration;
 use rpe_ai::{denoise::Model, denoise_session::SessionSlot, denoise_turn};
 use std::{
     sync::{
@@ -16,7 +18,7 @@ const IDLE: Duration = Duration::from_secs(120);
 pub(crate) struct DenoiseGate {
     pub last_provider: Mutex<Option<String>>,
     #[cfg(any(windows, test))]
-    pub install: crate::denoise_acceleration::Install,
+    pub install: acceleration::Install,
     pub plates: crate::denoise_reuse::Plates,
     busy: AtomicBool,
     watched: AtomicBool,
