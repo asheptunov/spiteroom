@@ -19,10 +19,21 @@ pub(crate) fn controls(ui: &mut egui::Ui, gate: &Arc<DenoiseGate>, status: &Deno
     }
 }
 
+pub(crate) fn setup_if_requested() -> Option<eframe::Result<()>> {
+    #[cfg(windows)]
+    if std::env::args_os()
+        .nth(1)
+        .is_some_and(|arg| arg == "--setup-nvidia")
+    {
+        return Some(setup());
+    }
+    None
+}
+
 /// Interactive MSI finish action. No catalog or photo is opened, and
 /// starting the setup window never implies acceptance of NVIDIA's terms.
 #[cfg(windows)]
-pub(crate) fn setup() -> eframe::Result<()> {
+fn setup() -> eframe::Result<()> {
     struct Setup(Arc<DenoiseGate>, bool);
     impl eframe::App for Setup {
         fn ui(&mut self, ui: &mut egui::Ui, _: &mut eframe::Frame) {

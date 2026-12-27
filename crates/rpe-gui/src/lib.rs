@@ -217,12 +217,8 @@ pub fn run() -> eframe::Result<()> {
         panic!("controlled packaged-app panic for recovery testing");
     }
     platform::prepare();
-    #[cfg(windows)]
-    if std::env::args_os()
-        .nth(1)
-        .is_some_and(|arg| arg == "--setup-nvidia")
-    {
-        return denoise_gate::acceleration::setup();
+    if let Some(result) = denoise_gate::acceleration::setup_if_requested() {
+        return result;
     }
     // Bound the thumbnail cache once, at launch, on a background thread. Never
     // mid-session: a sweep then could delete an entry the grid is about to ask
