@@ -407,3 +407,46 @@ fn switching_zoom_during_manual_nr_rejects_late_frames_in_both_shells() {
         worker.join().unwrap();
     }
 }
+
+#[test]
+fn denoise_navigation_waits_for_the_selected_photos_edit_in_both_shells() {
+    for gallery in [false, true] {
+        let dir = tempfile::tempdir().unwrap();
+        let catalog = rpe_catalog::Catalog::open_in_memory().unwrap();
+        let [first, next] = [0, 1].map(|n| {
+            let mut photo = crate::smoke_helpers::fake_asset_n(n);
+            photo.path = dir.path().join(&photo.filename);
+            std::fs::write(&photo.path, b"raw").unwrap();
+            catalog.insert_asset(&photo).unwrap()
+        });
+        let mut app = crate::RpeApp::new(catalog);
+        app.session.set_active(first);
+        app.sync_working();
+        rpe_core::develop::set_ai_denoise(app.develop.working_mut(), true);
+        let version = app.session.catalog.active_develop_version(next).unwrap().id;
+        let (preview, requests, _deliver) = crate::develop_preview::tests::headless();
+        *app.preview_state.preview_mut() = preview;
+
+        // Navigation after the frame's sync leaves the old edit live until the next frame.
+        app.session.set_active(next);
+        let mut h = egui_kittest::Harness::new_ui_state(
+            move |ui, app: &mut crate::RpeApp| {
+                app.photo_surface(ui, &ui.ctx().clone(), next, gallery);
+            },
+            app,
+        );
+        crate::v2::enable(&h.ctx, gallery);
+        h.step();
+        assert!(
+            requests.try_recv().is_err(),
+            "submitted the previous edit for the new file"
+        );
+
+        h.state_mut().sync_working();
+        h.step();
+        let request = requests.try_recv().unwrap();
+        assert_eq!((request.id, request.version), (next, version));
+        assert!(!request.settings.ai_denoise.enabled);
+        assert!(request.ticket.is_none());
+    }
+}
