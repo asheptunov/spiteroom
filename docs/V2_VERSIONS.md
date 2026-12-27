@@ -51,9 +51,9 @@ you change such a helper, copy the old one into the 2.0 module.
 Small differences are a branch on `uses_v2_0` instead. See
 `render/preview_nr.rs`, `render/float_sharpen.rs` and `uses_scene_camera_tone`.
 
-Denoise works the same way in one respect: the brightness blend added in 2.1
-applies only if the edit has `ai_denoise.prior_manual`. A 2.0 edit never gets
-that value.
+AI Denoise is the exception. Its newer brightness blend applies to any edit that
+has `ai_denoise.prior_manual`, including V1 edits. A 2.0 edit never gets that
+value, so it keeps the blend of 0.6.0.
 
 ## Adding a version
 
@@ -70,9 +70,9 @@ that value.
 5. Add a row to the table at the top.
 
 An app that doesn't know a version refuses to load the edit, because rendering
-it differently would be worse. The catalog then doesn't open in that app. That
-affects someone who goes back to an older app after trying a new one, so say so
-in the release notes.
+it differently would be worse. A library that contains such an edit then fails to
+load in that app. This affects people who go back to an older app after trying a
+new one, so say so in the release notes.
 
 ## Reference renders
 
