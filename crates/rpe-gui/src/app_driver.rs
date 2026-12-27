@@ -2,6 +2,9 @@
 
 use super::*;
 
+#[path = "classic_grid.rs"]
+pub(crate) mod classic_grid;
+
 impl RpeApp {
     pub(crate) fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
@@ -172,8 +175,12 @@ impl RpeApp {
             }
         }
 
-        if self.session.module() == Module::Library && v2::enabled(ctx) {
-            v2_library::grid_keys::marks(self, ctx);
+        if self.session.module() == Module::Library {
+            if v2::enabled(ctx) {
+                v2_library::grid_keys::marks(self, ctx);
+            } else {
+                classic_grid::keys(self, ctx);
+            }
         }
 
         // Esc collapses a Library multi-selection back to the active photo.
