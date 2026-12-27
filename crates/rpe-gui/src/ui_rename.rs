@@ -32,12 +32,7 @@ impl Dialog {
         let label = ui.label("New name");
         let mut submitted = false;
         ui.horizontal(|ui| {
-            let edit = if v2::enabled(ui.ctx()) {
-                v2::field(ui, &mut self.text)
-            } else {
-                egui::TextEdit::singleline(&mut self.text)
-            };
-            let mut out = edit
+            let mut out = v2::field(ui, &mut self.text)
                 .id(ui.id().with("new photo name"))
                 .desired_width((ui.available_width() - 64.).max(80.))
                 .show(ui);

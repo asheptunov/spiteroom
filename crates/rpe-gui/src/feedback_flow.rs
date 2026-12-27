@@ -56,7 +56,6 @@ pub(crate) struct FeedbackFlow {
     /// The part of the app log that can go with a problem, as shown.
     log: Option<String>,
     log_read: bool,
-    log_shown: bool,
     phase: Phase,
     /// Something the person should read in the window.
     notice: Option<String>,
