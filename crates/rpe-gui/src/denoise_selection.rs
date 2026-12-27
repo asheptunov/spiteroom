@@ -8,7 +8,7 @@ pub(crate) fn button(app: &mut RpeApp, ui: &mut egui::Ui) -> bool {
     if ids.len() < 2 {
         return false;
     }
-    let help = "Enable AI Denoise on each selected photo. Edits are saved. Temporary results are kept until you close the catalog.";
+    let help = "Enable AI Denoise on each selected photo. Edits are saved. Completed results are saved locally when space allows.";
     if !ui
         .button("Denoise selected photos")
         .on_hover_text(help)
@@ -35,6 +35,11 @@ pub(crate) fn button(app: &mut RpeApp, ui: &mut egui::Ui) -> bool {
 }
 
 pub(crate) fn warnings(app: &mut RpeApp) {
+    let gate = develop_preview::denoise_gate(app.preview_state.preview());
+    gate.plates.disk.observe(
+        &app.session.catalog,
+        app.settings_flow.settings.denoise_unused_gib,
+    );
     if let Some(message) =
         develop_preview::background(app.preview_state.preview()).and_then(|q| q.take_warning())
     {
