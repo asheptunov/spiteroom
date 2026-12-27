@@ -6,6 +6,10 @@ SemVer with `vX.Y.Z` Git tags.
 
 ## Unreleased
 
+### Added
+
+- Updates: Read what’s new in an update before installing it, from the update notice or Settings.
+
 ### Changed
 
 - Develop: In V2, turning on Camera tone for a local profile now gives smoother highlights, deeper blacks in hazy photos, and white clouds where clipping turned them pink.
