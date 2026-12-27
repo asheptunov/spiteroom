@@ -70,7 +70,7 @@ fn late_field() -> (Harness<'static, Late>, Id) {
         move |ui, state: &mut Late| {
             if state.shown {
                 let mut text = String::new();
-                ui.add(egui::TextEdit::singleline(&mut text).id(id));
+                ui.add(crate::v2::field(ui, &mut text).id(id));
             }
             if std::mem::take(&mut state.request) {
                 ui.memory_mut(|m| m.request_focus(id));

@@ -54,7 +54,10 @@ pub(super) fn section(images: &mut Images, ui: &mut Ui) {
         ui.horizontal_wrapped(|ui| {
             let shot = ui
                 .add_enabled(room, Button::new("Add screenshot"))
-                .on_hover_text("Takes a picture of Spiteroom without the feedback window.");
+                .on_hover_text(
+                    "Takes a picture of Spiteroom without the feedback window. \
+                     It can show photos and names.",
+                );
             keyboard(images, Target::AddScreenshot, &shot);
             if shot.clicked() {
                 images.request = Some(Request::Screenshot);
@@ -86,6 +89,13 @@ pub(super) fn section(images: &mut Images, ui: &mut Ui) {
         });
     }
     previews(images, ui);
+    if images
+        .pictures
+        .iter()
+        .any(|p| p.image.role == ImageRole::Screenshot)
+    {
+        ui.weak("A screenshot can show photos and names.");
+    }
     for error in &images.errors {
         ui.colored_label(ui.visuals().warn_fg_color, error);
     }

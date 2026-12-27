@@ -556,8 +556,9 @@ fn a_problem_carries_the_log_exactly_as_shown() {
     write_log(dir.path(), "Develop edit saved.");
     let mut h = opened(flow(dir.path(), &server));
     fill(&mut h, "T", "D");
-    h.get_by_label_contains("the app log, the time");
-    press(&mut h, "Show log");
+    h.get_by_label_contains("receive this report, the app log and");
+    assert!(h.query_by_label("App log").is_none(), "closed at first");
+    press(&mut h, "What gets shared");
     let shown = h.get_by_role_and_label(Role::MultilineTextInput, "App log");
     let shown = shown.accesskit_node().value().unwrap();
     assert!(shown.starts_with("Classic UI, window "));
@@ -582,8 +583,7 @@ fn the_log_can_be_left_out_and_never_goes_with_a_suggestion() {
     let mut h = opened(flow(dir.path(), &server));
     fill(&mut h, "T", "D");
     press(&mut h, "Include the recent app log");
-    assert!(h.query_by_label("Show log").is_none());
-    assert!(h.query_by_label_contains("the app log, the time").is_none());
+    assert!(h.query_by_label_contains("the app log and").is_none());
     press(&mut h, "Send");
     until(&mut h, "sent", sent);
     assert_eq!(sent_log(&server), None);
@@ -592,7 +592,7 @@ fn the_log_can_be_left_out_and_never_goes_with_a_suggestion() {
     fill(&mut h, "T", "D");
     press(&mut h, "Suggestion");
     assert!(h.query_by_label("Include the recent app log").is_none());
-    assert!(h.query_by_label_contains("the app log, the time").is_none());
+    assert!(h.query_by_label_contains("the app log and").is_none());
     press(&mut h, "Send");
     until(&mut h, "sent", sent);
     assert_eq!(sent_log(&server), None);

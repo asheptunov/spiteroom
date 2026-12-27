@@ -2,4 +2,9 @@ disallowed-methods = [
   { path = "std::env::set_var", reason = "Do not mutate the running process environment; inject configuration or use Command::env for a child." },
   { path = "std::env::remove_var", reason = "Do not mutate the running process environment; inject configuration or use Command::env_remove for a child." },
   { path = "std::env::set_current_dir", reason = "Do not mutate the running process working directory; pass explicit paths or use Command::current_dir for a child." },
+  { path = "egui::TextEdit::singleline", reason = "Use v2::field or v2::text_area, which keep the text clear of New UI's rounded corners.", allow-invalid = true },
+  { path = "egui::TextEdit::multiline", reason = "Use v2::field or v2::text_area, which keep the text clear of New UI's rounded corners.", allow-invalid = true },
+  { path = "egui::Ui::text_edit_singleline", reason = "Use v2::field or v2::text_area, which keep the text clear of New UI's rounded corners.", allow-invalid = true },
+  { path = "egui::Ui::text_edit_multiline", reason = "Use v2::field or v2::text_area, which keep the text clear of New UI's rounded corners.", allow-invalid = true },
+  { path = "egui::Ui::code_editor", reason = "Use v2::field or v2::text_area, which keep the text clear of New UI's rounded corners.", allow-invalid = true },
 ]

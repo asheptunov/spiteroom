@@ -1,6 +1,6 @@
 //! The Send Feedback window, and the places that open it.
 
-use egui::{Context, Response, RichText, TextEdit, Ui};
+use egui::{Context, Response, RichText, Ui};
 
 use super::report::{self, Kind, Limited, DESCRIPTION_BYTES, EMAIL_BYTES, TITLE_BYTES};
 use super::{images_window, FeedbackFlow, Phase};
@@ -134,7 +134,7 @@ fn form(flow: &mut FeedbackFlow, ui: &mut Ui) {
         full: title_full,
     };
     let field = ui
-        .add(TextEdit::singleline(&mut title).desired_width(f32::INFINITY))
+        .add(v2::field(ui, &mut title).desired_width(f32::INFINITY))
         .labelled_by(label.id);
     if std::mem::take(&mut flow.focus) {
         field.request_focus();
@@ -152,7 +152,7 @@ fn form(flow: &mut FeedbackFlow, ui: &mut Ui) {
         .max_height(160.)
         .show(ui, |ui| {
             ui.add(
-                TextEdit::multiline(&mut description)
+                v2::text_area(ui, &mut description)
                     .desired_rows(6)
                     .desired_width(f32::INFINITY)
                     .hint_text(kind.hint()),
@@ -183,7 +183,7 @@ fn form(flow: &mut FeedbackFlow, ui: &mut Ui) {
             max: EMAIL_BYTES,
             full: email_full,
         };
-        ui.add(TextEdit::singleline(&mut email).desired_width(f32::INFINITY))
+        ui.add(v2::field(ui, &mut email).desired_width(f32::INFINITY))
             .labelled_by(label.id);
         room(
             ui,
@@ -193,44 +193,14 @@ fn form(flow: &mut FeedbackFlow, ui: &mut Ui) {
             *email_full,
         );
     }
-    if kind == Kind::Problem {
-        if let Some(log) = &flow.log {
-            app_log(ui, &mut flow.draft.with_log, &mut flow.log_shown, log);
-        }
+    if kind == Kind::Problem && flow.log.is_some() {
+        v2::toggle(ui, &mut flow.draft.with_log, "Include the recent app log").on_hover_text(
+            "The log lists what Spiteroom did, any errors and your graphics hardware. \
+             It helps find the cause. Photo names, folder names, email addresses and your \
+             user name are removed.",
+        );
     }
     disclosure(flow, ui);
-}
-
-fn app_log(ui: &mut Ui, include: &mut bool, shown: &mut bool, log: &str) {
-    v2::toggle(ui, include, "Include the recent app log").on_hover_text(
-        "The log lists what Spiteroom did, any errors and your graphics hardware. \
-         It helps find the cause.",
-    );
-    if !*include {
-        return;
-    }
-    ui.weak(
-        "Photo names, folder names, email addresses and your user name are removed from the log.",
-    );
-    let label = if *shown { "Hide log" } else { "Show log" };
-    if ui.button(label).clicked() {
-        *shown = !*shown;
-    }
-    if *shown {
-        let label = ui.label("App log");
-        egui::ScrollArea::vertical()
-            .id_salt("feedback log")
-            .max_height(160.)
-            .show(ui, |ui| {
-                let mut text = log;
-                ui.add(
-                    TextEdit::multiline(&mut text)
-                        .font(egui::TextStyle::Monospace)
-                        .desired_width(f32::INFINITY),
-                )
-                .labelled_by(label.id);
-            });
-    }
 }
 
 /// Say how much room is left once it starts to matter.
@@ -245,21 +215,26 @@ fn room(ui: &mut Ui, field: &str, text: &str, max: usize, left_out: bool) {
     }
 }
 
+/// One line that is always there, and the details for whoever wants them.
 fn disclosure(flow: &FeedbackFlow, ui: &mut Ui) {
-    let build = flow.config.as_ref().map_or("", |c| c.build_sha.as_str());
+    let log = flow.log.as_deref().filter(|_| flow.draft.sends_log());
+    let images = !flow.images.pictures.is_empty();
     ui.add_space(8.);
-    ui.label(RichText::new("What gets shared").strong());
-    let log = flow.draft.sends_log() && flow.log.is_some();
     ui.label(format!(
-        "Spiteroom's developer will receive what you enter above, {}{}the time, a random \
-         report number and these details:",
-        if flow.images.pictures.is_empty() {
-            ""
-        } else {
-            "your images, "
-        },
-        if log { "the app log, " } else { "" }
+        "Spiteroom's developer will receive this report{} and some app details.",
+        match (images, log.is_some()) {
+            (true, true) => ", your images, the app log",
+            (true, false) => ", your images",
+            (false, true) => ", the app log",
+            (false, false) => "",
+        }
     ));
+    v2::section(ui, "What gets shared", false, |ui| shared(flow, log, ui));
+}
+
+fn shared(flow: &FeedbackFlow, log: Option<&str>, ui: &mut Ui) {
+    let build = flow.config.as_ref().map_or("", |c| c.build_sha.as_str());
+    ui.label("What you enter above, the time, a random report number and these details:");
     egui::Grid::new("feedback details")
         .num_columns(2)
         .spacing([16., 4.])
@@ -275,13 +250,23 @@ fn disclosure(flow: &FeedbackFlow, ui: &mut Ui) {
                 ui.end_row();
             }
         });
-    if flow.images.shown() {
-        let too = if flow.images.pictures.is_empty() {
-            "Images you add are sent too. "
-        } else {
-            ""
-        };
-        ui.label(format!("{too}A screenshot can show photos and names."));
+    if let Some(mut text) = log {
+        let label = ui.label("App log");
+        egui::ScrollArea::vertical()
+            .id_salt("feedback log")
+            .max_height(160.)
+            .show(ui, |ui| {
+                ui.add(
+                    v2::text_area(ui, &mut text)
+                        .font(egui::TextStyle::Monospace)
+                        .desired_width(f32::INFINITY),
+                )
+                .labelled_by(label.id);
+            });
+        ui.weak(
+            "Photo names, folder names, email addresses and your user name are removed \
+             from the log.",
+        );
     }
     ui.label("The report is deleted after 30 days. Backup copies expire later.");
 }
