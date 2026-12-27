@@ -321,9 +321,9 @@ tearing down a lane. The invariants:
   `~/.cache/rpe-target-<lane>` (the exact `rpe-target-*` prefix under `~/.cache`
   is required so `scripts/reap-lanes.sh` can reclaim the cache when the lane
   finishes — never invent ad-hoc cache names outside `~/.cache/rpe-target-*`),
-  `jobs = 6`, and (if you use sccache) `rustc-wrapper`. A lane config shadows
-  the repo-root one entirely — cargo does not merge `[build]` tables — so a
-  lane that sets only `target-dir` silently loses the cache. The file is
+  and `jobs = 6`. sccache needs no line here: `scripts/setup-sccache.sh` turns
+  it on in the main checkout's config, and cargo merges that into every lane
+  under `.claude/worktrees/`. The file is
   gitignored, so lane tuning never lands in a PR.
 - **Check free disk before creating a lane**, not at first build:
   `rpe_require_free_space "lane-create" "$((RPE_DISK_RESERVE_GB + RPE_DISK_LANE_BUDGET_GB))"`

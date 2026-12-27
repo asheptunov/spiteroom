@@ -169,9 +169,9 @@ config:
 include = ["aliases.toml"]
 ```
 
-Add the `[build]` sccache wrapper to the same file if you use it. Worktree lanes
-inherit the aliases automatically: `[alias]` merges across cargo's config
-walk-up, unlike `[build]`, which the nearest file shadows outright.
+`scripts/setup-sccache.sh` creates this file for you, along with the build cache
+settings below. Worktree lanes inherit everything in it: cargo merges config files
+from parent folders key by key.
 
 To reproduce the full CI suite on your machine — for when hosted CI is
 unavailable, or to catch platform-specific failures that hosted CI can't (it
@@ -199,51 +199,41 @@ for details (fixture fetch, required tools, and the PR-gate reproduction).
 ### Build cache (sccache) — recommended per-machine setup
 
 Every worktree lane has its own `target-dir` (see **Parallel / agent work**), so
-a fresh lane starts with a cold cache and rebuilds every dependency from
-scratch — tens of minutes on slower machines. [sccache](https://github.com/mozilla/sccache)
-fixes this: a machine-wide, content-addressed compile cache shared by all lanes.
-Dependency compilations become cache hits in any new lane; only your workspace
-crates (which use incremental compilation) build for real. The cache is
-per-machine and per-target-triple — it does not sync between your Windows and
-macOS machines.
-
-One-time setup:
+a fresh lane compiles every dependency from scratch.
+[sccache](https://github.com/mozilla/sccache) stores compiled crates once per
+machine, and every lane reuses them. Set it up once, from any checkout:
 
 ```bash
-cargo install sccache --locked        # or: brew install sccache (macOS)
-
-# Cap the cache (default 10G). Windows: setx SCCACHE_CACHE_SIZE 20G
-# macOS/Linux: export SCCACHE_CACHE_SIZE=20G in your shell profile.
+scripts/setup-sccache.sh
 ```
 
-Then point cargo at it in the **repo-root** `.cargo/config.toml` (gitignored —
-do not commit it, and do not put it in `~/.cargo`, where it would affect
-unrelated projects):
+It installs a pinned sccache and writes the settings to the main checkout's
+`.cargo/config.toml` (gitignored). That covers the main checkout and every
+worktree inside it, such as `.claude/worktrees/`. If you already have that file,
+the script prints the settings for you to merge instead. A worktree somewhere else
+needs the same settings in its own `.cargo/config.toml`.
 
-```toml
-[build]
-rustc-wrapper = "sccache"
-```
+What to expect:
 
-This root config covers builds run from the main checkout. **It does *not*
-reach worktree lanes:** each lane writes its own `.cargo/config.toml` (for a
-per-lane `target-dir`), and cargo uses the *nearest* config in its walk-up
-without merging `[build]` tables across files — so a lane's config shadows the
-root's wrapper entirely. Lanes must restate `rustc-wrapper = "sccache"` in their
-own config; the lane template in `docs/parallel-lanes.md` (**Create a
-lane**) already does this. Without it, every new lane cold-builds all
-dependencies and `--show-stats` won't move for lane builds.
+- A second fresh lane at the same commit reused 639 of 640 cacheable compiles, and
+  `scripts/ci-local.sh arch lint parity` took 6m 41s instead of 9m 45s (i9-12900H,
+  Windows, 2026-12-27, with some other work running).
+- It helps new lanes, not everyday edits. Cargo already reuses a lane's own builds.
+- Programs, tests, and clippy on our own crates are never cached.
+- Turning it on or off does not force a rebuild.
+- The cache lives in `~/.cache/sccache` and stops growing at 20 GB.
 
-Caveat: cargo resolves the wrapper by name per invocation, and a missing
-wrapper binary fails the build outright. If a config is shared by another build
-environment (e.g. a WSL config redirecting `target-dir` off the 9p mount) where
-sccache isn't installed, install it there too or drop the wrapper line from that
-config.
+`sccache --show-stats` shows hit rates once `SCCACHE_DIR` points at that folder.
 
-`sccache --show-stats` shows hit rates. Enabling the wrapper changes cargo's
-fingerprints, so the first build after setup is a full (cache-populating)
-rebuild — expected, one-time. Hosted/self-hosted CI checkouts don't have the
-untracked config file and are unaffected.
+**Keep the `SCCACHE_BASEDIRS_VERBATIM_ENV_DEPS` setting.** Our own crates are shared
+between lanes too, and some test code contains the path of the worktree it was
+compiled in. This setting keeps those crates separate, so a test never reads
+another lane's files.
+
+The config names the program by its full path. If another environment reads the
+same checkout, such as WSL reading a Windows one, that path will not exist there
+and every build will fail. Set `CARGO_BUILD_RUSTC_WRAPPER=` (empty) in that
+environment.
 
 ### Self-updating dev app (macOS)
 
