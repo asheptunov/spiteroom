@@ -327,7 +327,8 @@ Use the release workflow's manual dispatch before the first real tag release:
    ```
 
    If that commit has no run, start one with `gh workflow run ci.yml --ref main`
-   and wait for it. A green run on an earlier commit doesn't count.
+   and wait for it. If the run failed, fix `main` first and don't tag. A green run
+   on an earlier commit doesn't count.
 7. Create and push the tag:
 
    ```powershell
