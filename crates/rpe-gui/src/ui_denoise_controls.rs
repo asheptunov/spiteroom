@@ -9,6 +9,7 @@ pub(super) fn show(app: &mut RpeApp, ui: &mut egui::Ui, fine: bool) -> (DenoiseS
     let mut controls = |ui: &mut egui::Ui| {
         let default = app.settings_flow.settings.ai_denoise_amount.clamp(1., 100.);
         let mut enabled = app.develop.working().ai_denoise.enabled;
+        let gate = crate::develop_preview::denoise_gate(app.preview_state.preview());
         let w = app.develop.working_mut();
         let mut edited = false;
         ui.separator();
@@ -68,7 +69,6 @@ pub(super) fn show(app: &mut RpeApp, ui: &mut egui::Ui, fine: bool) -> (DenoiseS
             denoise_preview::controls(ui, &denoise_status);
         }
         let mut download_denoise = first_download(retry_denoise, installed);
-        let mut acceleration = false;
         if let Some((caption, download)) =
             action(&denoise_status, installed).filter(|(label, _)| !gallery || *label != "Download")
         {
@@ -84,7 +84,6 @@ pub(super) fn show(app: &mut RpeApp, ui: &mut egui::Ui, fine: bool) -> (DenoiseS
             )
             .clicked()
             {
-                acceleration = matches!(&denoise_status, DenoiseStatus::Unavailable(e) if e.download==Some(crate::denoise_job::Download::Acceleration));
                 download_denoise = download;
                 retry_denoise = !download;
             }
@@ -96,10 +95,7 @@ pub(super) fn show(app: &mut RpeApp, ui: &mut egui::Ui, fine: bool) -> (DenoiseS
                 w.ai_denoise.set_amount(default);
             }
         }
-        if installed {
-            acceleration |= denoise_preview::acceleration_download(ui, &denoise_status);
-        }
-        download_denoise |= acceleration;
+        crate::denoise_gate::acceleration::controls(ui, &gate, &denoise_status);
         let cancel_denoise = !gallery
             && denoise_preview::running(&denoise_status)
             && ui
@@ -124,11 +120,9 @@ pub(super) fn show(app: &mut RpeApp, ui: &mut egui::Ui, fine: bool) -> (DenoiseS
         if retry_denoise || download_denoise {
             queue_denoise(
                 app,
-                DenoiseAction::Retry(if acceleration {
-                    Some(crate::denoise_job::Download::Acceleration)
-                } else {
-                    download_denoise.then_some(crate::denoise_job::Download::Model)
-                }),
+                DenoiseAction::Retry(
+                    download_denoise.then_some(crate::denoise_job::Download::Model),
+                ),
             );
         }
         if cancel_denoise || (response.changed() && !enabled) {

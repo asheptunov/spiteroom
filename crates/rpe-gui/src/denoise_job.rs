@@ -58,7 +58,6 @@ pub(crate) use export::{export_plate, ExportInput};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Download {
     Model,
-    Acceleration,
 }
 
 pub(super) struct DenoiseCache {

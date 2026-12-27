@@ -190,29 +190,6 @@ pub(crate) fn controls(ui: &mut egui::Ui, status: &DenoiseStatus) {
     }
 }
 
-pub(crate) fn acceleration_download(ui: &mut egui::Ui, denoise_status: &DenoiseStatus) -> bool {
-    if !running(denoise_status)
-        && rpe_ai::rtx_store::eligible()
-        && !rpe_ai::rtx_store::present(&crate::app_paths::denoise_models_dir())
-        && !matches!(
-            denoise_status,
-            DenoiseStatus::NeedsDownload
-                | DenoiseStatus::Downloading { .. }
-                | DenoiseStatus::Unavailable(_)
-        )
-    {
-        ui.small("Download the optional NVIDIA runtime (120 MB) to speed up noise reduction.");
-        ui.hyperlink_to(
-            "NVIDIA runtime terms",
-            "https://docs.nvidia.com/deeplearning/tensorrt-rtx/latest/reference/sla.html",
-        );
-        return ui
-            .button("Agree and download NVIDIA acceleration")
-            .clicked();
-    }
-    false
-}
-
 pub(crate) fn running(status: &DenoiseStatus) -> bool {
     matches!(
         status,
