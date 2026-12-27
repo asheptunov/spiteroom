@@ -1,10 +1,13 @@
 # Recover fine detail
 
-Choose **Develop → Detail → Recover fine detail** on a V2 Bayer or X-Trans
-RAW photo to try edge-aware reconstruction (#497). Compare fine edges at
+**Use V2** turns on edge-aware reconstruction for Bayer and X-Trans RAW
+photos (#497), and new V2 edits have no switch for it. To compare without it,
+run `rpe develop set ID --recover-fine-detail false`. Compare fine edges at
 100% zoom. Look for false color in repeating fabric and softened textures
-in dark areas. The choice is saved per edit and can be undone. Resetting
-Detail turns it off.
+in dark areas.
+
+Photos edited in 0.6.0 keep their choice and the switch under **Develop →
+Detail → Recover fine detail**. Resetting Detail turns it off for them.
 
 When you enable AI Denoise on a Bayer or X-Trans RAW, Spiteroom recovers
 fine detail automatically in both V1 and V2. The process version stays the
@@ -13,10 +16,11 @@ Denoise restores your manual choice. Existing AI edits keep their original
 reconstruction until you turn Denoise off and on again. Unsupported sensor
 layouts use standard reconstruction.
 
-Without either option, the default stays Malvar–He–Cutler for Bayer and a centered 6×6 color
-average for X-Trans at full resolution. Older V1 and V2 edits retain their
-existing previews and exports. The first preview after enabling the option
-can take longer because it reconstructs individual sensor samples.
+With both options off, reconstruction uses Malvar–He–Cutler for Bayer and a
+centered 6×6 color average for X-Trans at full resolution. V1 edits and V2
+edits from 0.6.0 keep their existing previews and exports. The first preview
+with either option on takes longer because it reconstructs individual sensor
+samples.
 
 With **Recover fine detail** on, samples below the camera's per-site black
 level stay signed during reconstruction and preview reduction. This lets
@@ -78,6 +82,12 @@ cheaper block average. Settled fit previews average reconstructed linear
 camera RGB in bands of up to 32 sensor rows before applying preview edits.
 This uses an extra RGB strip per worker without a native-resolution image
 or native denoise planes. Exposure and tone drags reuse the finished head.
+
+The settled pass takes seconds on a large RAW. For sensors of at least four
+million samples, `develop_preview_quick.rs` therefore shows a fit picture with
+standard reconstruction first. A photo opened at 1:1 uses standard
+reconstruction for the reduced picture around the 1:1 window, which feeds the
+histogram and appears while panning. The window itself is always edge-aware.
 
 All strips share the sample offsets for one sensor pattern and row stride.
 On X-Trans, two opposite corners inside the rectangular render area guarantee

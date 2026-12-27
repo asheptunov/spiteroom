@@ -17,6 +17,7 @@ mod signed;
 #[path = "demosaic/xtrans_guide.rs"]
 mod xtrans_guide;
 
+use rpe_core::test_support::plain_v2;
 use rpe_core::{
     color, micro, render::demosaic, test_support::XTRANS, AiPlate, CpuRenderer, DecodedRaw,
     DevelopSettings, Mask, MaskGeometry, RangeMask, RenderParams, Renderer, WorkingImage,
@@ -82,7 +83,7 @@ fn feather(x: usize, y: usize) -> Rgb {
 
 fn selected() -> DevelopSettings {
     let mut s = DevelopSettings::default();
-    s.upgrade_process();
+    plain_v2(&mut s);
     s.edge_demosaic = true;
     s
 }
@@ -139,7 +140,7 @@ fn old_edits_unsupported_sensors_and_ai_keep_standard_mosaics() {
     assert!(!edit.uses_edge_demosaic());
     assert!(standard.matches_demosaic(&raw, &edit));
     let mut off = DevelopSettings::from_json(&v1).unwrap();
-    off.upgrade_process();
+    plain_v2(&mut off);
     assert!(!off.to_json().unwrap().contains("edge_demosaic"));
     let mut s = selected();
     assert_eq!(
@@ -731,7 +732,7 @@ fn bayer_nyquist_moire_suppression_preserves_vivid_edges_and_crop_identity() {
     let cpu = CpuRenderer::default();
     let render_with = |color_nr: f32, win: (usize, usize, usize, usize)| {
         let mut s = DevelopSettings::default();
-        s.upgrade_process();
+        plain_v2(&mut s);
         s.signed_color_guide = true;
         s.set_edge_demosaic(true);
         s.float_sharpen = true;

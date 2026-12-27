@@ -176,7 +176,7 @@ the default uses the reported pattern. Its reconstruction depends on
   to a full pattern period for non-Bayer sensors so every color is covered).
   This is also the fast proxy shown while a larger render is pending.
 
-V2 offers [Recover fine detail](../docs/demosaic.md) for Bayer and X-Trans.
+V2 uses [Recover fine detail](../docs/demosaic.md) for Bayer and X-Trans.
 It reconstructs green along edges and interpolates color differences from
 nearby samples. A settled fit preview averages these same linear RGB values
 in bounded strips. AI denoise temporarily uses the standard reconstruction
@@ -219,7 +219,7 @@ Precision is on, not a version of it.
 
 ### Adaptive tone
 
-V2 also offers [Adaptive tone](../docs/scene-tone.md). After noise reduction
+V2 also uses [Adaptive tone](../docs/scene-tone.md). After noise reduction
 the renderer can reconstruct saturated sensor channels and apply a
 frame-relative linear gain. This applies to local adjustments and global
 edits, including pixel-derived mask coverage. Adaptive tone revisions V4
@@ -685,7 +685,8 @@ the positive slider strength through +50 and gradually restores full
 strength at +100. Near full saturation, a polynomial matches the weight
 and slope at the transition and reaches zero with finite slope. The
 transition widens as the gain rises to limit jumps near black.
-The photo and each mask store their own choice. Older edits default to off.
+Photos edited in 0.6.0 store a choice for the photo and for each mask, off by
+default. In newer V2 edits it is on, and masks follow the photo.
 Use `develop set ID --smooth-vibrance true` for the photo in the CLI.
 
 **Color Grading** runs next, still in display-referred space. Smoothstep

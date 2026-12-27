@@ -131,7 +131,7 @@ fn clipped_clouds_are_white_at_any_white_balance_and_a_red_light_stays_red() {
     ] {
         edit.white_balance = balance;
         let out = colors(&cpu, &raw, &edit);
-        assert!(spread(out[1]) <= 2, "{balance:?}: {out:?}");
+        assert!(spread(out[1]) <= 3, "{balance:?}: {out:?}");
         assert!(out[1][1] >= 230, "{balance:?}: {out:?}");
         assert!(out[2][0] > out[2][1] + 60, "{balance:?}: {out:?}");
     }

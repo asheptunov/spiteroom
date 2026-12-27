@@ -1,4 +1,5 @@
 //! Synthetic bright colors, including an X-Trans plateau with a clipped green.
+use rpe_core::test_support::plain_v2;
 use rpe_core::{
     color, develop::uses_fixed_recovery, render::viewport, test_support::XTRANS,
     AdaptiveToneVersion as Rev, CpuRenderer, DecodedRaw, DevelopSettings, Mask, MaskGeometry,
@@ -7,7 +8,7 @@ use rpe_core::{
 
 fn adaptive() -> DevelopSettings {
     let mut edit = DevelopSettings::default();
-    assert!(edit.upgrade_process());
+    assert!(plain_v2(&mut edit));
     edit.set_adaptive_tone(true);
     assert_eq!(edit.adaptive_tone_version, Rev::LocalContrastV13);
     edit
@@ -17,7 +18,7 @@ fn adaptive() -> DevelopSettings {
 fn repair_is_explicit_and_only_available_for_current_adaptive_tone() {
     let mut edit = DevelopSettings::default();
     assert!(!edit.set_fixed_recovery(true));
-    edit.upgrade_process();
+    plain_v2(&mut edit);
     assert!(!edit.set_fixed_recovery(true));
     edit.set_adaptive_tone(true);
     for version in [
@@ -65,7 +66,7 @@ fn repair_is_explicit_and_only_available_for_current_adaptive_tone() {
         assert!(DevelopSettings::from_json(&serde_json::to_string(&bad).unwrap()).is_err());
     }
     replay.reset();
-    assert_eq!(replay.adaptive_tone_version, Rev::Global);
+    assert_eq!(replay.adaptive_tone_version, Rev::FixedRecoveryV13);
     edit.set_fixed_recovery(true);
     edit.set_adaptive_tone(false);
     assert_eq!(edit.adaptive_tone_version, Rev::Global);

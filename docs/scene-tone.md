@@ -1,7 +1,10 @@
 # Compare scene-relative tone response (#492)
 
-In Develop, choose **Use V2** above Profile and enable **Adaptive tone**
-below Exposure. Newly enabled edits keep more local contrast when lifting
+**Use V2** turns on Adaptive tone and Reduce highlight casts, and new V2
+edits have no switch for either. The switches described below appear on photos
+edited in 0.6.0. For newer edits, use the `rpe develop set` options.
+
+Newly enabled edits keep more local contrast when lifting
 shadows and recovering highlights. Older edits with Adaptive tone already
 enabled keep their original response. To try the new response on one of
 those edits, turn Adaptive tone off and back on. Undo both changes to

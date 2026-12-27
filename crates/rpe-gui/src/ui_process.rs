@@ -2,7 +2,7 @@
 //! stage it as a live edit: record_history would retry a failed save.
 use crate::{egui, v2, DevelopVersionId, Module, RpeApp};
 use egui::{Context, Id, Ui};
-use rpe_core::ProcessVersion;
+use rpe_core::{develop::offers_v2_switch, ProcessVersion};
 
 #[path = "ui_v2_invite.rs"]
 pub(crate) mod invite;
@@ -47,10 +47,11 @@ fn switched(ctx: &Context) -> String {
     )
 }
 
-const HELP: &str = "Review V2 noise reduction, DNG brightness and local camera profiles.";
+const HELP: &str = "See what V2 changes before you switch this photo.";
 
 pub(crate) fn recover_detail(app: &mut RpeApp, ui: &mut Ui) -> bool {
-    if app.develop.working().process_version != ProcessVersion::V2 {
+    let w = app.develop.working();
+    if !offers_v2_switch(w, w.edge_demosaic) {
         return false;
     }
     let supported = app
@@ -69,11 +70,12 @@ pub(crate) fn recover_detail(app: &mut RpeApp, ui: &mut Ui) -> bool {
     } else {
         "Rebuild fine edges from the original RAW samples. The first preview can take longer."
     };
-    let mut enabled = if ai {
-        supported && detail
-    } else {
-        app.develop.working().edge_demosaic
-    };
+    let mut enabled = supported
+        && if ai {
+            detail
+        } else {
+            app.develop.working().edge_demosaic
+        };
     let label = "Recover fine detail";
     let available = supported && !ai;
     if !available && v2::enabled(ui.ctx()) {
@@ -101,14 +103,8 @@ pub(crate) fn recover_detail(app: &mut RpeApp, ui: &mut Ui) -> bool {
     v2::help(response, help).changed()
 }
 
-fn process_toggle(
-    ui: &mut Ui,
-    version: ProcessVersion,
-    value: &mut bool,
-    label: &str,
-    help: &str,
-) -> bool {
-    if version != ProcessVersion::V2 {
+fn process_toggle(ui: &mut Ui, offered: bool, value: &mut bool, label: &str, help: &str) -> bool {
+    if !offered {
         return false;
     }
     let response = v2::toggle(ui, value, label);
@@ -125,10 +121,17 @@ pub(crate) fn smooth_vibrance(ui: &mut Ui, enabled: &mut bool) -> bool {
     v2::help(v2::toggle(ui, enabled, "Smooth Vibrance"), VIBRANCE_HELP).changed()
 }
 
+/// The photo's own Smooth Vibrance switch, for edits that still have one.
+pub(crate) fn photo_vibrance(ui: &mut Ui, settings: &mut rpe_core::DevelopSettings) -> bool {
+    rpe_core::develop::supports_smooth_vibrance(settings)
+        && offers_v2_switch(settings, settings.smooth_vibrance)
+        && smooth_vibrance(ui, &mut settings.smooth_vibrance)
+}
+
 pub(crate) fn precision_sharpening(ui: &mut Ui, settings: &mut rpe_core::DevelopSettings) -> bool {
     process_toggle(
         ui,
-        settings.process_version,
+        offers_v2_switch(settings, settings.float_sharpen),
         &mut settings.float_sharpen,
         "Precision sharpening",
         "Sharpen fine texture in the photo and masks while limiting halos around edges.",
@@ -139,7 +142,7 @@ pub(crate) fn adaptive_dehaze(ui: &mut Ui, settings: &mut rpe_core::DevelopSetti
     let mut enabled = settings.spatial_dehaze;
     let changed = process_toggle(
         ui,
-        settings.process_version,
+        offers_v2_switch(settings, enabled),
         &mut enabled,
         "Adaptive Dehaze",
         "Adjust Dehaze to the amount of haze in each area of the photo, including inside masks.",
@@ -154,7 +157,7 @@ pub(crate) fn controls(app: &mut RpeApp, ui: &mut Ui) {
     ui.horizontal(|ui| {
         match app.develop.working().process_version {
             ProcessVersion::V2 => {
-                let help = "Use V2 noise reduction, DNG brightness and local camera profiles.";
+                let help = "Use newer color, noise and detail processing on this photo.";
                 ui.label("Processing").on_hover_text(help);
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     ui.label("V2").on_hover_text(help);
@@ -202,7 +205,7 @@ fn explanation(ui: &mut Ui, prompt: &Prompt) {
     ui.label(
         "Switch only this version of the current photo to V2 without changing the slider values.",
     );
-    ui.label("V2 changes how manual noise reduction preserves detail. Some DNG photos may look brighter or darker.");
+    ui.label("V2 shows more fine detail and changes how the light, color and noise sliders work. Some DNG photos may look brighter or darker.");
     ui.label("You can also import DCP camera profiles.");
     if prompt.first_save {
         ui.add_space(8.);

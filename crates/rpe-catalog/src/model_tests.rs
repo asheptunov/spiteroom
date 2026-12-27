@@ -1,4 +1,5 @@
 use super::*;
+use rpe_core::test_support::plain_v2;
 use rpe_core::{Crop, Mask, MaskGeometry, Orientation, Profile, WhiteBalance};
 
 #[test]
@@ -98,7 +99,7 @@ fn explicit_actions_have_stable_truthful_labels() {
 #[test]
 fn float_sharpen_history_describes_both_states() {
     let mut off = DevelopSettings::default();
-    off.upgrade_process();
+    plain_v2(&mut off);
     let on = DevelopSettings {
         float_sharpen: true,
         ..off.clone()
@@ -241,4 +242,20 @@ fn auto_labels_every_single_field_and_uses_generic_for_compound_changes() {
             "Develop adjustments changed".to_string()
         )
     );
+}
+
+#[test]
+fn switching_to_v2_is_named_as_one_change() {
+    let v1 = DevelopSettings::default();
+    let mut v2 = v1.clone();
+    v2.upgrade_process();
+    for (from, to, label) in [
+        (&v1, &v2, "Rendering process changed to V2"),
+        (&v2, &v1, "Rendering process changed to V1"),
+    ] {
+        assert_eq!(
+            DevelopAction::Auto.describe(from, to),
+            ("process_version", label.to_owned())
+        );
+    }
 }

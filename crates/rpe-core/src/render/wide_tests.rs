@@ -1,5 +1,6 @@
 use super::super::tests::synth_raw;
 use super::*;
+use crate::test_support::plain_v2;
 
 fn fixture() -> (CpuRenderer, DecodedRaw, WorkingImage, DevelopSettings) {
     let raw = synth_raw(64, 48, 4095, [1.; 4], None, |x, y| {
@@ -229,7 +230,7 @@ fn rejects_unsupported_edits_and_honors_cancellation() {
 #[test]
 fn rejects_unavailable_profiles_and_unimplemented_passes() {
     let (cpu, raw, head, mut settings) = fixture();
-    settings.upgrade_process();
+    plain_v2(&mut settings);
     let check = |s: &DevelopSettings, space| render_working(&cpu, &head, &raw, s, space, None);
     settings.profile = Profile::Dcp(crate::dcp::ProfileId::from_sha256([1; 32]));
     assert!(check(&settings, WIDE).is_err());
@@ -254,7 +255,7 @@ fn rejects_unavailable_profiles_and_unimplemented_passes() {
 #[test]
 fn changed_reconstruction_rebuilds_the_head_before_applying_adaptive_tone() {
     let (cpu, raw, head, mut settings) = fixture();
-    settings.upgrade_process();
+    plain_v2(&mut settings);
     settings.edge_demosaic = true;
     settings.adaptive_tone = true;
     settings.highlights = -80.;

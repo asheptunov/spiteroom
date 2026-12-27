@@ -1,5 +1,6 @@
 //! Reference colors for V1, V2 Linear and the separate wide-gamut comparisons.
 
+use rpe_core::test_support::plain_v2;
 use rpe_core::{
     color::{self, mat3_apply, WorkingSpace},
     render::wide,
@@ -252,7 +253,7 @@ fn calibrated_camera_is_an_explicit_per_call_v2_trial() {
     let legacy = standard(&edit);
     assert!(render(&edit).is_err());
     assert_eq!(legacy, standard(&edit));
-    edit.upgrade_process();
+    plain_v2(&mut edit);
     let baseline = standard(&edit);
     let scalar = wide::render_working(&cpu, &head, &raw, &edit, WIDE, None)
         .unwrap()
@@ -299,7 +300,7 @@ fn calibrated_camera_trial_rejects_unsupported_edits_and_honors_cancellation() {
     let cpu = CpuRenderer::default();
     let raw = bayer_colorchecker();
     let mut edit = DevelopSettings::default();
-    edit.upgrade_process();
+    plain_v2(&mut edit);
     let head = cpu
         .working_image_for_settings(&raw, &RenderParams::full(), &edit, None)
         .unwrap();
@@ -467,7 +468,7 @@ fn wide_linear_uses_the_selected_space_only_for_opted_in_v2_linear_edits() {
     let legacy = render(&s);
     assert!(!s.set_working_space(WIDE));
     assert_eq!(legacy, render(&s));
-    s.upgrade_process();
+    plain_v2(&mut s);
     let ordinary = render(&s);
     assert_eq!(ordinary, legacy);
     assert!(s.set_working_space(WIDE));

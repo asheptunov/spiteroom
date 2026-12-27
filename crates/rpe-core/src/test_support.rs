@@ -364,6 +364,22 @@ fn dcp_pair_with_white(white: TestWhite, mosaic: (u32, u32, &[u16])) -> (Vec<u8>
     (raw.into_inner(), bytes)
 }
 
+/// Switch an edit to V2 for a test that studies one filter. Like
+/// `upgrade_process`, with every improvement in `v2_options` off.
+pub fn plain_v2(edit: &mut DevelopSettings) -> bool {
+    let upgraded = edit.upgrade_process();
+    if upgraded {
+        crate::develop::keep_v2_options(edit, &DevelopSettings::default());
+    }
+    upgraded
+}
+
+/// Make an edit as 0.6.0 did, with a switch for each of those improvements.
+pub fn saved_in_v2_0(edit: &mut DevelopSettings) {
+    plain_v2(edit);
+    edit.v2_minor = crate::develop::V2Minor::V2_0;
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

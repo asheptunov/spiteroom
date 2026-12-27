@@ -2,6 +2,7 @@
 use super::tests::{synth_raw, XTRANS};
 use super::*;
 use crate::develop::{LocalAdjustments, MaskGeometry};
+use crate::test_support::{plain_v2, saved_in_v2_0};
 
 fn adjust(sat: f32, vib: f32, smooth: bool) -> ColorAdjust {
     ColorAdjust::from_sliders(
@@ -113,7 +114,7 @@ fn widening_the_transition_keeps_slider_strength_ordered() {
 #[test]
 fn absent_flags_are_legacy_and_different_profiles_suspend_the_choice() {
     let mut edit = DevelopSettings::default();
-    edit.upgrade_process();
+    plain_v2(&mut edit);
     edit.vibrance = 50.;
     let mut mask = Mask::from_geometry(MaskGeometry::Rect {
         min: [0.; 2],
@@ -177,7 +178,7 @@ fn independent_mask_and_photo_choices_survive_preview_zoom_and_export() {
         raw.metadata.black_levels = vec![0.; n * n];
         raw.metadata.color_matrix = color::invert3(&color::SRGB_TO_XYZ_D65).unwrap();
         let mut edit = DevelopSettings::default();
-        edit.upgrade_process();
+        saved_in_v2_0(&mut edit);
         edit.sharpen.amount = 0.;
         edit.color_nr = 0.;
         edit.vibrance = 40.;

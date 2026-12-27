@@ -1,6 +1,7 @@
 use super::smoke_helpers::*;
 use super::*;
 use rpe_catalog::{Catalog, Module};
+use rpe_core::test_support::saved_in_v2_0;
 use rpe_core::DevelopSettings;
 
 /// #427: entering Develop used to decode a thumbnail for every visible photo
@@ -419,7 +420,7 @@ fn edge_demosaic_keyboard_click_and_undo_cover_both_interfaces() {
         h.set_size(egui::vec2(width, 1100.));
         h.run();
         assert!(h.query_by_label(label).is_none());
-        h.state_mut().develop.working_mut().upgrade_process();
+        saved_in_v2_0(h.state_mut().develop.working_mut());
         h.state_mut().commit_edit();
         h.run();
         h.get_by_label(label).focus();
@@ -925,7 +926,7 @@ fn float_sharpen_is_a_keyboard_accessible_and_undoable_v2_choice() {
         h.set_size(egui::vec2(width, 1100.));
         h.run();
         assert!(h.query_by_label(label).is_none());
-        h.state_mut().develop.working_mut().upgrade_process();
+        saved_in_v2_0(h.state_mut().develop.working_mut());
         h.state_mut().commit_edit();
         h.run();
         h.get_by_label(label).focus();

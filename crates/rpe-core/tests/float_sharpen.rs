@@ -1,5 +1,6 @@
 //! Synthetic, repeatable sharpening checks. Run with --nocapture to see
 //! edge slope, halo, noise and ramp errors in display code values.
+use rpe_core::test_support::plain_v2;
 use rpe_core::{
     color, export, CpuRenderer, DecodedRaw, DevelopSettings, ExportFormat, LocalAdjustments, Mask,
     MaskComponent, MaskGeometry, ProcessVersion, Profile, RenderParams, RenderedImage, Renderer,
@@ -394,7 +395,7 @@ fn upgraded_byte_sharpening_rounds_without_creating_clipped_channels() {
     });
     raw.metadata.wb_coeffs = [1.15, 1., 1.05, 1.];
     let mut edit = DevelopSettings::default();
-    assert!(edit.upgrade_process());
+    assert!(plain_v2(&mut edit));
     edit.set_profile(Profile::Linear);
     edit.color_nr = 0.;
     let head = cpu
@@ -410,7 +411,7 @@ fn upgraded_byte_sharpening_rounds_without_creating_clipped_channels() {
     let saved = old.to_json().unwrap();
     assert!(!saved.contains("bounded_sharpen"));
     let mut old = DevelopSettings::from_json(&saved).unwrap();
-    assert!(!old.upgrade_process());
+    assert!(!plain_v2(&mut old));
     assert!(render(&old) != base);
     for local in [false, true] {
         edit.sharpen.amount = if local { 0. } else { 100. };
@@ -467,7 +468,7 @@ fn coarse_standard_sharpening_reaches_masks_and_output_before_rounding() {
         .working_image(&raw, &RenderParams::full(), None)
         .unwrap();
     let mut s = DevelopSettings::default();
-    assert!(s.upgrade_process());
+    assert!(plain_v2(&mut s));
     s.color_nr = 0.;
     let render = |s: &DevelopSettings| cpu.render_working(&head, &raw, s, None).unwrap();
     let overlay = |s: &DevelopSettings| cpu.render_sharpen_mask(&head, &raw, s, None).unwrap();

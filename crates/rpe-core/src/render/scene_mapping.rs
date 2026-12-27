@@ -362,6 +362,7 @@ mod color_support;
 #[cfg(test)]
 mod tests {
     use super::roll_off;
+    use crate::test_support::plain_v2;
 
     #[test]
     fn measurements_are_lazy_and_cancelled_scans_can_retry() {
@@ -378,7 +379,7 @@ mod tests {
         };
         cpu.render_working(&head, &raw, &edit, None).unwrap();
         assert!(head.highlight_cache.original.anchors.get().is_none());
-        edit.upgrade_process();
+        plain_v2(&mut edit);
         let head = cpu
             .working_image_for_settings(&raw, &RenderParams::full(), &edit, None)
             .unwrap();
@@ -435,7 +436,7 @@ mod tests {
             .unwrap();
         let cache = &head.highlight_cache.original;
         let mut edit = DevelopSettings::default();
-        edit.upgrade_process();
+        plain_v2(&mut edit);
         edit.set_adaptive_tone(true);
         edit.highlights = -100.;
         edit.adaptive_tone_version = Revision::LocalContrastV8;
@@ -494,7 +495,7 @@ mod tests {
             .working_image(&raw, &RenderParams::full(), None)
             .unwrap();
         let mut edit = DevelopSettings::default();
-        edit.upgrade_process();
+        plain_v2(&mut edit);
         edit.set_adaptive_tone(true);
         let cache = &head.highlight_cache.original;
         let prepare =

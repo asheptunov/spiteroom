@@ -1,6 +1,7 @@
 use super::*;
 use crate::smoke_helpers::{app_in_develop, app_with_photos, fake_asset};
 use egui_kittest::{kittest::Queryable, Harness};
+use rpe_core::test_support::saved_in_v2_0;
 
 fn harness(app: RpeApp) -> Harness<'static, RpeApp> {
     let mut h = Harness::new_ui_state(
@@ -83,7 +84,7 @@ fn smooth_vibrance_is_an_independent_camera_choice_for_photo_and_mask() {
             assert!(h.query_by_label(label).is_none());
             let app = h.state_mut();
             let edit = app.develop.working_mut();
-            edit.upgrade_process();
+            saved_in_v2_0(edit);
             edit.set_profile(rpe_core::Profile::Linear);
             app.commit_edit();
             h.run();
@@ -141,7 +142,7 @@ fn adaptive_dehaze_is_keyboard_accessible_and_undoable_in_v2() {
     h.set_size(egui::vec2(480., 550.));
     h.run();
     assert!(h.query_by_label("Adaptive Dehaze").is_none());
-    h.state_mut().develop.working_mut().upgrade_process();
+    saved_in_v2_0(h.state_mut().develop.working_mut());
     h.state_mut().commit_edit();
     h.run();
     h.get_by_label("Adaptive Dehaze").focus();
@@ -176,7 +177,7 @@ fn adaptive_tone_is_an_undoable_v2_choice() {
     h.set_size(egui::vec2(420., 510.));
     h.run();
     assert!(h.query_by_label("Adaptive tone").is_none());
-    h.state_mut().develop.working_mut().upgrade_process();
+    saved_in_v2_0(h.state_mut().develop.working_mut());
     h.state_mut().commit_edit();
     h.run();
     h.get_by_label("Adaptive tone").click();
@@ -306,4 +307,57 @@ fn blocked_backup_leaves_no_pending_edit_for_a_later_frame() {
     assert_eq!(h.state().develop.working(), &saved);
     assert_eq!(h.state().asset(id).unwrap().develop, saved);
     assert_eq!(h.state().develop.history.undo.len(), 1);
+}
+
+/// New V2 edits have every improvement built in. Edits from 0.6.0 choose each.
+#[test]
+fn only_edits_from_0_6_0_show_a_switch_for_each_improvement() {
+    let photo = [
+        "Adaptive tone",
+        "Smooth Vibrance",
+        "Adaptive Dehaze",
+        "Recover fine detail",
+        "Precision sharpening",
+    ];
+    for gallery in [false, true] {
+        for old in [false, true] {
+            for mask in [false, true] {
+                let (mut app, _) = app_in_develop();
+                let edit = app.develop.working_mut();
+                if old {
+                    saved_in_v2_0(edit);
+                } else {
+                    edit.upgrade_process();
+                }
+                if mask {
+                    app.enter_mask_mode();
+                    app.add_brush_mask();
+                }
+                let mut h = Harness::new_ui_state(
+                    move |ui, app: &mut RpeApp| {
+                        if mask {
+                            app.masking_local_adjustments(ui, 0, false, "Color adjustments");
+                        } else {
+                            app.light_controls(ui, false);
+                            app.color_controls(ui, false);
+                            app.develop_detail_controls(ui, false);
+                        }
+                    },
+                    app,
+                );
+                v2::enable(&h.ctx, gallery);
+                h.set_size(egui::vec2(400., 2400.));
+                h.run();
+                assert!(h.query_all_by_label("Vibrance").count() > 0);
+                let labels = if mask { &photo[1..2] } else { &photo[..] };
+                for label in labels {
+                    assert_eq!(
+                        h.query_all_by_label(label).count() > 0,
+                        old,
+                        "{label}, New UI {gallery}, mask {mask}"
+                    );
+                }
+            }
+        }
+    }
 }

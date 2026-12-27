@@ -16,6 +16,8 @@ pub(super) struct Caches {
     pub(super) native: native::Cache,
     pub(super) decoded: Option<(AssetId, PathBuf, Arc<DecodedRaw>)>,
     pub(super) heads: Vec<(AssetId, usize, WorkingImage)>,
+    /// Sensor size that gets quick pictures first, when a test sets its own.
+    pub(super) quick_from: Option<usize>,
     pub(super) ai: DenoiseCache,
     pub(super) source_stamp: Option<(u64, Option<std::time::SystemTime>)>,
     /// Roll frame to decode for the asset being prepared.
@@ -76,7 +78,7 @@ pub(super) fn worker_loop_cached(
     let mut pending: Option<Request> = None;
     let mut latest: Option<Request> = None;
 
-    loop {
+    'requests: loop {
         let changed = match latest.as_ref().and_then(|r| r.ticket.as_ref()) {
             Some(ticket) => sync_ticket(&mut caches, ticket),
             None => caches.ai.poll(),
@@ -208,28 +210,30 @@ pub(super) fn worker_loop_cached(
         let reuse =
             target.is_some() && req.reuse_base.is_some() && req.reuse_base == caches.native.base;
 
-        // Proxy pass: a fast, low-res render for instant feedback while dragging.
-        if proxy_ds != full_ds && !reuse {
+        // Unfinished pictures for instant feedback: a fast, low-res proxy while
+        // dragging, then a standard one while fine detail is recovered.
+        let stages = if reuse {
+            Vec::new()
+        } else {
+            quick::stages(&caches, &req, proxy_ds, full_ds, target.is_some())
+        };
+        for stage in stages {
             let started = Instant::now();
-            // Only a transient proxy can skip edge reconstruction. Native
-            // zoom keeps this whole image for pans, scopes and sampling.
             let edge = req.settings.edge_demosaic;
-            let transient = req.window.is_none() && req.settings.uses_edge_demosaic();
-            if transient {
-                req.settings.edge_demosaic = false;
-            }
-            let proxy = ai_proxy::render(&renderer, &mut caches, &req, proxy_ds);
+            req.settings.edge_demosaic = edge && !stage.plain;
+            let proxy = ai_proxy::render(&renderer, &mut caches, &req, stage.scale);
             req.settings.edge_demosaic = edge;
             match proxy {
                 Some(result) => {
-                    caches.native.base = (result.is_ok() && !transient).then_some(req.generation);
+                    caches.native.base =
+                        (result.is_ok() && !stage.transient).then_some(req.generation);
                     let result = result.map(|output| native::Frame::Whole(output, size));
                     if !send(result, started, false, caches.ai.status.clone()) {
-                        break;
+                        return;
                     }
                     ctx.request_repaint();
                 }
-                None if req.cancel.load(Ordering::Relaxed) => continue,
+                None if req.cancel.load(Ordering::Relaxed) => continue 'requests,
                 None => {} // No compatible proxy. Continue to full resolution.
             }
 
@@ -238,10 +242,10 @@ pub(super) fn worker_loop_cached(
             match rx.try_recv() {
                 Ok(newer) => {
                     pending = Some(newer);
-                    continue;
+                    continue 'requests;
                 }
                 Err(TryRecvError::Empty) => {}
-                Err(TryRecvError::Disconnected) => break,
+                Err(TryRecvError::Disconnected) => return,
             }
         }
 

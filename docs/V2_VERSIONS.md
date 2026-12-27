@@ -28,12 +28,26 @@ add a flag for one change.
 - An edit keeps its version when its sliders change, when it is reset, copied,
   saved as a snapshot or restored from History.
 - Pasting settings never changes the version of the photo that receives them.
+  Between 2.0 and a later version, it also leaves that photo's improvements
+  (see below) as they were.
 - V1 edits ignore the number.
 
 `DevelopSettings::v2_minor` holds the version and `V2Minor` in
 `crates/rpe-core/src/develop/v2_minor.rs` lists them all. Older flags such as
 `smooth_mottling` select steps within 2.0, exactly as they did in 0.6.0. They
 never select code of a later version.
+
+## Improvements that used to be switches
+
+2.0 has a switch for each of these, all off at first: Adaptive tone, Reduce
+highlight casts, Adaptive Dehaze, Smooth Vibrance, Recover fine detail and
+Precision sharpening. From 2.1 they all start on, a reset keeps them on, and
+Develop has no switch for them. `develop/v2_options.rs` decides this.
+
+They are still saved with each edit, so one that is off stays off and shows its
+switch. The command line can turn each off for comparisons.
+
+Don't add a switch for a new improvement. Make it part of the next version.
 
 ## Where 2.0 lives
 

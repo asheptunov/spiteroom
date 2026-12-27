@@ -1,4 +1,5 @@
 //! Synthetic Camera exposure ramps through the stock CPU renderer (#502).
+use rpe_core::test_support::plain_v2;
 use rpe_core::{
     color, test_support::XTRANS, AdaptiveToneVersion as Rev, CpuRenderer, DecodedRaw,
     DevelopSettings, ImageMetadata, Mask, MaskGeometry, Orientation, ProcessVersion, Profile,
@@ -95,7 +96,7 @@ fn tiny_slider_steps_stay_continuous_at_camera_white() {
     for cfa in ["RGGB", XTRANS] {
         let raw = chart(cfa);
         let mut s = DevelopSettings::default();
-        s.upgrade_process();
+        plain_v2(&mut s);
         assert!(s.smooth_camera_highlights);
         for downsample in [1, 3] {
             let p = RenderParams {
@@ -215,7 +216,7 @@ fn older_camera_edits_opt_in_only_while_a_new_adaptive_tone_is_active() {
         v2_minor: rpe_core::V2Minor::LATEST,
         ..Default::default()
     };
-    assert!(!edit.upgrade_process());
+    assert!(!plain_v2(&mut edit));
     assert!(edit.set_slider("exposure", 2.));
     edit.set_profile(Profile::Linear);
     edit.set_profile(Profile::Camera);
@@ -272,7 +273,7 @@ fn older_camera_edits_opt_in_only_while_a_new_adaptive_tone_is_active() {
     assert!(render(&fresh) == current);
     edit.reset();
     assert!(!edit.smooth_camera_highlights);
-    assert!(!edit.uses_adaptive_tone());
+    assert!(edit.uses_adaptive_tone());
 }
 
 #[test]
