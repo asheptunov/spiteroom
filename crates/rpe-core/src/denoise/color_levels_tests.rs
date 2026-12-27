@@ -90,7 +90,12 @@ fn color_noise_goes_and_strong_colors_keep_their_saturation() {
             for x in 32..96 {
                 let source = photo(x, y);
                 let guide = (rgb[0] + 2. * rgb[1] + rgb[2]) / 4.;
-                let color = chroma(pass.apply_guided(x, y, source, Some(guide)));
+                let alone = Surroundings {
+                    cam: &[source],
+                    width: 1,
+                    at: (0, 0),
+                };
+                let color = chroma(pass.apply_relative_guided(x, y, source, guide, alone));
                 before += distance(chroma(source), chroma(rgb)).powi(2);
                 after += distance(color, chroma(rgb)).powi(2);
                 (0..2).for_each(|c| mean[c] += color[c] / 4096.);
@@ -194,6 +199,84 @@ fn an_edge_keeps_the_color_of_its_own_side() {
         for x in 63..74 {
             let color = chroma(pass.apply(x, y, white));
             assert!(distance(color, [0.; 2]) < 0.05, "{x}: {color:?}");
+        }
+    }
+}
+
+/// The filter with the pixels around each one, as in a render.
+fn render<'a>(
+    pass: &'a DenoiseApply,
+    size: usize,
+    photo: impl Fn(usize, usize) -> Rgb,
+) -> impl Fn(usize, usize) -> Rgb + 'a {
+    let cam: Vec<Rgb> = (0..size * size)
+        .map(|i| photo(i % size, i / size))
+        .collect();
+    move |x, y| {
+        let source = cam[y * size + x];
+        let y_pix = (source[0] + 2. * source[1] + source[2]) / 4.;
+        let around = Surroundings {
+            cam: &cam,
+            width: size,
+            at: (x, y),
+        };
+        pass.apply_relative_guided(x, y, source, y_pix, around)
+    }
+}
+
+#[test]
+fn a_thin_line_keeps_its_own_color() {
+    // White, 6 px wide, on green. The lens adds blue on one side and takes it
+    // away on the other. No 4x4 block shows the line alone.
+    let (green, white) = ([0.03, 0.06, 0.03], [0.6; 3]);
+    let photo = |x: usize, y: usize| match (x + y / 2) % 64 {
+        30 => [0.27, 0.3, 0.42],
+        31..=34 => white,
+        35 => [0.33, 0.3, 0.18],
+        _ => green,
+    };
+    let p = planes(128, 1600, photo);
+    let pass = pass(&p, 60., &edit(), 128);
+    let filtered = render(&pass, 128, photo);
+    let (mut with, mut without, mut count) = (0., 0., 0.);
+    for y in 40..80 {
+        for x in (16..112).filter(|x| (30..=35).contains(&((x + y / 2) % 64))) {
+            with += distance(chroma(filtered(x, y)), [0.; 2]);
+            without += distance(chroma(pass.apply(x, y, photo(x, y))), [0.; 2]);
+            count += 1.;
+        }
+    }
+    let (with, without) = (with / count, without / count);
+    assert!(with < 0.025 && with < 0.4 * without, "{with} {without}");
+}
+
+#[test]
+fn pixels_halfway_up_an_edge_get_a_color_between_both_sides() {
+    let (yellow, gray) = ([0.6, 0.55, 0.06], [0.09; 3]);
+    let half: Rgb = std::array::from_fn(|c| 0.5 * (yellow[c] + gray[c]));
+    let photo = |x: usize, _: usize| match x {
+        0..=61 => yellow,
+        62 => half,
+        _ => gray,
+    };
+    let p = planes(128, 400, photo);
+    let pass = pass(&p, 60., &edit(), 128);
+    let filtered = render(&pass, 128, photo);
+    for y in 40..80 {
+        let off = distance(chroma(filtered(62, y)), chroma(half));
+        assert!(off < 0.3 * distance(chroma(half), [0.; 2]), "{off}");
+    }
+}
+
+#[test]
+fn areas_do_not_depend_on_single_pixels_around() {
+    let photo = |x: usize, y: usize| noisy([0.2, 0.15, 0.1], 1600, x, y);
+    let p = planes(128, 1600, photo);
+    let pass = pass(&p, 25., &edit(), 128);
+    let filtered = render(&pass, 128, photo);
+    for y in 40..80 {
+        for x in 40..80 {
+            assert_eq!(filtered(x, y), pass.apply(x, y, photo(x, y)), "{x} {y}");
         }
     }
 }
