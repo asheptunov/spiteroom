@@ -21,7 +21,9 @@ use sha2::{Digest, Sha256};
 use tempfile::Builder as TempFileBuilder;
 use thiserror::Error;
 
+mod excerpt;
 mod redact;
+pub use excerpt::log_excerpt;
 use redact::Redactor;
 
 pub const BUNDLE_SCHEMA_VERSION: u32 = 1;

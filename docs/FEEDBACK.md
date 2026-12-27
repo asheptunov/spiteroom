@@ -1,27 +1,49 @@
 # Send Feedback
 
-Both interfaces offer **Send Feedback…** in the File menu and in Settings. An
-optional shortcut can be assigned to `app.send-feedback`; it has none by
-default. The window works on Windows, macOS and Linux.
+Both interfaces offer **Send Feedback…** in the File menu and under
+**Settings > Support**. An optional shortcut can be assigned to
+`app.send-feedback`; it has none by default. The window works on Windows, macOS
+and Linux.
 
 ## What is sent
-
-There is no kind for questions, because nobody can reply to a report.
 
 | Kind in the window | Intake kind       | Title     | Description   |
 | ------------------ | ----------------- | --------- | ------------- |
 | Problem            | `bug_report`      | `title`   | `description` |
-| Idea               | `feature_request` | `title`   | `description` |
+| Suggestion         | `feature_request` | `title`   | `description` |
 
 With it go the app version, the full build SHA, the platform, the architecture,
-the consent time, the time of sending and a random submission ID. There are no
-attachments and no contact field. Choosing **Send** is the consent, recorded as
-disclosure `feedback-1` with `diagnostic_attachment: false`.
+the consent time, the time of sending and a random submission ID. Choosing
+**Send** is the consent, recorded as disclosure `feedback-2`.
 
-The title holds 256 bytes and the description 16,384 bytes. The fields stop at
-the last whole character that fits. The largest possible request is under the
-hosted limit of 256 KiB. The service deletes report content after 30 days;
-its backups expire later.
+The title holds 256 bytes and the description about 16,000 bytes. The fields
+stop at the last whole character that fits. The largest possible request is
+under the hosted limit of 256 KiB. The service deletes report content after 30
+days; its backups expire later.
+
+### Email address
+
+**Allow contacting me about this** is off for every new report. Turning it on
+shows an email field that must be filled in. The intake contract has no contact
+field, so the address is sent as the last line of the description:
+`Contact allowed: name@example.com`. Take that line out before copying a report
+into a public issue. The hosted inbox cannot create issues itself.
+
+### App log
+
+A problem can carry the newest part of `<data>/logs/app.log`, up to 16,384
+bytes, in the contract's `actual` field. It is on by default, can be turned off,
+and never goes with a suggestion. The person can read the exact text first. When
+a log is sent, `diagnostic_attachment` is `true` in the consent, although the
+text is not an attachment.
+
+The first line adds the interface, window size and display scale. The log itself
+records the app version, build and graphics hardware at each start.
+
+`rpe_diagnostics::log_excerpt` removes paths, photo names, email addresses, the
+user name and anything in double quotes, because the log quotes the names people
+give to folders and Develop versions. Other text stays, so put any name that a
+person chose in quotes when you log it.
 
 ## Delivery
 

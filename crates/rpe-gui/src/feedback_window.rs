@@ -2,7 +2,7 @@
 
 use egui::{Context, Response, RichText, TextEdit, Ui};
 
-use super::report::{self, Kind, Limited, DESCRIPTION_BYTES, TITLE_BYTES};
+use super::report::{self, Kind, Limited, DESCRIPTION_BYTES, EMAIL_BYTES, TITLE_BYTES};
 use super::{FeedbackFlow, Phase};
 use crate::{v2, RpeApp};
 
@@ -10,14 +10,7 @@ const OPEN: &str = "Send Feedback…";
 
 fn menu_button(ui: &mut Ui) -> Response {
     ui.button(OPEN)
-        .on_hover_text("Report a problem or share an idea")
-}
-
-/// The button on its own, for a settings row or footer.
-pub(crate) fn button(flow: &mut FeedbackFlow, ui: &mut Ui) {
-    if menu_button(ui).clicked() {
-        flow.open();
-    }
+        .on_hover_text("Report a problem or make a suggestion")
 }
 
 pub(crate) fn menu_item(app: &mut RpeApp, ui: &mut Ui) {
@@ -45,9 +38,11 @@ pub(crate) fn classic_menu_items(app: &mut RpeApp, ui: &mut Ui) {
 
 pub(crate) fn settings_row(flow: &mut FeedbackFlow, ui: &mut Ui) {
     ui.horizontal(|ui| {
-        ui.label("Feedback");
+        ui.label("Problems and suggestions");
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            button(flow, ui);
+            if menu_button(ui).clicked() {
+                flow.open();
+            }
         });
     });
 }
@@ -111,7 +106,7 @@ fn form(flow: &mut FeedbackFlow, ui: &mut Ui) {
         }
     });
     let kind = flow.draft.kind;
-    let [title_full, description_full] = &mut flow.full;
+    let [title_full, description_full, email_full] = &mut flow.full;
 
     let label = ui.label("Title");
     let mut title = Limited {
@@ -152,7 +147,69 @@ fn form(flow: &mut FeedbackFlow, ui: &mut Ui) {
         DESCRIPTION_BYTES,
         *description_full,
     );
+
+    ui.add_space(8.);
+    v2::toggle(
+        ui,
+        &mut flow.draft.contact,
+        "Allow contacting me about this",
+    )
+    .on_hover_text("Share an email address for questions about this report.");
+    if flow.draft.contact {
+        let label = ui.label("Email");
+        let mut email = Limited {
+            text: &mut flow.draft.email,
+            max: EMAIL_BYTES,
+            full: email_full,
+        };
+        ui.add(TextEdit::singleline(&mut email).desired_width(f32::INFINITY))
+            .labelled_by(label.id);
+        room(
+            ui,
+            "email address",
+            &flow.draft.email,
+            EMAIL_BYTES,
+            *email_full,
+        );
+    }
+    if kind == Kind::Problem {
+        if let Some(log) = &flow.log {
+            app_log(ui, &mut flow.draft.with_log, &mut flow.log_shown, log);
+        }
+    }
     disclosure(flow, ui);
+}
+
+fn app_log(ui: &mut Ui, include: &mut bool, shown: &mut bool, log: &str) {
+    v2::toggle(ui, include, "Include the recent app log").on_hover_text(
+        "The log lists what Spiteroom did, any errors and your graphics hardware. \
+         It helps find the cause.",
+    );
+    if !*include {
+        return;
+    }
+    ui.weak(
+        "Photo names, folder names, email addresses and your user name are removed from the log.",
+    );
+    let label = if *shown { "Hide log" } else { "Show log" };
+    if ui.button(label).clicked() {
+        *shown = !*shown;
+    }
+    if *shown {
+        let label = ui.label("App log");
+        egui::ScrollArea::vertical()
+            .id_salt("feedback log")
+            .max_height(160.)
+            .show(ui, |ui| {
+                let mut text = log;
+                ui.add(
+                    TextEdit::multiline(&mut text)
+                        .font(egui::TextStyle::Monospace)
+                        .desired_width(f32::INFINITY),
+                )
+                .labelled_by(label.id);
+            });
+    }
 }
 
 /// Say how much room is left once it starts to matter.
@@ -171,10 +228,12 @@ fn disclosure(flow: &FeedbackFlow, ui: &mut Ui) {
     let build = flow.config.as_ref().map_or("", |c| c.build_sha.as_str());
     ui.add_space(8.);
     ui.label(RichText::new("What gets shared").strong());
-    ui.label(
-        "Spiteroom's developer will receive only your title and description, whether it is a \
-         problem or an idea, the time, a random report number and these details:",
-    );
+    let log = flow.draft.sends_log() && flow.log.is_some();
+    ui.label(format!(
+        "Spiteroom's developer will receive what you enter above, {}the time, a random \
+         report number and these details:",
+        if log { "the app log, " } else { "" }
+    ));
     egui::Grid::new("feedback details")
         .num_columns(2)
         .spacing([16., 4.])
@@ -190,7 +249,6 @@ fn disclosure(flow: &FeedbackFlow, ui: &mut Ui) {
                 ui.end_row();
             }
         });
-    ui.label("There is no contact field, so you won't get a reply.");
     ui.label("The report is deleted after 30 days. Backup copies expire later.");
 }
 
