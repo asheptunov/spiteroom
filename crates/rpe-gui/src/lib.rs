@@ -125,6 +125,7 @@ mod ui_preview_choice;
 mod ui_preview_only;
 mod ui_process;
 mod ui_progress;
+mod ui_release_notes;
 mod ui_rename;
 mod ui_screen;
 mod ui_settings_overlay;

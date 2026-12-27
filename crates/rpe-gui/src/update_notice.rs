@@ -2,8 +2,7 @@
 //! top-right toast (#181) and the Updates tab's status line.
 //!
 //! Rendering lives in `ui_update_notice.rs`; this file holds the pure parts so
-//! they can be tested without a UI: the colors, which are theme-dependent, and
-//! the one-line summary of a release body.
+//! they can be tested without a UI: the colors, which are theme-dependent.
 //!
 //! Colors are resolved from `egui::Visuals` rather than hard-coded. The app
 //! sets no visuals of its own, so eframe follows the OS theme and a constant
