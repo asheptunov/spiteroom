@@ -1,6 +1,6 @@
 //! Color of pixels that the blocks around them do not describe, such as those
 //! of a line only a few pixels wide, or halfway up an edge.
-use super::{falloff, Roots};
+use super::{falloff, length, Roots};
 
 /// How far to look, in pixels.
 pub(crate) const REACH: usize = 6;
@@ -71,7 +71,7 @@ impl Surroundings<'_> {
         [dark, bright]: [f32; 2],
         limit: f32,
     ) -> Option<f32> {
-        let length = direction[0].hypot(direction[1]).max(1e-6);
+        let length = length(direction).max(1e-6);
         let [dx, dy] = direction.map(|d| d / length);
         let reach = REACH as f32;
         let light = |along: f32, across: f32| {

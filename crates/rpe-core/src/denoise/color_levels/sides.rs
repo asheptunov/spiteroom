@@ -25,6 +25,12 @@ const NOISE: f32 = 3.;
 /// side is wrong.
 const CLIPPED: [f32; 2] = [0.7, 0.9];
 
+/// Unlike `hypot`, this rounds the same way on every system, as saved photos
+/// must.
+pub(super) fn length([x, y]: [f32; 2]) -> f32 {
+    (x * x + y * y).sqrt()
+}
+
 /// Sums over the clean blocks of one side.
 #[derive(Clone, Copy, Default)]
 struct Side {

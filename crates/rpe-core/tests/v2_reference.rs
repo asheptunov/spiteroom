@@ -56,7 +56,7 @@ fn released_edits_keep_their_pixels() {
             );
             if (image.width, image.height) != (case.width, case.height) {
                 failures.push(format!("{label}: the output size changed"));
-            } else if store::hash(image.rgba.iter().copied()) != case.hash {
+            } else if !case.matches(&store::hash(image.rgba.iter().copied())) {
                 let reference = dir.join(format!("{}.png", case.name));
                 failures.push(format!(
                     "{label}: {}",

@@ -36,6 +36,7 @@ mod pass;
 mod sides;
 mod surroundings;
 use pass::{Pass, Row};
+use sides::length;
 pub(crate) use surroundings::{Surroundings, REACH};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -382,7 +383,7 @@ impl Blocks<'_> {
         if let Some((mix, amount)) = sides {
             // Only remove or shift color. A darker mix of a pale highlight would
             // otherwise put a strong outline around it.
-            let [before, after] = [color, mix].map(|[cr, cb]| cr.hypot(cb));
+            let [before, after] = [color, mix].map(length);
             let limit = (before / after.max(1e-6)).min(1.);
             for (c, mix) in color.iter_mut().zip(mix) {
                 *c += amount * (limit * mix - *c);

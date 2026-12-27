@@ -26,8 +26,18 @@ pub struct Stored {
     pub width: usize,
     pub height: usize,
     pub hash: String,
+    /// Exact hashes of the same code on other systems, whose `powf` rounds the
+    /// last bit differently. See `docs/V2_VERSIONS.md`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub other_systems: Vec<String>,
     /// Exactly what the release saved for this edit.
     pub settings: String,
+}
+
+impl Stored {
+    pub fn matches(&self, hash: &str) -> bool {
+        self.hash == hash || self.other_systems.iter().any(|other| other == hash)
+    }
 }
 
 /// 64-bit FNV-1a.

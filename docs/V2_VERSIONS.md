@@ -122,6 +122,14 @@ cargo test -p rpe-core --test v2_reference
 If it fails, a saved edit changed. Fix the code. Never regenerate the references
 of a released version to make the test pass.
 
+The test compares every pixel exactly. The math function `powf`, which Vibrance
+and other steps use, can round its last bit differently on Windows and Linux.
+Rarely, that moves a single pixel by one of 255 levels, and the test then fails
+on one system only. To handle that in an unreleased version, render the case on
+both systems and compare all pixels. If only a few pixels differ, by one level,
+add the second system's hash to `other_systems` of that case in
+`manifest.json`. Never use it to accept a changed look.
+
 Until a version is released, its look may still change. If you change it on
 purpose, commit the change, run `scripts/render-references.sh HEAD 2.1` and add
 the new references to the same pull request. Without them the test fails. Once
