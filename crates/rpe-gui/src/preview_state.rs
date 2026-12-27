@@ -95,6 +95,7 @@ impl PreviewState {
             filmstrip: FilmstripView::new(filmstrip_height),
             ..Self::default()
         };
+        crate::develop_preview::enable_background(&mut state.preview);
         let gate = crate::develop_preview::denoise_gate(&state.preview);
         crate::develop_preview::set_denoise_gate(&mut state.before_preview, gate);
         state

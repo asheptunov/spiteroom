@@ -1,7 +1,7 @@
 # Local CI concessions (things to revisit)
 
 `scripts/ci-local.sh` mirrors the hosted GitHub Actions jobs so a full CI pass
-can be reproduced without spending Actions minutes. It runs natively: on Windows
+can be reproduced without waiting for hosted CI. It runs natively: on Windows
 it is both the fast developer loop and the full gate after bootstrap.
 
 ## Open concessions

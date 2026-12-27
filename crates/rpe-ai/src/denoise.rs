@@ -51,6 +51,16 @@ impl Model {
         allow_rtx: bool,
         cancel: Arc<AtomicBool>,
     ) -> Result<Self, AiError> {
+        Self::load_with_runtime(path, path.parent(), cpu_only, allow_rtx, cancel)
+    }
+    /// An installed model and the optional runtime may have different owners.
+    pub fn load_with_runtime(
+        path: &Path,
+        runtime: Option<&Path>,
+        cpu_only: bool,
+        allow_rtx: bool,
+        cancel: Arc<AtomicBool>,
+    ) -> Result<Self, AiError> {
         if cancel.load(Ordering::Relaxed) {
             return Err(AiError::Inference("denoise canceled".into()));
         }
@@ -60,7 +70,7 @@ impl Model {
             denoise_turn::wait(&cancel)?
         };
         if cfg!(windows) && !cpu_only && allow_rtx {
-            if let Some(dir) = path.parent().filter(|p| crate::rtx_store::present(p)) {
+            if let Some(dir) = runtime.filter(|p| crate::rtx_store::present(p)) {
                 if let Some(graph) = crate::rtx_store::bundled_graph().filter(|p| p.is_file()) {
                     let executable =
                         std::env::current_exe().map_err(|e| AiError::Inference(e.to_string()))?;

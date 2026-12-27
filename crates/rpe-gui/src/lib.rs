@@ -45,8 +45,10 @@ mod cull_toast;
 mod denoise_gate;
 mod denoise_job;
 mod denoise_preview;
+mod denoise_queue;
 mod denoise_recent;
 mod denoise_reuse;
+mod denoise_selection;
 mod develop_preview;
 mod develop_state;
 mod diagnostics;
@@ -105,6 +107,7 @@ mod ui_catalog;
 mod ui_crop;
 mod ui_crop_interact;
 mod ui_dcp;
+mod ui_denoise_queue;
 mod ui_develop_controls;
 mod ui_develop_sliders;
 mod ui_develop_view;
@@ -193,11 +196,7 @@ use update_install::InstallOutcome;
 /// Start the GUI: parse args, open (or offer to recover) the catalog, and run
 /// the eframe event loop. The binary's `main` is a one-line call to this.
 pub fn run() -> eframe::Result<()> {
-    if let Some(result) = rpe_ai::denoise_worker::entry() {
-        if let Err(error) = result {
-            eprintln!("{error}");
-            std::process::exit(1);
-        }
+    if denoise_selection::handle_command() {
         return Ok(());
     }
     if std::env::args().any(|a| a == "--print-keybindings") {
@@ -218,6 +217,9 @@ pub fn run() -> eframe::Result<()> {
         panic!("controlled packaged-app panic for recovery testing");
     }
     platform::prepare();
+    if let Some(result) = denoise_gate::acceleration::setup_if_requested() {
+        return result;
+    }
     // Bound the thumbnail cache once, at launch, on a background thread. Never
     // mid-session: a sweep then could delete an entry the grid is about to ask
     // for (#345 decision 8).

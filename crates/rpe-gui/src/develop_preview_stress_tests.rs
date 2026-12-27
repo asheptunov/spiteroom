@@ -10,6 +10,7 @@ use super::*;
 
 fn request(generation: u64, id: AssetId, path: &Path, settings: DevelopSettings) -> Request {
     Request {
+        ticket: None,
         window: None,
         reuse_base: None,
         screen: None,
@@ -162,7 +163,6 @@ fn pending_and_queued_actions_only_follow_edits_of_the_same_source() {
         DenoiseAction::Cancel,
         DenoiseAction::Retry(None),
         DenoiseAction::Retry(Some(Download::Model)),
-        DenoiseAction::Retry(Some(Download::Acceleration)),
     ] {
         for change in 0..6 {
             let (preview, requests, _responses) = tests::headless();
