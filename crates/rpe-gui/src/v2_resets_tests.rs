@@ -95,6 +95,7 @@ fn adaptive_tone_history_distinguishes_old_and_new_enables() {
         let (mut app, _) = app_in_develop();
         let edit = app.develop.working_mut();
         edit.process_version = rpe_core::ProcessVersion::V2;
+        edit.v2_minor = rpe_core::V2Minor::LATEST;
         edit.adaptive_tone = true;
         edit.adaptive_tone_version = revision;
         edit.shadows = 80.;

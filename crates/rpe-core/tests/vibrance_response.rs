@@ -51,6 +51,7 @@ fn chart() -> DecodedRaw {
 fn settings() -> DevelopSettings {
     let mut s = DevelopSettings {
         process_version: ProcessVersion::V2,
+        v2_minor: rpe_core::V2Minor::LATEST,
         color_nr: 0.,
         profile: Profile::Linear,
         ..Default::default()

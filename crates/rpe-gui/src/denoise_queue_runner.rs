@@ -40,7 +40,9 @@ pub(super) fn run(ticket: &Ticket, gate: &Arc<DenoiseGate>, dir: &Path) -> Outpu
     settings.upgrade_process();
     settings.dng_lens_correction = entry.lens;
     rpe_core::develop::set_ai_denoise(&mut settings, true);
-    settings.ai_denoise.recover_detail = entry.detail;
+    if !entry.detail {
+        settings.ai_denoise.input_version = rpe_core::V2Minor::V2_0;
+    }
     let input = Input {
         catalog: owner.catalog.clone(),
         path: owner.path.clone(),

@@ -1,0 +1,660 @@
+{
+  "release": "0.6.0",
+  "scenes": {
+    "bayer-12bit": "bf603bd598a7ef6f",
+    "bayer-high": "6d0c20321903a37c",
+    "bayer-low": "d91f42b956f042df",
+    "xtrans-high": "9fef5d94efc38c1d",
+    "xtrans-low": "35174d8efc0222c2"
+  },
+  "cases": [
+    {
+      "name": "bayer-low-no-nr",
+      "scene": "bayer-low",
+      "view": "full",
+      "width": 384,
+      "height": 256,
+      "hash": "64f6c63033504ca6",
+      "settings": "{\"version\":1,\"process_version\":\"v2\",\"profile\":\"camera\",\"profile_xy_white\":true,\"smooth_camera_highlights\":true,\"smooth_linear_highlights\":true,\"normalize_short_neutral\":true,\"white_balance\":{\"mode\":\"as_shot\"},\"exposure\":0.0,\"contrast\":0.0,\"highlights\":0.0,\"shadows\":0.0,\"whites\":0.0,\"blacks\":0.0,\"vibrance\":0.0,\"linear_color_adjust\":true,\"dng_lens_correction\":true,\"saturation\":0.0,\"dehaze\":0.0,\"color_grade\":{\"shadows\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"midtones\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"highlights\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"global\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"blending\":50.0,\"balance\":0.0},\"sharpen\":{\"amount\":0.0,\"radius\":1.0,\"detail\":25.0,\"masking\":0.0},\"bounded_sharpen\":true,\"smooth_low_bit_edges\":true,\"sharpen_before_output\":true,\"ai_denoise\":{\"enabled\":false,\"amount\":50.0},\"color_nr\":0.0,\"protect_color_fringes\":true,\"preserve_point_colors\":true,\"signed_color_guide\":true,\"balance_xtrans_guide\":true,\"noise_before_local\":true,\"align_xtrans_color\":true,\"limit_color_spread\":true,\"smooth_color_steps\":true,\"smooth_edge_support\":true,\"limit_edge_tint\":true,\"smooth_halo_guard\":true,\"luma_nr\":0.0,\"smooth_mottling\":true,\"smooth_bayer_shadows\":true,\"signed_luminance\":true,\"match_xtrans_preview\":true,\"crop\":null,\"orientation\":null,\"masks\":[]}"
+    },
+    {
+      "name": "bayer-low-defaults",
+      "scene": "bayer-low",
+      "view": "full",
+      "width": 384,
+      "height": 256,
+      "hash": "cdf57580094df8aa",
+      "settings": "{\"version\":1,\"process_version\":\"v2\",\"profile\":\"camera\",\"profile_xy_white\":true,\"smooth_camera_highlights\":true,\"smooth_linear_highlights\":true,\"normalize_short_neutral\":true,\"white_balance\":{\"mode\":\"as_shot\"},\"exposure\":0.0,\"contrast\":0.0,\"highlights\":0.0,\"shadows\":0.0,\"whites\":0.0,\"blacks\":0.0,\"vibrance\":0.0,\"linear_color_adjust\":true,\"dng_lens_correction\":true,\"saturation\":0.0,\"dehaze\":0.0,\"color_grade\":{\"shadows\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"midtones\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"highlights\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"global\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"blending\":50.0,\"balance\":0.0},\"sharpen\":{\"amount\":40.0,\"radius\":1.0,\"detail\":25.0,\"masking\":0.0},\"bounded_sharpen\":true,\"smooth_low_bit_edges\":true,\"sharpen_before_output\":true,\"ai_denoise\":{\"enabled\":false,\"amount\":50.0},\"color_nr\":25.0,\"protect_color_fringes\":true,\"preserve_point_colors\":true,\"signed_color_guide\":true,\"balance_xtrans_guide\":true,\"noise_before_local\":true,\"align_xtrans_color\":true,\"limit_color_spread\":true,\"smooth_color_steps\":true,\"smooth_edge_support\":true,\"limit_edge_tint\":true,\"smooth_halo_guard\":true,\"luma_nr\":0.0,\"smooth_mottling\":true,\"smooth_bayer_shadows\":true,\"signed_luminance\":true,\"match_xtrans_preview\":true,\"crop\":null,\"orientation\":null,\"masks\":[]}"
+    },
+    {
+      "name": "bayer-low-luma-nr",
+      "scene": "bayer-low",
+      "view": "full",
+      "width": 384,
+      "height": 256,
+      "hash": "4fe08948054d267f",
+      "settings": "{\"version\":1,\"process_version\":\"v2\",\"profile\":\"camera\",\"profile_xy_white\":true,\"smooth_camera_highlights\":true,\"smooth_linear_highlights\":true,\"normalize_short_neutral\":true,\"white_balance\":{\"mode\":\"as_shot\"},\"exposure\":0.0,\"contrast\":0.0,\"highlights\":0.0,\"shadows\":0.0,\"whites\":0.0,\"blacks\":0.0,\"vibrance\":0.0,\"linear_color_adjust\":true,\"dng_lens_correction\":true,\"saturation\":0.0,\"dehaze\":0.0,\"color_grade\":{\"shadows\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"midtones\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"highlights\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"global\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"blending\":50.0,\"balance\":0.0},\"sharpen\":{\"amount\":40.0,\"radius\":1.0,\"detail\":25.0,\"masking\":0.0},\"bounded_sharpen\":true,\"smooth_low_bit_edges\":true,\"sharpen_before_output\":true,\"ai_denoise\":{\"enabled\":false,\"amount\":50.0},\"color_nr\":25.0,\"protect_color_fringes\":true,\"preserve_point_colors\":true,\"signed_color_guide\":true,\"balance_xtrans_guide\":true,\"noise_before_local\":true,\"align_xtrans_color\":true,\"limit_color_spread\":true,\"smooth_color_steps\":true,\"smooth_edge_support\":true,\"limit_edge_tint\":true,\"smooth_halo_guard\":true,\"luma_nr\":60.0,\"smooth_mottling\":true,\"smooth_bayer_shadows\":true,\"signed_luminance\":true,\"match_xtrans_preview\":true,\"luma_detail\":70.0,\"luma_contrast\":30.0,\"crop\":null,\"orientation\":null,\"masks\":[]}"
+    },
+    {
+      "name": "bayer-low-color-nr",
+      "scene": "bayer-low",
+      "view": "full",
+      "width": 384,
+      "height": 256,
+      "hash": "36fc817a3a19604e",
+      "settings": "{\"version\":1,\"process_version\":\"v2\",\"profile\":\"camera\",\"profile_xy_white\":true,\"smooth_camera_highlights\":true,\"smooth_linear_highlights\":true,\"normalize_short_neutral\":true,\"white_balance\":{\"mode\":\"as_shot\"},\"exposure\":0.0,\"contrast\":0.0,\"highlights\":0.0,\"shadows\":0.0,\"whites\":0.0,\"blacks\":0.0,\"vibrance\":0.0,\"linear_color_adjust\":true,\"dng_lens_correction\":true,\"saturation\":0.0,\"dehaze\":0.0,\"color_grade\":{\"shadows\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"midtones\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"highlights\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"global\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"blending\":50.0,\"balance\":0.0},\"sharpen\":{\"amount\":40.0,\"radius\":1.0,\"detail\":25.0,\"masking\":0.0},\"bounded_sharpen\":true,\"smooth_low_bit_edges\":true,\"sharpen_before_output\":true,\"ai_denoise\":{\"enabled\":false,\"amount\":50.0},\"color_nr\":90.0,\"protect_color_fringes\":true,\"preserve_point_colors\":true,\"signed_color_guide\":true,\"balance_xtrans_guide\":true,\"noise_before_local\":true,\"align_xtrans_color\":true,\"limit_color_spread\":true,\"smooth_color_steps\":true,\"smooth_edge_support\":true,\"limit_edge_tint\":true,\"smooth_halo_guard\":true,\"color_detail\":25.0,\"color_smoothness\":80.0,\"luma_nr\":0.0,\"smooth_mottling\":true,\"smooth_bayer_shadows\":true,\"signed_luminance\":true,\"match_xtrans_preview\":true,\"crop\":null,\"orientation\":null,\"masks\":[]}"
+    },
+    {
+      "name": "bayer-low-fine-detail",
+      "scene": "bayer-low",
+      "view": "full",
+      "width": 384,
+      "height": 256,
+      "hash": "ceb90008d6f9c0fa",
+      "settings": "{\"version\":1,\"process_version\":\"v2\",\"edge_demosaic\":true,\"profile\":\"camera\",\"profile_xy_white\":true,\"smooth_camera_highlights\":true,\"smooth_linear_highlights\":true,\"normalize_short_neutral\":true,\"white_balance\":{\"mode\":\"as_shot\"},\"exposure\":0.0,\"contrast\":0.0,\"highlights\":0.0,\"shadows\":0.0,\"whites\":0.0,\"blacks\":0.0,\"vibrance\":0.0,\"linear_color_adjust\":true,\"dng_lens_correction\":true,\"saturation\":0.0,\"dehaze\":0.0,\"color_grade\":{\"shadows\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"midtones\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"highlights\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"global\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"blending\":50.0,\"balance\":0.0},\"sharpen\":{\"amount\":40.0,\"radius\":1.0,\"detail\":25.0,\"masking\":0.0},\"bounded_sharpen\":true,\"smooth_low_bit_edges\":true,\"sharpen_before_output\":true,\"ai_denoise\":{\"enabled\":false,\"amount\":50.0},\"color_nr\":25.0,\"protect_color_fringes\":true,\"preserve_point_colors\":true,\"signed_color_guide\":true,\"balance_xtrans_guide\":true,\"noise_before_local\":true,\"align_xtrans_color\":true,\"limit_color_spread\":true,\"smooth_color_steps\":true,\"smooth_edge_support\":true,\"limit_edge_tint\":true,\"smooth_halo_guard\":true,\"luma_nr\":0.0,\"smooth_mottling\":true,\"smooth_bayer_shadows\":true,\"signed_luminance\":true,\"match_xtrans_preview\":true,\"crop\":null,\"orientation\":null,\"masks\":[]}"
+    },
+    {
+      "name": "bayer-low-precision-sharpen",
+      "scene": "bayer-low",
+      "view": "full",
+      "width": 384,
+      "height": 256,
+      "hash": "ca774cdf83362737",
+      "settings": "{\"version\":1,\"process_version\":\"v2\",\"profile\":\"camera\",\"profile_xy_white\":true,\"smooth_camera_highlights\":true,\"smooth_linear_highlights\":true,\"normalize_short_neutral\":true,\"white_balance\":{\"mode\":\"as_shot\"},\"exposure\":0.0,\"contrast\":0.0,\"highlights\":0.0,\"shadows\":0.0,\"whites\":0.0,\"blacks\":0.0,\"vibrance\":0.0,\"linear_color_adjust\":true,\"dng_lens_correction\":true,\"saturation\":0.0,\"dehaze\":0.0,\"color_grade\":{\"shadows\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"midtones\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"highlights\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"global\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"blending\":50.0,\"balance\":0.0},\"sharpen\":{\"amount\":110.0,\"radius\":1.3,\"detail\":70.0,\"masking\":30.0},\"float_sharpen\":true,\"bounded_sharpen\":true,\"smooth_low_bit_edges\":true,\"sharpen_before_output\":true,\"ai_denoise\":{\"enabled\":false,\"amount\":50.0},\"color_nr\":25.0,\"protect_color_fringes\":true,\"preserve_point_colors\":true,\"signed_color_guide\":true,\"balance_xtrans_guide\":true,\"noise_before_local\":true,\"align_xtrans_color\":true,\"limit_color_spread\":true,\"smooth_color_steps\":true,\"smooth_edge_support\":true,\"limit_edge_tint\":true,\"smooth_halo_guard\":true,\"luma_nr\":0.0,\"smooth_mottling\":true,\"smooth_bayer_shadows\":true,\"signed_luminance\":true,\"match_xtrans_preview\":true,\"crop\":null,\"orientation\":null,\"masks\":[]}"
+    },
+    {
+      "name": "bayer-low-mix",
+      "scene": "bayer-low",
+      "view": "full",
+      "width": 384,
+      "height": 256,
+      "hash": "1fec822b1ba921e0",
+      "settings": "{\"version\":1,\"process_version\":\"v2\",\"edge_demosaic\":true,\"profile\":\"camera\",\"profile_xy_white\":true,\"smooth_camera_highlights\":true,\"smooth_linear_highlights\":true,\"normalize_short_neutral\":true,\"white_balance\":{\"mode\":\"as_shot\"},\"exposure\":0.7,\"contrast\":0.0,\"highlights\":-60.0,\"shadows\":45.0,\"whites\":0.0,\"blacks\":0.0,\"vibrance\":30.0,\"linear_color_adjust\":true,\"dng_lens_correction\":true,\"saturation\":0.0,\"dehaze\":15.0,\"color_grade\":{\"shadows\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"midtones\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"highlights\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"global\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"blending\":50.0,\"balance\":0.0},\"sharpen\":{\"amount\":80.0,\"radius\":0.8,\"detail\":40.0,\"masking\":10.0},\"float_sharpen\":true,\"bounded_sharpen\":true,\"smooth_low_bit_edges\":true,\"sharpen_before_output\":true,\"ai_denoise\":{\"enabled\":false,\"amount\":50.0},\"color_nr\":55.0,\"protect_color_fringes\":true,\"preserve_point_colors\":true,\"signed_color_guide\":true,\"balance_xtrans_guide\":true,\"noise_before_local\":true,\"align_xtrans_color\":true,\"limit_color_spread\":true,\"smooth_color_steps\":true,\"smooth_edge_support\":true,\"limit_edge_tint\":true,\"smooth_halo_guard\":true,\"luma_nr\":35.0,\"smooth_mottling\":true,\"smooth_bayer_shadows\":true,\"signed_luminance\":true,\"match_xtrans_preview\":true,\"crop\":null,\"orientation\":null,\"masks\":[]}"
+    },
+    {
+      "name": "bayer-high-no-nr",
+      "scene": "bayer-high",
+      "view": "full",
+      "width": 384,
+      "height": 256,
+      "hash": "b58913a6a1775688",
+      "settings": "{\"version\":1,\"process_version\":\"v2\",\"profile\":\"camera\",\"profile_xy_white\":true,\"smooth_camera_highlights\":true,\"smooth_linear_highlights\":true,\"normalize_short_neutral\":true,\"white_balance\":{\"mode\":\"as_shot\"},\"exposure\":0.0,\"contrast\":0.0,\"highlights\":0.0,\"shadows\":0.0,\"whites\":0.0,\"blacks\":0.0,\"vibrance\":0.0,\"linear_color_adjust\":true,\"dng_lens_correction\":true,\"saturation\":0.0,\"dehaze\":0.0,\"color_grade\":{\"shadows\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"midtones\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"highlights\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"global\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"blending\":50.0,\"balance\":0.0},\"sharpen\":{\"amount\":0.0,\"radius\":1.0,\"detail\":25.0,\"masking\":0.0},\"bounded_sharpen\":true,\"smooth_low_bit_edges\":true,\"sharpen_before_output\":true,\"ai_denoise\":{\"enabled\":false,\"amount\":50.0},\"color_nr\":0.0,\"protect_color_fringes\":true,\"preserve_point_colors\":true,\"signed_color_guide\":true,\"balance_xtrans_guide\":true,\"noise_before_local\":true,\"align_xtrans_color\":true,\"limit_color_spread\":true,\"smooth_color_steps\":true,\"smooth_edge_support\":true,\"limit_edge_tint\":true,\"smooth_halo_guard\":true,\"luma_nr\":0.0,\"smooth_mottling\":true,\"smooth_bayer_shadows\":true,\"signed_luminance\":true,\"match_xtrans_preview\":true,\"crop\":null,\"orientation\":null,\"masks\":[]}"
+    },
+    {
+      "name": "bayer-high-defaults",
+      "scene": "bayer-high",
+      "view": "full",
+      "width": 384,
+      "height": 256,
+      "hash": "e095e78db7e37cfc",
+      "settings": "{\"version\":1,\"process_version\":\"v2\",\"profile\":\"camera\",\"profile_xy_white\":true,\"smooth_camera_highlights\":true,\"smooth_linear_highlights\":true,\"normalize_short_neutral\":true,\"white_balance\":{\"mode\":\"as_shot\"},\"exposure\":0.0,\"contrast\":0.0,\"highlights\":0.0,\"shadows\":0.0,\"whites\":0.0,\"blacks\":0.0,\"vibrance\":0.0,\"linear_color_adjust\":true,\"dng_lens_correction\":true,\"saturation\":0.0,\"dehaze\":0.0,\"color_grade\":{\"shadows\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"midtones\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"highlights\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"global\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"blending\":50.0,\"balance\":0.0},\"sharpen\":{\"amount\":40.0,\"radius\":1.0,\"detail\":25.0,\"masking\":0.0},\"bounded_sharpen\":true,\"smooth_low_bit_edges\":true,\"sharpen_before_output\":true,\"ai_denoise\":{\"enabled\":false,\"amount\":50.0},\"color_nr\":25.0,\"protect_color_fringes\":true,\"preserve_point_colors\":true,\"signed_color_guide\":true,\"balance_xtrans_guide\":true,\"noise_before_local\":true,\"align_xtrans_color\":true,\"limit_color_spread\":true,\"smooth_color_steps\":true,\"smooth_edge_support\":true,\"limit_edge_tint\":true,\"smooth_halo_guard\":true,\"luma_nr\":0.0,\"smooth_mottling\":true,\"smooth_bayer_shadows\":true,\"signed_luminance\":true,\"match_xtrans_preview\":true,\"crop\":null,\"orientation\":null,\"masks\":[]}"
+    },
+    {
+      "name": "bayer-high-luma-nr",
+      "scene": "bayer-high",
+      "view": "full",
+      "width": 384,
+      "height": 256,
+      "hash": "11589df96e016a3d",
+      "settings": "{\"version\":1,\"process_version\":\"v2\",\"profile\":\"camera\",\"profile_xy_white\":true,\"smooth_camera_highlights\":true,\"smooth_linear_highlights\":true,\"normalize_short_neutral\":true,\"white_balance\":{\"mode\":\"as_shot\"},\"exposure\":0.0,\"contrast\":0.0,\"highlights\":0.0,\"shadows\":0.0,\"whites\":0.0,\"blacks\":0.0,\"vibrance\":0.0,\"linear_color_adjust\":true,\"dng_lens_correction\":true,\"saturation\":0.0,\"dehaze\":0.0,\"color_grade\":{\"shadows\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"midtones\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"highlights\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"global\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"blending\":50.0,\"balance\":0.0},\"sharpen\":{\"amount\":40.0,\"radius\":1.0,\"detail\":25.0,\"masking\":0.0},\"bounded_sharpen\":true,\"smooth_low_bit_edges\":true,\"sharpen_before_output\":true,\"ai_denoise\":{\"enabled\":false,\"amount\":50.0},\"color_nr\":25.0,\"protect_color_fringes\":true,\"preserve_point_colors\":true,\"signed_color_guide\":true,\"balance_xtrans_guide\":true,\"noise_before_local\":true,\"align_xtrans_color\":true,\"limit_color_spread\":true,\"smooth_color_steps\":true,\"smooth_edge_support\":true,\"limit_edge_tint\":true,\"smooth_halo_guard\":true,\"luma_nr\":60.0,\"smooth_mottling\":true,\"smooth_bayer_shadows\":true,\"signed_luminance\":true,\"match_xtrans_preview\":true,\"luma_detail\":70.0,\"luma_contrast\":30.0,\"crop\":null,\"orientation\":null,\"masks\":[]}"
+    },
+    {
+      "name": "bayer-high-color-nr",
+      "scene": "bayer-high",
+      "view": "full",
+      "width": 384,
+      "height": 256,
+      "hash": "50ff49233ede9f37",
+      "settings": "{\"version\":1,\"process_version\":\"v2\",\"profile\":\"camera\",\"profile_xy_white\":true,\"smooth_camera_highlights\":true,\"smooth_linear_highlights\":true,\"normalize_short_neutral\":true,\"white_balance\":{\"mode\":\"as_shot\"},\"exposure\":0.0,\"contrast\":0.0,\"highlights\":0.0,\"shadows\":0.0,\"whites\":0.0,\"blacks\":0.0,\"vibrance\":0.0,\"linear_color_adjust\":true,\"dng_lens_correction\":true,\"saturation\":0.0,\"dehaze\":0.0,\"color_grade\":{\"shadows\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"midtones\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"highlights\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"global\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"blending\":50.0,\"balance\":0.0},\"sharpen\":{\"amount\":40.0,\"radius\":1.0,\"detail\":25.0,\"masking\":0.0},\"bounded_sharpen\":true,\"smooth_low_bit_edges\":true,\"sharpen_before_output\":true,\"ai_denoise\":{\"enabled\":false,\"amount\":50.0},\"color_nr\":90.0,\"protect_color_fringes\":true,\"preserve_point_colors\":true,\"signed_color_guide\":true,\"balance_xtrans_guide\":true,\"noise_before_local\":true,\"align_xtrans_color\":true,\"limit_color_spread\":true,\"smooth_color_steps\":true,\"smooth_edge_support\":true,\"limit_edge_tint\":true,\"smooth_halo_guard\":true,\"color_detail\":25.0,\"color_smoothness\":80.0,\"luma_nr\":0.0,\"smooth_mottling\":true,\"smooth_bayer_shadows\":true,\"signed_luminance\":true,\"match_xtrans_preview\":true,\"crop\":null,\"orientation\":null,\"masks\":[]}"
+    },
+    {
+      "name": "bayer-high-fine-detail",
+      "scene": "bayer-high",
+      "view": "full",
+      "width": 384,
+      "height": 256,
+      "hash": "30c5b6ce7e8bf2ef",
+      "settings": "{\"version\":1,\"process_version\":\"v2\",\"edge_demosaic\":true,\"profile\":\"camera\",\"profile_xy_white\":true,\"smooth_camera_highlights\":true,\"smooth_linear_highlights\":true,\"normalize_short_neutral\":true,\"white_balance\":{\"mode\":\"as_shot\"},\"exposure\":0.0,\"contrast\":0.0,\"highlights\":0.0,\"shadows\":0.0,\"whites\":0.0,\"blacks\":0.0,\"vibrance\":0.0,\"linear_color_adjust\":true,\"dng_lens_correction\":true,\"saturation\":0.0,\"dehaze\":0.0,\"color_grade\":{\"shadows\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"midtones\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"highlights\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"global\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"blending\":50.0,\"balance\":0.0},\"sharpen\":{\"amount\":40.0,\"radius\":1.0,\"detail\":25.0,\"masking\":0.0},\"bounded_sharpen\":true,\"smooth_low_bit_edges\":true,\"sharpen_before_output\":true,\"ai_denoise\":{\"enabled\":false,\"amount\":50.0},\"color_nr\":25.0,\"protect_color_fringes\":true,\"preserve_point_colors\":true,\"signed_color_guide\":true,\"balance_xtrans_guide\":true,\"noise_before_local\":true,\"align_xtrans_color\":true,\"limit_color_spread\":true,\"smooth_color_steps\":true,\"smooth_edge_support\":true,\"limit_edge_tint\":true,\"smooth_halo_guard\":true,\"luma_nr\":0.0,\"smooth_mottling\":true,\"smooth_bayer_shadows\":true,\"signed_luminance\":true,\"match_xtrans_preview\":true,\"crop\":null,\"orientation\":null,\"masks\":[]}"
+    },
+    {
+      "name": "bayer-high-precision-sharpen",
+      "scene": "bayer-high",
+      "view": "full",
+      "width": 384,
+      "height": 256,
+      "hash": "1ddcf963ba3be658",
+      "settings": "{\"version\":1,\"process_version\":\"v2\",\"profile\":\"camera\",\"profile_xy_white\":true,\"smooth_camera_highlights\":true,\"smooth_linear_highlights\":true,\"normalize_short_neutral\":true,\"white_balance\":{\"mode\":\"as_shot\"},\"exposure\":0.0,\"contrast\":0.0,\"highlights\":0.0,\"shadows\":0.0,\"whites\":0.0,\"blacks\":0.0,\"vibrance\":0.0,\"linear_color_adjust\":true,\"dng_lens_correction\":true,\"saturation\":0.0,\"dehaze\":0.0,\"color_grade\":{\"shadows\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"midtones\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"highlights\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"global\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"blending\":50.0,\"balance\":0.0},\"sharpen\":{\"amount\":110.0,\"radius\":1.3,\"detail\":70.0,\"masking\":30.0},\"float_sharpen\":true,\"bounded_sharpen\":true,\"smooth_low_bit_edges\":true,\"sharpen_before_output\":true,\"ai_denoise\":{\"enabled\":false,\"amount\":50.0},\"color_nr\":25.0,\"protect_color_fringes\":true,\"preserve_point_colors\":true,\"signed_color_guide\":true,\"balance_xtrans_guide\":true,\"noise_before_local\":true,\"align_xtrans_color\":true,\"limit_color_spread\":true,\"smooth_color_steps\":true,\"smooth_edge_support\":true,\"limit_edge_tint\":true,\"smooth_halo_guard\":true,\"luma_nr\":0.0,\"smooth_mottling\":true,\"smooth_bayer_shadows\":true,\"signed_luminance\":true,\"match_xtrans_preview\":true,\"crop\":null,\"orientation\":null,\"masks\":[]}"
+    },
+    {
+      "name": "bayer-high-mix",
+      "scene": "bayer-high",
+      "view": "full",
+      "width": 384,
+      "height": 256,
+      "hash": "a0ce7cae24061b16",
+      "settings": "{\"version\":1,\"process_version\":\"v2\",\"edge_demosaic\":true,\"profile\":\"camera\",\"profile_xy_white\":true,\"smooth_camera_highlights\":true,\"smooth_linear_highlights\":true,\"normalize_short_neutral\":true,\"white_balance\":{\"mode\":\"as_shot\"},\"exposure\":0.7,\"contrast\":0.0,\"highlights\":-60.0,\"shadows\":45.0,\"whites\":0.0,\"blacks\":0.0,\"vibrance\":30.0,\"linear_color_adjust\":true,\"dng_lens_correction\":true,\"saturation\":0.0,\"dehaze\":15.0,\"color_grade\":{\"shadows\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"midtones\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"highlights\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"global\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"blending\":50.0,\"balance\":0.0},\"sharpen\":{\"amount\":80.0,\"radius\":0.8,\"detail\":40.0,\"masking\":10.0},\"float_sharpen\":true,\"bounded_sharpen\":true,\"smooth_low_bit_edges\":true,\"sharpen_before_output\":true,\"ai_denoise\":{\"enabled\":false,\"amount\":50.0},\"color_nr\":55.0,\"protect_color_fringes\":true,\"preserve_point_colors\":true,\"signed_color_guide\":true,\"balance_xtrans_guide\":true,\"noise_before_local\":true,\"align_xtrans_color\":true,\"limit_color_spread\":true,\"smooth_color_steps\":true,\"smooth_edge_support\":true,\"limit_edge_tint\":true,\"smooth_halo_guard\":true,\"luma_nr\":35.0,\"smooth_mottling\":true,\"smooth_bayer_shadows\":true,\"signed_luminance\":true,\"match_xtrans_preview\":true,\"crop\":null,\"orientation\":null,\"masks\":[]}"
+    },
+    {
+      "name": "xtrans-low-no-nr",
+      "scene": "xtrans-low",
+      "view": "full",
+      "width": 384,
+      "height": 256,
+      "hash": "f36ab4e5ea36a925",
+      "settings": "{\"version\":1,\"process_version\":\"v2\",\"profile\":\"camera\",\"profile_xy_white\":true,\"smooth_camera_highlights\":true,\"smooth_linear_highlights\":true,\"normalize_short_neutral\":true,\"white_balance\":{\"mode\":\"as_shot\"},\"exposure\":0.0,\"contrast\":0.0,\"highlights\":0.0,\"shadows\":0.0,\"whites\":0.0,\"blacks\":0.0,\"vibrance\":0.0,\"linear_color_adjust\":true,\"dng_lens_correction\":true,\"saturation\":0.0,\"dehaze\":0.0,\"color_grade\":{\"shadows\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"midtones\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"highlights\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"global\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"blending\":50.0,\"balance\":0.0},\"sharpen\":{\"amount\":0.0,\"radius\":1.0,\"detail\":25.0,\"masking\":0.0},\"bounded_sharpen\":true,\"smooth_low_bit_edges\":true,\"sharpen_before_output\":true,\"ai_denoise\":{\"enabled\":false,\"amount\":50.0},\"color_nr\":0.0,\"protect_color_fringes\":true,\"preserve_point_colors\":true,\"signed_color_guide\":true,\"balance_xtrans_guide\":true,\"noise_before_local\":true,\"align_xtrans_color\":true,\"limit_color_spread\":true,\"smooth_color_steps\":true,\"smooth_edge_support\":true,\"limit_edge_tint\":true,\"smooth_halo_guard\":true,\"luma_nr\":0.0,\"smooth_mottling\":true,\"smooth_bayer_shadows\":true,\"signed_luminance\":true,\"match_xtrans_preview\":true,\"crop\":null,\"orientation\":null,\"masks\":[]}"
+    },
+    {
+      "name": "xtrans-low-defaults",
+      "scene": "xtrans-low",
+      "view": "full",
+      "width": 384,
+      "height": 256,
+      "hash": "ac2801fcce96f105",
+      "settings": "{\"version\":1,\"process_version\":\"v2\",\"profile\":\"camera\",\"profile_xy_white\":true,\"smooth_camera_highlights\":true,\"smooth_linear_highlights\":true,\"normalize_short_neutral\":true,\"white_balance\":{\"mode\":\"as_shot\"},\"exposure\":0.0,\"contrast\":0.0,\"highlights\":0.0,\"shadows\":0.0,\"whites\":0.0,\"blacks\":0.0,\"vibrance\":0.0,\"linear_color_adjust\":true,\"dng_lens_correction\":true,\"saturation\":0.0,\"dehaze\":0.0,\"color_grade\":{\"shadows\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"midtones\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"highlights\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"global\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"blending\":50.0,\"balance\":0.0},\"sharpen\":{\"amount\":40.0,\"radius\":1.0,\"detail\":25.0,\"masking\":0.0},\"bounded_sharpen\":true,\"smooth_low_bit_edges\":true,\"sharpen_before_output\":true,\"ai_denoise\":{\"enabled\":false,\"amount\":50.0},\"color_nr\":25.0,\"protect_color_fringes\":true,\"preserve_point_colors\":true,\"signed_color_guide\":true,\"balance_xtrans_guide\":true,\"noise_before_local\":true,\"align_xtrans_color\":true,\"limit_color_spread\":true,\"smooth_color_steps\":true,\"smooth_edge_support\":true,\"limit_edge_tint\":true,\"smooth_halo_guard\":true,\"luma_nr\":0.0,\"smooth_mottling\":true,\"smooth_bayer_shadows\":true,\"signed_luminance\":true,\"match_xtrans_preview\":true,\"crop\":null,\"orientation\":null,\"masks\":[]}"
+    },
+    {
+      "name": "xtrans-low-luma-nr",
+      "scene": "xtrans-low",
+      "view": "full",
+      "width": 384,
+      "height": 256,
+      "hash": "7afe25277e3e0eba",
+      "settings": "{\"version\":1,\"process_version\":\"v2\",\"profile\":\"camera\",\"profile_xy_white\":true,\"smooth_camera_highlights\":true,\"smooth_linear_highlights\":true,\"normalize_short_neutral\":true,\"white_balance\":{\"mode\":\"as_shot\"},\"exposure\":0.0,\"contrast\":0.0,\"highlights\":0.0,\"shadows\":0.0,\"whites\":0.0,\"blacks\":0.0,\"vibrance\":0.0,\"linear_color_adjust\":true,\"dng_lens_correction\":true,\"saturation\":0.0,\"dehaze\":0.0,\"color_grade\":{\"shadows\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"midtones\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"highlights\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"global\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"blending\":50.0,\"balance\":0.0},\"sharpen\":{\"amount\":40.0,\"radius\":1.0,\"detail\":25.0,\"masking\":0.0},\"bounded_sharpen\":true,\"smooth_low_bit_edges\":true,\"sharpen_before_output\":true,\"ai_denoise\":{\"enabled\":false,\"amount\":50.0},\"color_nr\":25.0,\"protect_color_fringes\":true,\"preserve_point_colors\":true,\"signed_color_guide\":true,\"balance_xtrans_guide\":true,\"noise_before_local\":true,\"align_xtrans_color\":true,\"limit_color_spread\":true,\"smooth_color_steps\":true,\"smooth_edge_support\":true,\"limit_edge_tint\":true,\"smooth_halo_guard\":true,\"luma_nr\":60.0,\"smooth_mottling\":true,\"smooth_bayer_shadows\":true,\"signed_luminance\":true,\"match_xtrans_preview\":true,\"luma_detail\":70.0,\"luma_contrast\":30.0,\"crop\":null,\"orientation\":null,\"masks\":[]}"
+    },
+    {
+      "name": "xtrans-low-color-nr",
+      "scene": "xtrans-low",
+      "view": "full",
+      "width": 384,
+      "height": 256,
+      "hash": "0d7b4c73fd34e2b1",
+      "settings": "{\"version\":1,\"process_version\":\"v2\",\"profile\":\"camera\",\"profile_xy_white\":true,\"smooth_camera_highlights\":true,\"smooth_linear_highlights\":true,\"normalize_short_neutral\":true,\"white_balance\":{\"mode\":\"as_shot\"},\"exposure\":0.0,\"contrast\":0.0,\"highlights\":0.0,\"shadows\":0.0,\"whites\":0.0,\"blacks\":0.0,\"vibrance\":0.0,\"linear_color_adjust\":true,\"dng_lens_correction\":true,\"saturation\":0.0,\"dehaze\":0.0,\"color_grade\":{\"shadows\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"midtones\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"highlights\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"global\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"blending\":50.0,\"balance\":0.0},\"sharpen\":{\"amount\":40.0,\"radius\":1.0,\"detail\":25.0,\"masking\":0.0},\"bounded_sharpen\":true,\"smooth_low_bit_edges\":true,\"sharpen_before_output\":true,\"ai_denoise\":{\"enabled\":false,\"amount\":50.0},\"color_nr\":90.0,\"protect_color_fringes\":true,\"preserve_point_colors\":true,\"signed_color_guide\":true,\"balance_xtrans_guide\":true,\"noise_before_local\":true,\"align_xtrans_color\":true,\"limit_color_spread\":true,\"smooth_color_steps\":true,\"smooth_edge_support\":true,\"limit_edge_tint\":true,\"smooth_halo_guard\":true,\"color_detail\":25.0,\"color_smoothness\":80.0,\"luma_nr\":0.0,\"smooth_mottling\":true,\"smooth_bayer_shadows\":true,\"signed_luminance\":true,\"match_xtrans_preview\":true,\"crop\":null,\"orientation\":null,\"masks\":[]}"
+    },
+    {
+      "name": "xtrans-low-fine-detail",
+      "scene": "xtrans-low",
+      "view": "full",
+      "width": 384,
+      "height": 256,
+      "hash": "dcb244c425cebb19",
+      "settings": "{\"version\":1,\"process_version\":\"v2\",\"edge_demosaic\":true,\"profile\":\"camera\",\"profile_xy_white\":true,\"smooth_camera_highlights\":true,\"smooth_linear_highlights\":true,\"normalize_short_neutral\":true,\"white_balance\":{\"mode\":\"as_shot\"},\"exposure\":0.0,\"contrast\":0.0,\"highlights\":0.0,\"shadows\":0.0,\"whites\":0.0,\"blacks\":0.0,\"vibrance\":0.0,\"linear_color_adjust\":true,\"dng_lens_correction\":true,\"saturation\":0.0,\"dehaze\":0.0,\"color_grade\":{\"shadows\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"midtones\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"highlights\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"global\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"blending\":50.0,\"balance\":0.0},\"sharpen\":{\"amount\":40.0,\"radius\":1.0,\"detail\":25.0,\"masking\":0.0},\"bounded_sharpen\":true,\"smooth_low_bit_edges\":true,\"sharpen_before_output\":true,\"ai_denoise\":{\"enabled\":false,\"amount\":50.0},\"color_nr\":25.0,\"protect_color_fringes\":true,\"preserve_point_colors\":true,\"signed_color_guide\":true,\"balance_xtrans_guide\":true,\"noise_before_local\":true,\"align_xtrans_color\":true,\"limit_color_spread\":true,\"smooth_color_steps\":true,\"smooth_edge_support\":true,\"limit_edge_tint\":true,\"smooth_halo_guard\":true,\"luma_nr\":0.0,\"smooth_mottling\":true,\"smooth_bayer_shadows\":true,\"signed_luminance\":true,\"match_xtrans_preview\":true,\"crop\":null,\"orientation\":null,\"masks\":[]}"
+    },
+    {
+      "name": "xtrans-low-precision-sharpen",
+      "scene": "xtrans-low",
+      "view": "full",
+      "width": 384,
+      "height": 256,
+      "hash": "0fb2b51913d8b0f3",
+      "settings": "{\"version\":1,\"process_version\":\"v2\",\"profile\":\"camera\",\"profile_xy_white\":true,\"smooth_camera_highlights\":true,\"smooth_linear_highlights\":true,\"normalize_short_neutral\":true,\"white_balance\":{\"mode\":\"as_shot\"},\"exposure\":0.0,\"contrast\":0.0,\"highlights\":0.0,\"shadows\":0.0,\"whites\":0.0,\"blacks\":0.0,\"vibrance\":0.0,\"linear_color_adjust\":true,\"dng_lens_correction\":true,\"saturation\":0.0,\"dehaze\":0.0,\"color_grade\":{\"shadows\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"midtones\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"highlights\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"global\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"blending\":50.0,\"balance\":0.0},\"sharpen\":{\"amount\":110.0,\"radius\":1.3,\"detail\":70.0,\"masking\":30.0},\"float_sharpen\":true,\"bounded_sharpen\":true,\"smooth_low_bit_edges\":true,\"sharpen_before_output\":true,\"ai_denoise\":{\"enabled\":false,\"amount\":50.0},\"color_nr\":25.0,\"protect_color_fringes\":true,\"preserve_point_colors\":true,\"signed_color_guide\":true,\"balance_xtrans_guide\":true,\"noise_before_local\":true,\"align_xtrans_color\":true,\"limit_color_spread\":true,\"smooth_color_steps\":true,\"smooth_edge_support\":true,\"limit_edge_tint\":true,\"smooth_halo_guard\":true,\"luma_nr\":0.0,\"smooth_mottling\":true,\"smooth_bayer_shadows\":true,\"signed_luminance\":true,\"match_xtrans_preview\":true,\"crop\":null,\"orientation\":null,\"masks\":[]}"
+    },
+    {
+      "name": "xtrans-low-mix",
+      "scene": "xtrans-low",
+      "view": "full",
+      "width": 384,
+      "height": 256,
+      "hash": "26287107ae9e28d3",
+      "settings": "{\"version\":1,\"process_version\":\"v2\",\"edge_demosaic\":true,\"profile\":\"camera\",\"profile_xy_white\":true,\"smooth_camera_highlights\":true,\"smooth_linear_highlights\":true,\"normalize_short_neutral\":true,\"white_balance\":{\"mode\":\"as_shot\"},\"exposure\":0.7,\"contrast\":0.0,\"highlights\":-60.0,\"shadows\":45.0,\"whites\":0.0,\"blacks\":0.0,\"vibrance\":30.0,\"linear_color_adjust\":true,\"dng_lens_correction\":true,\"saturation\":0.0,\"dehaze\":15.0,\"color_grade\":{\"shadows\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"midtones\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"highlights\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"global\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"blending\":50.0,\"balance\":0.0},\"sharpen\":{\"amount\":80.0,\"radius\":0.8,\"detail\":40.0,\"masking\":10.0},\"float_sharpen\":true,\"bounded_sharpen\":true,\"smooth_low_bit_edges\":true,\"sharpen_before_output\":true,\"ai_denoise\":{\"enabled\":false,\"amount\":50.0},\"color_nr\":55.0,\"protect_color_fringes\":true,\"preserve_point_colors\":true,\"signed_color_guide\":true,\"balance_xtrans_guide\":true,\"noise_before_local\":true,\"align_xtrans_color\":true,\"limit_color_spread\":true,\"smooth_color_steps\":true,\"smooth_edge_support\":true,\"limit_edge_tint\":true,\"smooth_halo_guard\":true,\"luma_nr\":35.0,\"smooth_mottling\":true,\"smooth_bayer_shadows\":true,\"signed_luminance\":true,\"match_xtrans_preview\":true,\"crop\":null,\"orientation\":null,\"masks\":[]}"
+    },
+    {
+      "name": "xtrans-high-no-nr",
+      "scene": "xtrans-high",
+      "view": "full",
+      "width": 384,
+      "height": 256,
+      "hash": "f1b2794ec928a1cd",
+      "settings": "{\"version\":1,\"process_version\":\"v2\",\"profile\":\"camera\",\"profile_xy_white\":true,\"smooth_camera_highlights\":true,\"smooth_linear_highlights\":true,\"normalize_short_neutral\":true,\"white_balance\":{\"mode\":\"as_shot\"},\"exposure\":0.0,\"contrast\":0.0,\"highlights\":0.0,\"shadows\":0.0,\"whites\":0.0,\"blacks\":0.0,\"vibrance\":0.0,\"linear_color_adjust\":true,\"dng_lens_correction\":true,\"saturation\":0.0,\"dehaze\":0.0,\"color_grade\":{\"shadows\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"midtones\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"highlights\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"global\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"blending\":50.0,\"balance\":0.0},\"sharpen\":{\"amount\":0.0,\"radius\":1.0,\"detail\":25.0,\"masking\":0.0},\"bounded_sharpen\":true,\"smooth_low_bit_edges\":true,\"sharpen_before_output\":true,\"ai_denoise\":{\"enabled\":false,\"amount\":50.0},\"color_nr\":0.0,\"protect_color_fringes\":true,\"preserve_point_colors\":true,\"signed_color_guide\":true,\"balance_xtrans_guide\":true,\"noise_before_local\":true,\"align_xtrans_color\":true,\"limit_color_spread\":true,\"smooth_color_steps\":true,\"smooth_edge_support\":true,\"limit_edge_tint\":true,\"smooth_halo_guard\":true,\"luma_nr\":0.0,\"smooth_mottling\":true,\"smooth_bayer_shadows\":true,\"signed_luminance\":true,\"match_xtrans_preview\":true,\"crop\":null,\"orientation\":null,\"masks\":[]}"
+    },
+    {
+      "name": "xtrans-high-defaults",
+      "scene": "xtrans-high",
+      "view": "full",
+      "width": 384,
+      "height": 256,
+      "hash": "8725a6ccbd847f50",
+      "settings": "{\"version\":1,\"process_version\":\"v2\",\"profile\":\"camera\",\"profile_xy_white\":true,\"smooth_camera_highlights\":true,\"smooth_linear_highlights\":true,\"normalize_short_neutral\":true,\"white_balance\":{\"mode\":\"as_shot\"},\"exposure\":0.0,\"contrast\":0.0,\"highlights\":0.0,\"shadows\":0.0,\"whites\":0.0,\"blacks\":0.0,\"vibrance\":0.0,\"linear_color_adjust\":true,\"dng_lens_correction\":true,\"saturation\":0.0,\"dehaze\":0.0,\"color_grade\":{\"shadows\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"midtones\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"highlights\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"global\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"blending\":50.0,\"balance\":0.0},\"sharpen\":{\"amount\":40.0,\"radius\":1.0,\"detail\":25.0,\"masking\":0.0},\"bounded_sharpen\":true,\"smooth_low_bit_edges\":true,\"sharpen_before_output\":true,\"ai_denoise\":{\"enabled\":false,\"amount\":50.0},\"color_nr\":25.0,\"protect_color_fringes\":true,\"preserve_point_colors\":true,\"signed_color_guide\":true,\"balance_xtrans_guide\":true,\"noise_before_local\":true,\"align_xtrans_color\":true,\"limit_color_spread\":true,\"smooth_color_steps\":true,\"smooth_edge_support\":true,\"limit_edge_tint\":true,\"smooth_halo_guard\":true,\"luma_nr\":0.0,\"smooth_mottling\":true,\"smooth_bayer_shadows\":true,\"signed_luminance\":true,\"match_xtrans_preview\":true,\"crop\":null,\"orientation\":null,\"masks\":[]}"
+    },
+    {
+      "name": "xtrans-high-luma-nr",
+      "scene": "xtrans-high",
+      "view": "full",
+      "width": 384,
+      "height": 256,
+      "hash": "9041b8b7856f04f9",
+      "settings": "{\"version\":1,\"process_version\":\"v2\",\"profile\":\"camera\",\"profile_xy_white\":true,\"smooth_camera_highlights\":true,\"smooth_linear_highlights\":true,\"normalize_short_neutral\":true,\"white_balance\":{\"mode\":\"as_shot\"},\"exposure\":0.0,\"contrast\":0.0,\"highlights\":0.0,\"shadows\":0.0,\"whites\":0.0,\"blacks\":0.0,\"vibrance\":0.0,\"linear_color_adjust\":true,\"dng_lens_correction\":true,\"saturation\":0.0,\"dehaze\":0.0,\"color_grade\":{\"shadows\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"midtones\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"highlights\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"global\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"blending\":50.0,\"balance\":0.0},\"sharpen\":{\"amount\":40.0,\"radius\":1.0,\"detail\":25.0,\"masking\":0.0},\"bounded_sharpen\":true,\"smooth_low_bit_edges\":true,\"sharpen_before_output\":true,\"ai_denoise\":{\"enabled\":false,\"amount\":50.0},\"color_nr\":25.0,\"protect_color_fringes\":true,\"preserve_point_colors\":true,\"signed_color_guide\":true,\"balance_xtrans_guide\":true,\"noise_before_local\":true,\"align_xtrans_color\":true,\"limit_color_spread\":true,\"smooth_color_steps\":true,\"smooth_edge_support\":true,\"limit_edge_tint\":true,\"smooth_halo_guard\":true,\"luma_nr\":60.0,\"smooth_mottling\":true,\"smooth_bayer_shadows\":true,\"signed_luminance\":true,\"match_xtrans_preview\":true,\"luma_detail\":70.0,\"luma_contrast\":30.0,\"crop\":null,\"orientation\":null,\"masks\":[]}"
+    },
+    {
+      "name": "xtrans-high-color-nr",
+      "scene": "xtrans-high",
+      "view": "full",
+      "width": 384,
+      "height": 256,
+      "hash": "b60516090cca227b",
+      "settings": "{\"version\":1,\"process_version\":\"v2\",\"profile\":\"camera\",\"profile_xy_white\":true,\"smooth_camera_highlights\":true,\"smooth_linear_highlights\":true,\"normalize_short_neutral\":true,\"white_balance\":{\"mode\":\"as_shot\"},\"exposure\":0.0,\"contrast\":0.0,\"highlights\":0.0,\"shadows\":0.0,\"whites\":0.0,\"blacks\":0.0,\"vibrance\":0.0,\"linear_color_adjust\":true,\"dng_lens_correction\":true,\"saturation\":0.0,\"dehaze\":0.0,\"color_grade\":{\"shadows\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"midtones\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"highlights\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"global\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"blending\":50.0,\"balance\":0.0},\"sharpen\":{\"amount\":40.0,\"radius\":1.0,\"detail\":25.0,\"masking\":0.0},\"bounded_sharpen\":true,\"smooth_low_bit_edges\":true,\"sharpen_before_output\":true,\"ai_denoise\":{\"enabled\":false,\"amount\":50.0},\"color_nr\":90.0,\"protect_color_fringes\":true,\"preserve_point_colors\":true,\"signed_color_guide\":true,\"balance_xtrans_guide\":true,\"noise_before_local\":true,\"align_xtrans_color\":true,\"limit_color_spread\":true,\"smooth_color_steps\":true,\"smooth_edge_support\":true,\"limit_edge_tint\":true,\"smooth_halo_guard\":true,\"color_detail\":25.0,\"color_smoothness\":80.0,\"luma_nr\":0.0,\"smooth_mottling\":true,\"smooth_bayer_shadows\":true,\"signed_luminance\":true,\"match_xtrans_preview\":true,\"crop\":null,\"orientation\":null,\"masks\":[]}"
+    },
+    {
+      "name": "xtrans-high-fine-detail",
+      "scene": "xtrans-high",
+      "view": "full",
+      "width": 384,
+      "height": 256,
+      "hash": "65f92c7f397621e8",
+      "settings": "{\"version\":1,\"process_version\":\"v2\",\"edge_demosaic\":true,\"profile\":\"camera\",\"profile_xy_white\":true,\"smooth_camera_highlights\":true,\"smooth_linear_highlights\":true,\"normalize_short_neutral\":true,\"white_balance\":{\"mode\":\"as_shot\"},\"exposure\":0.0,\"contrast\":0.0,\"highlights\":0.0,\"shadows\":0.0,\"whites\":0.0,\"blacks\":0.0,\"vibrance\":0.0,\"linear_color_adjust\":true,\"dng_lens_correction\":true,\"saturation\":0.0,\"dehaze\":0.0,\"color_grade\":{\"shadows\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"midtones\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"highlights\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"global\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"blending\":50.0,\"balance\":0.0},\"sharpen\":{\"amount\":40.0,\"radius\":1.0,\"detail\":25.0,\"masking\":0.0},\"bounded_sharpen\":true,\"smooth_low_bit_edges\":true,\"sharpen_before_output\":true,\"ai_denoise\":{\"enabled\":false,\"amount\":50.0},\"color_nr\":25.0,\"protect_color_fringes\":true,\"preserve_point_colors\":true,\"signed_color_guide\":true,\"balance_xtrans_guide\":true,\"noise_before_local\":true,\"align_xtrans_color\":true,\"limit_color_spread\":true,\"smooth_color_steps\":true,\"smooth_edge_support\":true,\"limit_edge_tint\":true,\"smooth_halo_guard\":true,\"luma_nr\":0.0,\"smooth_mottling\":true,\"smooth_bayer_shadows\":true,\"signed_luminance\":true,\"match_xtrans_preview\":true,\"crop\":null,\"orientation\":null,\"masks\":[]}"
+    },
+    {
+      "name": "xtrans-high-precision-sharpen",
+      "scene": "xtrans-high",
+      "view": "full",
+      "width": 384,
+      "height": 256,
+      "hash": "76a19abfd5ac49ba",
+      "settings": "{\"version\":1,\"process_version\":\"v2\",\"profile\":\"camera\",\"profile_xy_white\":true,\"smooth_camera_highlights\":true,\"smooth_linear_highlights\":true,\"normalize_short_neutral\":true,\"white_balance\":{\"mode\":\"as_shot\"},\"exposure\":0.0,\"contrast\":0.0,\"highlights\":0.0,\"shadows\":0.0,\"whites\":0.0,\"blacks\":0.0,\"vibrance\":0.0,\"linear_color_adjust\":true,\"dng_lens_correction\":true,\"saturation\":0.0,\"dehaze\":0.0,\"color_grade\":{\"shadows\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"midtones\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"highlights\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"global\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"blending\":50.0,\"balance\":0.0},\"sharpen\":{\"amount\":110.0,\"radius\":1.3,\"detail\":70.0,\"masking\":30.0},\"float_sharpen\":true,\"bounded_sharpen\":true,\"smooth_low_bit_edges\":true,\"sharpen_before_output\":true,\"ai_denoise\":{\"enabled\":false,\"amount\":50.0},\"color_nr\":25.0,\"protect_color_fringes\":true,\"preserve_point_colors\":true,\"signed_color_guide\":true,\"balance_xtrans_guide\":true,\"noise_before_local\":true,\"align_xtrans_color\":true,\"limit_color_spread\":true,\"smooth_color_steps\":true,\"smooth_edge_support\":true,\"limit_edge_tint\":true,\"smooth_halo_guard\":true,\"luma_nr\":0.0,\"smooth_mottling\":true,\"smooth_bayer_shadows\":true,\"signed_luminance\":true,\"match_xtrans_preview\":true,\"crop\":null,\"orientation\":null,\"masks\":[]}"
+    },
+    {
+      "name": "xtrans-high-mix",
+      "scene": "xtrans-high",
+      "view": "full",
+      "width": 384,
+      "height": 256,
+      "hash": "3024bab4fb9c543a",
+      "settings": "{\"version\":1,\"process_version\":\"v2\",\"edge_demosaic\":true,\"profile\":\"camera\",\"profile_xy_white\":true,\"smooth_camera_highlights\":true,\"smooth_linear_highlights\":true,\"normalize_short_neutral\":true,\"white_balance\":{\"mode\":\"as_shot\"},\"exposure\":0.7,\"contrast\":0.0,\"highlights\":-60.0,\"shadows\":45.0,\"whites\":0.0,\"blacks\":0.0,\"vibrance\":30.0,\"linear_color_adjust\":true,\"dng_lens_correction\":true,\"saturation\":0.0,\"dehaze\":15.0,\"color_grade\":{\"shadows\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"midtones\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"highlights\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"global\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"blending\":50.0,\"balance\":0.0},\"sharpen\":{\"amount\":80.0,\"radius\":0.8,\"detail\":40.0,\"masking\":10.0},\"float_sharpen\":true,\"bounded_sharpen\":true,\"smooth_low_bit_edges\":true,\"sharpen_before_output\":true,\"ai_denoise\":{\"enabled\":false,\"amount\":50.0},\"color_nr\":55.0,\"protect_color_fringes\":true,\"preserve_point_colors\":true,\"signed_color_guide\":true,\"balance_xtrans_guide\":true,\"noise_before_local\":true,\"align_xtrans_color\":true,\"limit_color_spread\":true,\"smooth_color_steps\":true,\"smooth_edge_support\":true,\"limit_edge_tint\":true,\"smooth_halo_guard\":true,\"luma_nr\":35.0,\"smooth_mottling\":true,\"smooth_bayer_shadows\":true,\"signed_luminance\":true,\"match_xtrans_preview\":true,\"crop\":null,\"orientation\":null,\"masks\":[]}"
+    },
+    {
+      "name": "bayer-fit",
+      "scene": "bayer-high",
+      "view": "fit:192",
+      "width": 192,
+      "height": 128,
+      "hash": "296ef28e7f070382",
+      "settings": "{\"version\":1,\"process_version\":\"v2\",\"profile\":\"camera\",\"profile_xy_white\":true,\"smooth_camera_highlights\":true,\"smooth_linear_highlights\":true,\"normalize_short_neutral\":true,\"white_balance\":{\"mode\":\"as_shot\"},\"exposure\":0.0,\"contrast\":0.0,\"highlights\":0.0,\"shadows\":0.0,\"whites\":0.0,\"blacks\":0.0,\"vibrance\":0.0,\"linear_color_adjust\":true,\"dng_lens_correction\":true,\"saturation\":0.0,\"dehaze\":0.0,\"color_grade\":{\"shadows\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"midtones\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"highlights\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"global\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"blending\":50.0,\"balance\":0.0},\"sharpen\":{\"amount\":40.0,\"radius\":1.0,\"detail\":25.0,\"masking\":0.0},\"bounded_sharpen\":true,\"smooth_low_bit_edges\":true,\"sharpen_before_output\":true,\"ai_denoise\":{\"enabled\":false,\"amount\":50.0},\"color_nr\":60.0,\"protect_color_fringes\":true,\"preserve_point_colors\":true,\"signed_color_guide\":true,\"balance_xtrans_guide\":true,\"noise_before_local\":true,\"align_xtrans_color\":true,\"limit_color_spread\":true,\"smooth_color_steps\":true,\"smooth_edge_support\":true,\"limit_edge_tint\":true,\"smooth_halo_guard\":true,\"luma_nr\":45.0,\"smooth_mottling\":true,\"smooth_bayer_shadows\":true,\"signed_luminance\":true,\"match_xtrans_preview\":true,\"crop\":null,\"orientation\":null,\"masks\":[]}"
+    },
+    {
+      "name": "bayer-preview",
+      "scene": "bayer-high",
+      "view": "preview:192",
+      "width": 192,
+      "height": 128,
+      "hash": "296ef28e7f070382",
+      "settings": "{\"version\":1,\"process_version\":\"v2\",\"profile\":\"camera\",\"profile_xy_white\":true,\"smooth_camera_highlights\":true,\"smooth_linear_highlights\":true,\"normalize_short_neutral\":true,\"white_balance\":{\"mode\":\"as_shot\"},\"exposure\":0.0,\"contrast\":0.0,\"highlights\":0.0,\"shadows\":0.0,\"whites\":0.0,\"blacks\":0.0,\"vibrance\":0.0,\"linear_color_adjust\":true,\"dng_lens_correction\":true,\"saturation\":0.0,\"dehaze\":0.0,\"color_grade\":{\"shadows\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"midtones\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"highlights\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"global\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"blending\":50.0,\"balance\":0.0},\"sharpen\":{\"amount\":40.0,\"radius\":1.0,\"detail\":25.0,\"masking\":0.0},\"bounded_sharpen\":true,\"smooth_low_bit_edges\":true,\"sharpen_before_output\":true,\"ai_denoise\":{\"enabled\":false,\"amount\":50.0},\"color_nr\":60.0,\"protect_color_fringes\":true,\"preserve_point_colors\":true,\"signed_color_guide\":true,\"balance_xtrans_guide\":true,\"noise_before_local\":true,\"align_xtrans_color\":true,\"limit_color_spread\":true,\"smooth_color_steps\":true,\"smooth_edge_support\":true,\"limit_edge_tint\":true,\"smooth_halo_guard\":true,\"luma_nr\":45.0,\"smooth_mottling\":true,\"smooth_bayer_shadows\":true,\"signed_luminance\":true,\"match_xtrans_preview\":true,\"crop\":null,\"orientation\":null,\"masks\":[]}"
+    },
+    {
+      "name": "bayer-preview-small",
+      "scene": "bayer-high",
+      "view": "preview:128",
+      "width": 128,
+      "height": 85,
+      "hash": "2eb314df2cbf8950",
+      "settings": "{\"version\":1,\"process_version\":\"v2\",\"edge_demosaic\":true,\"profile\":\"camera\",\"profile_xy_white\":true,\"smooth_camera_highlights\":true,\"smooth_linear_highlights\":true,\"normalize_short_neutral\":true,\"white_balance\":{\"mode\":\"as_shot\"},\"exposure\":0.0,\"contrast\":0.0,\"highlights\":0.0,\"shadows\":0.0,\"whites\":0.0,\"blacks\":0.0,\"vibrance\":0.0,\"linear_color_adjust\":true,\"dng_lens_correction\":true,\"saturation\":0.0,\"dehaze\":0.0,\"color_grade\":{\"shadows\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"midtones\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"highlights\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"global\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"blending\":50.0,\"balance\":0.0},\"sharpen\":{\"amount\":40.0,\"radius\":1.0,\"detail\":25.0,\"masking\":0.0},\"float_sharpen\":true,\"bounded_sharpen\":true,\"smooth_low_bit_edges\":true,\"sharpen_before_output\":true,\"ai_denoise\":{\"enabled\":false,\"amount\":50.0},\"color_nr\":25.0,\"protect_color_fringes\":true,\"preserve_point_colors\":true,\"signed_color_guide\":true,\"balance_xtrans_guide\":true,\"noise_before_local\":true,\"align_xtrans_color\":true,\"limit_color_spread\":true,\"smooth_color_steps\":true,\"smooth_edge_support\":true,\"limit_edge_tint\":true,\"smooth_halo_guard\":true,\"luma_nr\":45.0,\"smooth_mottling\":true,\"smooth_bayer_shadows\":true,\"signed_luminance\":true,\"match_xtrans_preview\":true,\"crop\":null,\"orientation\":null,\"masks\":[]}"
+    },
+    {
+      "name": "bayer-preview-full",
+      "scene": "bayer-high",
+      "view": "preview:0",
+      "width": 384,
+      "height": 256,
+      "hash": "488995416f64161d",
+      "settings": "{\"version\":1,\"process_version\":\"v2\",\"edge_demosaic\":true,\"profile\":\"camera\",\"profile_xy_white\":true,\"smooth_camera_highlights\":true,\"smooth_linear_highlights\":true,\"normalize_short_neutral\":true,\"white_balance\":{\"mode\":\"as_shot\"},\"exposure\":0.0,\"contrast\":0.0,\"highlights\":0.0,\"shadows\":0.0,\"whites\":0.0,\"blacks\":0.0,\"vibrance\":0.0,\"linear_color_adjust\":true,\"dng_lens_correction\":true,\"saturation\":0.0,\"dehaze\":0.0,\"color_grade\":{\"shadows\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"midtones\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"highlights\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"global\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"blending\":50.0,\"balance\":0.0},\"sharpen\":{\"amount\":40.0,\"radius\":1.0,\"detail\":25.0,\"masking\":0.0},\"float_sharpen\":true,\"bounded_sharpen\":true,\"smooth_low_bit_edges\":true,\"sharpen_before_output\":true,\"ai_denoise\":{\"enabled\":false,\"amount\":50.0},\"color_nr\":25.0,\"protect_color_fringes\":true,\"preserve_point_colors\":true,\"signed_color_guide\":true,\"balance_xtrans_guide\":true,\"noise_before_local\":true,\"align_xtrans_color\":true,\"limit_color_spread\":true,\"smooth_color_steps\":true,\"smooth_edge_support\":true,\"limit_edge_tint\":true,\"smooth_halo_guard\":true,\"luma_nr\":45.0,\"smooth_mottling\":true,\"smooth_bayer_shadows\":true,\"signed_luminance\":true,\"match_xtrans_preview\":true,\"crop\":null,\"orientation\":null,\"masks\":[]}"
+    },
+    {
+      "name": "bayer-region",
+      "scene": "bayer-high",
+      "view": "region:118,70,180,130",
+      "width": 180,
+      "height": 130,
+      "hash": "8f141f199450f689",
+      "settings": "{\"version\":1,\"process_version\":\"v2\",\"edge_demosaic\":true,\"profile\":\"camera\",\"profile_xy_white\":true,\"smooth_camera_highlights\":true,\"smooth_linear_highlights\":true,\"normalize_short_neutral\":true,\"white_balance\":{\"mode\":\"as_shot\"},\"exposure\":0.0,\"contrast\":0.0,\"highlights\":0.0,\"shadows\":0.0,\"whites\":0.0,\"blacks\":0.0,\"vibrance\":0.0,\"linear_color_adjust\":true,\"dng_lens_correction\":true,\"saturation\":0.0,\"dehaze\":0.0,\"color_grade\":{\"shadows\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"midtones\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"highlights\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"global\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"blending\":50.0,\"balance\":0.0},\"sharpen\":{\"amount\":40.0,\"radius\":1.0,\"detail\":25.0,\"masking\":0.0},\"float_sharpen\":true,\"bounded_sharpen\":true,\"smooth_low_bit_edges\":true,\"sharpen_before_output\":true,\"ai_denoise\":{\"enabled\":false,\"amount\":50.0},\"color_nr\":25.0,\"protect_color_fringes\":true,\"preserve_point_colors\":true,\"signed_color_guide\":true,\"balance_xtrans_guide\":true,\"noise_before_local\":true,\"align_xtrans_color\":true,\"limit_color_spread\":true,\"smooth_color_steps\":true,\"smooth_edge_support\":true,\"limit_edge_tint\":true,\"smooth_halo_guard\":true,\"luma_nr\":45.0,\"smooth_mottling\":true,\"smooth_bayer_shadows\":true,\"signed_luminance\":true,\"match_xtrans_preview\":true,\"crop\":null,\"orientation\":null,\"masks\":[]}"
+    },
+    {
+      "name": "bayer-preview-region",
+      "scene": "bayer-high",
+      "view": "preview-region:118,70,180,130",
+      "width": 180,
+      "height": 130,
+      "hash": "16c2f4eb5665a769",
+      "settings": "{\"version\":1,\"process_version\":\"v2\",\"profile\":\"camera\",\"profile_xy_white\":true,\"smooth_camera_highlights\":true,\"smooth_linear_highlights\":true,\"normalize_short_neutral\":true,\"white_balance\":{\"mode\":\"as_shot\"},\"exposure\":0.0,\"contrast\":0.0,\"highlights\":0.0,\"shadows\":0.0,\"whites\":0.0,\"blacks\":0.0,\"vibrance\":0.0,\"linear_color_adjust\":true,\"dng_lens_correction\":true,\"saturation\":0.0,\"dehaze\":0.0,\"color_grade\":{\"shadows\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"midtones\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"highlights\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"global\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"blending\":50.0,\"balance\":0.0},\"sharpen\":{\"amount\":40.0,\"radius\":1.0,\"detail\":25.0,\"masking\":0.0},\"bounded_sharpen\":true,\"smooth_low_bit_edges\":true,\"sharpen_before_output\":true,\"ai_denoise\":{\"enabled\":false,\"amount\":50.0},\"color_nr\":60.0,\"protect_color_fringes\":true,\"preserve_point_colors\":true,\"signed_color_guide\":true,\"balance_xtrans_guide\":true,\"noise_before_local\":true,\"align_xtrans_color\":true,\"limit_color_spread\":true,\"smooth_color_steps\":true,\"smooth_edge_support\":true,\"limit_edge_tint\":true,\"smooth_halo_guard\":true,\"luma_nr\":45.0,\"smooth_mottling\":true,\"smooth_bayer_shadows\":true,\"signed_luminance\":true,\"match_xtrans_preview\":true,\"crop\":null,\"orientation\":null,\"masks\":[]}"
+    },
+    {
+      "name": "bayer-crop",
+      "scene": "bayer-high",
+      "view": "full",
+      "width": 269,
+      "height": 154,
+      "hash": "f4f4dc2ef45cac08",
+      "settings": "{\"version\":1,\"process_version\":\"v2\",\"profile\":\"camera\",\"profile_xy_white\":true,\"smooth_camera_highlights\":true,\"smooth_linear_highlights\":true,\"normalize_short_neutral\":true,\"white_balance\":{\"mode\":\"as_shot\"},\"exposure\":0.0,\"contrast\":0.0,\"highlights\":0.0,\"shadows\":0.0,\"whites\":0.0,\"blacks\":0.0,\"vibrance\":0.0,\"linear_color_adjust\":true,\"dng_lens_correction\":true,\"saturation\":0.0,\"dehaze\":0.0,\"color_grade\":{\"shadows\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"midtones\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"highlights\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"global\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"blending\":50.0,\"balance\":0.0},\"sharpen\":{\"amount\":40.0,\"radius\":1.0,\"detail\":25.0,\"masking\":0.0},\"bounded_sharpen\":true,\"smooth_low_bit_edges\":true,\"sharpen_before_output\":true,\"ai_denoise\":{\"enabled\":false,\"amount\":50.0},\"color_nr\":25.0,\"protect_color_fringes\":true,\"preserve_point_colors\":true,\"signed_color_guide\":true,\"balance_xtrans_guide\":true,\"noise_before_local\":true,\"align_xtrans_color\":true,\"limit_color_spread\":true,\"smooth_color_steps\":true,\"smooth_edge_support\":true,\"limit_edge_tint\":true,\"smooth_halo_guard\":true,\"luma_nr\":45.0,\"smooth_mottling\":true,\"smooth_bayer_shadows\":true,\"signed_luminance\":true,\"match_xtrans_preview\":true,\"crop\":{\"x\":0.12,\"y\":0.2,\"width\":0.7,\"height\":0.6,\"angle\":4.0},\"orientation\":null,\"masks\":[]}"
+    },
+    {
+      "name": "bayer-masks",
+      "scene": "bayer-high",
+      "view": "full",
+      "width": 384,
+      "height": 256,
+      "hash": "ecf94dbce18fbe51",
+      "settings": "{\"version\":1,\"process_version\":\"v2\",\"profile\":\"camera\",\"profile_xy_white\":true,\"smooth_camera_highlights\":true,\"smooth_linear_highlights\":true,\"normalize_short_neutral\":true,\"white_balance\":{\"mode\":\"as_shot\"},\"exposure\":0.0,\"contrast\":0.0,\"highlights\":0.0,\"shadows\":0.0,\"whites\":0.0,\"blacks\":0.0,\"vibrance\":0.0,\"linear_color_adjust\":true,\"dng_lens_correction\":true,\"saturation\":0.0,\"dehaze\":0.0,\"color_grade\":{\"shadows\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"midtones\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"highlights\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"global\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"blending\":50.0,\"balance\":0.0},\"sharpen\":{\"amount\":40.0,\"radius\":1.0,\"detail\":25.0,\"masking\":0.0},\"bounded_sharpen\":true,\"smooth_low_bit_edges\":true,\"sharpen_before_output\":true,\"ai_denoise\":{\"enabled\":false,\"amount\":50.0},\"color_nr\":25.0,\"protect_color_fringes\":true,\"preserve_point_colors\":true,\"signed_color_guide\":true,\"balance_xtrans_guide\":true,\"noise_before_local\":true,\"align_xtrans_color\":true,\"limit_color_spread\":true,\"smooth_color_steps\":true,\"smooth_edge_support\":true,\"limit_edge_tint\":true,\"smooth_halo_guard\":true,\"luma_nr\":0.0,\"smooth_mottling\":true,\"smooth_bayer_shadows\":true,\"signed_luminance\":true,\"match_xtrans_preview\":true,\"crop\":null,\"orientation\":null,\"masks\":[{\"components\":[{\"geometry\":{\"type\":\"linear\",\"start\":[0.2,0.1],\"end\":[0.8,0.9]},\"op\":\"add\",\"invert\":false,\"range\":null,\"anchor\":{\"x\":0.0,\"y\":0.0,\"width\":1.0,\"height\":1.0,\"angle\":0.0}}],\"adjustments\":{\"exposure\":0.4,\"contrast\":0.0,\"highlights\":0.0,\"shadows\":0.0,\"whites\":0.0,\"blacks\":0.0,\"vibrance\":0.0,\"saturation\":0.0,\"temp\":0.0,\"tint\":0.0,\"hue\":0.0,\"dehaze\":0.0,\"color_grade\":{\"shadows\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"midtones\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"highlights\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"global\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"blending\":50.0,\"balance\":0.0},\"sharpness\":40.0,\"noise\":80.0},\"invert\":false,\"opacity\":1.0},{\"components\":[{\"geometry\":{\"type\":\"radial\",\"center\":[0.45,0.55],\"radius\":[0.35,0.4],\"feather\":0.5,\"angle\":0.0},\"op\":\"add\",\"invert\":false,\"range\":null,\"anchor\":{\"x\":0.0,\"y\":0.0,\"width\":1.0,\"height\":1.0,\"angle\":0.0}}],\"adjustments\":{\"exposure\":0.0,\"contrast\":0.0,\"highlights\":0.0,\"shadows\":40.0,\"whites\":0.0,\"blacks\":0.0,\"vibrance\":0.0,\"saturation\":0.0,\"temp\":0.0,\"tint\":0.0,\"hue\":0.0,\"dehaze\":0.0,\"color_grade\":{\"shadows\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"midtones\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"highlights\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"global\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"blending\":50.0,\"balance\":0.0},\"sharpness\":0.0,\"noise\":60.0,\"blend_noise\":true},\"invert\":false,\"opacity\":1.0}]}"
+    },
+    {
+      "name": "bayer-masks-after-local",
+      "scene": "bayer-high",
+      "view": "full",
+      "width": 384,
+      "height": 256,
+      "hash": "b150f67b434a613b",
+      "settings": "{\"version\":1,\"process_version\":\"v2\",\"profile\":\"camera\",\"profile_xy_white\":true,\"smooth_camera_highlights\":true,\"smooth_linear_highlights\":true,\"normalize_short_neutral\":true,\"white_balance\":{\"mode\":\"as_shot\"},\"exposure\":0.0,\"contrast\":0.0,\"highlights\":0.0,\"shadows\":0.0,\"whites\":0.0,\"blacks\":0.0,\"vibrance\":0.0,\"linear_color_adjust\":true,\"dng_lens_correction\":true,\"saturation\":0.0,\"dehaze\":0.0,\"color_grade\":{\"shadows\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"midtones\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"highlights\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"global\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"blending\":50.0,\"balance\":0.0},\"sharpen\":{\"amount\":40.0,\"radius\":1.0,\"detail\":25.0,\"masking\":0.0},\"bounded_sharpen\":true,\"smooth_low_bit_edges\":true,\"sharpen_before_output\":true,\"ai_denoise\":{\"enabled\":false,\"amount\":50.0},\"color_nr\":25.0,\"protect_color_fringes\":true,\"preserve_point_colors\":true,\"signed_color_guide\":true,\"balance_xtrans_guide\":true,\"align_xtrans_color\":true,\"limit_color_spread\":true,\"smooth_color_steps\":true,\"smooth_edge_support\":true,\"limit_edge_tint\":true,\"smooth_halo_guard\":true,\"luma_nr\":0.0,\"smooth_mottling\":true,\"smooth_bayer_shadows\":true,\"signed_luminance\":true,\"match_xtrans_preview\":true,\"crop\":null,\"orientation\":null,\"masks\":[{\"components\":[{\"geometry\":{\"type\":\"linear\",\"start\":[0.2,0.1],\"end\":[0.8,0.9]},\"op\":\"add\",\"invert\":false,\"range\":null,\"anchor\":{\"x\":0.0,\"y\":0.0,\"width\":1.0,\"height\":1.0,\"angle\":0.0}}],\"adjustments\":{\"exposure\":0.4,\"contrast\":0.0,\"highlights\":0.0,\"shadows\":0.0,\"whites\":0.0,\"blacks\":0.0,\"vibrance\":0.0,\"saturation\":0.0,\"temp\":0.0,\"tint\":0.0,\"hue\":0.0,\"dehaze\":0.0,\"color_grade\":{\"shadows\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"midtones\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"highlights\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"global\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"blending\":50.0,\"balance\":0.0},\"sharpness\":40.0,\"noise\":80.0},\"invert\":false,\"opacity\":1.0},{\"components\":[{\"geometry\":{\"type\":\"radial\",\"center\":[0.45,0.55],\"radius\":[0.35,0.4],\"feather\":0.5,\"angle\":0.0},\"op\":\"add\",\"invert\":false,\"range\":null,\"anchor\":{\"x\":0.0,\"y\":0.0,\"width\":1.0,\"height\":1.0,\"angle\":0.0}}],\"adjustments\":{\"exposure\":0.0,\"contrast\":0.0,\"highlights\":0.0,\"shadows\":40.0,\"whites\":0.0,\"blacks\":0.0,\"vibrance\":0.0,\"saturation\":0.0,\"temp\":0.0,\"tint\":0.0,\"hue\":0.0,\"dehaze\":0.0,\"color_grade\":{\"shadows\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"midtones\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"highlights\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"global\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"blending\":50.0,\"balance\":0.0},\"sharpness\":0.0,\"noise\":60.0,\"blend_noise\":true},\"invert\":false,\"opacity\":1.0}]}"
+    },
+    {
+      "name": "bayer-no-halo-guard",
+      "scene": "bayer-high",
+      "view": "full",
+      "width": 384,
+      "height": 256,
+      "hash": "21a694ec7bce2716",
+      "settings": "{\"version\":1,\"process_version\":\"v2\",\"profile\":\"camera\",\"profile_xy_white\":true,\"smooth_camera_highlights\":true,\"smooth_linear_highlights\":true,\"normalize_short_neutral\":true,\"white_balance\":{\"mode\":\"as_shot\"},\"exposure\":0.0,\"contrast\":0.0,\"highlights\":0.0,\"shadows\":0.0,\"whites\":0.0,\"blacks\":0.0,\"vibrance\":0.0,\"linear_color_adjust\":true,\"dng_lens_correction\":true,\"saturation\":0.0,\"dehaze\":0.0,\"color_grade\":{\"shadows\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"midtones\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"highlights\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"global\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"blending\":50.0,\"balance\":0.0},\"sharpen\":{\"amount\":40.0,\"radius\":1.0,\"detail\":25.0,\"masking\":0.0},\"bounded_sharpen\":true,\"smooth_low_bit_edges\":true,\"sharpen_before_output\":true,\"ai_denoise\":{\"enabled\":false,\"amount\":50.0},\"color_nr\":80.0,\"protect_color_fringes\":true,\"preserve_point_colors\":true,\"signed_color_guide\":true,\"balance_xtrans_guide\":true,\"noise_before_local\":true,\"align_xtrans_color\":true,\"limit_color_spread\":true,\"smooth_color_steps\":true,\"smooth_edge_support\":true,\"limit_edge_tint\":true,\"luma_nr\":0.0,\"smooth_mottling\":true,\"smooth_bayer_shadows\":true,\"signed_luminance\":true,\"match_xtrans_preview\":true,\"crop\":null,\"orientation\":null,\"masks\":[]}"
+    },
+    {
+      "name": "bayer-old-color",
+      "scene": "bayer-high",
+      "view": "full",
+      "width": 384,
+      "height": 256,
+      "hash": "5f08a83056b5f9f4",
+      "settings": "{\"version\":1,\"process_version\":\"v2\",\"profile\":\"camera\",\"profile_xy_white\":true,\"smooth_camera_highlights\":true,\"smooth_linear_highlights\":true,\"normalize_short_neutral\":true,\"white_balance\":{\"mode\":\"as_shot\"},\"exposure\":0.0,\"contrast\":0.0,\"highlights\":0.0,\"shadows\":0.0,\"whites\":0.0,\"blacks\":0.0,\"vibrance\":0.0,\"linear_color_adjust\":true,\"dng_lens_correction\":true,\"saturation\":0.0,\"dehaze\":0.0,\"color_grade\":{\"shadows\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"midtones\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"highlights\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"global\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"blending\":50.0,\"balance\":0.0},\"sharpen\":{\"amount\":40.0,\"radius\":1.0,\"detail\":25.0,\"masking\":0.0},\"bounded_sharpen\":true,\"smooth_low_bit_edges\":true,\"sharpen_before_output\":true,\"ai_denoise\":{\"enabled\":false,\"amount\":50.0},\"color_nr\":80.0,\"protect_color_fringes\":true,\"preserve_point_colors\":true,\"signed_color_guide\":true,\"balance_xtrans_guide\":true,\"noise_before_local\":true,\"align_xtrans_color\":true,\"luma_nr\":0.0,\"smooth_mottling\":true,\"smooth_bayer_shadows\":true,\"signed_luminance\":true,\"match_xtrans_preview\":true,\"crop\":null,\"orientation\":null,\"masks\":[]}"
+    },
+    {
+      "name": "bayer-bare-v2",
+      "scene": "bayer-high",
+      "view": "full",
+      "width": 384,
+      "height": 256,
+      "hash": "e73f227650a92845",
+      "settings": "{\"version\":1,\"process_version\":\"v2\",\"profile\":\"camera\",\"white_balance\":{\"mode\":\"as_shot\"},\"exposure\":0.0,\"contrast\":0.0,\"highlights\":0.0,\"shadows\":0.0,\"whites\":0.0,\"blacks\":0.0,\"vibrance\":0.0,\"saturation\":0.0,\"dehaze\":0.0,\"color_grade\":{\"shadows\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"midtones\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"highlights\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"global\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"blending\":50.0,\"balance\":0.0},\"sharpen\":{\"amount\":40.0,\"radius\":1.0,\"detail\":25.0,\"masking\":0.0},\"ai_denoise\":{\"enabled\":false,\"amount\":50.0},\"color_nr\":60.0,\"luma_nr\":45.0,\"crop\":null,\"orientation\":null,\"masks\":[]}"
+    },
+    {
+      "name": "bayer-v1",
+      "scene": "bayer-high",
+      "view": "full",
+      "width": 384,
+      "height": 256,
+      "hash": "74cac6c289f1093b",
+      "settings": "{\"version\":1,\"process_version\":\"v1\",\"profile\":\"camera\",\"white_balance\":{\"mode\":\"as_shot\"},\"exposure\":0.0,\"contrast\":0.0,\"highlights\":0.0,\"shadows\":0.0,\"whites\":0.0,\"blacks\":0.0,\"vibrance\":0.0,\"saturation\":0.0,\"dehaze\":0.0,\"color_grade\":{\"shadows\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"midtones\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"highlights\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"global\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"blending\":50.0,\"balance\":0.0},\"sharpen\":{\"amount\":40.0,\"radius\":1.0,\"detail\":25.0,\"masking\":0.0},\"ai_denoise\":{\"enabled\":false,\"amount\":50.0},\"color_nr\":60.0,\"luma_nr\":45.0,\"crop\":null,\"orientation\":null,\"masks\":[]}"
+    },
+    {
+      "name": "bayer-ai-zero",
+      "scene": "bayer-high",
+      "view": "full",
+      "width": 384,
+      "height": 256,
+      "hash": "95735cd7c89064b8",
+      "settings": "{\"version\":1,\"process_version\":\"v2\",\"profile\":\"camera\",\"profile_xy_white\":true,\"smooth_camera_highlights\":true,\"smooth_linear_highlights\":true,\"normalize_short_neutral\":true,\"white_balance\":{\"mode\":\"as_shot\"},\"exposure\":0.0,\"contrast\":0.0,\"highlights\":0.0,\"shadows\":0.0,\"whites\":0.0,\"blacks\":0.0,\"vibrance\":0.0,\"linear_color_adjust\":true,\"dng_lens_correction\":true,\"saturation\":0.0,\"dehaze\":0.0,\"color_grade\":{\"shadows\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"midtones\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"highlights\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"global\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"blending\":50.0,\"balance\":0.0},\"sharpen\":{\"amount\":40.0,\"radius\":1.0,\"detail\":25.0,\"masking\":0.0},\"bounded_sharpen\":true,\"smooth_low_bit_edges\":true,\"sharpen_before_output\":true,\"ai_denoise\":{\"enabled\":true,\"amount\":0.0},\"color_nr\":25.0,\"protect_color_fringes\":true,\"preserve_point_colors\":true,\"signed_color_guide\":true,\"balance_xtrans_guide\":true,\"noise_before_local\":true,\"align_xtrans_color\":true,\"limit_color_spread\":true,\"smooth_color_steps\":true,\"smooth_edge_support\":true,\"limit_edge_tint\":true,\"smooth_halo_guard\":true,\"luma_nr\":40.0,\"smooth_mottling\":true,\"smooth_bayer_shadows\":true,\"signed_luminance\":true,\"match_xtrans_preview\":true,\"crop\":null,\"orientation\":null,\"masks\":[]}"
+    },
+    {
+      "name": "bayer-low-color",
+      "scene": "bayer-high",
+      "view": "full",
+      "width": 384,
+      "height": 256,
+      "hash": "c708a0e7eb04fe3b",
+      "settings": "{\"version\":1,\"process_version\":\"v2\",\"profile\":\"camera\",\"profile_xy_white\":true,\"smooth_camera_highlights\":true,\"smooth_linear_highlights\":true,\"normalize_short_neutral\":true,\"white_balance\":{\"mode\":\"as_shot\"},\"exposure\":0.0,\"contrast\":0.0,\"highlights\":0.0,\"shadows\":0.0,\"whites\":0.0,\"blacks\":0.0,\"vibrance\":0.0,\"linear_color_adjust\":true,\"dng_lens_correction\":true,\"saturation\":0.0,\"dehaze\":0.0,\"color_grade\":{\"shadows\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"midtones\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"highlights\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"global\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"blending\":50.0,\"balance\":0.0},\"sharpen\":{\"amount\":40.0,\"radius\":1.0,\"detail\":25.0,\"masking\":0.0},\"bounded_sharpen\":true,\"smooth_low_bit_edges\":true,\"sharpen_before_output\":true,\"ai_denoise\":{\"enabled\":false,\"amount\":50.0},\"color_nr\":10.0,\"protect_color_fringes\":true,\"preserve_point_colors\":true,\"signed_color_guide\":true,\"balance_xtrans_guide\":true,\"noise_before_local\":true,\"align_xtrans_color\":true,\"limit_color_spread\":true,\"smooth_color_steps\":true,\"smooth_edge_support\":true,\"limit_edge_tint\":true,\"smooth_halo_guard\":true,\"luma_nr\":40.0,\"smooth_mottling\":true,\"smooth_bayer_shadows\":true,\"signed_luminance\":true,\"match_xtrans_preview\":true,\"crop\":null,\"orientation\":null,\"masks\":[]}"
+    },
+    {
+      "name": "bayer-ai-full",
+      "scene": "bayer-high",
+      "view": "full",
+      "width": 384,
+      "height": 256,
+      "hash": "c9906f30116164bb",
+      "settings": "{\"version\":1,\"process_version\":\"v2\",\"profile\":\"camera\",\"profile_xy_white\":true,\"smooth_camera_highlights\":true,\"smooth_linear_highlights\":true,\"normalize_short_neutral\":true,\"white_balance\":{\"mode\":\"as_shot\"},\"exposure\":0.0,\"contrast\":0.0,\"highlights\":0.0,\"shadows\":0.0,\"whites\":0.0,\"blacks\":0.0,\"vibrance\":0.0,\"linear_color_adjust\":true,\"dng_lens_correction\":true,\"saturation\":0.0,\"dehaze\":0.0,\"color_grade\":{\"shadows\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"midtones\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"highlights\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"global\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"blending\":50.0,\"balance\":0.0},\"sharpen\":{\"amount\":40.0,\"radius\":1.0,\"detail\":25.0,\"masking\":0.0},\"bounded_sharpen\":true,\"smooth_low_bit_edges\":true,\"sharpen_before_output\":true,\"ai_denoise\":{\"enabled\":true,\"amount\":60.0},\"color_nr\":0.0,\"protect_color_fringes\":true,\"preserve_point_colors\":true,\"signed_color_guide\":true,\"balance_xtrans_guide\":true,\"noise_before_local\":true,\"align_xtrans_color\":true,\"limit_color_spread\":true,\"smooth_color_steps\":true,\"smooth_edge_support\":true,\"limit_edge_tint\":true,\"smooth_halo_guard\":true,\"luma_nr\":0.0,\"smooth_mottling\":true,\"smooth_bayer_shadows\":true,\"signed_luminance\":true,\"match_xtrans_preview\":true,\"crop\":null,\"orientation\":null,\"masks\":[]}"
+    },
+    {
+      "name": "bayer-ai-low",
+      "scene": "bayer-high",
+      "view": "full",
+      "width": 384,
+      "height": 256,
+      "hash": "a697b5032b425cf1",
+      "settings": "{\"version\":1,\"process_version\":\"v2\",\"profile\":\"camera\",\"profile_xy_white\":true,\"smooth_camera_highlights\":true,\"smooth_linear_highlights\":true,\"normalize_short_neutral\":true,\"white_balance\":{\"mode\":\"as_shot\"},\"exposure\":0.0,\"contrast\":0.0,\"highlights\":0.0,\"shadows\":0.0,\"whites\":0.0,\"blacks\":0.0,\"vibrance\":0.0,\"linear_color_adjust\":true,\"dng_lens_correction\":true,\"saturation\":0.0,\"dehaze\":0.0,\"color_grade\":{\"shadows\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"midtones\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"highlights\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"global\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"blending\":50.0,\"balance\":0.0},\"sharpen\":{\"amount\":40.0,\"radius\":1.0,\"detail\":25.0,\"masking\":0.0},\"bounded_sharpen\":true,\"smooth_low_bit_edges\":true,\"sharpen_before_output\":true,\"ai_denoise\":{\"enabled\":true,\"amount\":20.0},\"color_nr\":0.0,\"protect_color_fringes\":true,\"preserve_point_colors\":true,\"signed_color_guide\":true,\"balance_xtrans_guide\":true,\"noise_before_local\":true,\"align_xtrans_color\":true,\"limit_color_spread\":true,\"smooth_color_steps\":true,\"smooth_edge_support\":true,\"limit_edge_tint\":true,\"smooth_halo_guard\":true,\"luma_nr\":0.0,\"smooth_mottling\":true,\"smooth_bayer_shadows\":true,\"signed_luminance\":true,\"match_xtrans_preview\":true,\"crop\":null,\"orientation\":null,\"masks\":[]}"
+    },
+    {
+      "name": "bayer-ai-color",
+      "scene": "bayer-high",
+      "view": "full",
+      "width": 384,
+      "height": 256,
+      "hash": "9a1d9ae93ca751c3",
+      "settings": "{\"version\":1,\"process_version\":\"v2\",\"profile\":\"camera\",\"profile_xy_white\":true,\"smooth_camera_highlights\":true,\"smooth_linear_highlights\":true,\"normalize_short_neutral\":true,\"white_balance\":{\"mode\":\"as_shot\"},\"exposure\":0.0,\"contrast\":0.0,\"highlights\":0.0,\"shadows\":0.0,\"whites\":0.0,\"blacks\":0.0,\"vibrance\":0.0,\"linear_color_adjust\":true,\"dng_lens_correction\":true,\"saturation\":0.0,\"dehaze\":0.0,\"color_grade\":{\"shadows\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"midtones\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"highlights\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"global\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"blending\":50.0,\"balance\":0.0},\"sharpen\":{\"amount\":40.0,\"radius\":1.0,\"detail\":25.0,\"masking\":0.0},\"bounded_sharpen\":true,\"smooth_low_bit_edges\":true,\"sharpen_before_output\":true,\"ai_denoise\":{\"enabled\":true,\"amount\":50.0},\"color_nr\":50.0,\"protect_color_fringes\":true,\"preserve_point_colors\":true,\"signed_color_guide\":true,\"balance_xtrans_guide\":true,\"noise_before_local\":true,\"align_xtrans_color\":true,\"limit_color_spread\":true,\"smooth_color_steps\":true,\"smooth_edge_support\":true,\"limit_edge_tint\":true,\"smooth_halo_guard\":true,\"luma_nr\":0.0,\"smooth_mottling\":true,\"smooth_bayer_shadows\":true,\"signed_luminance\":true,\"match_xtrans_preview\":true,\"crop\":null,\"orientation\":null,\"masks\":[]}"
+    },
+    {
+      "name": "bayer-ai-preview",
+      "scene": "bayer-high",
+      "view": "preview:192",
+      "width": 192,
+      "height": 128,
+      "hash": "74c9769529411738",
+      "settings": "{\"version\":1,\"process_version\":\"v2\",\"profile\":\"camera\",\"profile_xy_white\":true,\"smooth_camera_highlights\":true,\"smooth_linear_highlights\":true,\"normalize_short_neutral\":true,\"white_balance\":{\"mode\":\"as_shot\"},\"exposure\":0.0,\"contrast\":0.0,\"highlights\":0.0,\"shadows\":0.0,\"whites\":0.0,\"blacks\":0.0,\"vibrance\":0.0,\"linear_color_adjust\":true,\"dng_lens_correction\":true,\"saturation\":0.0,\"dehaze\":0.0,\"color_grade\":{\"shadows\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"midtones\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"highlights\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"global\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"blending\":50.0,\"balance\":0.0},\"sharpen\":{\"amount\":40.0,\"radius\":1.0,\"detail\":25.0,\"masking\":0.0},\"bounded_sharpen\":true,\"smooth_low_bit_edges\":true,\"sharpen_before_output\":true,\"ai_denoise\":{\"enabled\":true,\"amount\":50.0},\"color_nr\":25.0,\"protect_color_fringes\":true,\"preserve_point_colors\":true,\"signed_color_guide\":true,\"balance_xtrans_guide\":true,\"noise_before_local\":true,\"align_xtrans_color\":true,\"limit_color_spread\":true,\"smooth_color_steps\":true,\"smooth_edge_support\":true,\"limit_edge_tint\":true,\"smooth_halo_guard\":true,\"luma_nr\":0.0,\"smooth_mottling\":true,\"smooth_bayer_shadows\":true,\"signed_luminance\":true,\"match_xtrans_preview\":true,\"crop\":null,\"orientation\":null,\"masks\":[]}"
+    },
+    {
+      "name": "xtrans-fit",
+      "scene": "xtrans-high",
+      "view": "fit:192",
+      "width": 192,
+      "height": 128,
+      "hash": "47fc1a15ad74602b",
+      "settings": "{\"version\":1,\"process_version\":\"v2\",\"profile\":\"camera\",\"profile_xy_white\":true,\"smooth_camera_highlights\":true,\"smooth_linear_highlights\":true,\"normalize_short_neutral\":true,\"white_balance\":{\"mode\":\"as_shot\"},\"exposure\":0.0,\"contrast\":0.0,\"highlights\":0.0,\"shadows\":0.0,\"whites\":0.0,\"blacks\":0.0,\"vibrance\":0.0,\"linear_color_adjust\":true,\"dng_lens_correction\":true,\"saturation\":0.0,\"dehaze\":0.0,\"color_grade\":{\"shadows\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"midtones\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"highlights\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"global\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"blending\":50.0,\"balance\":0.0},\"sharpen\":{\"amount\":40.0,\"radius\":1.0,\"detail\":25.0,\"masking\":0.0},\"bounded_sharpen\":true,\"smooth_low_bit_edges\":true,\"sharpen_before_output\":true,\"ai_denoise\":{\"enabled\":false,\"amount\":50.0},\"color_nr\":60.0,\"protect_color_fringes\":true,\"preserve_point_colors\":true,\"signed_color_guide\":true,\"balance_xtrans_guide\":true,\"noise_before_local\":true,\"align_xtrans_color\":true,\"limit_color_spread\":true,\"smooth_color_steps\":true,\"smooth_edge_support\":true,\"limit_edge_tint\":true,\"smooth_halo_guard\":true,\"luma_nr\":45.0,\"smooth_mottling\":true,\"smooth_bayer_shadows\":true,\"signed_luminance\":true,\"match_xtrans_preview\":true,\"crop\":null,\"orientation\":null,\"masks\":[]}"
+    },
+    {
+      "name": "xtrans-preview",
+      "scene": "xtrans-high",
+      "view": "preview:192",
+      "width": 192,
+      "height": 128,
+      "hash": "47fc1a15ad74602b",
+      "settings": "{\"version\":1,\"process_version\":\"v2\",\"profile\":\"camera\",\"profile_xy_white\":true,\"smooth_camera_highlights\":true,\"smooth_linear_highlights\":true,\"normalize_short_neutral\":true,\"white_balance\":{\"mode\":\"as_shot\"},\"exposure\":0.0,\"contrast\":0.0,\"highlights\":0.0,\"shadows\":0.0,\"whites\":0.0,\"blacks\":0.0,\"vibrance\":0.0,\"linear_color_adjust\":true,\"dng_lens_correction\":true,\"saturation\":0.0,\"dehaze\":0.0,\"color_grade\":{\"shadows\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"midtones\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"highlights\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"global\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"blending\":50.0,\"balance\":0.0},\"sharpen\":{\"amount\":40.0,\"radius\":1.0,\"detail\":25.0,\"masking\":0.0},\"bounded_sharpen\":true,\"smooth_low_bit_edges\":true,\"sharpen_before_output\":true,\"ai_denoise\":{\"enabled\":false,\"amount\":50.0},\"color_nr\":60.0,\"protect_color_fringes\":true,\"preserve_point_colors\":true,\"signed_color_guide\":true,\"balance_xtrans_guide\":true,\"noise_before_local\":true,\"align_xtrans_color\":true,\"limit_color_spread\":true,\"smooth_color_steps\":true,\"smooth_edge_support\":true,\"limit_edge_tint\":true,\"smooth_halo_guard\":true,\"luma_nr\":45.0,\"smooth_mottling\":true,\"smooth_bayer_shadows\":true,\"signed_luminance\":true,\"match_xtrans_preview\":true,\"crop\":null,\"orientation\":null,\"masks\":[]}"
+    },
+    {
+      "name": "xtrans-preview-small",
+      "scene": "xtrans-high",
+      "view": "preview:128",
+      "width": 128,
+      "height": 85,
+      "hash": "a58698bf8fa4fddf",
+      "settings": "{\"version\":1,\"process_version\":\"v2\",\"edge_demosaic\":true,\"profile\":\"camera\",\"profile_xy_white\":true,\"smooth_camera_highlights\":true,\"smooth_linear_highlights\":true,\"normalize_short_neutral\":true,\"white_balance\":{\"mode\":\"as_shot\"},\"exposure\":0.0,\"contrast\":0.0,\"highlights\":0.0,\"shadows\":0.0,\"whites\":0.0,\"blacks\":0.0,\"vibrance\":0.0,\"linear_color_adjust\":true,\"dng_lens_correction\":true,\"saturation\":0.0,\"dehaze\":0.0,\"color_grade\":{\"shadows\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"midtones\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"highlights\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"global\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"blending\":50.0,\"balance\":0.0},\"sharpen\":{\"amount\":40.0,\"radius\":1.0,\"detail\":25.0,\"masking\":0.0},\"float_sharpen\":true,\"bounded_sharpen\":true,\"smooth_low_bit_edges\":true,\"sharpen_before_output\":true,\"ai_denoise\":{\"enabled\":false,\"amount\":50.0},\"color_nr\":25.0,\"protect_color_fringes\":true,\"preserve_point_colors\":true,\"signed_color_guide\":true,\"balance_xtrans_guide\":true,\"noise_before_local\":true,\"align_xtrans_color\":true,\"limit_color_spread\":true,\"smooth_color_steps\":true,\"smooth_edge_support\":true,\"limit_edge_tint\":true,\"smooth_halo_guard\":true,\"luma_nr\":45.0,\"smooth_mottling\":true,\"smooth_bayer_shadows\":true,\"signed_luminance\":true,\"match_xtrans_preview\":true,\"crop\":null,\"orientation\":null,\"masks\":[]}"
+    },
+    {
+      "name": "xtrans-preview-full",
+      "scene": "xtrans-high",
+      "view": "preview:0",
+      "width": 384,
+      "height": 256,
+      "hash": "6b242c8b971a6fb2",
+      "settings": "{\"version\":1,\"process_version\":\"v2\",\"edge_demosaic\":true,\"profile\":\"camera\",\"profile_xy_white\":true,\"smooth_camera_highlights\":true,\"smooth_linear_highlights\":true,\"normalize_short_neutral\":true,\"white_balance\":{\"mode\":\"as_shot\"},\"exposure\":0.0,\"contrast\":0.0,\"highlights\":0.0,\"shadows\":0.0,\"whites\":0.0,\"blacks\":0.0,\"vibrance\":0.0,\"linear_color_adjust\":true,\"dng_lens_correction\":true,\"saturation\":0.0,\"dehaze\":0.0,\"color_grade\":{\"shadows\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"midtones\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"highlights\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"global\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"blending\":50.0,\"balance\":0.0},\"sharpen\":{\"amount\":40.0,\"radius\":1.0,\"detail\":25.0,\"masking\":0.0},\"float_sharpen\":true,\"bounded_sharpen\":true,\"smooth_low_bit_edges\":true,\"sharpen_before_output\":true,\"ai_denoise\":{\"enabled\":false,\"amount\":50.0},\"color_nr\":25.0,\"protect_color_fringes\":true,\"preserve_point_colors\":true,\"signed_color_guide\":true,\"balance_xtrans_guide\":true,\"noise_before_local\":true,\"align_xtrans_color\":true,\"limit_color_spread\":true,\"smooth_color_steps\":true,\"smooth_edge_support\":true,\"limit_edge_tint\":true,\"smooth_halo_guard\":true,\"luma_nr\":45.0,\"smooth_mottling\":true,\"smooth_bayer_shadows\":true,\"signed_luminance\":true,\"match_xtrans_preview\":true,\"crop\":null,\"orientation\":null,\"masks\":[]}"
+    },
+    {
+      "name": "xtrans-region",
+      "scene": "xtrans-high",
+      "view": "region:118,70,180,130",
+      "width": 180,
+      "height": 130,
+      "hash": "4514912a4dce199a",
+      "settings": "{\"version\":1,\"process_version\":\"v2\",\"edge_demosaic\":true,\"profile\":\"camera\",\"profile_xy_white\":true,\"smooth_camera_highlights\":true,\"smooth_linear_highlights\":true,\"normalize_short_neutral\":true,\"white_balance\":{\"mode\":\"as_shot\"},\"exposure\":0.0,\"contrast\":0.0,\"highlights\":0.0,\"shadows\":0.0,\"whites\":0.0,\"blacks\":0.0,\"vibrance\":0.0,\"linear_color_adjust\":true,\"dng_lens_correction\":true,\"saturation\":0.0,\"dehaze\":0.0,\"color_grade\":{\"shadows\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"midtones\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"highlights\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"global\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"blending\":50.0,\"balance\":0.0},\"sharpen\":{\"amount\":40.0,\"radius\":1.0,\"detail\":25.0,\"masking\":0.0},\"float_sharpen\":true,\"bounded_sharpen\":true,\"smooth_low_bit_edges\":true,\"sharpen_before_output\":true,\"ai_denoise\":{\"enabled\":false,\"amount\":50.0},\"color_nr\":25.0,\"protect_color_fringes\":true,\"preserve_point_colors\":true,\"signed_color_guide\":true,\"balance_xtrans_guide\":true,\"noise_before_local\":true,\"align_xtrans_color\":true,\"limit_color_spread\":true,\"smooth_color_steps\":true,\"smooth_edge_support\":true,\"limit_edge_tint\":true,\"smooth_halo_guard\":true,\"luma_nr\":45.0,\"smooth_mottling\":true,\"smooth_bayer_shadows\":true,\"signed_luminance\":true,\"match_xtrans_preview\":true,\"crop\":null,\"orientation\":null,\"masks\":[]}"
+    },
+    {
+      "name": "xtrans-preview-region",
+      "scene": "xtrans-high",
+      "view": "preview-region:118,70,180,130",
+      "width": 180,
+      "height": 130,
+      "hash": "be651d8df5a717ba",
+      "settings": "{\"version\":1,\"process_version\":\"v2\",\"profile\":\"camera\",\"profile_xy_white\":true,\"smooth_camera_highlights\":true,\"smooth_linear_highlights\":true,\"normalize_short_neutral\":true,\"white_balance\":{\"mode\":\"as_shot\"},\"exposure\":0.0,\"contrast\":0.0,\"highlights\":0.0,\"shadows\":0.0,\"whites\":0.0,\"blacks\":0.0,\"vibrance\":0.0,\"linear_color_adjust\":true,\"dng_lens_correction\":true,\"saturation\":0.0,\"dehaze\":0.0,\"color_grade\":{\"shadows\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"midtones\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"highlights\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"global\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"blending\":50.0,\"balance\":0.0},\"sharpen\":{\"amount\":40.0,\"radius\":1.0,\"detail\":25.0,\"masking\":0.0},\"bounded_sharpen\":true,\"smooth_low_bit_edges\":true,\"sharpen_before_output\":true,\"ai_denoise\":{\"enabled\":false,\"amount\":50.0},\"color_nr\":60.0,\"protect_color_fringes\":true,\"preserve_point_colors\":true,\"signed_color_guide\":true,\"balance_xtrans_guide\":true,\"noise_before_local\":true,\"align_xtrans_color\":true,\"limit_color_spread\":true,\"smooth_color_steps\":true,\"smooth_edge_support\":true,\"limit_edge_tint\":true,\"smooth_halo_guard\":true,\"luma_nr\":45.0,\"smooth_mottling\":true,\"smooth_bayer_shadows\":true,\"signed_luminance\":true,\"match_xtrans_preview\":true,\"crop\":null,\"orientation\":null,\"masks\":[]}"
+    },
+    {
+      "name": "xtrans-crop",
+      "scene": "xtrans-high",
+      "view": "full",
+      "width": 269,
+      "height": 154,
+      "hash": "7d009f87d5c410e2",
+      "settings": "{\"version\":1,\"process_version\":\"v2\",\"profile\":\"camera\",\"profile_xy_white\":true,\"smooth_camera_highlights\":true,\"smooth_linear_highlights\":true,\"normalize_short_neutral\":true,\"white_balance\":{\"mode\":\"as_shot\"},\"exposure\":0.0,\"contrast\":0.0,\"highlights\":0.0,\"shadows\":0.0,\"whites\":0.0,\"blacks\":0.0,\"vibrance\":0.0,\"linear_color_adjust\":true,\"dng_lens_correction\":true,\"saturation\":0.0,\"dehaze\":0.0,\"color_grade\":{\"shadows\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"midtones\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"highlights\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"global\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"blending\":50.0,\"balance\":0.0},\"sharpen\":{\"amount\":40.0,\"radius\":1.0,\"detail\":25.0,\"masking\":0.0},\"bounded_sharpen\":true,\"smooth_low_bit_edges\":true,\"sharpen_before_output\":true,\"ai_denoise\":{\"enabled\":false,\"amount\":50.0},\"color_nr\":25.0,\"protect_color_fringes\":true,\"preserve_point_colors\":true,\"signed_color_guide\":true,\"balance_xtrans_guide\":true,\"noise_before_local\":true,\"align_xtrans_color\":true,\"limit_color_spread\":true,\"smooth_color_steps\":true,\"smooth_edge_support\":true,\"limit_edge_tint\":true,\"smooth_halo_guard\":true,\"luma_nr\":45.0,\"smooth_mottling\":true,\"smooth_bayer_shadows\":true,\"signed_luminance\":true,\"match_xtrans_preview\":true,\"crop\":{\"x\":0.12,\"y\":0.2,\"width\":0.7,\"height\":0.6,\"angle\":4.0},\"orientation\":null,\"masks\":[]}"
+    },
+    {
+      "name": "xtrans-masks",
+      "scene": "xtrans-high",
+      "view": "full",
+      "width": 384,
+      "height": 256,
+      "hash": "157834e4fb965536",
+      "settings": "{\"version\":1,\"process_version\":\"v2\",\"profile\":\"camera\",\"profile_xy_white\":true,\"smooth_camera_highlights\":true,\"smooth_linear_highlights\":true,\"normalize_short_neutral\":true,\"white_balance\":{\"mode\":\"as_shot\"},\"exposure\":0.0,\"contrast\":0.0,\"highlights\":0.0,\"shadows\":0.0,\"whites\":0.0,\"blacks\":0.0,\"vibrance\":0.0,\"linear_color_adjust\":true,\"dng_lens_correction\":true,\"saturation\":0.0,\"dehaze\":0.0,\"color_grade\":{\"shadows\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"midtones\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"highlights\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"global\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"blending\":50.0,\"balance\":0.0},\"sharpen\":{\"amount\":40.0,\"radius\":1.0,\"detail\":25.0,\"masking\":0.0},\"bounded_sharpen\":true,\"smooth_low_bit_edges\":true,\"sharpen_before_output\":true,\"ai_denoise\":{\"enabled\":false,\"amount\":50.0},\"color_nr\":25.0,\"protect_color_fringes\":true,\"preserve_point_colors\":true,\"signed_color_guide\":true,\"balance_xtrans_guide\":true,\"noise_before_local\":true,\"align_xtrans_color\":true,\"limit_color_spread\":true,\"smooth_color_steps\":true,\"smooth_edge_support\":true,\"limit_edge_tint\":true,\"smooth_halo_guard\":true,\"luma_nr\":0.0,\"smooth_mottling\":true,\"smooth_bayer_shadows\":true,\"signed_luminance\":true,\"match_xtrans_preview\":true,\"crop\":null,\"orientation\":null,\"masks\":[{\"components\":[{\"geometry\":{\"type\":\"linear\",\"start\":[0.2,0.1],\"end\":[0.8,0.9]},\"op\":\"add\",\"invert\":false,\"range\":null,\"anchor\":{\"x\":0.0,\"y\":0.0,\"width\":1.0,\"height\":1.0,\"angle\":0.0}}],\"adjustments\":{\"exposure\":0.4,\"contrast\":0.0,\"highlights\":0.0,\"shadows\":0.0,\"whites\":0.0,\"blacks\":0.0,\"vibrance\":0.0,\"saturation\":0.0,\"temp\":0.0,\"tint\":0.0,\"hue\":0.0,\"dehaze\":0.0,\"color_grade\":{\"shadows\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"midtones\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"highlights\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"global\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"blending\":50.0,\"balance\":0.0},\"sharpness\":40.0,\"noise\":80.0},\"invert\":false,\"opacity\":1.0},{\"components\":[{\"geometry\":{\"type\":\"radial\",\"center\":[0.45,0.55],\"radius\":[0.35,0.4],\"feather\":0.5,\"angle\":0.0},\"op\":\"add\",\"invert\":false,\"range\":null,\"anchor\":{\"x\":0.0,\"y\":0.0,\"width\":1.0,\"height\":1.0,\"angle\":0.0}}],\"adjustments\":{\"exposure\":0.0,\"contrast\":0.0,\"highlights\":0.0,\"shadows\":40.0,\"whites\":0.0,\"blacks\":0.0,\"vibrance\":0.0,\"saturation\":0.0,\"temp\":0.0,\"tint\":0.0,\"hue\":0.0,\"dehaze\":0.0,\"color_grade\":{\"shadows\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"midtones\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"highlights\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"global\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"blending\":50.0,\"balance\":0.0},\"sharpness\":0.0,\"noise\":60.0,\"blend_noise\":true},\"invert\":false,\"opacity\":1.0}]}"
+    },
+    {
+      "name": "xtrans-masks-after-local",
+      "scene": "xtrans-high",
+      "view": "full",
+      "width": 384,
+      "height": 256,
+      "hash": "e0aa66e8769c1100",
+      "settings": "{\"version\":1,\"process_version\":\"v2\",\"profile\":\"camera\",\"profile_xy_white\":true,\"smooth_camera_highlights\":true,\"smooth_linear_highlights\":true,\"normalize_short_neutral\":true,\"white_balance\":{\"mode\":\"as_shot\"},\"exposure\":0.0,\"contrast\":0.0,\"highlights\":0.0,\"shadows\":0.0,\"whites\":0.0,\"blacks\":0.0,\"vibrance\":0.0,\"linear_color_adjust\":true,\"dng_lens_correction\":true,\"saturation\":0.0,\"dehaze\":0.0,\"color_grade\":{\"shadows\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"midtones\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"highlights\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"global\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"blending\":50.0,\"balance\":0.0},\"sharpen\":{\"amount\":40.0,\"radius\":1.0,\"detail\":25.0,\"masking\":0.0},\"bounded_sharpen\":true,\"smooth_low_bit_edges\":true,\"sharpen_before_output\":true,\"ai_denoise\":{\"enabled\":false,\"amount\":50.0},\"color_nr\":25.0,\"protect_color_fringes\":true,\"preserve_point_colors\":true,\"signed_color_guide\":true,\"balance_xtrans_guide\":true,\"align_xtrans_color\":true,\"limit_color_spread\":true,\"smooth_color_steps\":true,\"smooth_edge_support\":true,\"limit_edge_tint\":true,\"smooth_halo_guard\":true,\"luma_nr\":0.0,\"smooth_mottling\":true,\"smooth_bayer_shadows\":true,\"signed_luminance\":true,\"match_xtrans_preview\":true,\"crop\":null,\"orientation\":null,\"masks\":[{\"components\":[{\"geometry\":{\"type\":\"linear\",\"start\":[0.2,0.1],\"end\":[0.8,0.9]},\"op\":\"add\",\"invert\":false,\"range\":null,\"anchor\":{\"x\":0.0,\"y\":0.0,\"width\":1.0,\"height\":1.0,\"angle\":0.0}}],\"adjustments\":{\"exposure\":0.4,\"contrast\":0.0,\"highlights\":0.0,\"shadows\":0.0,\"whites\":0.0,\"blacks\":0.0,\"vibrance\":0.0,\"saturation\":0.0,\"temp\":0.0,\"tint\":0.0,\"hue\":0.0,\"dehaze\":0.0,\"color_grade\":{\"shadows\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"midtones\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"highlights\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"global\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"blending\":50.0,\"balance\":0.0},\"sharpness\":40.0,\"noise\":80.0},\"invert\":false,\"opacity\":1.0},{\"components\":[{\"geometry\":{\"type\":\"radial\",\"center\":[0.45,0.55],\"radius\":[0.35,0.4],\"feather\":0.5,\"angle\":0.0},\"op\":\"add\",\"invert\":false,\"range\":null,\"anchor\":{\"x\":0.0,\"y\":0.0,\"width\":1.0,\"height\":1.0,\"angle\":0.0}}],\"adjustments\":{\"exposure\":0.0,\"contrast\":0.0,\"highlights\":0.0,\"shadows\":40.0,\"whites\":0.0,\"blacks\":0.0,\"vibrance\":0.0,\"saturation\":0.0,\"temp\":0.0,\"tint\":0.0,\"hue\":0.0,\"dehaze\":0.0,\"color_grade\":{\"shadows\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"midtones\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"highlights\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"global\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"blending\":50.0,\"balance\":0.0},\"sharpness\":0.0,\"noise\":60.0,\"blend_noise\":true},\"invert\":false,\"opacity\":1.0}]}"
+    },
+    {
+      "name": "xtrans-no-halo-guard",
+      "scene": "xtrans-high",
+      "view": "full",
+      "width": 384,
+      "height": 256,
+      "hash": "e0f71d709a3754c2",
+      "settings": "{\"version\":1,\"process_version\":\"v2\",\"profile\":\"camera\",\"profile_xy_white\":true,\"smooth_camera_highlights\":true,\"smooth_linear_highlights\":true,\"normalize_short_neutral\":true,\"white_balance\":{\"mode\":\"as_shot\"},\"exposure\":0.0,\"contrast\":0.0,\"highlights\":0.0,\"shadows\":0.0,\"whites\":0.0,\"blacks\":0.0,\"vibrance\":0.0,\"linear_color_adjust\":true,\"dng_lens_correction\":true,\"saturation\":0.0,\"dehaze\":0.0,\"color_grade\":{\"shadows\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"midtones\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"highlights\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"global\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"blending\":50.0,\"balance\":0.0},\"sharpen\":{\"amount\":40.0,\"radius\":1.0,\"detail\":25.0,\"masking\":0.0},\"bounded_sharpen\":true,\"smooth_low_bit_edges\":true,\"sharpen_before_output\":true,\"ai_denoise\":{\"enabled\":false,\"amount\":50.0},\"color_nr\":80.0,\"protect_color_fringes\":true,\"preserve_point_colors\":true,\"signed_color_guide\":true,\"balance_xtrans_guide\":true,\"noise_before_local\":true,\"align_xtrans_color\":true,\"limit_color_spread\":true,\"smooth_color_steps\":true,\"smooth_edge_support\":true,\"limit_edge_tint\":true,\"luma_nr\":0.0,\"smooth_mottling\":true,\"smooth_bayer_shadows\":true,\"signed_luminance\":true,\"match_xtrans_preview\":true,\"crop\":null,\"orientation\":null,\"masks\":[]}"
+    },
+    {
+      "name": "xtrans-old-color",
+      "scene": "xtrans-high",
+      "view": "full",
+      "width": 384,
+      "height": 256,
+      "hash": "df9367a401b86ab8",
+      "settings": "{\"version\":1,\"process_version\":\"v2\",\"profile\":\"camera\",\"profile_xy_white\":true,\"smooth_camera_highlights\":true,\"smooth_linear_highlights\":true,\"normalize_short_neutral\":true,\"white_balance\":{\"mode\":\"as_shot\"},\"exposure\":0.0,\"contrast\":0.0,\"highlights\":0.0,\"shadows\":0.0,\"whites\":0.0,\"blacks\":0.0,\"vibrance\":0.0,\"linear_color_adjust\":true,\"dng_lens_correction\":true,\"saturation\":0.0,\"dehaze\":0.0,\"color_grade\":{\"shadows\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"midtones\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"highlights\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"global\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"blending\":50.0,\"balance\":0.0},\"sharpen\":{\"amount\":40.0,\"radius\":1.0,\"detail\":25.0,\"masking\":0.0},\"bounded_sharpen\":true,\"smooth_low_bit_edges\":true,\"sharpen_before_output\":true,\"ai_denoise\":{\"enabled\":false,\"amount\":50.0},\"color_nr\":80.0,\"protect_color_fringes\":true,\"preserve_point_colors\":true,\"signed_color_guide\":true,\"balance_xtrans_guide\":true,\"noise_before_local\":true,\"align_xtrans_color\":true,\"luma_nr\":0.0,\"smooth_mottling\":true,\"smooth_bayer_shadows\":true,\"signed_luminance\":true,\"match_xtrans_preview\":true,\"crop\":null,\"orientation\":null,\"masks\":[]}"
+    },
+    {
+      "name": "xtrans-bare-v2",
+      "scene": "xtrans-high",
+      "view": "full",
+      "width": 384,
+      "height": 256,
+      "hash": "907eeeea1cc9e3e9",
+      "settings": "{\"version\":1,\"process_version\":\"v2\",\"profile\":\"camera\",\"white_balance\":{\"mode\":\"as_shot\"},\"exposure\":0.0,\"contrast\":0.0,\"highlights\":0.0,\"shadows\":0.0,\"whites\":0.0,\"blacks\":0.0,\"vibrance\":0.0,\"saturation\":0.0,\"dehaze\":0.0,\"color_grade\":{\"shadows\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"midtones\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"highlights\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"global\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"blending\":50.0,\"balance\":0.0},\"sharpen\":{\"amount\":40.0,\"radius\":1.0,\"detail\":25.0,\"masking\":0.0},\"ai_denoise\":{\"enabled\":false,\"amount\":50.0},\"color_nr\":60.0,\"luma_nr\":45.0,\"crop\":null,\"orientation\":null,\"masks\":[]}"
+    },
+    {
+      "name": "xtrans-v1",
+      "scene": "xtrans-high",
+      "view": "full",
+      "width": 384,
+      "height": 256,
+      "hash": "84aaf4e638395c74",
+      "settings": "{\"version\":1,\"process_version\":\"v1\",\"profile\":\"camera\",\"white_balance\":{\"mode\":\"as_shot\"},\"exposure\":0.0,\"contrast\":0.0,\"highlights\":0.0,\"shadows\":0.0,\"whites\":0.0,\"blacks\":0.0,\"vibrance\":0.0,\"saturation\":0.0,\"dehaze\":0.0,\"color_grade\":{\"shadows\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"midtones\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"highlights\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"global\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"blending\":50.0,\"balance\":0.0},\"sharpen\":{\"amount\":40.0,\"radius\":1.0,\"detail\":25.0,\"masking\":0.0},\"ai_denoise\":{\"enabled\":false,\"amount\":50.0},\"color_nr\":60.0,\"luma_nr\":45.0,\"crop\":null,\"orientation\":null,\"masks\":[]}"
+    },
+    {
+      "name": "xtrans-ai-zero",
+      "scene": "xtrans-high",
+      "view": "full",
+      "width": 384,
+      "height": 256,
+      "hash": "cd6cb3bcf53d334f",
+      "settings": "{\"version\":1,\"process_version\":\"v2\",\"profile\":\"camera\",\"profile_xy_white\":true,\"smooth_camera_highlights\":true,\"smooth_linear_highlights\":true,\"normalize_short_neutral\":true,\"white_balance\":{\"mode\":\"as_shot\"},\"exposure\":0.0,\"contrast\":0.0,\"highlights\":0.0,\"shadows\":0.0,\"whites\":0.0,\"blacks\":0.0,\"vibrance\":0.0,\"linear_color_adjust\":true,\"dng_lens_correction\":true,\"saturation\":0.0,\"dehaze\":0.0,\"color_grade\":{\"shadows\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"midtones\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"highlights\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"global\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"blending\":50.0,\"balance\":0.0},\"sharpen\":{\"amount\":40.0,\"radius\":1.0,\"detail\":25.0,\"masking\":0.0},\"bounded_sharpen\":true,\"smooth_low_bit_edges\":true,\"sharpen_before_output\":true,\"ai_denoise\":{\"enabled\":true,\"amount\":0.0},\"color_nr\":25.0,\"protect_color_fringes\":true,\"preserve_point_colors\":true,\"signed_color_guide\":true,\"balance_xtrans_guide\":true,\"noise_before_local\":true,\"align_xtrans_color\":true,\"limit_color_spread\":true,\"smooth_color_steps\":true,\"smooth_edge_support\":true,\"limit_edge_tint\":true,\"smooth_halo_guard\":true,\"luma_nr\":40.0,\"smooth_mottling\":true,\"smooth_bayer_shadows\":true,\"signed_luminance\":true,\"match_xtrans_preview\":true,\"crop\":null,\"orientation\":null,\"masks\":[]}"
+    },
+    {
+      "name": "xtrans-low-color",
+      "scene": "xtrans-high",
+      "view": "full",
+      "width": 384,
+      "height": 256,
+      "hash": "e6136ba04524b85d",
+      "settings": "{\"version\":1,\"process_version\":\"v2\",\"profile\":\"camera\",\"profile_xy_white\":true,\"smooth_camera_highlights\":true,\"smooth_linear_highlights\":true,\"normalize_short_neutral\":true,\"white_balance\":{\"mode\":\"as_shot\"},\"exposure\":0.0,\"contrast\":0.0,\"highlights\":0.0,\"shadows\":0.0,\"whites\":0.0,\"blacks\":0.0,\"vibrance\":0.0,\"linear_color_adjust\":true,\"dng_lens_correction\":true,\"saturation\":0.0,\"dehaze\":0.0,\"color_grade\":{\"shadows\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"midtones\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"highlights\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"global\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"blending\":50.0,\"balance\":0.0},\"sharpen\":{\"amount\":40.0,\"radius\":1.0,\"detail\":25.0,\"masking\":0.0},\"bounded_sharpen\":true,\"smooth_low_bit_edges\":true,\"sharpen_before_output\":true,\"ai_denoise\":{\"enabled\":false,\"amount\":50.0},\"color_nr\":10.0,\"protect_color_fringes\":true,\"preserve_point_colors\":true,\"signed_color_guide\":true,\"balance_xtrans_guide\":true,\"noise_before_local\":true,\"align_xtrans_color\":true,\"limit_color_spread\":true,\"smooth_color_steps\":true,\"smooth_edge_support\":true,\"limit_edge_tint\":true,\"smooth_halo_guard\":true,\"luma_nr\":40.0,\"smooth_mottling\":true,\"smooth_bayer_shadows\":true,\"signed_luminance\":true,\"match_xtrans_preview\":true,\"crop\":null,\"orientation\":null,\"masks\":[]}"
+    },
+    {
+      "name": "xtrans-ai-full",
+      "scene": "xtrans-high",
+      "view": "full",
+      "width": 384,
+      "height": 256,
+      "hash": "ea6243ba6a46988f",
+      "settings": "{\"version\":1,\"process_version\":\"v2\",\"profile\":\"camera\",\"profile_xy_white\":true,\"smooth_camera_highlights\":true,\"smooth_linear_highlights\":true,\"normalize_short_neutral\":true,\"white_balance\":{\"mode\":\"as_shot\"},\"exposure\":0.0,\"contrast\":0.0,\"highlights\":0.0,\"shadows\":0.0,\"whites\":0.0,\"blacks\":0.0,\"vibrance\":0.0,\"linear_color_adjust\":true,\"dng_lens_correction\":true,\"saturation\":0.0,\"dehaze\":0.0,\"color_grade\":{\"shadows\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"midtones\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"highlights\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"global\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"blending\":50.0,\"balance\":0.0},\"sharpen\":{\"amount\":40.0,\"radius\":1.0,\"detail\":25.0,\"masking\":0.0},\"bounded_sharpen\":true,\"smooth_low_bit_edges\":true,\"sharpen_before_output\":true,\"ai_denoise\":{\"enabled\":true,\"amount\":60.0},\"color_nr\":0.0,\"protect_color_fringes\":true,\"preserve_point_colors\":true,\"signed_color_guide\":true,\"balance_xtrans_guide\":true,\"noise_before_local\":true,\"align_xtrans_color\":true,\"limit_color_spread\":true,\"smooth_color_steps\":true,\"smooth_edge_support\":true,\"limit_edge_tint\":true,\"smooth_halo_guard\":true,\"luma_nr\":0.0,\"smooth_mottling\":true,\"smooth_bayer_shadows\":true,\"signed_luminance\":true,\"match_xtrans_preview\":true,\"crop\":null,\"orientation\":null,\"masks\":[]}"
+    },
+    {
+      "name": "xtrans-ai-low",
+      "scene": "xtrans-high",
+      "view": "full",
+      "width": 384,
+      "height": 256,
+      "hash": "41277286448edd6b",
+      "settings": "{\"version\":1,\"process_version\":\"v2\",\"profile\":\"camera\",\"profile_xy_white\":true,\"smooth_camera_highlights\":true,\"smooth_linear_highlights\":true,\"normalize_short_neutral\":true,\"white_balance\":{\"mode\":\"as_shot\"},\"exposure\":0.0,\"contrast\":0.0,\"highlights\":0.0,\"shadows\":0.0,\"whites\":0.0,\"blacks\":0.0,\"vibrance\":0.0,\"linear_color_adjust\":true,\"dng_lens_correction\":true,\"saturation\":0.0,\"dehaze\":0.0,\"color_grade\":{\"shadows\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"midtones\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"highlights\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"global\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"blending\":50.0,\"balance\":0.0},\"sharpen\":{\"amount\":40.0,\"radius\":1.0,\"detail\":25.0,\"masking\":0.0},\"bounded_sharpen\":true,\"smooth_low_bit_edges\":true,\"sharpen_before_output\":true,\"ai_denoise\":{\"enabled\":true,\"amount\":20.0},\"color_nr\":0.0,\"protect_color_fringes\":true,\"preserve_point_colors\":true,\"signed_color_guide\":true,\"balance_xtrans_guide\":true,\"noise_before_local\":true,\"align_xtrans_color\":true,\"limit_color_spread\":true,\"smooth_color_steps\":true,\"smooth_edge_support\":true,\"limit_edge_tint\":true,\"smooth_halo_guard\":true,\"luma_nr\":0.0,\"smooth_mottling\":true,\"smooth_bayer_shadows\":true,\"signed_luminance\":true,\"match_xtrans_preview\":true,\"crop\":null,\"orientation\":null,\"masks\":[]}"
+    },
+    {
+      "name": "xtrans-ai-color",
+      "scene": "xtrans-high",
+      "view": "full",
+      "width": 384,
+      "height": 256,
+      "hash": "423f926115fee787",
+      "settings": "{\"version\":1,\"process_version\":\"v2\",\"profile\":\"camera\",\"profile_xy_white\":true,\"smooth_camera_highlights\":true,\"smooth_linear_highlights\":true,\"normalize_short_neutral\":true,\"white_balance\":{\"mode\":\"as_shot\"},\"exposure\":0.0,\"contrast\":0.0,\"highlights\":0.0,\"shadows\":0.0,\"whites\":0.0,\"blacks\":0.0,\"vibrance\":0.0,\"linear_color_adjust\":true,\"dng_lens_correction\":true,\"saturation\":0.0,\"dehaze\":0.0,\"color_grade\":{\"shadows\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"midtones\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"highlights\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"global\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"blending\":50.0,\"balance\":0.0},\"sharpen\":{\"amount\":40.0,\"radius\":1.0,\"detail\":25.0,\"masking\":0.0},\"bounded_sharpen\":true,\"smooth_low_bit_edges\":true,\"sharpen_before_output\":true,\"ai_denoise\":{\"enabled\":true,\"amount\":50.0},\"color_nr\":50.0,\"protect_color_fringes\":true,\"preserve_point_colors\":true,\"signed_color_guide\":true,\"balance_xtrans_guide\":true,\"noise_before_local\":true,\"align_xtrans_color\":true,\"limit_color_spread\":true,\"smooth_color_steps\":true,\"smooth_edge_support\":true,\"limit_edge_tint\":true,\"smooth_halo_guard\":true,\"luma_nr\":0.0,\"smooth_mottling\":true,\"smooth_bayer_shadows\":true,\"signed_luminance\":true,\"match_xtrans_preview\":true,\"crop\":null,\"orientation\":null,\"masks\":[]}"
+    },
+    {
+      "name": "xtrans-ai-preview",
+      "scene": "xtrans-high",
+      "view": "preview:192",
+      "width": 192,
+      "height": 128,
+      "hash": "689c7e66256dce6c",
+      "settings": "{\"version\":1,\"process_version\":\"v2\",\"profile\":\"camera\",\"profile_xy_white\":true,\"smooth_camera_highlights\":true,\"smooth_linear_highlights\":true,\"normalize_short_neutral\":true,\"white_balance\":{\"mode\":\"as_shot\"},\"exposure\":0.0,\"contrast\":0.0,\"highlights\":0.0,\"shadows\":0.0,\"whites\":0.0,\"blacks\":0.0,\"vibrance\":0.0,\"linear_color_adjust\":true,\"dng_lens_correction\":true,\"saturation\":0.0,\"dehaze\":0.0,\"color_grade\":{\"shadows\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"midtones\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"highlights\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"global\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"blending\":50.0,\"balance\":0.0},\"sharpen\":{\"amount\":40.0,\"radius\":1.0,\"detail\":25.0,\"masking\":0.0},\"bounded_sharpen\":true,\"smooth_low_bit_edges\":true,\"sharpen_before_output\":true,\"ai_denoise\":{\"enabled\":true,\"amount\":50.0},\"color_nr\":25.0,\"protect_color_fringes\":true,\"preserve_point_colors\":true,\"signed_color_guide\":true,\"balance_xtrans_guide\":true,\"noise_before_local\":true,\"align_xtrans_color\":true,\"limit_color_spread\":true,\"smooth_color_steps\":true,\"smooth_edge_support\":true,\"limit_edge_tint\":true,\"smooth_halo_guard\":true,\"luma_nr\":0.0,\"smooth_mottling\":true,\"smooth_bayer_shadows\":true,\"signed_luminance\":true,\"match_xtrans_preview\":true,\"crop\":null,\"orientation\":null,\"masks\":[]}"
+    },
+    {
+      "name": "bayer-12bit-defaults",
+      "scene": "bayer-12bit",
+      "view": "full",
+      "width": 384,
+      "height": 256,
+      "hash": "8824f5a05c10e1bb",
+      "settings": "{\"version\":1,\"process_version\":\"v2\",\"profile\":\"camera\",\"profile_xy_white\":true,\"smooth_camera_highlights\":true,\"smooth_linear_highlights\":true,\"normalize_short_neutral\":true,\"white_balance\":{\"mode\":\"as_shot\"},\"exposure\":0.0,\"contrast\":0.0,\"highlights\":0.0,\"shadows\":0.0,\"whites\":0.0,\"blacks\":0.0,\"vibrance\":0.0,\"linear_color_adjust\":true,\"dng_lens_correction\":true,\"saturation\":0.0,\"dehaze\":0.0,\"color_grade\":{\"shadows\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"midtones\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"highlights\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"global\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"blending\":50.0,\"balance\":0.0},\"sharpen\":{\"amount\":40.0,\"radius\":1.0,\"detail\":25.0,\"masking\":0.0},\"bounded_sharpen\":true,\"smooth_low_bit_edges\":true,\"sharpen_before_output\":true,\"ai_denoise\":{\"enabled\":false,\"amount\":50.0},\"color_nr\":25.0,\"protect_color_fringes\":true,\"preserve_point_colors\":true,\"signed_color_guide\":true,\"balance_xtrans_guide\":true,\"noise_before_local\":true,\"align_xtrans_color\":true,\"limit_color_spread\":true,\"smooth_color_steps\":true,\"smooth_edge_support\":true,\"limit_edge_tint\":true,\"smooth_halo_guard\":true,\"luma_nr\":0.0,\"smooth_mottling\":true,\"smooth_bayer_shadows\":true,\"signed_luminance\":true,\"match_xtrans_preview\":true,\"crop\":null,\"orientation\":null,\"masks\":[]}"
+    },
+    {
+      "name": "bayer-12bit-color-nr",
+      "scene": "bayer-12bit",
+      "view": "full",
+      "width": 384,
+      "height": 256,
+      "hash": "969846767c1abcd0",
+      "settings": "{\"version\":1,\"process_version\":\"v2\",\"profile\":\"camera\",\"profile_xy_white\":true,\"smooth_camera_highlights\":true,\"smooth_linear_highlights\":true,\"normalize_short_neutral\":true,\"white_balance\":{\"mode\":\"as_shot\"},\"exposure\":0.0,\"contrast\":0.0,\"highlights\":0.0,\"shadows\":0.0,\"whites\":0.0,\"blacks\":0.0,\"vibrance\":0.0,\"linear_color_adjust\":true,\"dng_lens_correction\":true,\"saturation\":0.0,\"dehaze\":0.0,\"color_grade\":{\"shadows\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"midtones\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"highlights\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"global\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"blending\":50.0,\"balance\":0.0},\"sharpen\":{\"amount\":40.0,\"radius\":1.0,\"detail\":25.0,\"masking\":0.0},\"bounded_sharpen\":true,\"smooth_low_bit_edges\":true,\"sharpen_before_output\":true,\"ai_denoise\":{\"enabled\":false,\"amount\":50.0},\"color_nr\":90.0,\"protect_color_fringes\":true,\"preserve_point_colors\":true,\"signed_color_guide\":true,\"balance_xtrans_guide\":true,\"noise_before_local\":true,\"align_xtrans_color\":true,\"limit_color_spread\":true,\"smooth_color_steps\":true,\"smooth_edge_support\":true,\"limit_edge_tint\":true,\"smooth_halo_guard\":true,\"color_detail\":25.0,\"color_smoothness\":80.0,\"luma_nr\":0.0,\"smooth_mottling\":true,\"smooth_bayer_shadows\":true,\"signed_luminance\":true,\"match_xtrans_preview\":true,\"crop\":null,\"orientation\":null,\"masks\":[]}"
+    },
+    {
+      "name": "bayer-12bit-mix",
+      "scene": "bayer-12bit",
+      "view": "full",
+      "width": 384,
+      "height": 256,
+      "hash": "5ab78313038307a0",
+      "settings": "{\"version\":1,\"process_version\":\"v2\",\"edge_demosaic\":true,\"profile\":\"camera\",\"profile_xy_white\":true,\"smooth_camera_highlights\":true,\"smooth_linear_highlights\":true,\"normalize_short_neutral\":true,\"white_balance\":{\"mode\":\"as_shot\"},\"exposure\":0.7,\"contrast\":0.0,\"highlights\":-60.0,\"shadows\":45.0,\"whites\":0.0,\"blacks\":0.0,\"vibrance\":30.0,\"linear_color_adjust\":true,\"dng_lens_correction\":true,\"saturation\":0.0,\"dehaze\":15.0,\"color_grade\":{\"shadows\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"midtones\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"highlights\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"global\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"blending\":50.0,\"balance\":0.0},\"sharpen\":{\"amount\":80.0,\"radius\":0.8,\"detail\":40.0,\"masking\":10.0},\"float_sharpen\":true,\"bounded_sharpen\":true,\"smooth_low_bit_edges\":true,\"sharpen_before_output\":true,\"ai_denoise\":{\"enabled\":false,\"amount\":50.0},\"color_nr\":55.0,\"protect_color_fringes\":true,\"preserve_point_colors\":true,\"signed_color_guide\":true,\"balance_xtrans_guide\":true,\"noise_before_local\":true,\"align_xtrans_color\":true,\"limit_color_spread\":true,\"smooth_color_steps\":true,\"smooth_edge_support\":true,\"limit_edge_tint\":true,\"smooth_halo_guard\":true,\"luma_nr\":35.0,\"smooth_mottling\":true,\"smooth_bayer_shadows\":true,\"signed_luminance\":true,\"match_xtrans_preview\":true,\"crop\":null,\"orientation\":null,\"masks\":[]}"
+    },
+    {
+      "name": "camera-tone",
+      "scene": "bayer-high",
+      "view": "full",
+      "width": 384,
+      "height": 256,
+      "hash": "69d1d133aed68784",
+      "settings": "{\"version\":1,\"process_version\":\"v2\",\"profile\":{\"dcp\":\"0707070707070707070707070707070707070707070707070707070707070707\"},\"profile_xy_white\":true,\"dcp_camera_tone\":true,\"dcp_highlights\":true,\"dcp_camera_boundary\":true,\"smooth_camera_highlights\":true,\"smooth_linear_highlights\":true,\"normalize_short_neutral\":true,\"white_balance\":{\"mode\":\"as_shot\"},\"exposure\":0.5,\"contrast\":0.0,\"highlights\":0.0,\"shadows\":0.0,\"whites\":0.0,\"blacks\":0.0,\"vibrance\":0.0,\"linear_color_adjust\":true,\"dng_lens_correction\":true,\"saturation\":0.0,\"dehaze\":0.0,\"color_grade\":{\"shadows\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"midtones\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"highlights\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"global\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"blending\":50.0,\"balance\":0.0},\"sharpen\":{\"amount\":40.0,\"radius\":1.0,\"detail\":25.0,\"masking\":0.0},\"bounded_sharpen\":true,\"smooth_low_bit_edges\":true,\"sharpen_before_output\":true,\"ai_denoise\":{\"enabled\":false,\"amount\":50.0},\"color_nr\":25.0,\"protect_color_fringes\":true,\"preserve_point_colors\":true,\"signed_color_guide\":true,\"balance_xtrans_guide\":true,\"noise_before_local\":true,\"align_xtrans_color\":true,\"limit_color_spread\":true,\"smooth_color_steps\":true,\"smooth_edge_support\":true,\"limit_edge_tint\":true,\"smooth_halo_guard\":true,\"luma_nr\":0.0,\"smooth_mottling\":true,\"smooth_bayer_shadows\":true,\"signed_luminance\":true,\"match_xtrans_preview\":true,\"crop\":null,\"orientation\":null,\"masks\":[]}"
+    },
+    {
+      "name": "camera-tone-mix",
+      "scene": "bayer-high",
+      "view": "full",
+      "width": 384,
+      "height": 256,
+      "hash": "b442a42ba0fad754",
+      "settings": "{\"version\":1,\"process_version\":\"v2\",\"edge_demosaic\":true,\"profile\":{\"dcp\":\"0707070707070707070707070707070707070707070707070707070707070707\"},\"profile_xy_white\":true,\"dcp_camera_tone\":true,\"dcp_highlights\":true,\"dcp_camera_boundary\":true,\"smooth_camera_highlights\":true,\"smooth_linear_highlights\":true,\"normalize_short_neutral\":true,\"white_balance\":{\"mode\":\"as_shot\"},\"exposure\":0.0,\"contrast\":0.0,\"highlights\":0.0,\"shadows\":40.0,\"whites\":0.0,\"blacks\":0.0,\"vibrance\":0.0,\"linear_color_adjust\":true,\"dng_lens_correction\":true,\"saturation\":0.0,\"dehaze\":0.0,\"color_grade\":{\"shadows\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"midtones\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"highlights\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"global\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"blending\":50.0,\"balance\":0.0},\"sharpen\":{\"amount\":40.0,\"radius\":1.0,\"detail\":25.0,\"masking\":0.0},\"float_sharpen\":true,\"bounded_sharpen\":true,\"smooth_low_bit_edges\":true,\"sharpen_before_output\":true,\"ai_denoise\":{\"enabled\":false,\"amount\":50.0},\"color_nr\":50.0,\"protect_color_fringes\":true,\"preserve_point_colors\":true,\"signed_color_guide\":true,\"balance_xtrans_guide\":true,\"noise_before_local\":true,\"align_xtrans_color\":true,\"limit_color_spread\":true,\"smooth_color_steps\":true,\"smooth_edge_support\":true,\"limit_edge_tint\":true,\"smooth_halo_guard\":true,\"luma_nr\":40.0,\"smooth_mottling\":true,\"smooth_bayer_shadows\":true,\"signed_luminance\":true,\"match_xtrans_preview\":true,\"crop\":null,\"orientation\":null,\"masks\":[]}"
+    },
+    {
+      "name": "camera-tone-look",
+      "scene": "bayer-high",
+      "view": "full",
+      "width": 384,
+      "height": 256,
+      "hash": "d994e6eea7b18a81",
+      "settings": "{\"version\":1,\"process_version\":\"v2\",\"profile\":{\"dcp\":\"0707070707070707070707070707070707070707070707070707070707070707\"},\"profile_xy_white\":true,\"creative_look\":\"0808080808080808080808080808080808080808080808080808080808080808\",\"dcp_camera_tone\":true,\"dcp_highlights\":true,\"dcp_camera_boundary\":true,\"smooth_camera_highlights\":true,\"smooth_linear_highlights\":true,\"normalize_short_neutral\":true,\"white_balance\":{\"mode\":\"as_shot\"},\"exposure\":0.0,\"contrast\":0.0,\"highlights\":0.0,\"shadows\":0.0,\"whites\":0.0,\"blacks\":0.0,\"vibrance\":0.0,\"linear_color_adjust\":true,\"dng_lens_correction\":true,\"saturation\":0.0,\"dehaze\":0.0,\"color_grade\":{\"shadows\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"midtones\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"highlights\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"global\":{\"hue\":0.0,\"sat\":0.0,\"luma\":0.0},\"blending\":50.0,\"balance\":0.0},\"sharpen\":{\"amount\":40.0,\"radius\":1.0,\"detail\":25.0,\"masking\":0.0},\"bounded_sharpen\":true,\"smooth_low_bit_edges\":true,\"sharpen_before_output\":true,\"ai_denoise\":{\"enabled\":false,\"amount\":50.0},\"color_nr\":25.0,\"protect_color_fringes\":true,\"preserve_point_colors\":true,\"signed_color_guide\":true,\"balance_xtrans_guide\":true,\"noise_before_local\":true,\"align_xtrans_color\":true,\"limit_color_spread\":true,\"smooth_color_steps\":true,\"smooth_edge_support\":true,\"limit_edge_tint\":true,\"smooth_halo_guard\":true,\"luma_nr\":0.0,\"smooth_mottling\":true,\"smooth_bayer_shadows\":true,\"signed_luminance\":true,\"match_xtrans_preview\":true,\"crop\":null,\"orientation\":null,\"masks\":[]}"
+    }
+  ]
+}

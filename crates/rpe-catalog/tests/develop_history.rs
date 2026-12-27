@@ -301,6 +301,56 @@ fn unknown_process_cannot_be_overwritten_or_copied() {
 }
 
 #[test]
+fn unknown_v2_minor_version_cannot_be_overwritten_or_copied() {
+    let mut edit = DevelopSettings::default();
+    edit.upgrade_process();
+    let saved = edit.to_json().unwrap();
+    let newer = saved.replace(r#""v2_minor":1"#, r#""v2_minor":99"#);
+    assert_ne!(newer, saved);
+    verify_unsupported_recipe(newer);
+}
+
+#[test]
+fn saved_edits_and_their_copies_keep_the_v2_minor_version() {
+    use rpe_catalog::SnapshotSource;
+    use rpe_core::V2Minor;
+    let tmp = tempfile::tempdir().unwrap();
+    let db = tmp.path().join("minor.rpedb");
+    let cat = Catalog::open(&db).unwrap();
+    let (id, version) = insert(&cat, "from 0.6.0");
+    let first = cat.upgrade_process(version).unwrap().unwrap();
+    assert_eq!(first.develop.v2_minor, V2Minor::LATEST);
+    // 0.6.0 saved no number.
+    let mut old = first.develop;
+    old.v2_minor = V2Minor::V2_0;
+    old.luma_nr = 30.;
+    let saved = cat
+        .commit_develop(version, &old, DevelopAction::Auto)
+        .unwrap()
+        .unwrap();
+    assert!(cat.upgrade_process(version).unwrap().is_none());
+    let copy = cat.create_develop_version(id).unwrap();
+    assert_eq!(copy.develop.v2_minor, V2Minor::V2_0);
+    let snapshot = cat
+        .create_snapshot(version, SnapshotSource::Current, "first")
+        .unwrap();
+    drop(cat);
+    let cat = Catalog::open(&db).unwrap();
+    let mut new = old.clone();
+    new.v2_minor = V2Minor::LATEST;
+    for restore in [true, false] {
+        cat.commit_develop(version, &new, DevelopAction::Auto)
+            .unwrap();
+        let entry = if restore {
+            cat.restore_history(version, saved.id).unwrap()
+        } else {
+            cat.restore_snapshot(version, snapshot.id).unwrap()
+        };
+        assert_eq!(entry.develop, old);
+    }
+}
+
+#[test]
 fn working_space_unknown_or_incompatible_settings_cannot_be_overwritten() {
     let mut edit = DevelopSettings::default();
     edit.upgrade_process();
@@ -376,6 +426,7 @@ fn process_upgrade_is_atomic_and_reversible_across_reopen() {
         upgrade.develop,
         DevelopSettings {
             process_version: ProcessVersion::V2,
+            v2_minor: rpe_core::V2Minor::LATEST,
             protect_color_fringes: true,
             preserve_point_colors: true,
             noise_before_local: true,

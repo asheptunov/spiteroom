@@ -66,7 +66,7 @@ fn denoise_queue_keeps_a_while_b_and_c_wait_then_reuses_a_on_return() {
     assert!(Arc::ptr_eq(&a.0, &again.0));
     assert_eq!(again.status(), DenoiseStatus::Applied);
     let mut legacy = edit.clone();
-    legacy.ai_denoise.recover_detail = false;
+    legacy.ai_denoise.input_version = rpe_core::V2Minor::V2_0;
     assert!(queue
         .enqueue(owner(1, path), &legacy, path, None, |_, _| unreachable!())
         .is_none());
@@ -304,7 +304,7 @@ fn denoise_queue_real_model_publishes_two_matching_results_for_export() {
             stamp: stamp(&photo.path).unwrap(),
             path: photo.path,
             lens: false,
-            detail: edit().ai_denoise.recover_detail,
+            detail: edit().ai_denoise.detailed_input(),
         };
         let export = gate.plates.find(&input, &dir, (32, 16)).unwrap();
         assert!(Arc::ptr_eq(&plate.unwrap().rgb, &export.rgb));

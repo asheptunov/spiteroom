@@ -40,6 +40,7 @@ fn scene(tint: impl Fn(usize) -> i32) -> DecodedRaw {
 fn settings(detail: f32, smoothness: f32) -> DevelopSettings {
     DevelopSettings {
         process_version: ProcessVersion::V2,
+        v2_minor: rpe_core::V2Minor::LATEST,
         profile: Profile::Linear,
         color_nr: 25.,
         color_detail: detail,
@@ -367,6 +368,7 @@ fn tuning_is_scoped_to_v2_color_and_ignores_nonfinite_amounts() {
         tuned.process_version = ProcessVersion::V1;
         confirm(&tuned);
         tuned.process_version = ProcessVersion::V2;
+        tuned.v2_minor = rpe_core::V2Minor::LATEST;
         tuned.ai_denoise.enabled = true;
         confirm(&tuned);
         tuned.ai_denoise.enabled = false;

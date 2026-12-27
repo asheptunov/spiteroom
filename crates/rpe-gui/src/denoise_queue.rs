@@ -208,7 +208,7 @@ impl Queue {
     ) -> Option<Ticket> {
         let file = stamp(&owner.path);
         let lens = settings.process_version == ProcessVersion::V2 && settings.dng_lens_correction;
-        let detail = settings.ai_denoise.recover_detail;
+        let detail = settings.ai_denoise.detailed_input();
         let download = retry.flatten();
         let model = rpe_ai::denoise_store::stamp(dir);
         let mut state = self.0.lock().unwrap();

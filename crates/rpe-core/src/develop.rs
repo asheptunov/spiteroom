@@ -8,6 +8,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::{color::WorkingSpace, metadata::Orientation};
 
+mod v2_minor;
+pub use v2_minor::{uses_v2_0, V2Minor};
+
 /// Highest settings schema supported. ProPhoto opts into schema 2.
 pub const DEVELOP_SCHEMA_VERSION: u32 = 2;
 /// Keep ordinary recipes byte-compatible, including V2 upgrades.
@@ -288,14 +291,14 @@ pub struct AiDenoise {
     /// New edits use 1..=100. Legacy edits may contain zero.
     #[serde(default = "default_ai_denoise_amount")]
     pub amount: f32,
-    /// Luminance and Color to restore when switching AI off. Older edits
-    /// have no saved pair and retain the original RGB blend and NR bypass.
+    /// Luminance and Color to restore when switching AI off. V2.0 and older
+    /// edits have no saved pair. They use the original RGB blend and NR bypass.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub prior_manual: Option<[f32; 2]>,
     /// Reconstruct sensor detail before inference and Amount blending.
     /// Missing in existing edits, which keep the original model input.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub recover_detail: bool,
+    #[serde(default, skip_serializing_if = "V2Minor::is_first")]
+    pub input_version: V2Minor,
 }
 
 /// Enabling AI starts a fresh blend. A repeated enable (for example
@@ -304,7 +307,12 @@ pub fn set_ai_denoise(settings: &mut DevelopSettings, enabled: bool) {
     if settings.ai_denoise.enabled == enabled {
         return;
     }
-    if enabled {
+    if enabled && uses_v2_0(settings) {
+        // Keep the RGB blend, which replaces manual noise reduction.
+        if settings.ai_denoise.amount <= 0. {
+            settings.ai_denoise.amount = default_ai_denoise_amount();
+        }
+    } else if enabled {
         settings.ai_denoise.prior_manual = Some([settings.luma_nr, settings.color_nr]);
         settings.ai_denoise.amount = AiDenoise::START_AMOUNT;
         settings.luma_nr = 0.;
@@ -313,11 +321,24 @@ pub fn set_ai_denoise(settings: &mut DevelopSettings, enabled: bool) {
         settings.luma_nr = luma;
         settings.color_nr = color;
     }
-    settings.ai_denoise.recover_detail = enabled;
+    settings.ai_denoise.input_version = if enabled {
+        V2Minor::V2_1
+    } else {
+        V2Minor::V2_0
+    };
     settings.ai_denoise.enabled = enabled;
 }
 
 impl AiDenoise {
+    /// AI owns its input version independently of the photo's rendering process.
+    /// New inputs need distinct cache identities before a new version can be used.
+    pub fn detailed_input(self) -> bool {
+        match self.input_version {
+            V2Minor::V2_0 => false,
+            V2Minor::V2_1 => true,
+        }
+    }
+
     /// Starting strength for a new activation without a user override.
     pub const START_AMOUNT: f32 = 30.;
     pub fn separate_chroma(self) -> bool {
@@ -348,7 +369,7 @@ impl Default for AiDenoise {
             enabled: false,
             amount: default_ai_denoise_amount(),
             prior_manual: None,
-            recover_detail: false,
+            input_version: V2Minor::V2_0,
         }
     }
 }
@@ -1085,6 +1106,10 @@ pub struct DevelopSettings {
     #[serde(default = "legacy_process")]
     pub process_version: ProcessVersion,
 
+    /// Which V2 processing to use. Omitted for 2.0, the only one 0.6.0 had.
+    #[serde(default, skip_serializing_if = "V2Minor::is_first")]
+    pub v2_minor: V2Minor,
+
     /// Opt-in so edits saved before scene-relative recovery keep their pixels.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub adaptive_tone: bool,
@@ -1129,11 +1154,6 @@ pub struct DevelopSettings {
     /// that does not supply a tone curve. Older edits remain unchanged.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub dcp_camera_tone: bool,
-
-    /// Run Camera tone in scene light with a black point for each photo.
-    /// Set together with `dcp_camera_tone`. Older edits keep the display curve.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub dcp_scene_tone: bool,
 
     /// Map the two extreme channels through Camera tone and interpolate
     /// the middle one. Dormant when the local profile supplies its own curve.
@@ -1271,8 +1291,8 @@ pub struct DevelopSettings {
     /// a brightness edge. Older continuous Color edits opt in on adjustment.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub limit_edge_tint: bool,
-    /// With the other revisions above, use the current Color filter
-    /// (`denoise/color_levels.rs`, #715) instead of the guided one.
+    /// With the other revisions above, V2.1 uses `denoise/color_levels.rs`
+    /// instead of the guided filter. V2.0 smooths the halo guard here (#480).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub smooth_halo_guard: bool,
 
@@ -1338,6 +1358,7 @@ impl Default for DevelopSettings {
         DevelopSettings {
             version: SRGB_SCHEMA_VERSION,
             process_version: ProcessVersion::default(),
+            v2_minor: V2Minor::default(),
             adaptive_tone: false,
             adaptive_tone_version: AdaptiveToneVersion::default(),
             edge_demosaic: false,
@@ -1349,7 +1370,6 @@ impl Default for DevelopSettings {
             profile_xy_white: false,
             creative_look: None,
             dcp_camera_tone: false,
-            dcp_scene_tone: false,
             dcp_preserve_hue: false,
             dcp_highlights: false,
             dcp_camera_boundary: false,
@@ -1453,13 +1473,10 @@ pub fn uses_fixed_recovery(edit: &DevelopSettings) -> bool {
         )
 }
 
-/// Turning Camera tone on selects its current version. An edit that already
-/// has it on keeps its version until it is turned off.
-pub fn set_camera_tone(edit: &mut DevelopSettings, enabled: bool) {
-    if edit.dcp_camera_tone != enabled {
-        edit.dcp_camera_tone = enabled;
-        edit.dcp_scene_tone = enabled && edit.process_version == ProcessVersion::V2;
-    }
+/// Run Camera tone in scene light with a black point for each photo.
+/// V2.0 maps display values through the Camera curve instead.
+pub fn uses_scene_camera_tone(edit: &DevelopSettings) -> bool {
+    edit.process_version == ProcessVersion::V2 && edit.dcp_camera_tone && !uses_v2_0(edit)
 }
 
 /// Defaults for this photo, including its saved processing revisions.
@@ -1467,6 +1484,7 @@ pub fn set_camera_tone(edit: &mut DevelopSettings, enabled: bool) {
 pub fn reset_defaults(edit: &DevelopSettings) -> DevelopSettings {
     DevelopSettings {
         process_version: edit.process_version,
+        v2_minor: edit.v2_minor,
         profile_xy_white: edit.profile_xy_white,
         smooth_camera_highlights: edit.smooth_camera_highlights,
         smooth_linear_highlights: edit.smooth_linear_highlights,
@@ -1506,7 +1524,7 @@ impl DevelopSettings {
         if self.profile != profile {
             self.profile = profile;
             self.creative_look = None;
-            set_camera_tone(self, false);
+            self.dcp_camera_tone = false;
             self.dcp_preserve_hue = false;
             self.dcp_highlights =
                 self.process_version == ProcessVersion::V2 && matches!(profile, Profile::Dcp(_));
@@ -1608,6 +1626,7 @@ impl DevelopSettings {
         match self.process_version {
             ProcessVersion::V1 => {
                 self.process_version = ProcessVersion::V2;
+                self.v2_minor = V2Minor::LATEST;
                 self.profile_xy_white = true;
                 self.smooth_camera_highlights = true;
                 self.smooth_linear_highlights = true;

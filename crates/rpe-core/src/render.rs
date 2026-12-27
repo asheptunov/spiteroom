@@ -87,6 +87,7 @@ pub use mask_preview::{render_mask_preview, MaskPreview};
 mod output;
 mod profile_tone;
 mod scene_black;
+mod v2_0;
 pub use output::OutputTransform;
 pub use viewport::render_preview_pair;
 pub mod preview_nr;
@@ -607,15 +608,8 @@ impl CpuRenderer {
         params: &RenderParams,
         cancel: Option<&AtomicBool>,
     ) -> Option<WorkingImage> {
-        build_working::<false>(
-            raw,
-            params,
-            cancel,
-            &self.calibration,
-            demosaic::GuideSampling::Legacy,
-            None,
-            &mut None,
-        )
+        let how = Default::default();
+        build_working(raw, params, cancel, &self.calibration, how, &mut None)
     }
 
     /// Attach or replace the cached AI plate without rebuilding the RAW head.
@@ -1725,7 +1719,7 @@ impl<'a> LocalPass<'a> {
             calib,
         );
         let sharpen = if settings.uses_float_sharpen() {
-            float_sharpen::local(a.sharpness, calib, working)
+            float_sharpen::local(settings, a.sharpness, calib, working)
         } else {
             SharpenPass::for_local(a.sharpness, calib, working)
         };
@@ -2259,17 +2253,21 @@ impl BaseLook {
 
 /// Pipeline head at the selected resolution and reconstruction mode.
 /// Returns `None` if `cancel` is tripped mid-flight.
-fn build_working<const EDGE_AWARE: bool>(
+fn build_working(
     raw: &DecodedRaw,
     params: &RenderParams,
     cancel: Option<&AtomicBool>,
     calib: &Calibration,
-    sampling: demosaic::GuideSampling,
-    lens: Option<&crate::dng_opcodes::DngLensOpcodes>,
+    how: demosaic::Reconstruction<'_>,
     // A native cache can lend its complete guide. Transfer ownership only
     // on success so cancellation during a camera fill leaves it available.
     guide: &mut Option<denoise::DenoisePlanes>,
 ) -> Option<WorkingImage> {
+    let demosaic::Reconstruction {
+        edge,
+        sampling,
+        lens,
+    } = how;
     let full_roi = roi(raw);
     let (mut x0, mut y0, mut rw, mut rh) = full_roi;
     // A region render shifts the origin and shrinks the extent; everything
@@ -2339,7 +2337,7 @@ fn build_working<const EDGE_AWARE: bool>(
             },
             cancel,
         )?;
-        built.set_noise_model(noise_model(raw, &frame));
+        built.set_noise_model(noise_model(raw, &frame), v2_0::noise_model(raw, &frame));
         if frame.bayer && sampling != demosaic::GuideSampling::Legacy {
             let (left, top, width, height) = full_roi;
             let (rx_end, ry_end) = (left + width, top + height);
@@ -2407,21 +2405,15 @@ fn build_working<const EDGE_AWARE: bool>(
         None => (x0, y0, out_w, out_h),
     };
     let mut cam = vec![[0.0f32; 3]; src_w * src_h];
-    if EDGE_AWARE && ds > 1 {
-        demosaic::reduce(&frame, raw, (src_x0, src_y0, src_w), ds, &mut cam, cancel)?;
-    } else if EDGE_AWARE {
+    let source = (src_x0, src_y0, src_w);
+    if let Some(minor) = edge.filter(|_| ds > 1) {
+        demosaic::reduce(&frame, raw, source, ds, minor, &mut cam, cancel)?;
+    } else if let Some(minor) = edge {
         let noise = guide.as_ref().map_or_else(
             || denoise::NoiseModel::from_iso(raw.metadata.iso),
             |g| g.noise_model(),
         );
-        demosaic::fill(
-            &frame,
-            raw,
-            (src_x0, src_y0, src_w),
-            noise,
-            &mut cam,
-            cancel,
-        )?;
+        demosaic::fill(&frame, raw, source, minor, noise, &mut cam, cancel)?;
     } else {
         cam.par_chunks_mut(src_w).enumerate().for_each(|(oy, row)| {
             if is_cancelled(cancel) {
@@ -2459,7 +2451,7 @@ fn build_working<const EDGE_AWARE: bool>(
         height: out_h,
         demosaic: demosaic::Head::Cached {
             params: *params,
-            edge: EDGE_AWARE,
+            edge,
             sampling,
             lens: lens.is_some(),
         },
@@ -2688,7 +2680,7 @@ impl<'a> DisplayPipeline<'a> {
         let camera_tone =
             settings.dcp_camera_tone && dcp.as_ref().is_some_and(|p| !p.prepared.has_tone_curve());
         let mut profile_tone = None;
-        let scene_tone = camera_tone && settings.dcp_scene_tone;
+        let scene_tone = camera_tone && crate::develop::uses_scene_camera_tone(settings);
         if camera_tone && !scene_tone {
             let knots = if calib.base_curve == Calibration::default().base_curve {
                 &crate::calibration::DCP_DEFAULT_BASE_CURVE

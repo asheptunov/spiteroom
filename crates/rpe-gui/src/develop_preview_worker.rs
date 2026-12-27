@@ -178,7 +178,7 @@ pub(super) fn worker_loop_cached(
         if denoise_requested(&req.settings) {
             caches
                 .ai
-                .match_input(lens, req.settings.ai_denoise.recover_detail);
+                .match_input(lens, req.settings.ai_denoise.detailed_input());
         }
         if let Some(ticket) = &req.ticket {
             sync_ticket(&mut caches, ticket);

@@ -89,6 +89,9 @@ The diagnostic `rpe_core::render::demosaic::working_image` explicitly
 requests the edge-aware head regardless of the edit. It requires a
 full-resolution Bayer or X-Trans mosaic. Cancellation yields `Ok(None)`.
 
+The steps below describe V2.1. V2.0 edits use the code of 0.6.0 in
+`render/demosaic/v2_0.rs`. See `docs/V2_VERSIONS.md`.
+
 1. Start with each measured plane after black and white normalization.
    Estimate missing green from opposing measured green sites weighted by
    distance and directional gradient. Bayer uses same-plane curvature at

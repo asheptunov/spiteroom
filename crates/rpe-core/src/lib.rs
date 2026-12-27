@@ -33,7 +33,7 @@ pub use calibration::Calibration;
 pub use develop::{
     AdaptiveToneVersion, BrushStroke, ColorGrade, CombineOp, Crop, DevelopSettings, GradeWheel,
     LocalAdjustments, Mask, MaskComponent, MaskGeometry, ProcessVersion, Profile, RangeChannel,
-    RangeMask, RasterSource, Sharpen, StrokePoint, WhiteBalance,
+    RangeMask, RasterSource, Sharpen, StrokePoint, V2Minor, WhiteBalance,
 };
 pub use error::{CoreError, Result};
 pub use export::{ExportFormat, DEFAULT_JPEG_QUALITY};

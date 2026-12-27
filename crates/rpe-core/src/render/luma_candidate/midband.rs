@@ -2,7 +2,7 @@
 //! Use a plane so that the correction has no reason to flatten a gentle slope.
 use super::{smoothstep, Block};
 
-pub(super) struct Neighborhood<'a> {
+pub(in crate::render) struct Neighborhood<'a> {
     pub y: &'a [f32],
     pub width: usize,
     pub left: isize,
@@ -10,7 +10,7 @@ pub(super) struct Neighborhood<'a> {
     pub enabled: bool,
 }
 
-pub(super) struct Plane {
+pub(in crate::render) struct Plane {
     weight: f32,
     dc: f32,
     horizontal: f32,

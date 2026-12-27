@@ -96,6 +96,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         .ok_or("head failed")?;
     let mut settings = DevelopSettings {
         process_version: ProcessVersion::V2,
+        v2_minor: rpe_core::V2Minor::LATEST,
         dehaze: amount,
         ..Default::default()
     };

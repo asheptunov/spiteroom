@@ -4,15 +4,20 @@ use crate::{egui, v2, DevelopVersionId, Module, RpeApp};
 use egui::{Context, Id, Ui};
 use rpe_core::ProcessVersion;
 
+#[path = "ui_v2_invite.rs"]
+pub(crate) mod invite;
+
 pub(crate) struct Prompt {
     version: DevelopVersionId,
     opener: Id,
     first_save: bool,
     opening: bool,
     error: Option<String>,
+    /// Opened by the invitation, which stops asking once the photo switches.
+    invited: bool,
 }
 
-fn target(app: &RpeApp) -> Option<DevelopVersionId> {
+pub(crate) fn target(app: &RpeApp) -> Option<DevelopVersionId> {
     let state = &app.develop;
     if app.session.module() == Module::Develop
         && state.working_id.is_some()
@@ -28,6 +33,19 @@ fn target(app: &RpeApp) -> Option<DevelopVersionId> {
     }
 }
 
+/// Says how to go back, and where this interface keeps the diagnostic bundle.
+fn switched(ctx: &Context) -> String {
+    let route = if v2::enabled(ctx) {
+        "Settings > Developer"
+    } else {
+        "File"
+    };
+    format!(
+        "This photo now uses V2. Undo goes back to V1. \
+         To report a problem, use {route} > Export Diagnostic Bundle."
+    )
+}
+
 const HELP: &str = "Review V2 noise reduction, DNG brightness and local camera profiles.";
 
 pub(crate) fn recover_detail(app: &mut RpeApp, ui: &mut Ui) -> bool {
@@ -40,7 +58,7 @@ pub(crate) fn recover_detail(app: &mut RpeApp, ui: &mut Ui) -> bool {
         .and_then(|id| app.asset(id))
         .is_some_and(|asset| rpe_core::render::demosaic::supported(&asset.metadata));
     let ai = crate::denoise_preview::requested(app.develop.working());
-    let detail = app.develop.working().ai_denoise.recover_detail;
+    let detail = app.develop.working().ai_denoise.detailed_input();
     let help = if !supported {
         "Choose a Bayer or X-Trans RAW photo to use this setting."
     } else if ai && detail {
@@ -157,19 +175,23 @@ pub(crate) fn controls(app: &mut RpeApp, ui: &mut Ui) {
             {
                 button.request_focus();
             }
-            if button.clicked() {
-                app.develop.process_prompt = version.map(|version| Prompt {
-                    version,
-                    opener: button.id,
-                    first_save: rpe_catalog::compatibility::needs_process_upgrade(
-                        &app.session.catalog,
-                    )
-                    .unwrap_or(true),
-                    opening: true,
-                    error: None,
-                });
+            if let Some(version) = version.filter(|_| button.clicked()) {
+                open(app, version, button.id);
             }
         });
+    });
+}
+
+/// Ask before switching `version` to V2. Focus returns to `opener`.
+pub(crate) fn open(app: &mut RpeApp, version: DevelopVersionId, opener: Id) {
+    app.develop.process_prompt = Some(Prompt {
+        version,
+        opener,
+        first_save: rpe_catalog::compatibility::needs_process_upgrade(&app.session.catalog)
+            .unwrap_or(true),
+        opening: true,
+        error: None,
+        invited: false,
     });
 }
 
@@ -249,7 +271,10 @@ pub(crate) fn dialog(app: &mut RpeApp, ctx: &Context) {
         match app.session.catalog.upgrade_process(prompt.version) {
             Ok(Some(entry)) => {
                 app.accept_saved_edit(entry);
-                app.status = "This photo now uses V2.".into();
+                app.status = switched(ctx);
+                if prompt.invited {
+                    invite::accepted(app);
+                }
                 ctx.request_repaint();
                 return;
             }

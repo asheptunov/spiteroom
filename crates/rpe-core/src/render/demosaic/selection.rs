@@ -3,7 +3,7 @@ use super::{
     build_working, fill, is_cancelled, roi, CpuRenderer, DecodedRaw, Frame, RenderParams,
     WorkingImage, BAND,
 };
-use crate::{DevelopSettings, ImageMetadata};
+use crate::{develop::V2Minor, dng_opcodes::DngLensOpcodes, DevelopSettings, ImageMetadata};
 use rayon::prelude::*;
 use std::{borrow::Cow, sync::atomic::AtomicBool};
 
@@ -13,17 +13,27 @@ pub(in crate::render) enum Head {
     Probe,
     Cached {
         params: RenderParams,
-        edge: bool,
+        /// Which V2 rebuilt the fine detail, if any did.
+        edge: Option<V2Minor>,
         sampling: GuideSampling,
         lens: bool,
     },
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub(in crate::render) enum GuideSampling {
+    #[default]
     Legacy,
     Signed,
     BalancedXTrans,
+}
+
+/// How to turn sensor samples into a head. The default is the V1 method.
+#[derive(Clone, Copy, Default)]
+pub(in crate::render) struct Reconstruction<'a> {
+    pub edge: Option<V2Minor>,
+    pub sampling: GuideSampling,
+    pub lens: Option<&'a DngLensOpcodes>,
 }
 
 pub(in crate::render) fn guide_sampling(
@@ -35,7 +45,7 @@ pub(in crate::render) fn guide_sampling(
     // Keep it independent of the downstream edit and process version.
     if params.downsample == 1
         && settings.ai_denoise.requested()
-        && settings.ai_denoise.recover_detail
+        && settings.ai_denoise.detailed_input()
         && supported(&raw.metadata)
     {
         let (_, _, width, height) = roi(raw);
@@ -86,21 +96,29 @@ pub fn supported(meta: &ImageMetadata) -> bool {
 pub(in crate::render) fn lens_opcodes<'a>(
     raw: &'a DecodedRaw,
     settings: &DevelopSettings,
-) -> Option<&'a crate::dng_opcodes::DngLensOpcodes> {
+) -> Option<&'a DngLensOpcodes> {
     raw.lens_opcodes().filter(|_| raw.corrects_lens(settings))
 }
 
-fn selected(raw: &DecodedRaw, settings: &DevelopSettings, params: &RenderParams) -> bool {
+fn selected(
+    raw: &DecodedRaw,
+    settings: &DevelopSettings,
+    params: &RenderParams,
+) -> Option<V2Minor> {
     // A quick proxy never feeds the model. Only full-resolution AI input
     // and the matching source for Amount need sensor reconstruction.
     let ai = settings.ai_denoise;
-    let detailed = ai.requested() && ai.recover_detail && params.downsample == 1;
+    let detailed = ai.requested() && ai.detailed_input() && params.downsample == 1;
     if !(settings.uses_edge_demosaic() || detailed) || !supported(&raw.metadata) {
-        return false;
+        return None;
     }
     let (_, _, w, h) = roi(raw);
     let (cw, ch) = raw.metadata.cfa_dims();
-    w >= cw && h >= ch
+    (w >= cw && h >= ch).then_some(if detailed {
+        ai.input_version
+    } else {
+        settings.v2_minor
+    })
 }
 
 impl WorkingImage {
@@ -116,7 +134,7 @@ impl WorkingImage {
     ) -> Option<(usize, Self)> {
         let Head::Cached {
             params,
-            edge: true,
+            edge: edge @ Some(_),
             lens,
             ..
         } = self.demosaic
@@ -173,7 +191,7 @@ impl WorkingImage {
                         downsample,
                         region: None,
                     },
-                    edge: true,
+                    edge,
                     sampling: GuideSampling::Legacy,
                     lens,
                 },
@@ -202,7 +220,7 @@ impl WorkingImage {
                 // the manual fallback still needs the requested guide.
                 edge == selected(raw, settings, &params)
                     && lens == lens_opcodes(raw, settings).is_some()
-                    && ((settings.ai_denoise.requested() && !settings.ai_denoise.recover_detail)
+                    && ((settings.ai_denoise.requested() && !settings.ai_denoise.detailed_input())
                         || sampling == guide_sampling(raw, &params, settings))
             }
         }
@@ -221,18 +239,14 @@ impl CpuRenderer {
         settings: &DevelopSettings,
         cancel: Option<&AtomicBool>,
     ) -> Option<WorkingImage> {
-        if settings.ai_denoise.requested() && settings.ai_denoise.recover_detail {
+        if settings.ai_denoise.requested() && settings.ai_denoise.detailed_input() {
             return self.working_image_for_settings(raw, params, settings, cancel);
         }
-        build_working::<false>(
-            raw,
-            params,
-            cancel,
-            &self.calibration,
-            GuideSampling::Legacy,
-            lens_opcodes(raw, settings),
-            &mut None,
-        )
+        let how = Reconstruction {
+            lens: lens_opcodes(raw, settings),
+            ..Default::default()
+        };
+        build_working(raw, params, cancel, &self.calibration, how, &mut None)
     }
 
     /// Build the head needed by the selected process, including fit views.
@@ -258,29 +272,12 @@ impl CpuRenderer {
         if is_cancelled(cancel) {
             return None;
         }
-        let sampling = guide_sampling(raw, params, settings);
-        let lens = lens_opcodes(raw, settings);
-        if selected(raw, settings, params) {
-            build_working::<true>(
-                raw,
-                params,
-                cancel,
-                &self.calibration,
-                sampling,
-                lens,
-                guide,
-            )
-        } else {
-            build_working::<false>(
-                raw,
-                params,
-                cancel,
-                &self.calibration,
-                sampling,
-                lens,
-                guide,
-            )
-        }
+        let how = Reconstruction {
+            edge: selected(raw, settings, params),
+            sampling: guide_sampling(raw, params, settings),
+            lens: lens_opcodes(raw, settings),
+        };
+        build_working(raw, params, cancel, &self.calibration, how, guide)
     }
 }
 
@@ -316,6 +313,7 @@ pub(in crate::render) fn reduce(
     raw: &DecodedRaw,
     (x, y, width): (usize, usize, usize),
     ds: usize,
+    minor: V2Minor,
     cam: &mut [[f32; 3]],
     cancel: Option<&AtomicBool>,
 ) -> Option<()> {
@@ -340,7 +338,8 @@ pub(in crate::render) fn reduce(
                     return None;
                 }
                 let rows = &mut pixels[..pitch * (height - first).min(BAND)];
-                fill(frame, raw, (x, top + first, pitch), noise, rows, cancel)?;
+                let area = (x, top + first, pitch);
+                fill(frame, raw, area, minor, noise, rows, cancel)?;
                 for (j, row) in rows.chunks_exact(pitch).enumerate() {
                     let base = (first + j) / ds * width;
                     for (dst, block) in out[base..].iter_mut().zip(row.chunks(ds)) {

@@ -126,8 +126,9 @@ struct RawRelease {
     tag_name: String,
     #[serde(default)]
     html_url: String,
+    /// GitHub sends `null` for a release with no notes.
     #[serde(default)]
-    body: String,
+    body: Option<String>,
     #[serde(default)]
     draft: bool,
     #[serde(default)]
@@ -177,7 +178,7 @@ fn parse_release(body: &str) -> Result<Release> {
     Ok(Release {
         tag_name: raw.tag_name,
         html_url: raw.html_url,
-        body: raw.body,
+        body: raw.body.unwrap_or_default(),
         assets: raw
             .assets
             .into_iter()
@@ -208,6 +209,12 @@ mod tests {
         assert_eq!(release.assets.len(), 2);
         assert!(release.assets.iter().any(|a| a.name.ends_with(".msi")));
         assert!(release.assets.iter().any(|a| a.name.ends_with(".dmg")));
+    }
+
+    #[test]
+    fn a_release_with_null_notes_still_parses() {
+        let body = r#"{"tag_name":"v2.0.0","body":null,"draft":false,"prerelease":false}"#;
+        assert_eq!(parse_release(body).expect("parses").body, "");
     }
 
     #[test]

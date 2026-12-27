@@ -14,6 +14,7 @@ mod nonneg;
 mod radius;
 mod spread;
 mod stronger;
+pub(crate) mod v2_0;
 mod xtrans;
 pub(crate) use chroma::{chroma_sensitivity, chroma_variance, Tuning as ChromaTuning};
 mod box_blur;
@@ -52,6 +53,7 @@ pub(crate) struct DenoisePlanes {
     default_cb: Vec<f32>,
     nyquist: Vec<f32>,
     noise: NoiseModel,
+    noise_v2_0: v2_0::NoiseModel,
     stronger: stronger::Cache,
     /// As-shot WB gains `[r, b]` (relative to green), aligning grays with the Y
     /// axis pre-WB so the pass stays edit-invariant and cacheable (#83).
@@ -76,8 +78,13 @@ impl DenoisePlanes {
         self.noise
     }
 
-    pub(crate) fn set_noise_model(&mut self, noise: NoiseModel) {
+    pub(crate) fn noise_v2_0(&self) -> v2_0::NoiseModel {
+        self.noise_v2_0
+    }
+
+    pub(crate) fn set_noise_model(&mut self, noise: NoiseModel, v2_0: v2_0::NoiseModel) {
         self.noise = noise;
+        self.noise_v2_0 = v2_0;
     }
 
     /// Build raw planes and exact legacy Color-25 targets for `roi`. `None` on cancel.
@@ -137,6 +144,7 @@ impl DenoisePlanes {
             default_cb,
             nyquist: Vec::new(),
             noise: NoiseModel::default(),
+            noise_v2_0: Default::default(),
             stronger: stronger::Cache::default(),
             wb,
         })

@@ -841,7 +841,10 @@ fn new_ai_reconstructs_the_same_sensor_detail_on_both_processes() {
             cpu.ai_input(&raw, &params, &v2, None).unwrap().camera_rgb(),
             full.camera_rgb()
         );
-        for s in [&v1, &v2] {
+        let mut first = v2.clone();
+        first.v2_minor = rpe_core::V2Minor::V2_0;
+        v2.v2_minor = rpe_core::V2Minor::V2_1;
+        for s in [&v1, &first, &v2] {
             let loaded = DevelopSettings::from_json(&s.to_json().unwrap()).unwrap();
             let preview = cpu
                 .working_image_for_settings(&raw, &params, &loaded, None)
@@ -849,9 +852,9 @@ fn new_ai_reconstructs_the_same_sensor_detail_on_both_processes() {
             assert_eq!(preview.camera_rgb(), full.camera_rgb());
             assert!(!original.matches_demosaic(&raw, s));
             let mut old = loaded;
-            old.ai_denoise.recover_detail = false;
+            old.ai_denoise.input_version = rpe_core::V2Minor::V2_0;
             let saved = old.to_json().unwrap();
-            assert!(!saved.contains("recover_detail"));
+            assert!(!saved.contains("input_version"));
             assert_eq!(
                 cpu.ai_input(
                     &raw,
@@ -867,6 +870,6 @@ fn new_ai_reconstructs_the_same_sensor_detail_on_both_processes() {
         rpe_core::develop::set_ai_denoise(&mut v1, false);
         assert_eq!(v1.process_version, before.process_version);
         assert!(!v1.edge_demosaic);
-        assert!(!v1.ai_denoise.recover_detail);
+        assert!(!v1.ai_denoise.detailed_input());
     }
 }

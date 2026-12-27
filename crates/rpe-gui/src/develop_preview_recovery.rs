@@ -313,7 +313,7 @@ pub(super) fn start_local(
                         frame: req.frame,
                         stamp,
                         lens,
-                        detail: req.settings.ai_denoise.recover_detail,
+                        detail: req.settings.ai_denoise.detailed_input(),
                     }),
             );
             let _ = tx.send(Response::status(req.generation, caches.ai.status.clone()));

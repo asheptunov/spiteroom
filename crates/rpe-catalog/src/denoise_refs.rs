@@ -18,7 +18,7 @@ pub fn enabled(path: &Path) -> crate::Result<Vec<(PathBuf, u32, bool)>> {
 }
 fn read(conn: &Connection) -> crate::Result<Vec<(PathBuf, u32, bool)>> {
     let mut stmt=conn.prepare("SELECT DISTINCT a.path, a.frame_index,
-        coalesce(json_extract(v.current_develop_json,'$.ai_denoise.recover_detail'),0) FROM develop_versions v
+        coalesce(json_extract(v.current_develop_json,'$.ai_denoise.input_version'),0) FROM develop_versions v
         JOIN assets a ON a.id=v.asset_id WHERE json_extract(v.current_develop_json,'$.ai_denoise.enabled')=1")?;
     let rows = stmt.query_map([], |r| {
         Ok((PathBuf::from(r.get::<_, String>(0)?), r.get(1)?, r.get(2)?))
@@ -58,7 +58,7 @@ fn denoise_protection_distinguishes_two_reconstructions_of_one_frame() {
         INSERT INTO assets VALUES(1,'a.raw',3);
         INSERT INTO develop_versions VALUES
         (1,'{"ai_denoise":{"enabled":true}}'),
-        (1,'{"ai_denoise":{"enabled":true,"recover_detail":true}}');"#,
+        (1,'{"ai_denoise":{"enabled":true,"input_version":1}}');"#,
     )
     .unwrap();
     let mut refs = read(&conn).unwrap();

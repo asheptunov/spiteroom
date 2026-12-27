@@ -2,9 +2,9 @@
 use super::super::{camera, profile};
 use rpe_core::{
     dcp::{ProfileId, ResolvedProfile},
-    develop::set_camera_tone,
+    develop::uses_scene_camera_tone,
     CpuRenderer, DecodedRaw, DevelopSettings, ProcessVersion, Profile, RenderParams, Renderer,
-    WhiteBalance,
+    V2Minor, WhiteBalance,
 };
 
 const BLOCK: usize = 32;
@@ -43,7 +43,7 @@ fn setup(raw: &DecodedRaw, white: [f32; 3]) -> (CpuRenderer, DevelopSettings) {
     let mut edit = DevelopSettings::default();
     edit.upgrade_process();
     edit.set_profile(Profile::Dcp(id));
-    set_camera_tone(&mut edit, true);
+    edit.dcp_camera_tone = true;
     edit.exposure = -cpu.calibration.base_exposure_ev;
     edit.sharpen.amount = 0.;
     edit.color_nr = 0.;
@@ -65,33 +65,33 @@ fn spread(rgb: [u8; 3]) -> u8 {
 }
 
 #[test]
-fn turning_camera_tone_on_selects_scene_light_and_older_edits_keep_theirs() {
+fn only_v2_1_runs_camera_tone_in_scene_light() {
     let raw = patches(&[[0.02; 3], [0.2; 3], [0.6; 3]], [1.; 3]);
     let (cpu, edit) = setup(&raw, [1.; 3]);
-    assert!(edit.dcp_scene_tone);
+    assert!(uses_scene_camera_tone(&edit));
     let saved = DevelopSettings::from_json(&edit.to_json().unwrap()).unwrap();
     assert_eq!(saved, edit);
 
     let mut older = edit.clone();
-    older.dcp_scene_tone = false;
-    assert!(!older.to_json().unwrap().contains("dcp_scene_tone"));
+    older.v2_minor = V2Minor::V2_0;
+    assert!(!uses_scene_camera_tone(&older));
     let before = colors(&cpu, &raw, &older);
     assert_ne!(before, colors(&cpu, &raw, &edit));
-    // Setting the same value again must not change a saved photo.
-    set_camera_tone(&mut older, true);
+    // Switching it off and on again must not change a saved photo.
+    older.dcp_camera_tone = false;
+    assert_ne!(colors(&cpu, &raw, &older), before);
+    older.dcp_camera_tone = true;
     assert_eq!(colors(&cpu, &raw, &older), before);
-    set_camera_tone(&mut older, false);
-    assert!(!older.dcp_camera_tone);
-    set_camera_tone(&mut older, true);
-    assert_eq!(older, edit);
 
     let mut cleared = edit.clone();
     cleared.set_profile(Profile::Camera);
-    assert!(!cleared.dcp_camera_tone && !cleared.dcp_scene_tone);
-    let mut original = DevelopSettings::default();
-    set_camera_tone(&mut original, true);
+    assert!(!cleared.dcp_camera_tone && !uses_scene_camera_tone(&cleared));
+    let original = DevelopSettings {
+        dcp_camera_tone: true,
+        ..Default::default()
+    };
     assert_eq!(original.process_version, ProcessVersion::V1);
-    assert!(!original.dcp_scene_tone);
+    assert!(!uses_scene_camera_tone(&original));
 }
 
 #[test]

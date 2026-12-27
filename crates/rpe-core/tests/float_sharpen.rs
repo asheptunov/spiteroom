@@ -51,6 +51,7 @@ fn chart() -> DecodedRaw {
 fn settings(amount: f32) -> DevelopSettings {
     DevelopSettings {
         process_version: ProcessVersion::V2,
+        v2_minor: rpe_core::V2Minor::LATEST,
         float_sharpen: true,
         profile: Profile::Linear,
         sharpen: Sharpen {
@@ -453,6 +454,7 @@ fn upgraded_byte_sharpening_rounds_without_creating_clipped_channels() {
         }
         assert!(render(&old) == render(&edit));
         edit.process_version = ProcessVersion::V2;
+        edit.v2_minor = rpe_core::V2Minor::LATEST;
         edit.float_sharpen = false;
     }
 }

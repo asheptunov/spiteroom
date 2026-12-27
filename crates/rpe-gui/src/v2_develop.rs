@@ -27,7 +27,9 @@ pub(crate) fn canvas(app: &mut RpeApp, ui: &mut Ui) {
     }
     app.preview_state.clip_mut().resolve(held);
     crate::ui_masking_list::prepare(app, ui.ctx());
+    let area = ui.max_rect();
     app.photo_surface(ui, &ctx, id, true);
+    crate::ui_process::invite::show(app, ui, area);
 }
 
 pub(crate) fn finish(app: &mut RpeApp, ctx: &Context) {

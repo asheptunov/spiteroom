@@ -37,7 +37,7 @@ after the action keeps the newer value, and the status line names it.
 | Ratings on photos selected in Develop, undone in Library | Supported | Supported | `batch::a_batch_rating_is_one_undo_that_restores_each_photos_own_rating` |
 | Flags and labels, same route | State only | State only | `batch_metadata_history_persists_mixed_values_and_branches` |
 | Tags added in Library | Supported | State only | `batch::tagging_several_photos_in_classic_library_is_one_undo`; `batch_metadata_history_persists_mixed_values_and_branches` |
-| Rate, flag or label with keys in Library | Unavailable (#556) | Not tested | none |
+| Rate, flag or label with keys in Library | Supported | Not tested | `marks_apply_to_the_selection_and_one_undo_restores_each_value` (in `classic_grid_tests.rs`, Classic UI) |
 | Ctrl+Z in Develop after a batch rating | Defect: it undoes a Develop edit (#557) | Defect (#557) | none |
 | Later change reported as a conflict | Supported | Supported | `batch::batch_undo_keeps_a_later_change_and_reports_it` (makes the later change directly) |
 | Add to a collection | Unavailable | Supported | `batch::adding_to_a_collection_is_one_undo_that_keeps_earlier_members` (the test opens the chooser and clicks a collection) |
@@ -51,7 +51,7 @@ after the action keeps the newer value, and the status line names it.
 | Flow | Classic UI | New UI | Test |
 | --- | --- | --- | --- |
 | Open, select, edit, undo, export, return without a pointer | Supported | Supported | `keyboard::open_select_edit_undo_export_and_return_without_a_pointer` |
-| Arrow keys move within the grid | Unavailable: Tab and Space (#535) | Supported | `gallery_arrows_range_and_open` |
+| Arrow keys move within the grid | Supported: the selection moves | Supported: the cursor moves | `arrows_move_the_selection_by_the_real_rows_and_stop_at_the_edges` (in `classic_grid_tests.rs`); `gallery_arrows_range_and_open` |
 | Dialogs keep shortcuts from the photo behind | Supported | Supported | `focus::an_open_dialog_keeps_photo_shortcuts_from_the_photo_behind_it` (opens each dialog directly) |
 | Escape closes only the dialog | Supported | Supported | `focus::escape_closes_only_the_dialog_over_an_open_crop` (opens each dialog directly) |
 | Focus returns after a dialog closes | State only | State only | `focus::closing_a_dialog_returns_focus_to_the_control_that_had_it` opens and closes the dialog directly |
@@ -93,8 +93,8 @@ About 20 minutes on copies of a few RAW files, in a new catalog. Do steps 1–6
 in Classic UI, then switch to New UI in Settings and repeat them. Do not
 touch the mouse or trackpad. Use Cmd for Ctrl on macOS.
 
-1. **Open and select (3 min).** Import the copies. Reach a thumbnail (Tab in
-   Classic UI, arrows in New UI), select it, and open Develop.
+1. **Open and select (3 min).** Import the copies. Reach a thumbnail with the
+   arrow keys, select it, and open Develop.
 2. **Edit and undo (3 min).** Tab to Exposure, press the arrow keys, then
    Ctrl+Z and Ctrl+Shift+Z. The photo must not change. Press R, then Escape.
 3. **Batch (3 min).** Give two photos different ratings. In Develop, select all

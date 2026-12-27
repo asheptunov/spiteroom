@@ -8,6 +8,9 @@ use super::*;
 
 use crate::update_notice;
 
+#[path = "ui_release_notes.rs"]
+mod release_notes;
+
 impl RpeApp {
     /// Passive, non-modal "update available" notice (#181's acceptance
     /// criterion: never a modal on launch). Shown top-right whenever the last
@@ -54,7 +57,7 @@ impl RpeApp {
         }
         let version = *version;
         let release = release.clone();
-        let summary = self.update_flow.last_notes_summary.clone();
+        let notes = self.update_flow.last_notes.clone();
 
         let mut open_release_page = false;
         let mut dismiss = false;
@@ -66,7 +69,7 @@ impl RpeApp {
                     // A fixed width, not just a max: the title row right-aligns
                     // the close button against the frame edge, which needs a width that
                     // does not shrink to fit the content.
-                    ui.set_width(300.0);
+                    ui.set_width(if notes.is_some() { 340.0 } else { 300.0 });
                     ui.vertical(|ui| {
                         ui.horizontal(|ui| {
                             ui.colored_label(
@@ -109,9 +112,11 @@ impl RpeApp {
                             );
                         });
                         ui.label(format!("{} v{version}", branding::APP_NAME));
-                        if let Some(summary) = &summary {
-                            ui.add_space(2.0);
-                            ui.label(egui::RichText::new(summary).weak());
+                        if let Some(notes) = &notes {
+                            ui.add_space(6.0);
+                            // Leave room for the title and buttons.
+                            let height = (ctx.content_rect().height() - 220.0).clamp(48.0, 220.0);
+                            release_notes::show(ui, notes, "update_toast", height);
                         }
                         ui.add_space(8.0);
                         ui.horizontal(|ui| {
@@ -137,6 +142,48 @@ impl RpeApp {
             self.dismiss_update(&version);
         }
     }
+}
+
+/// What the Updates tab's callout asks the Settings overlay to do.
+pub(crate) struct Choice {
+    pub install: bool,
+    pub release_page: bool,
+}
+
+/// The Updates tab's "Update available" block. The actions come before the
+/// notes, so long notes never push them out of the window.
+pub(crate) fn update_callout(
+    ui: &mut egui::Ui,
+    version: &rpe_update::Version,
+    notes: Option<&rpe_update::Notes>,
+    installer: &mut update_install::UpdateInstaller,
+) -> Choice {
+    let mut choice = Choice {
+        install: false,
+        release_page: false,
+    };
+    egui::Frame::group(ui.style()).show(ui, |ui| {
+        ui.vertical(|ui| {
+            ui.colored_label(
+                update_notice::accent(ui.visuals()),
+                egui::RichText::new(format!("Update available: v{version}")).strong(),
+            );
+            let current = rpe_update::Version::current();
+            ui.label(egui::RichText::new(format!("You have v{current}.")).weak());
+            ui.add_space(8.0);
+            ui.horizontal(|ui| {
+                (choice.install, choice.release_page) =
+                    update_actions(ui, installer.is_busy(), "settings_updates");
+            });
+            installer.render_status(ui);
+            if let Some(notes) = notes {
+                ui.add_space(8.0);
+                let height = (ui.ctx().content_rect().height() * 0.3).clamp(48.0, 220.0);
+                release_notes::show(ui, notes, "settings_updates", height);
+            }
+        });
+    });
+    choice
 }
 
 /// The shared "Install update" / "View release page" action row, drawn
