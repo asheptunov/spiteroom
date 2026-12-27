@@ -18,7 +18,7 @@ fn pending() -> PanicLog {
             },
             Platform::Windows,
             Architecture::X86_64,
-            "panic while opening C:\\Users\\alex\\secret.raw",
+            "panic while opening D:\\Quillon Marigold\\Vexley 1.ARW",
             "C:\\Users\\alex\\source.rs:42",
             "backtrace must stay local",
         )),
@@ -87,7 +87,9 @@ fn review_then_send_records_consent_and_contains_only_reviewed_fields() {
     };
     assert!(!report.backtrace_attached);
     assert!(!report.panic_message.contains("alex"));
-    assert!(!report.panic_message.contains("secret.raw"));
+    for word in ["Quillon", "Marigold", "Vexley"] {
+        assert!(!report.panic_message.contains(word), "leaked {word}");
+    }
     assert!(!report.panic_message.contains("backtrace must stay local"));
 }
 

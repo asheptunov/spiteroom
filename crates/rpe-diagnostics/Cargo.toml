@@ -16,5 +16,8 @@ sha2.workspace = true
 tempfile = "3"
 thiserror.workspace = true
 
+[dev-dependencies]
+rawler.workspace = true
+
 [lints]
 workspace = true
