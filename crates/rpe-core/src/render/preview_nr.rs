@@ -5,8 +5,9 @@
 
 use super::{
     demosaic::Head, denoise, is_cancelled, luma_candidate, manual::Luminance, noise_model,
-    smoothstep, DecodedRaw, DevelopSettings, Frame, WorkingImage,
+    smoothstep, v2_0, DecodedRaw, DevelopSettings, Frame, WorkingImage,
 };
+use crate::develop::uses_v2_0;
 use rayon::prelude::*;
 use std::borrow::Cow;
 use std::sync::{atomic::AtomicBool, Arc, Mutex};
@@ -21,7 +22,8 @@ struct Plan {
     edge_variance: f32,
     luminance: f32,
     color: f32,
-    /// Current edits filter color as at full size, not with this pyramid.
+    v2_0: bool,
+    /// Edits since V2.1 filter color as at full size, not with this pyramid.
     reach: Option<denoise::Reach>,
 }
 
@@ -42,9 +44,11 @@ impl Plan {
         let smooth = s.process_version == crate::ProcessVersion::V2 && s.smooth_color_steps;
         let r = if smooth { radius } else { radius.round() } * tuning.smoothness.exp2();
         let scale = (ds as f32).recip().powi(2);
-        let reach = tuning.reach(color).filter(|_| color > 0.);
+        let v2_0 = uses_v2_0(s);
+        let reach = tuning.reach(color).filter(|_| color > 0. && !v2_0);
         Some(Self {
-            y_var: 9.0 * scale,
+            v2_0,
+            y_var: if v2_0 { 6.0 } else { 9.0 } * scale,
             smooth_color_steps: smooth,
             edge_variance: tuning.variance,
             c_var: if reach.is_some() {
@@ -53,7 +57,11 @@ impl Plan {
                 (2.0 * 16.0 / 3.0) * r * (r + 1.0) * scale
             },
             reach,
-            luminance: luma_candidate::dct::blend_weight(luma),
+            luminance: if v2_0 {
+                v2_0::blend_weight(luma)
+            } else {
+                luma_candidate::dct::blend_weight(luma)
+            },
             color: (color / 25.0).min(1.0),
         })
     }
@@ -210,6 +218,7 @@ fn build(
     }
     Some(Pyramid {
         gains,
+        v2_0: plan.v2_0,
         reach: plan.reach,
         color_variance: if plan.color == 0. { 0. } else { plan.c_var },
         edge_variance: plan.edge_variance,
@@ -257,9 +266,13 @@ impl Filter {
         if settings.match_xtrans_preview
             && settings.process_version == crate::ProcessVersion::V2
             && xtrans
-            && matches!(working.demosaic, Head::Cached { edge: true, .. })
+            && matches!(working.demosaic, Head::Cached { edge: Some(_), .. })
         {
-            let fine = 0.97;
+            let fine = if plan.v2_0 {
+                0.85 + 0.12 * smoothstep(0.6, 1., controls.amount)
+            } else {
+                0.97
+            };
             plan.luminance *= fine + smoothstep(2., 8., working.downsample as f32) * (1. - fine);
         }
         let tune = controls.detail != 0. || controls.contrast != 0.;
@@ -267,6 +280,7 @@ impl Filter {
             working
                 .preview_filter
                 .target((working, raw), &plan, gains, store, tune, cancel)?;
+        let v2_0 = plan.v2_0;
         let detail = if controls.detail > 0. {
             0.5 * controls.detail
         } else {
@@ -289,7 +303,7 @@ impl Filter {
             data,
             plan,
             detail,
-            contrast: 0.35 * controls.contrast,
+            contrast: if v2_0 { 0.65 } else { 0.35 } * controls.contrast,
             fine_weight,
         }))
     }

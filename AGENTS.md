@@ -57,6 +57,14 @@ behavior must be testable headlessly.
 - Panic hooks, global registries, and singleton config are shared state too.
   Use injection, a child process, or a reviewed startup boundary.
 
+## Saved edits keep their look
+
+A change that would make an already saved photo look different needs a new V2
+minor version, even if it fixes a bug. All such changes in one release share one
+version. Interface changes and speedups with identical output don't need one.
+Never add a flag for a single change, and never edit a `v2_0` module or
+regenerate its reference renders. `docs/V2_VERSIONS.md` has the steps.
+
 ## GUI Input Bindings
 
 - Do not add ad-hoc GUI shortcut handling in views. Add a semantic action and

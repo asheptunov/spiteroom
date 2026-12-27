@@ -36,6 +36,32 @@ fn smooth_vibrance_follows_its_own_adjustment_on_paste() {
 }
 
 #[test]
+fn a_paste_keeps_the_v2_version_of_the_destination() {
+    use rpe_core::{develop::set_ai_denoise, V2Minor};
+    let mut new = DevelopSettings::default();
+    new.upgrade_process();
+    new.luma_nr = 40.;
+    set_ai_denoise(&mut new, true);
+    let mut old = DevelopSettings::default();
+    old.upgrade_process();
+    old.v2_minor = V2Minor::V2_0;
+    let everything = (1 << LABELS.len()) - 1;
+    for (from, to) in [(&new, &old), (&old, &new)] {
+        let mut dest = to.clone();
+        Recipe {
+            source: Arc::new(from.clone()),
+            selected: everything,
+        }
+        .apply(&mut dest);
+        assert_eq!(dest.v2_minor, to.v2_minor);
+        assert_eq!(dest.ai_denoise.enabled, from.ai_denoise.enabled);
+        // V2.0 has no separate brightness blend.
+        assert!(!dest.ai_denoise.separate_chroma());
+        assert_eq!(dest.luma_nr, if from.ai_denoise.enabled { 40. } else { 0. });
+    }
+}
+
+#[test]
 fn profile_paste_copies_the_selected_highlight_mapping() {
     let mut source = DevelopSettings::default();
     source.upgrade_process();

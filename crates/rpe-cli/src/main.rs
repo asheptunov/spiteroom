@@ -928,7 +928,7 @@ fn cmd_develop(catalog: &Catalog, action: DevelopAction) -> Result<()> {
                 )?;
             } else if camera_tone == Some(false) {
                 // Turning it off must work with an offline RAW or missing profile.
-                rpe_core::develop::set_camera_tone(&mut d, false);
+                d.dcp_camera_tone = false;
             }
             if let Some(enabled) = preserve_profile_hue {
                 d.dcp_preserve_hue = enabled;
@@ -1208,7 +1208,7 @@ fn print_develop(d: &DevelopSettings) {
         }
         if d.dcp_camera_tone && matches!(d.profile, Profile::Dcp(_)) {
             println!("  camera tone   : on");
-            if d.dcp_preserve_hue && !d.dcp_scene_tone {
+            if d.dcp_preserve_hue && !rpe_core::develop::uses_scene_camera_tone(d) {
                 println!("  preserve hue  : on");
             }
         }

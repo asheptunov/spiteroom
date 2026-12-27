@@ -32,7 +32,7 @@ macro_rules! groups {
  }
  }
 }
-groups! {"Profile"=>[profile,creative_look,dcp_camera_tone,dcp_scene_tone,dcp_highlights,dcp_camera_boundary,dcp_preserve_hue],"White balance"=>[white_balance],"Exposure"=>[exposure],"Contrast"=>[contrast],"Highlights"=>[highlights],"Shadows"=>[shadows],"Whites"=>[whites],"Blacks"=>[blacks],"Vibrance"=>[vibrance,smooth_vibrance],"Saturation"=>[saturation],"Color grading"=>[color_grade],"Dehaze"=>[dehaze,spatial_dehaze,scene_haze,scene_dehaze],"Sharpening"=>[sharpen,float_sharpen],"Manual noise reduction"=>[color_nr,color_detail,color_smoothness,luma_nr,luma_detail,luma_contrast],"AI noise reduction"=>[ai_denoise],"Crop and straighten"=>[crop],"Orientation"=>[orientation],"Masks and local edits"=>[masks],"Adaptive tone"=>[adaptive_tone,adaptive_tone_version],"Recover fine detail"=>[edge_demosaic]}
+groups! {"Profile"=>[profile,creative_look,dcp_camera_tone,dcp_highlights,dcp_camera_boundary,dcp_preserve_hue],"White balance"=>[white_balance],"Exposure"=>[exposure],"Contrast"=>[contrast],"Highlights"=>[highlights],"Shadows"=>[shadows],"Whites"=>[whites],"Blacks"=>[blacks],"Vibrance"=>[vibrance,smooth_vibrance],"Saturation"=>[saturation],"Color grading"=>[color_grade],"Dehaze"=>[dehaze,spatial_dehaze,scene_haze,scene_dehaze],"Sharpening"=>[sharpen,float_sharpen],"Manual noise reduction"=>[color_nr,color_detail,color_smoothness,luma_nr,luma_detail,luma_contrast],"AI noise reduction"=>[ai_denoise],"Crop and straighten"=>[crop],"Orientation"=>[orientation],"Masks and local edits"=>[masks],"Adaptive tone"=>[adaptive_tone,adaptive_tone_version],"Recover fine detail"=>[edge_demosaic]}
 impl Recipe {
     fn apply(&self, to: &mut DevelopSettings) {
         // A paste never upgrades a process or plants hidden tuning in V1.
@@ -100,6 +100,14 @@ impl Recipe {
                     m.adjustments.blend_noise = false;
                     m.adjustments.noise = 0.;
                 }
+            }
+        }
+        if selected("AI noise reduction") && rpe_core::develop::uses_v2_0(to) {
+            // V2.0 only has the earlier Denoise blend, which leaves the manual
+            // sliders alone.
+            let prior = to.ai_denoise.prior_manual.take();
+            if let Some([luma, color]) = prior.filter(|_| selected("Manual noise reduction")) {
+                (to.luma_nr, to.color_nr) = (luma, color);
             }
         }
         if selected("Masks and local edits")

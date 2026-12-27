@@ -2,6 +2,14 @@ use super::*;
 use crate::denoise_preview::{self, DenoiseStatus};
 use crate::develop_preview::{queue_denoise, DenoiseAction};
 
+/// A V2.0 edit keeps its own Amount. The saved default fits the newer blend.
+fn turn_on(edit: &mut rpe_core::DevelopSettings, default: f32) {
+    rpe_core::develop::set_ai_denoise(edit, true);
+    if edit.ai_denoise.separate_chroma() || !edit.ai_denoise.requested() {
+        edit.ai_denoise.set_amount(default);
+    }
+}
+
 pub(super) fn show(app: &mut RpeApp, ui: &mut egui::Ui, fine: bool) -> (DenoiseStatus, bool) {
     let key = attempt(app);
     let denoise_status = control_status(app, ui.ctx(), key);
@@ -33,9 +41,10 @@ pub(super) fn show(app: &mut RpeApp, ui: &mut egui::Ui, fine: bool) -> (DenoiseS
             crate::v2::toggle(ui, &mut enabled, "Denoise")
         };
         if response.changed() {
-            rpe_core::develop::set_ai_denoise(w, enabled);
             if enabled {
-                w.ai_denoise.set_amount(default);
+                turn_on(w, default);
+            } else {
+                rpe_core::develop::set_ai_denoise(w, false);
             }
         }
         edited |= response.changed();
@@ -92,8 +101,7 @@ pub(super) fn show(app: &mut RpeApp, ui: &mut egui::Ui, fine: bool) -> (DenoiseS
         if download_denoise || retry_denoise {
             edited |= !w.ai_denoise.enabled || w.ai_denoise.amount == 0.;
             if !w.ai_denoise.requested() {
-                rpe_core::develop::set_ai_denoise(w, true);
-                w.ai_denoise.set_amount(default);
+                turn_on(w, default);
             }
         }
         if installed {

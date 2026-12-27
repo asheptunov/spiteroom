@@ -90,6 +90,7 @@ impl std::fmt::Debug for Cache {
 
 pub(super) struct Pyramid {
     pub(super) gains: [f32; 2],
+    pub(super) v2_0: bool,
     pub(super) color_variance: f32,
     pub(super) edge_variance: f32,
     pub(super) reach: Option<denoise::Reach>,
@@ -100,7 +101,7 @@ pub(super) struct Pyramid {
 
 impl Pyramid {
     fn matches(&self, plan: &Plan, gains: [f32; 2]) -> bool {
-        if self.gains != gains {
+        if self.gains != gains || self.v2_0 != plan.v2_0 {
             return false;
         }
         if plan.color == 0. {

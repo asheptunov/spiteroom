@@ -1,6 +1,7 @@
 use super::*;
 use crate::{smoke_helpers::fake_asset_n, transfer, Module, SnapshotSource};
 use egui_kittest::{kittest::Queryable, Harness};
+use rpe_core::V2Minor;
 use std::fs;
 use tempfile::TempDir;
 
@@ -206,11 +207,10 @@ fn camera_tone_is_saved_undoable_and_cleared_with_the_profile() {
         let history = &h.state().develop.develop_history;
         assert_eq!(history.len(), before + 1);
         assert_eq!(history[0].label, "Camera tone on");
-        // The current version places hues itself. Edits saved with the
-        // earlier one still offer the choice.
-        assert!(h.state().develop.working().dcp_scene_tone);
+        // V2.1 places hues itself. V2.0 edits still offer the choice.
+        assert_eq!(h.state().develop.working().v2_minor, V2Minor::V2_1);
         assert!(h.query_by_label("Preserve hue").is_none());
-        h.state_mut().develop.working_mut().dcp_scene_tone = false;
+        h.state_mut().develop.working_mut().v2_minor = V2Minor::V2_0;
         h.state_mut().commit_edit();
         h.run();
         let hue = h.get_by_label("Preserve hue");
@@ -240,7 +240,7 @@ fn camera_tone_is_saved_undoable_and_cleared_with_the_profile() {
         assert!(!h.state().develop.working().dcp_preserve_hue);
         h.state_mut().undo();
         h.run();
-        assert!(h.state().develop.working().dcp_scene_tone);
+        assert_eq!(h.state().develop.working().v2_minor, V2Minor::V2_1);
         h.state_mut().undo();
         h.run();
         assert!(!h.state().develop.working().dcp_camera_tone);

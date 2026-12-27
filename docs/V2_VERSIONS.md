@@ -1,0 +1,103 @@
+# Changing V2 without changing saved edits
+
+**A photo that someone already edited must keep its look after an app update.**
+V2 therefore has a minor version, saved with every V2 edit. If a change would
+make a saved photo look different, it needs a new minor version.
+
+| Version | Released in | Saved as |
+| --- | --- | --- |
+| 2.0 | 0.6.0 | no `v2_minor` value |
+| 2.1 | 0.6.1 | `"v2_minor": 1` |
+
+People still choose "V2" in the app. The number is internal.
+
+## Do I need a new version?
+
+Yes, if any pixel of a saved V2 edit could change. That includes a fixed bug, a
+new constant and a better filter.
+
+No, for a change to the interface, or for a speedup with identical output.
+
+All such changes in one release share one version. If the newest version has not
+been released yet, change it freely. There is one number for all of V2. Don't
+add a flag for one change.
+
+## How edits get their version
+
+- Switching a photo to V2 selects the newest version.
+- An edit keeps its version when its sliders change, when it is reset, copied,
+  saved as a snapshot or restored from History.
+- Pasting settings never changes the version of the photo that receives them.
+- V1 edits ignore the number.
+
+`DevelopSettings::v2_minor` holds the version and `V2Minor` in
+`crates/rpe-core/src/develop/v2_minor.rs` lists them all. Older flags such as
+`smooth_mottling` select steps within 2.0, exactly as they did in 0.6.0. They
+never select code of a later version.
+
+## Where 2.0 lives
+
+| Files under `crates/rpe-core/src` | Contents |
+| --- | --- |
+| `denoise/v2_0.rs`, `denoise/v2_0/` | Noise model and Color noise reduction |
+| `render/v2_0.rs`, `render/v2_0/` | Luminance noise reduction and Precision sharpening |
+| `render/demosaic/v2_0.rs` | Recover fine detail |
+
+These are the sources of 0.6.0. Never change what they compute. They still call
+some helpers that later versions use too, such as the guide planes, the block
+transform in `luma_candidate/dct.rs`, `bayer_chroma.rs` and `fill_tiled`. Before
+you change such a helper, copy the old one into the 2.0 module.
+
+Small differences are a branch on `uses_v2_0` instead. See
+`render/preview_nr.rs`, `render/float_sharpen.rs` and `uses_scene_camera_tone`.
+
+Denoise works the same way in one respect: the brightness blend added in 2.1
+applies only if the edit has `ai_denoise.prior_manual`. A 2.0 edit never gets
+that value.
+
+## Adding a version
+
+1. Add it to `V2Minor` and point `V2Minor::LATEST` at it.
+2. Copy the code you are about to change into a module named after the version
+   that is now frozen, such as `render/v2_1/`. Dispatch on the version at the
+   same few points as 2.0.
+3. Check the caches. Anything saved between renders must depend on the version
+   if the version changes its contents. Today these are the reconstructed photo
+   (`demosaic::Head`), the preview pyramid, and the Luminance, stronger Color
+   and mask Noise results.
+4. Before the release, save reference renders of the version you are about to
+   ship. See the next section.
+5. Add a row to the table at the top.
+
+An app that doesn't know a version refuses to load the edit, because rendering
+it differently would be worse. The catalog then doesn't open in that app. That
+affects someone who goes back to an older app after trying a new one, so say so
+in the release notes.
+
+## Reference renders
+
+`crates/rpe-core/tests/v2_reference/2.0/` holds renders made with the real 0.6.0
+code. This test compares them with the current code:
+
+```sh
+cargo test -p rpe-core --test v2_reference
+```
+
+If it fails, a saved edit changed. Fix the code. Never regenerate the references
+of a released version to make the test pass.
+
+To make references, name the release tag and the version:
+
+```sh
+scripts/render-references.sh v0.6.0 2.0
+```
+
+## Edits that move between app versions
+
+- **Edits from 0.6.0** have no version and load as 2.0.
+- **Edits from development builds** made between 0.6.0 and 0.6.1 have none
+  either, so they also load as 2.0. They can look different from when they were
+  made.
+- **A 2.1 edit opened in 0.6.0** loads without an error. 0.6.0 ignores the
+  number and renders the photo as 2.0. If 0.6.0 saves the edit, the number is
+  lost and the photo stays at 2.0 afterwards.

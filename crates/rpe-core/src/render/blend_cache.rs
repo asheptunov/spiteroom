@@ -21,6 +21,7 @@ struct Key {
     iso: Option<u32>,
     wb: [u32; 4],
     calibration: [u32; 3],
+    minor: crate::V2Minor,
     flags: [bool; 12],
 }
 impl Key {
@@ -36,6 +37,7 @@ impl Key {
                 calib.chroma_nr_strength,
             ]
             .map(f32::to_bits),
+            minor: s.v2_minor,
             flags: [
                 s.signed_luminance,
                 s.smooth_mottling,

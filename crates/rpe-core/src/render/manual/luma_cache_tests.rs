@@ -79,6 +79,7 @@ fn cancelled_misses_do_not_disturb_the_previous_correction() {
         gains: [1f32.to_bits(); 2],
         controls: Luminance::new(&s, None),
         spectrum: dct::Spectrum::Bayer,
+        minor: V2Minor::LATEST,
     };
     let cache = Cache::default();
     let flag = AtomicBool::new(false);
@@ -124,6 +125,7 @@ fn whole_frames_and_oversize_allocations_are_not_retained() {
         gains: [1f32.to_bits(); 2],
         controls: Luminance::new(&s, None),
         spectrum: dct::Spectrum::Bayer,
+        minor: V2Minor::LATEST,
     };
     let cache = Cache::default();
     let large = cache
@@ -141,6 +143,7 @@ fn concurrent_misses_share_one_finished_plane_and_never_wait_on_workers_under_lo
         gains: [1f32.to_bits(); 2],
         controls: Luminance::new(&s, None),
         spectrum: dct::Spectrum::Bayer,
+        minor: V2Minor::LATEST,
     };
     let cache = Cache::default();
     let gate = std::sync::Barrier::new(2);

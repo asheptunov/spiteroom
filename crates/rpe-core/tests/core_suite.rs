@@ -31,6 +31,7 @@ mod preview_orientation;
 mod process_version;
 mod recovery_views;
 mod texture_guide;
+mod v2_minor;
 mod vibrance_response;
 mod wb_label;
 mod working_space;
@@ -74,6 +75,7 @@ fn all_integration_test_files_are_wired() {
         "process_version.rs",
         "recovery_views.rs",
         "texture_guide.rs",
+        "v2_minor.rs",
         "vibrance_response.rs",
         "wb_label.rs",
         "working_space.rs",
