@@ -3,7 +3,7 @@
 use egui::{vec2, Button, Context, Image, Response, RichText, Ui, Vec2, WidgetInfo, WidgetType};
 use rpe_intake::ImageRole;
 
-use super::images::{self, Images, Picture, Request, Target};
+use super::images::{Images, Picture, Request, Target};
 use crate::v2;
 
 const THUMBNAIL: Vec2 = Vec2::new(220., 140.);
@@ -76,10 +76,7 @@ pub(super) fn section(images: &mut Images, ui: &mut Ui) {
             {
                 images.focus = Some((Target::Picture(last.id), frames));
             }
-            ui.weak(format!(
-                "You can send up to {}.",
-                images::images(limits.max_count)
-            ));
+            ui.weak(format!("You can send up to {}.", count(limits.max_count)));
         }
     }
     if images.busy() {
@@ -161,5 +158,24 @@ pub(super) fn enlarged(images: &mut Images, ctx: &Context) {
         images.enlarged = None;
         images.focus = Some((Target::Picture(id), 3));
         ctx.request_repaint();
+    }
+}
+
+/// "1 image" or "4 images".
+pub(super) fn count(count: usize) -> String {
+    if count == 1 {
+        "1 image".into()
+    } else {
+        format!("{count} images")
+    }
+}
+
+/// What to say about the images of a report that has gone.
+pub(super) fn arrival(sent: usize, total: usize) -> String {
+    match total.saturating_sub(sent) {
+        0 if total == 1 => "The image was received.".into(),
+        0 => format!("All {total} images were received."),
+        _ if total == 1 => "The image didn't arrive.".into(),
+        missing => format!("{missing} of {total} images didn't arrive."),
     }
 }

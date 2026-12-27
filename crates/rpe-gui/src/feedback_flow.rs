@@ -240,7 +240,7 @@ impl FeedbackFlow {
         match event {
             Event::Delivered(id, receipt, pictures) => {
                 self.waiting.remove(&id);
-                let arrived = pictures.map(|(sent, total)| images::arrival(sent, total));
+                let arrived = pictures.map(|(sent, total)| images_window::arrival(sent, total));
                 let mut news = match &receipt {
                     Some(receipt) => format!("Feedback sent. Receipt ID: {receipt}"),
                     None => "Feedback sent.".into(),

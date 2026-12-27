@@ -11,7 +11,7 @@ use rpe_intake::{
     prepare_image, ImageLimits, ImageRole, ImageSource, ImageTransport, PrepareError, PreparedImage,
 };
 
-use super::worker;
+use super::{images_window, worker};
 
 /// The longest edge of a preview. Every GPU holds a texture this large.
 const PREVIEW_EDGE: u32 = 2048;
@@ -253,7 +253,7 @@ impl Images {
             let max = self.max_count();
             self.errors.push(format!(
                 "You can send up to {}. Some weren't added.",
-                images(max)
+                images_window::count(max)
             ));
             files.truncate(room);
         }
@@ -327,25 +327,6 @@ impl Images {
         }
         ctx.request_repaint();
         false
-    }
-}
-
-/// "1 image" or "4 images".
-pub(super) fn images(count: usize) -> String {
-    if count == 1 {
-        "1 image".into()
-    } else {
-        format!("{count} images")
-    }
-}
-
-/// What to say about the images of a report that has gone.
-pub(super) fn arrival(sent: usize, total: usize) -> String {
-    match total.saturating_sub(sent) {
-        0 if total == 1 => "The image was received.".into(),
-        0 => format!("All {total} images were received."),
-        _ if total == 1 => "The image didn't arrive.".into(),
-        missing => format!("{missing} of {total} images didn't arrive."),
     }
 }
 
