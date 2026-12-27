@@ -16,22 +16,26 @@ fn pan(delta: Vec2, phase: Phase) -> Touch {
     }
 }
 
-/// What the photo said in the frame just drawn.
-fn wanted(d: &Develop) -> Option<bool> {
-    let ctx = &d.h.ctx;
-    ctx.data(|data| data.get_temp::<Hovered>(hovered_id()))
-        .filter(|hovered| hovered.pass + 1 == ctx.cumulative_pass_nr())
-        .map(|hovered| hovered.moves)
+const TAKEN: Pointer = Pointer::OverPhoto { moves: true };
+const LEFT: Pointer = Pointer::OverPhoto { moves: false };
+
+/// What the photo noted in the frame just drawn.
+fn pointer(d: &Develop) -> Pointer {
+    noted(&d.h.ctx, d.h.ctx.cumulative_pass_nr() - 1)
+}
+
+fn frame_with(d: &mut Develop, touches: &[Touch], modifiers: Modifiers) {
+    let scale = d.h.ctx.pixels_per_point();
+    let input = d.h.input_mut();
+    input.modifiers = modifiers;
+    let events = touches.iter().map(|touch| event(*touch, scale, modifiers));
+    input.events.extend(events);
+    d.h.step();
+    d.h.input_mut().modifiers = Modifiers::NONE;
 }
 
 fn frame(d: &mut Develop, touches: &[Touch]) {
-    let scale = d.h.ctx.pixels_per_point();
-    for touch in touches {
-        d.h.input_mut()
-            .events
-            .push(event(*touch, scale, Modifiers::NONE));
-    }
-    d.h.step();
+    frame_with(d, touches, Modifiers::NONE);
 }
 
 /// How far the photo has moved on screen, in points.
@@ -95,6 +99,39 @@ fn a_pinch_zooms_about_the_pointer() {
 }
 
 #[test]
+fn a_key_pressed_during_a_pan_works_as_with_any_other_scrolling() {
+    for ui in UIS {
+        let mut d = Develop::open(ui);
+        d.zoom_in();
+        let ui = name(ui);
+        frame(&mut d, &[pan(vec2(5., 4.), Phase::Start)]);
+        let before = d.center();
+        let along = [pan(vec2(30., 12.), Phase::Move)];
+        frame_with(&mut d, &along, Modifiers::SHIFT);
+        let moved = travelled(&d, before);
+        assert!((moved - vec2(30., 0.)).length() < 0.1, "{ui} {moved:?}");
+        assert_eq!(d.photo(), 1, "{ui}");
+
+        let onward = [pan(vec2(0., -130.), Phase::Move)];
+        frame_with(&mut d, &onward, Modifiers::ALT);
+        assert_eq!(d.photo(), 2, "{ui}");
+        // The gesture must outlast the moment without a photo on screen.
+        for _ in 0..200 {
+            assert_ne!(pointer(&d), Pointer::Elsewhere, "{ui}");
+            if pointer(&d) == TAKEN {
+                break;
+            }
+            d.h.step();
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert_eq!(pointer(&d), TAKEN, "{ui}");
+        let back = [pan(vec2(0., 130.), Phase::Move)];
+        frame_with(&mut d, &back, Modifiers::ALT);
+        assert_eq!(d.photo(), 1, "{ui}");
+    }
+}
+
+#[test]
 fn distances_are_physical_pixels() {
     let Event::MouseWheel {
         unit,
@@ -115,21 +152,26 @@ fn distances_are_physical_pixels() {
 fn only_a_photo_that_plain_scrolling_moves_takes_the_touchpad() {
     for ui in UIS {
         let mut d = Develop::open(ui);
-        assert_eq!(wanted(&d), Some(false), "{} fits", name(ui));
+        assert_eq!(pointer(&d), LEFT, "{} fits", name(ui));
         d.zoom_in();
-        assert_eq!(wanted(&d), Some(true), "{} zoomed", name(ui));
+        assert_eq!(pointer(&d), TAKEN, "{} zoomed", name(ui));
         d.gesture("Scroll");
         settle(&mut d.h);
-        assert_eq!(wanted(&d), Some(false), "{} changes photos", name(ui));
-        d.gesture("Shift");
+        assert_eq!(pointer(&d), LEFT, "{} changes photos", name(ui));
+        d.gesture("Alt");
         d.hover(pos2(2., 2.));
-        assert_eq!(wanted(&d), None, "{} over a bar", name(ui));
+        assert_eq!(pointer(&d), Pointer::Elsewhere, "{} over a bar", name(ui));
         d.hover(PHOTO);
-        assert_eq!(wanted(&d), Some(true), "{} back", name(ui));
+        assert_eq!(pointer(&d), TAKEN, "{} back", name(ui));
         d.h.state_mut().open_settings_overlay();
         settle(&mut d.h);
         d.hover(PHOTO);
-        assert_eq!(wanted(&d), None, "{} under Settings", name(ui));
+        assert_eq!(
+            pointer(&d),
+            Pointer::Elsewhere,
+            "{} under Settings",
+            name(ui)
+        );
     }
 }
 
@@ -138,18 +180,18 @@ fn comparisons_and_tools_that_move_the_photo_take_it_too() {
     let mut d = Develop::open(false);
     d.zoom_in();
     for (shell, want) in [
-        (ComparisonShell::Wipe, Some(true)),
-        (ComparisonShell::Split, None),
-        (ComparisonShell::Single, Some(true)),
+        (ComparisonShell::Wipe, TAKEN),
+        (ComparisonShell::Split, Pointer::Unknown),
+        (ComparisonShell::Single, TAKEN),
     ] {
         d.h.state_mut().set_comparison_shell(shell);
         settle(&mut d.h);
         d.drawn();
-        assert_eq!(wanted(&d), want, "{shell:?}");
+        assert_eq!(pointer(&d), want, "{shell:?}");
     }
     d.h.state_mut().enter_mask_mode();
     settle(&mut d.h);
-    assert_eq!(wanted(&d), Some(true), "masking");
+    assert_eq!(pointer(&d), TAKEN, "masking");
 }
 
 #[test]

@@ -5,28 +5,47 @@
 use egui::{Context, Event, Id, Modifiers, MouseWheelUnit, RawInput, TouchPhase, ViewportId};
 use rpe_touchpad::{Phase, Touchpad};
 
-/// Left by the photo under the pointer, if there is one this pass.
-#[derive(Clone, Copy)]
-struct Hovered {
-    pass: u64,
-    moves: bool,
+/// Where the pointer is, as far as the photo knows.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Pointer {
+    /// The photo is still loading, as just after a change of photo.
+    Unknown,
+    /// Over a panel, a dialog or another screen.
+    Elsewhere,
+    /// Over the photo, which plain scrolling `moves` or not.
+    OverPhoto { moves: bool },
 }
 
-fn hovered_id() -> Id {
-    Id::new("photo under the touchpad pointer")
+fn pointer_id() -> Id {
+    Id::new("touchpad pointer")
 }
 
-/// The pointer is over the photo, and plain scrolling `moves` it or not.
-pub(super) fn over_photo(ctx: &Context, moves: bool) {
+fn note(ctx: &Context, pointer: Pointer) {
     let pass = ctx.cumulative_pass_nr();
-    ctx.data_mut(|d| d.insert_temp(hovered_id(), Hovered { pass, moves }));
+    ctx.data_mut(|d| d.insert_temp(pointer_id(), (pass, pointer)));
 }
 
-/// What [`over_photo`] said this pass.
-fn hovered(ctx: &Context) -> Option<bool> {
-    ctx.data(|d| d.get_temp::<Hovered>(hovered_id()))
-        .filter(|hovered| hovered.pass == ctx.cumulative_pass_nr())
-        .map(|hovered| hovered.moves)
+/// What was noted in `pass`. Nothing is noted where no photo is on show.
+fn noted(ctx: &Context, pass: u64) -> Pointer {
+    match ctx.data(|d| d.get_temp::<(u64, Pointer)>(pointer_id())) {
+        Some((at, pointer)) if at == pass => pointer,
+        _ => Pointer::Elsewhere,
+    }
+}
+
+/// A photo is on show, drawn or not. Comes before [`drawn`] in a pass.
+pub(super) fn on_show(ctx: &Context) {
+    note(ctx, Pointer::Unknown);
+}
+
+/// The photo was drawn, with the pointer over it or not.
+pub(super) fn drawn(ctx: &Context, over: bool, moves: bool) {
+    let pointer = if over {
+        Pointer::OverPhoto { moves }
+    } else {
+        Pointer::Elsewhere
+    };
+    note(ctx, pointer);
 }
 
 #[derive(Default)]
@@ -65,11 +84,11 @@ impl Feed {
             }
         }
         let Self::On(touchpad) = self else { return };
-        let photo = hovered(ctx);
-        touchpad.want(photo == Some(true));
+        let pointer = noted(ctx, ctx.cumulative_pass_nr());
+        touchpad.want(pointer == Pointer::OverPhoto { moves: true });
         if touchpad.is_live() {
             // The pointer left the photo, or something opened over it.
-            if photo.is_none() {
+            if pointer == Pointer::Elsewhere {
                 touchpad.cancel();
             }
             ctx.request_repaint();

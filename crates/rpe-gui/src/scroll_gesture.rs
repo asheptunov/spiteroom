@@ -151,6 +151,8 @@ pub(crate) fn read(ctx: &Context, keymap: &Keymap) -> Scroll {
     if tracker.pass == pass + 1 {
         return tracker.frame;
     }
+    #[cfg(windows)]
+    touchpad::on_show(ctx);
     let shown_last_pass = tracker.pass == pass;
     tracker.pass = pass + 1;
     tracker.frame = Scroll::default();
@@ -202,15 +204,17 @@ pub(crate) fn apply(
 ) {
     let scroll = read(ui.ctx(), &app.settings_flow.keymap);
     // Panels, menus and dialogs sit above the photo and keep their scrolling.
-    if !resp.contains_pointer() {
-        return;
-    }
+    let over = resp.contains_pointer();
     #[cfg(windows)]
-    touchpad::over_photo(
+    touchpad::drawn(
         ui.ctx(),
+        over,
         app.preview_state.zoom().overflows()
             && keymap::scroll::turns_photos(&app.settings_flow.keymap, Modifiers::NONE).is_none(),
     );
+    if !over {
+        return;
+    }
     let reverse = app.settings_flow.settings.scroll_reverse;
     let pan = if reverse.moving {
         -scroll.pan

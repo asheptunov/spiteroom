@@ -124,7 +124,7 @@ impl Develop {
     }
 
     /// Which of the three photos is open.
-    fn photo(&self) -> usize {
+    pub(super) fn photo(&self) -> usize {
         let active = self.h.state().session.active_id().unwrap();
         self.ids.iter().position(|id| *id == active).unwrap()
     }
