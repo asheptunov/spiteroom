@@ -2,6 +2,9 @@
 
 use super::*;
 
+#[path = "classic_grid.rs"]
+pub(crate) mod classic_grid;
+
 impl RpeApp {
     pub(crate) fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
@@ -176,7 +179,7 @@ impl RpeApp {
             if v2::enabled(ctx) {
                 v2_library::grid_keys::marks(self, ctx);
             } else {
-                crate::classic_grid::keys(self, ctx);
+                classic_grid::keys(self, ctx);
             }
         }
 

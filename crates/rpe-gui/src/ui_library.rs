@@ -149,7 +149,7 @@ impl RpeApp {
             let order = dedup_section_order(&sections);
             let cells = OffscreenCells::begin(ctx, "grid", GRID_CELL);
             let Ok(mut cells) = cells.lock() else { return };
-            let mut layout = crate::classic_grid::Layout::begin(ui);
+            let mut layout = crate::app_driver::classic_grid::Layout::begin(ui);
             egui::ScrollArea::vertical().show(ui, |ui| {
                 for (key, ids) in &sections {
                     let collapsed = self.browse.is_collapsed(key);

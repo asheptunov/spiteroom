@@ -14,7 +14,6 @@ use std::{collections::HashSet, sync::Arc};
 pub(crate) struct Layout {
     ids: Vec<AssetId>,
     rows: Vec<usize>,
-    seen: HashSet<AssetId>,
     row: usize,
     top: Option<f32>,
     /// Rows that fit in the viewport, for Page Up and Page Down.
@@ -54,10 +53,16 @@ impl Layout {
             self.row += 1;
         }
         self.top = Some(top);
-        if self.seen.insert(id) {
-            self.ids.push(id);
-            self.rows.push(self.row);
-        }
+        self.ids.push(id);
+        self.rows.push(self.row);
+    }
+
+    /// Each photo once, where it first appears: grouping by tag can show one
+    /// twice. Done on a key press, to keep hashing out of every frame.
+    fn once(&self) -> (Vec<AssetId>, Vec<usize>) {
+        let mut seen = HashSet::new();
+        let cells = self.ids.iter().copied().zip(self.rows.iter().copied());
+        cells.filter(|&(id, _)| seen.insert(id)).unzip()
     }
 
     pub(crate) fn save(self, ctx: &Context) {
@@ -132,20 +137,21 @@ fn arrows(app: &mut RpeApp, ctx: &Context, focused: Option<Id>) {
     let Some(layout) = ctx.data(|d| d.get_temp::<Arc<Layout>>(layout_id())) else {
         return;
     };
-    if layout.ids.is_empty() {
+    let (ids, rows) = layout.once();
+    if ids.is_empty() {
         return;
     }
     let session = &app.session;
     let from = on_tile
         .or_else(|| session.cursor().filter(|&id| session.is_selected(id)))
         .or_else(|| session.active_id());
-    let current = from.and_then(|id| layout.ids.iter().position(|&x| x == id));
+    let current = from.and_then(|id| ids.iter().position(|&x| x == id));
     let target = match (current, to) {
-        (Some(i), Step::By { dy, .. }) if dy != 0 => grid_keys::vertical(&layout.rows, i, dy),
-        (Some(i), Step::Page(d)) => grid_keys::vertical(&layout.rows, i, d * layout.page as isize),
-        _ => grid::step(current, layout.ids.len(), 1, 1, to),
+        (Some(i), Step::By { dy, .. }) if dy != 0 => grid_keys::vertical(&rows, i, dy),
+        (Some(i), Step::Page(d)) => grid_keys::vertical(&rows, i, d * layout.page as isize),
+        _ => grid::step(current, ids.len(), 1, 1, to),
     };
-    let target = layout.ids[target];
+    let target = ids[target];
     if extend {
         // With nothing selected, the range starts where the move did.
         if app.session.selection_len() == 0 {

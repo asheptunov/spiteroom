@@ -29,7 +29,6 @@ mod bulk;
 mod catalog_flow;
 mod catalog_lifecycle;
 mod catalog_upgrade;
-mod classic_grid;
 mod graphics;
 mod recovery_screen;
 mod rename_flow;

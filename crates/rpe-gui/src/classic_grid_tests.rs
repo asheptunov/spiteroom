@@ -8,7 +8,9 @@ use egui_kittest::kittest::Queryable;
 use rpe_catalog::{ColorLabel, Flag};
 
 fn library(n: usize) -> (App, Vec<AssetId>) {
-    let (mut app, ids) = app_with_photos(n);
+    let (mut app, _) = app_with_photos(n);
+    // Grid order, which is by file name, so 10 comes before 2.
+    let ids = app.selection_order();
     app.settings_flow.keymap = Keymap::default();
     app.session.enter_module(Module::Library);
     let mut h = launch(app, false);
@@ -68,6 +70,15 @@ fn arrows_move_the_selection_by_the_real_rows_and_stop_at_the_edges() {
     assert_eq!(below.center().x, above.center().x);
     assert!(below.top() > above.bottom());
     assert_eq!(go(&mut h, Key::ArrowUp), ids[0]);
+    // Up on the first row keeps its column, and Left and Right cross rows.
+    assert_eq!(go(&mut h, Key::ArrowRight), ids[1]);
+    assert_eq!(go(&mut h, Key::ArrowUp), ids[1]);
+    assert_eq!(go(&mut h, Key::ArrowDown), ids[cols + 1]);
+    assert_eq!(go(&mut h, Key::Home), ids[0]);
+    assert_eq!(go(&mut h, Key::ArrowDown), ids[cols]);
+    assert_eq!(go(&mut h, Key::ArrowLeft), ids[cols - 1]);
+    assert_eq!(go(&mut h, Key::ArrowRight), ids[cols]);
+    assert_eq!(go(&mut h, Key::Home), ids[0]);
 
     // Down into the short last row stops at the last photo, and stays there.
     for &id in &ids[1..cols] {
@@ -86,7 +97,11 @@ fn arrows_move_the_selection_by_the_real_rows_and_stop_at_the_edges() {
 fn a_move_scrolls_its_photo_into_view() {
     let (mut h, ids) = library(90);
     let screen = h.ctx.content_rect();
-    for (key, at) in [(Key::End, 89), (Key::Home, 0), (Key::PageDown, 0)] {
+    for (key, at) in [
+        (Key::End, ids.len() - 1),
+        (Key::Home, 0),
+        (Key::PageDown, 0),
+    ] {
         let id = go(&mut h, key);
         if key != Key::PageDown {
             assert_eq!(id, ids[at]);
@@ -113,6 +128,15 @@ fn shift_arrows_extend_the_selection() {
     press_with(&mut h, Key::ArrowLeft, Modifiers::SHIFT);
     assert_eq!(h.state().session.selection(), &ids[0..2]);
     assert_eq!(go(&mut h, Key::ArrowRight), ids[2]);
+    // Down and Up reach a whole row away.
+    press_with(&mut h, Key::ArrowDown, Modifiers::SHIFT);
+    let session = &h.state().session;
+    let end = session.active_id().unwrap();
+    let at = ids.iter().position(|&id| id == end).unwrap();
+    assert!(at > 3, "{at}");
+    assert_eq!(session.selection(), &ids[2..=at]);
+    press_with(&mut h, Key::ArrowUp, Modifiers::SHIFT);
+    assert_eq!(h.state().session.selection(), [ids[2]]);
 }
 
 #[test]
@@ -132,8 +156,10 @@ fn arrows_follow_a_tabbed_to_thumbnail_and_leave_other_controls_alone() {
     let (mut h, ids) = library(9);
     for _ in 0..100 {
         press(&mut h, Key::Tab);
-        let found = h.query_by_label_contains("3.arw");
-        if found.is_some_and(|n| egui_kittest::kittest::NodeT::accesskit_node(&n).is_focused()) {
+        let found = h
+            .query_all_by_label_contains("3.arw")
+            .any(|n| egui_kittest::kittest::NodeT::accesskit_node(&n).is_focused());
+        if found {
             break;
         }
     }
@@ -151,11 +177,23 @@ fn arrows_follow_a_tabbed_to_thumbnail_and_leave_other_controls_alone() {
 #[test]
 fn keys_do_nothing_while_typing_or_in_a_menu() {
     let (mut h, ids) = library(9);
-    let keys = [Key::ArrowRight, Key::ArrowDown, Key::End, Key::Num3, Key::P];
+    let keys = [
+        Key::ArrowLeft,
+        Key::ArrowRight,
+        Key::ArrowUp,
+        Key::ArrowDown,
+        Key::End,
+        Key::Num3,
+        Key::Num6,
+        Key::P,
+    ];
     let unchanged = |h: &App| {
         assert_eq!(h.state().session.selection(), [ids[0]]);
         let cull = &h.state().asset(ids[0]).unwrap().cull;
-        assert_eq!((cull.rating, cull.flag), (0, Flag::Unflagged));
+        assert_eq!(
+            (cull.rating, cull.flag, cull.label),
+            (0, Flag::Unflagged, ColorLabel::None)
+        );
     };
     // The tag field is the Library's text box.
     h.get_by_role(egui::accesskit::Role::TextInput).focus();
@@ -170,6 +208,33 @@ fn keys_do_nothing_while_typing_or_in_a_menu() {
     assert!(egui::Popup::is_any_open(&h.ctx));
     keys.iter().for_each(|&k| press(&mut h, k));
     unchanged(&h);
+}
+
+#[test]
+fn keys_do_nothing_behind_a_dialog() {
+    type Open = fn(&mut RpeApp);
+    let open: [(&str, Open); 4] = [
+        ("Settings", RpeApp::open_settings_overlay),
+        ("Export", RpeApp::open_export_dialog),
+        ("Delete", RpeApp::open_delete_prompt),
+        ("About", |app| app.overlays.about = true),
+    ];
+    for (name, open) in open {
+        let (mut h, ids) = library(9);
+        open(h.state_mut());
+        settle(&mut h);
+        assert!(!h.ctx.text_edit_focused(), "{name}");
+        for key in [Key::ArrowRight, Key::End, Key::Num3, Key::Num6, Key::P] {
+            press(&mut h, key);
+        }
+        assert_eq!(h.state().session.selection(), [ids[0]], "{name}");
+        let cull = &h.state().asset(ids[0]).unwrap().cull;
+        assert_eq!(
+            (cull.rating, cull.flag, cull.label),
+            (0, Flag::Unflagged, ColorLabel::None),
+            "{name}"
+        );
+    }
 }
 
 #[test]
@@ -204,6 +269,25 @@ fn marks_apply_to_the_selection_and_one_undo_restores_each_value() {
         redo(&mut h);
         assert_eq!(culls(&h), after, "{key:?}");
         undo(&mut h);
+    }
+}
+
+#[test]
+fn marks_apply_to_one_selected_photo_only() {
+    let (mut h, ids) = library(3);
+    go(&mut h, Key::ArrowRight);
+    for key in [Key::Num4, Key::X, Key::Num6] {
+        press(&mut h, key);
+    }
+    let cull = |i: usize| h.state().asset(ids[i]).unwrap().cull.clone();
+    assert_eq!(
+        (cull(1).rating, cull(1).flag, cull(1).label),
+        (4, Flag::Reject, ColorLabel::Red)
+    );
+    for other in [0, 2] {
+        assert_eq!(cull(other).rating, 0);
+        assert_eq!(cull(other).flag, Flag::Unflagged);
+        assert_eq!(cull(other).label, ColorLabel::None);
     }
 }
 

@@ -346,7 +346,7 @@ impl RpeApp {
                 // shared helper (#322), which the Develop filmstrip's
                 // `filmstrip` also calls so the two menus can't drift apart.
                 response.context_menu(|ui| self.thumb_context_menu(ui, id));
-                crate::classic_grid::tile(ui, &response, id);
+                crate::app_driver::classic_grid::tile(ui, &response, id);
                 busy = response.has_focus() || response.context_menu_opened();
 
                 if let Some((flag, _, rating, is_edited, name, version_count)) = asset_info {
