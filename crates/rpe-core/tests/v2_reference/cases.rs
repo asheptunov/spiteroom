@@ -230,6 +230,17 @@ pub fn cases() -> Vec<Case> {
                 "color_nr": color});
             add(format!("{short}-{name}"), scene, view, Base::V2, patch);
         }
+        // Since 0.6.1, turning AI Denoise on saves the earlier Noise values and
+        // blends brightness differently. 0.6.0 drops them.
+        for (name, view, amount) in [
+            ("ai-prior-full", "full", 60.0),
+            ("ai-prior-low", "full", 20.0),
+            ("ai-prior-preview", "preview:192", 50.0),
+        ] {
+            let patch = json!({"ai_denoise": {"enabled": true, "amount": amount,
+                "prior_manual": [30.0, 25.0]}, "luma_nr": 0.0, "color_nr": 0.0});
+            add(format!("{short}-{name}"), scene, view, Base::V2, patch);
+        }
     }
     for (name, patch) in common() {
         if ["defaults", "color-nr", "mix"].contains(&name) {
