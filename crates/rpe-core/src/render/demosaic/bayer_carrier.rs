@@ -18,7 +18,7 @@ const WIDTH: f32 = 0.11;
 const DIAGONAL: f32 = 0.95;
 /// Patterns up to this share of the raw noise variance are removed in full.
 /// Higher values start to flatten real one-pixel detail.
-const LIMIT: f32 = 0.25;
+const LIMIT: f32 = 1.;
 
 /// A smoothing kernel, and the same kernel moved to alternate pixels.
 fn kernels() -> ([f32; TAPS], [f32; TAPS]) {

@@ -27,6 +27,7 @@ pub struct Process {
     replies: Receiver<Reply>,
     io: Option<JoinHandle<()>>,
     cancel: Arc<AtomicBool>,
+    healthy: bool,
 }
 impl Process {
     /// The command's executable and arguments must already name the trusted application.
@@ -85,9 +86,13 @@ impl Process {
             replies,
             io: Some(io),
             cancel,
+            healthy: false,
         };
         match process.wait(Duration::from_secs(180))? {
-            Reply::Ready => Ok(process),
+            Reply::Ready => {
+                process.healthy = true;
+                Ok(process)
+            }
             _ => Err(failure("unexpected native-worker startup reply")),
         }
     }
@@ -129,22 +134,39 @@ impl Backend for Process {
                 "denoise requires finite 512×512 RGB".into(),
             ));
         }
+        self.healthy = false;
         self.requests
             .as_ref()
             .expect("live request channel")
             .send(input)
             .map_err(failure)?;
         match self.wait(Duration::from_secs(30))? {
-            Reply::Pixels(pixels) => Ok(pixels),
+            Reply::Pixels(pixels) => {
+                self.healthy = true;
+                Ok(pixels)
+            }
             _ => Err(failure("unexpected worker reply")),
         }
     }
 }
 impl Drop for Process {
     fn drop(&mut self) {
+        // EOF releases the native session, which saves compiled GPU kernels
+        // during destruction. Keep the exclusive GPU turn until the worker exits.
         self.requests.take();
-        let _ = self.child.kill();
-        let _ = self.child.wait();
+        let deadline = Instant::now() + Duration::from_millis(1500);
+        while self.healthy && !self.cancel.load(Ordering::Relaxed) && Instant::now() < deadline {
+            match self.child.try_wait() {
+                Ok(Some(_)) => break,
+                Ok(None) => thread::sleep(Duration::from_millis(10)),
+                Err(_) => break,
+            }
+        }
+        // Cancellation, failed protocol or unresponsive native destructor.
+        if !matches!(self.child.try_wait(), Ok(Some(_))) {
+            let _ = self.child.kill();
+            let _ = self.child.wait();
+        }
         if let Some(io) = self.io.take() {
             let _ = io.join();
         }

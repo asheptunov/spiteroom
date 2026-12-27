@@ -49,11 +49,17 @@ fn fixture(mode: &str) {
         out.write_all(&bytes).unwrap();
         out.flush().unwrap();
     }
+    if mode == "save-cache" {
+        std::thread::sleep(Duration::from_millis(75));
+        std::fs::write(std::env::args_os().nth(3).unwrap(), b"saved").unwrap();
+    } else if mode == "exit-hang" {
+        std::thread::sleep(Duration::from_secs(10));
+    }
 }
 fn command(mode: &str) -> Command {
     let mut command = Command::new(std::env::current_exe().unwrap());
     command.args(["--fixture", mode]);
-    // Dropping a worker kills it, sometimes while it writes its coverage profile.
+    // Cancelled or hung workers can be killed while writing a coverage profile.
     // One cut-off profile fails the whole report, so keep these out of its folder.
     command.env(
         "LLVM_PROFILE_FILE",
@@ -170,6 +176,22 @@ fn main() {
         return;
     }
     native_runtime_if_installed();
+    let tmp = tempfile::tempdir().unwrap();
+    let marker = tmp.path().join("cache");
+    let mut healthy = Process::spawn(command("save-cache").arg(&marker), token()).unwrap();
+    healthy.infer(vec![0.; VALUES]).unwrap();
+    drop(healthy);
+    assert_eq!(std::fs::read(marker).unwrap(), b"saved");
+    let hung = Process::spawn(&mut command("exit-hang"), token()).unwrap();
+    let started = Instant::now();
+    drop(hung);
+    assert!(started.elapsed() < Duration::from_secs(3));
+    let canceled = token();
+    let hung = Process::spawn(&mut command("exit-hang"), canceled.clone()).unwrap();
+    canceled.store(true, Ordering::Relaxed);
+    let started = Instant::now();
+    drop(hung);
+    assert!(started.elapsed() < Duration::from_secs(1));
     let mut worker = Process::spawn(&mut command("identity"), token()).unwrap();
     for value in [0.1, 0.9, 0.1] {
         assert_eq!(

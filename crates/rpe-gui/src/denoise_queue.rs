@@ -96,6 +96,7 @@ struct State {
     active: Option<Ticket>,
     pending: VecDeque<Ticket>,
     recent: VecDeque<Ticket>,
+    failure: Option<String>,
 }
 
 impl State {
@@ -127,7 +128,7 @@ impl State {
 }
 
 #[derive(Default)]
-pub(crate) struct Queue(Arc<Mutex<State>>);
+pub(crate) struct Queue(Arc<Mutex<State>>, Arc<crate::denoise_reuse::Session>);
 
 impl Drop for Queue {
     fn drop(&mut self) {
@@ -138,6 +139,18 @@ impl Drop for Queue {
 }
 
 impl Queue {
+    pub fn session(&self) -> &Arc<crate::denoise_reuse::Session> {
+        &self.1
+    }
+    pub fn take_warning(&self) -> Option<String> {
+        self.0
+            .lock()
+            .unwrap()
+            .failure
+            .take()
+            .or_else(|| self.session().take_warning())
+    }
+
     pub fn current(&self) -> Option<(Ticket, usize)> {
         let state = self.0.lock().unwrap();
         Some((state.active.clone()?, state.pending.len()))
@@ -267,7 +280,17 @@ fn drain(shared: Arc<Mutex<State>>, mut ticket: Ticket, mut run: impl FnMut(&Tic
                         current.model = model;
                         current.status = DenoiseStatus::Applied;
                     }
-                    Err(error) => current.status = DenoiseStatus::Unavailable(error),
+                    Err(error) => {
+                        let name = ticket
+                            .owner()
+                            .path
+                            .file_name()
+                            .unwrap_or_default()
+                            .to_string_lossy();
+                        state.failure =
+                            Some(format!("AI Denoise failed for {name}. {}", error.reason));
+                        current.status = DenoiseStatus::Unavailable(error);
+                    }
                 }
             }
             state.remember(ticket, crate::denoise_recent::MAX_BYTES);

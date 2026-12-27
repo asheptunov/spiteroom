@@ -197,10 +197,11 @@ jobs:
       - name: Build DMG
         run: |
           version="${{ steps.version.outputs.version }}"
+          python3 scripts/prepare_denoise_bundle.py --source target/denoise-source --base-only target/denoise-models
           bash scripts/make_macos_bundle.sh \
             --version "$version" \
             --binary "${{ steps.gui.outputs.binary }}" \
-            --out-dir target/macos
+            --models target/denoise-models --out-dir target/macos
       - name: Upload DMG artifact
         uses: actions/upload-artifact@v7
         with:

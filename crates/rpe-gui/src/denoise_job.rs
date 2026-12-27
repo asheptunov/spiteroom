@@ -58,7 +58,6 @@ pub(crate) use export::{export_plate, ExportInput};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Download {
     Model,
-    Acceleration,
 }
 
 pub(super) struct DenoiseCache {
@@ -296,6 +295,12 @@ impl DenoiseCache {
             let send = |status| {
                 let _ = tx.send(Message::Phase(status));
             };
+            if download.is_none() {
+                if let Some(plate) = photo.as_ref().and_then(|p| gate.plates.find(p, &dir, dims)) {
+                    let _ = tx.send(Message::Done(Ok(plate)));
+                    return;
+                }
+            }
             let result = run_job(
                 &dir,
                 download,
@@ -307,11 +312,10 @@ impl DenoiseCache {
             match result {
                 Ok((plate, stamp)) => {
                     let active = !flag.load(Ordering::Relaxed);
-                    if tx.send(Message::Done(Ok(plate.clone()))).is_ok() {
-                        if let Some(input) = photo.filter(|_| active) {
-                            gate.plates.publish(input, dir, stamp, &plate);
-                        }
+                    if let Some(input) = photo.filter(|_| active) {
+                        gate.plates.publish(input, dir, stamp, &plate);
                     }
+                    let _ = tx.send(Message::Done(Ok(plate)));
                 }
                 Err(error) => {
                     let _ = tx.send(Message::Done(Err(error)));

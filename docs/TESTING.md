@@ -88,8 +88,8 @@ When an E2E genuinely doesn't fit, the PR body must say so: `no-e2e: <reason>`
 ## Running CI locally
 
 `scripts/ci-local.sh` reproduces the GitHub Actions jobs on your machine — for
-when Actions minutes are exhausted, or to catch platform-specific failures the
-Linux runner can't (see **Platforms** below). It mirrors the jobs in
+when hosted CI is unavailable, or to catch platform-specific failures that
+hosted CI can't (see **Platforms** below). It mirrors the jobs in
 `.github/workflows/{ci,pr-gate}.yml`; keep it in sync when those change.
 
 ```bash
@@ -149,11 +149,11 @@ fetched by `scripts/fetch-sample.sh`:
 
 ## Platforms
 
-CI currently runs on **Linux only** (mirrors the dev environment, unblocks us).
-The macOS/Windows matrix is tracked as a separate issue, important because the
-release targets are macOS/Windows. Until then, `scripts/ci-local.sh` on a Mac is
-the way to catch macOS-only failures (e.g. a `clippy` lint in a
-`#[cfg(target_os = "macos")]` branch the Linux runner never compiles).
+Hosted CI runs every job on **Linux**, plus `clippy` on macOS, so lint errors in
+`#[cfg(target_os = "macos")]` code fail the pull request. Tests don't run on
+macOS or Windows there, although those are the release targets. Run
+`scripts/ci-local.sh` on a Mac or a Windows machine to catch failures that only
+happen when the code runs on that platform.
 
 ## Offline Lightroom corpus scorers
 

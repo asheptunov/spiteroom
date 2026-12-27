@@ -100,13 +100,23 @@ full-resolution Bayer or X-Trans mosaic. Cancellation yields `Ok(None)`.
    sites. A site's own sample suggests a second, sharper value, but it also
    turns that sample's noise and fine color changes into light and dark dots
    and jagged edges (#715). Move towards it only where neighboring red and blue
-   sites agree, since only brightness detail shows up in both, and where the
-   difference exceeds sensor noise (`bayer_sample.rs`). Requiring agreement
-   costs some accuracy on test charts whose channels all share one shape.
+   sites agree almost fully along either diagonal, since only brightness detail
+   shows up in both, and where the difference exceeds sensor noise
+   (`bayer_sample.rs`). Requiring agreement costs some accuracy on test charts
+   whose channels all share one shape.
+   Bayer green also needs a direction, across or down. Lines about two pixels
+   apart look alike both ways in brightness, and a wrong choice draws a grid
+   over feather barbs. `bayer_direction.rs` keeps both estimates and prefers the
+   one whose color stays closest to its surroundings. It decides twice, taking
+   the surrounding color from the first answer the second time. Lines closer
+   than about 2.1 pixels can still come out at right angles, because the samples
+   barely differ between the two directions.
    Then remove what the mosaic leaves in brightness. It sits half a cycle per
    pixel across, down and along both, and shows as one-pixel lines. The filter
    in `bayer_carrier.rs` subtracts these bands only as far as sensor noise
    explains them, so clear one-pixel detail such as feather barbs stays.
+   Its limit is a trade: a higher one removes more of the grid and dots, and
+   softens faint one-pixel detail.
    Luminance noise reduction uses the resulting noise shape, a table in
    `luma_candidate/spectrum.rs`. Measure that table again if this filter changes.
 4. On X-Trans, reduce interpolation across strong green transitions. For a
@@ -126,8 +136,9 @@ full-resolution Bayer or X-Trans mosaic. Cancellation yields `Ok(None)`.
    two float planes, at most `8 × (width + 12) × 44` bytes, plus small phase
    tables and one extra float per output pixel in an active X-Trans band.
    CFA and black-level lookup use absolute sensor coordinates.
-   A region boundary never prevents reading real samples from the rest
-   of the render area.
+   Bayer bands read `PAD` extra pixels on each side, which `bayer.rs` adds up
+   from what each step needs. A region boundary never prevents reading real
+   samples from the rest of the render area.
 
 ## Reading the charts
 
@@ -169,14 +180,14 @@ all four Bayer orders and both X-Trans phases.
 | Chart and measure | RGGB | X-Trans |
 | --- | --- | --- |
 | Thin vertical lines, luma | 0.04314 → 0.00003 | 0.26363 → 0.04447 |
-| Feather, luma | 0.02153 → 0.00835 | 0.20010 → 0.04960 |
-| Feather, chroma | 0.04094 → 0.01233 | 0.03472 → 0.01163 |
-| Moiré sweep, chroma | 0.10987 → 0.04425 | 0.08311 → 0.05615 |
-| Diagonal stripes, luma | 0.03749 → 0.00171 | 0.30054 → 0.10370 |
-| Neutral edge, zipper | 0.05943 → 0.00005 | 0.00000 → 0.00002 |
+| Feather, luma | 0.02153 → 0.01245 | 0.20010 → 0.04960 |
+| Feather, chroma | 0.04094 → 0.01569 | 0.03472 → 0.01163 |
+| Moiré sweep, chroma | 0.10987 → 0.00608 | 0.08311 → 0.05615 |
+| Diagonal stripes, luma | 0.03749 → 0.00396 | 0.30054 → 0.10370 |
+| Neutral edge, zipper | 0.05943 → 0.00000 | 0.00000 → 0.00002 |
 | Saturated edge, chroma | 0.18243 → 0.01016 | 0.26798 → 0.00044 |
 | Saturated edge, zipper | 0.10251 → 0.00002 | 0.00000 → 0.00009 |
-| Equal-green edge, luma | 0.07267 → 0.04470 | 0.00000 → 0.00001 |
+| Equal-green edge, luma | 0.07267 → 0.04466 | 0.00000 → 0.00001 |
 
 The X-Trans default blurs a vertical step equally along its length, which
 keeps the zipper score near zero. The trial restores detail while leaving a

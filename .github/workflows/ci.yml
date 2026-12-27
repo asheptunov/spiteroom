@@ -42,6 +42,19 @@ jobs:
       - name: Run lint job
         run: bash scripts/ci/jobs/lint.sh
 
+  # Linux never compiles `#[cfg(target_os = "macos")]` code, so its lint errors
+  # used to surface only while building a release (#687).
+  lint-macos:
+    name: clippy (macOS)
+    runs-on: macos-15 # same runner as the release DMG
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install Rust
+        run: rustup toolchain install --profile minimal # honors rust-toolchain.toml (pinned; see #440)
+      - uses: Swatinem/rust-cache@v2
+      - name: Run clippy
+        run: cargo clippy --workspace --all-targets
+
   arch:
     name: architecture budgets
     runs-on: ubuntu-latest
