@@ -215,16 +215,16 @@ RPE_CPU_MIN_SLICE="${RPE_CPU_MIN_SLICE:-2}"
 # default. Measured on the live workspace: each rustc carries ~7 threads of its
 # own (a fixed internal pool — capping -Ccodegen-units was tried and changed
 # nothing), and cargo runs `slice` of them at once, plus linkers. So the real
-# load is roughly 7x the slice:
+# load is at least 7x the slice:
 #
 #   slice 16 -> ~112 threads on 20 CPUs   (every core pegged; freezes)
 #   slice  8 ->  ~56 threads              (high utilization, still heavy)
-#   slice  2 ->  ~14 threads              (cores genuinely left idle)
 #
-# Hence 2, chosen against observed behavior rather than arithmetic on core count:
-# anything higher saturated this machine. Raise it for faster solo runs on a
-# box you are not sitting in front of.
-RPE_CPU_MAX_SLICE="${RPE_CPU_MAX_SLICE:-2}"
+# Hence 4, chosen from timed runs of `gate arch lint parity` with no other build
+# running (docs/parallel-lanes.md has the table). It halves a cold run compared
+# with 2 and averages 25% CPU; 6 saves only 2 more minutes for more load. Two
+# overlapping runs still get 2 each. Use --solo for a machine you are not using.
+RPE_CPU_MAX_SLICE="${RPE_CPU_MAX_SLICE:-4}"
 RPE_CPU_SEM_DIR="${RPE_CPU_SEM_DIR:-$HOME/.cache/rpe-cpu-sem}"
 # Stale-claim age (seconds). A claim older than this whose PID is gone is
 # reaped. Generous: a legitimate full run can exceed an hour.

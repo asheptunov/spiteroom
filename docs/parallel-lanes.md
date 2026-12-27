@@ -149,7 +149,7 @@ measured timing.
 | Env var | Default | Meaning |
 | --- | --- | --- |
 | `RPE_CPU_USER_RESERVE` | `4` | CPUs never claimable by builds, in total |
-| `RPE_CPU_MAX_SLICE` | `2` | Ceiling for *one* run — **raise for faster solo runs on a machine you aren't using** |
+| `RPE_CPU_MAX_SLICE` | `4` | Ceiling for *one* run — **raise for faster solo runs on a machine you aren't using** |
 | `RPE_CPU_MIN_SLICE` | `2` | Floor per run, so a late arrival is never starved |
 | `RPE_CPU_SEM` | `1` | `0` disables the semaphore entirely |
 | `RPE_CPU_SEM_DIR` | `~/.cache/rpe-cpu-sem` | Where claims live |
@@ -168,16 +168,27 @@ claims the entire budget, and on this machine that pegged every logical
 processor. Everything runs at `BelowNormal`, so the desktop stays responsive,
 but "responsive" is not "idle".
 
-**The slice counts processes, not threads — which is why the default is low.**
+**The slice counts processes, not threads — which is why the default is well below the core count.**
 Measured on this workspace, each `rustc` carries about **7 threads** of its own,
 and cargo runs `slice` of them concurrently, plus linkers. Actual load is
-therefore roughly `7 x slice`:
+therefore at least `7 x slice`:
 
 | `RPE_CPU_MAX_SLICE` | rustc procs | approx. threads | Effect on 20 CPUs |
 | --- | --- | --- | --- |
 | 16 | 16 | ~112 | every core pegged; the machine freezes |
 | 8 | 8 | ~56 | high utilization, still heavy |
-| **2** (default) | 2 | ~14 | cores genuinely left idle |
+
+The default is 4, chosen from cold runs of `gate arch lint parity` with no other
+build running (i9-12900H, 20 threads, 2026-12-27, nobody using the computer):
+
+| `RPE_CPU_MAX_SLICE` | Cold run | Average CPU | Peak `rustc` threads |
+| --- | --- | --- | --- |
+| 2 | 20m 20s | 16 % | 20 |
+| **4** (default) | 10m 30s | 25 % | 40 |
+| 6 | 8m 37s | 30 % | 60 |
+
+A warm run took 2 to 3 minutes at every setting, nearly all of it running the
+parity tests. Two overlapping runs still get 2 each.
 
 Capping `-Ccodegen-units` was tried as a way to shrink rustc's own thread pool
 and measured to make no difference (default/8/2 gave 7/10/10 peak threads), so
@@ -190,6 +201,16 @@ that starts alone correctly takes the whole budget and only gives cores back at
 its next boundary, so the total can transiently exceed the budget when several
 runs start at once. Fixing that exactly needs a jobserver, which would still not
 cover libtest's threads; see issue #441.
+
+**Builds can be much slower while nobody uses the computer.** On a CPU with fast
+and efficiency cores, Windows can keep windowless programs on the efficiency
+cores. After five hours without input, test programs at both normal and
+`BelowNormal` priority ran only on the 8 efficiency threads of the machine above,
+with the 12 fast ones about 95 % idle. Builds that overlap then compete for those
+8 threads, which probably explains a warm run that took 1h 56m instead of about
+2 minutes beside other lanes' builds. A program can opt out for itself, but the
+programs it starts do not inherit that, so the scripts cannot turn it off once
+for a whole run.
 
 ### Keep one toolchain and one RUSTFLAGS per lane
 
