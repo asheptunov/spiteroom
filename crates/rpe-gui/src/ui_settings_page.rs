@@ -72,7 +72,7 @@ pub(super) fn sections(ui: &mut Ui, tab: &mut SettingsTab) -> Ui {
         (SettingsTab::Catalog, "Catalog"),
         (SettingsTab::Keybindings, "Keyboard"),
         (SettingsTab::Updates, "Updates"),
-        (SettingsTab::Developer, "Developer"),
+        (SettingsTab::Support, "Support"),
     ];
     let rect = ui.available_rect_before_wrap();
     let mut body = rect;

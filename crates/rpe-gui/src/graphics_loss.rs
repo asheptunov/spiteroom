@@ -46,7 +46,11 @@ pub(crate) fn run(
         eframe::run_native(
             crate::branding::APP_NAME,
             options,
-            Box::new(|cc| Ok(Box::new(Window::new(create(cc), &LOST, &REOPEN)))),
+            Box::new(|cc| {
+                let name = super::name(cc.wgpu_render_state.as_ref(), cc.gl.as_deref());
+                logging::log_line(format!("graphics: {name}"));
+                Ok(Box::new(Window::new(create(cc), &LOST, &REOPEN)))
+            }),
         )
     }));
     if lost() {

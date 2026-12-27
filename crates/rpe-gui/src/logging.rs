@@ -24,7 +24,14 @@ pub fn init(log_dir: PathBuf) {
     set_aside(&log_file(&log_dir), LOG_CAP);
     let _ = LOG_DIR.set(log_dir);
     install_panic_hook();
-    log_line(format!("{} starting", crate::branding::APP_NAME));
+    log_line(format!(
+        "{} starting: version {} ({}) on {} {}",
+        crate::branding::APP_NAME,
+        env!("CARGO_PKG_VERSION"),
+        env!("RPE_GIT_SHA"),
+        std::env::consts::OS,
+        std::env::consts::ARCH,
+    ));
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
