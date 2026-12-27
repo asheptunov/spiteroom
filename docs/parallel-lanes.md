@@ -165,8 +165,16 @@ own shell is respected and disables the claim.
 **The reserve alone is not enough, which is why there are two knobs.** The
 reserve bounds the *total*, so without a per-run ceiling a lone run correctly
 claims the entire budget, and on this machine that pegged every logical
-processor. Everything runs at `BelowNormal`, so the desktop stays responsive,
-but "responsive" is not "idle".
+processor. On macOS and Linux the run also lowers its own priority. On Windows it
+stays at normal priority, so the job limits are what keep the desktop responsive.
+
+**Why not low priority on Windows.** On a CPU with fast and efficiency cores,
+Windows queues `BelowNormal` programs on the efficiency cores, even when other
+builds fill those and fast cores are idle. Measured on the machine below beside
+other lanes' builds (2026-12-27): `where.exe` started in 0.3 to 0.7 seconds at
+normal priority and had not finished after 8 seconds at `BelowNormal`. Every step
+of a build starts programs, so whole runs stalled. Turning off Windows power
+saving for the program did not help.
 
 **The slice counts processes, not threads — which is why the default is well below the core count.**
 Measured on this workspace, each `rustc` carries about **7 threads** of its own,
@@ -207,10 +215,8 @@ and efficiency cores, Windows can keep windowless programs on the efficiency
 cores. After five hours without input, test programs at both normal and
 `BelowNormal` priority ran only on the 8 efficiency threads of the machine above,
 with the 12 fast ones about 95 % idle. Builds that overlap then compete for those
-8 threads, which probably explains a warm run that took 1h 56m instead of about
-2 minutes beside other lanes' builds. A program can opt out for itself, but the
-programs it starts do not inherit that, so the scripts cannot turn it off once
-for a whole run.
+8 threads. A program can opt out for itself, but the programs it starts do not
+inherit that, so the scripts cannot turn it off once for a whole run.
 
 ### Keep one toolchain and one RUSTFLAGS per lane
 
