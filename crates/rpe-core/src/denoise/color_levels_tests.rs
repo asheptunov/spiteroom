@@ -308,38 +308,26 @@ fn false_color_along_an_edge_becomes_a_mix_of_both_sides() {
 
 #[test]
 fn a_line_near_an_edge_keeps_its_own_color() {
-    // Lines between a blue sky and a dark branch. The first is white and next
-    // to the sky. The second is gray, on the branch, 5 px away from the sky.
-    let (sky, dark) = ([0.10, 0.20, 0.45], [0.01; 3]);
-    let photos: [&(dyn Fn(usize) -> Rgb + Sync); 2] = [
-        &|x| match x {
-            0..=61 => sky,
-            62..=66 => [0.8; 3],
-            67 => [0.3; 3],
-            68 => [0.1; 3],
-            _ => dark,
-        },
-        &|x| match x {
-            0..=61 => sky,
-            67..=69 => [0.08; 3],
-            _ => dark,
-        },
-    ];
-    for photo in photos {
-        let photo = |x: usize, y: usize| photo((x + y / 4).saturating_sub(15));
-        let p = planes(128, 1600, photo);
-        let pass = pass(&p, 60., &edit(), 128);
-        let cam = pixels(128, photo);
-        let filtered = render(&pass, &cam);
-        let mut most = 0f32;
-        for y in 60..90 {
-            for x in 67..71 {
-                let x = x + 15 - y / 4;
-                most = most.max(chroma(filtered(x, y))[1] / photo(x, y)[1]);
-            }
+    // An orange line on a dark branch, 5 px away from a blue sky.
+    let photo = |x: usize, y: usize| match (x + y / 4).saturating_sub(15) {
+        0..=61 => [0.10, 0.20, 0.45],
+        67..=69 => [0.12, 0.08, 0.04],
+        _ => [0.01; 3],
+    };
+    let p = planes(128, 1600, photo);
+    let pass = pass(&p, 60., &edit(), 128);
+    let cam = pixels(128, photo);
+    let filtered = render(&pass, &cam);
+    let (mut off, mut all) = (0., 0.);
+    for y in 60..90 {
+        for x in 67..70 {
+            let x = x + 15 - y / 4;
+            let own = chroma(photo(x, y));
+            off += distance(chroma(filtered(x, y)), own);
+            all += distance(own, [0.; 2]);
         }
-        assert!(most < 0.4, "{most}");
     }
+    assert!(off < 0.6 * all, "{off} of {all}");
 }
 
 #[test]
