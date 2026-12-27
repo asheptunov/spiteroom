@@ -6,6 +6,10 @@ SemVer with `vX.Y.Z` Git tags.
 
 ## Unreleased
 
+### Added
+
+- Library: Select multiple photos in Library and start AI Denoise for the entire selection in one step.
+
 ### Changed
 
 - Develop: In V2, turning on Camera tone for a local profile now gives smoother highlights, deeper blacks in hazy photos, and white clouds where clipping turned them pink.
