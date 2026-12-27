@@ -1,5 +1,5 @@
 //! Cached rendering and proxy/full delivery for the Develop worker.
-use super::recovery::newest;
+use super::recovery::{newest, sync_ticket};
 use super::*;
 use crate::denoise_preview::{render_settings, DenoiseCache};
 
@@ -73,7 +73,11 @@ pub(super) fn worker_loop_cached(
     let mut latest: Option<Request> = None;
 
     loop {
-        if caches.ai.poll() {
+        let changed = match latest.as_ref().and_then(|r| r.ticket.as_ref()) {
+            Some(ticket) => sync_ticket(&mut caches, ticket),
+            None => caches.ai.poll(),
+        };
+        if changed {
             if let Some(req) = &latest {
                 let _ = tx.send(Response::status(req.generation, caches.ai.status.clone()));
                 ctx.request_repaint();
@@ -88,7 +92,8 @@ pub(super) fn worker_loop_cached(
             None => match rx.recv_timeout(std::time::Duration::from_millis(100)) {
                 Ok(r) => r,
                 Err(mpsc::RecvTimeoutError::Timeout) => {
-                    if caches.ai.needs_head() {
+                    if latest.as_ref().is_some_and(|r| r.ticket.is_none()) && caches.ai.needs_head()
+                    {
                         pending = latest.clone();
                     }
                     continue;
@@ -97,6 +102,11 @@ pub(super) fn worker_loop_cached(
             },
         };
         req = newest(req, &rx);
+        if latest.as_ref().is_some_and(|r| r.ticket.is_some()) {
+            // The queue owns retention. Avoid a second Recent cache here.
+            caches.ai.plate = None;
+            caches.ai.status = DenoiseStatus::Off;
+        }
 
         // One verified snapshot feeds proxy, full resolution and both overlays.
         // Re-check the store on the next edit, even with a cached RAW head.
@@ -146,6 +156,9 @@ pub(super) fn worker_loop_cached(
             })
             .is_ok()
         };
+        if req.ticket.is_some() {
+            req.action = None;
+        }
         match req.action.take() {
             Some(DenoiseAction::Retry(download)) => caches.ai.retry(download),
             Some(DenoiseAction::Cancel) => caches.ai.cancel(),
@@ -159,6 +172,9 @@ pub(super) fn worker_loop_cached(
         // already that coarse (small image / zoomed way out) there's no proxy.
         let lens = caches.decoded().corrects_lens(&req.settings);
         caches.ai.match_lens(lens);
+        if let Some(ticket) = &req.ticket {
+            sync_ticket(&mut caches, ticket);
+        }
         caches.ai.state_for(denoise_requested(&req.settings));
         let full_ds = if denoise_requested(&req.settings) && caches.ai.plate.is_some() {
             1
@@ -241,41 +257,8 @@ pub(super) fn worker_loop_cached(
             }
             None => continue, // cancelled mid-render; loop back to the newer edit
         }
-        if denoise_requested(&req.settings)
-            && caches.ai.needs_head()
-            && !req.cancel.load(Ordering::Relaxed)
-        {
-            let params = RenderParams::full();
-            if !caches.heads.iter().any(|(_, ds, _)| *ds == 1) {
-                if let Some(head) = renderer.ai_input(
-                    caches.decoded(),
-                    &params,
-                    &req.settings,
-                    Some(req.cancel.as_ref()),
-                ) {
-                    if caches.heads.len() >= 2 {
-                        caches.heads.remove(0);
-                    }
-                    caches.heads.push((req.id, 1, head));
-                }
-            }
-            if let Some((_, _, head)) = caches.heads.iter().find(|(_, ds, _)| *ds == 1) {
-                caches.ai.begin(
-                    head,
-                    &caches.decoded.as_ref().expect("decoded").2.metadata,
-                    caches
-                        .source_stamp
-                        .map(|stamp| crate::denoise_reuse::Input {
-                            catalog: req.catalog.clone(),
-                            path: req.path.clone(),
-                            frame: req.frame,
-                            stamp,
-                            lens,
-                        }),
-                );
-                let _ = tx.send(Response::status(req.generation, caches.ai.status.clone()));
-                ctx.request_repaint();
-            }
+        if req.ticket.is_none() {
+            recovery::start_local(&mut caches, &req, &renderer, lens, &tx, &ctx);
         }
     }
 }

@@ -9,6 +9,8 @@ use std::sync::atomic::AtomicBool;
 mod carrier;
 #[path = "bayer_chroma.rs"]
 mod chroma;
+#[path = "bayer_direction.rs"]
+mod direction;
 #[path = "bayer_green.rs"]
 mod green;
 #[path = "bayer_sample.rs"]
@@ -22,6 +24,8 @@ mod tests;
 /// false-color filter (+1), and stride-6 Nyquist beat moire suppression (+6) => 11 (12 for margin),
 /// plus the finished pixels around each output pixel that the last two filters read.
 const PAD: usize = 12 + MARGIN;
+/// The choice of direction needs more pixels, but only until green is filled in.
+const LEAD: usize = direction::REACH;
 const MARGIN: usize = carrier::MARGIN + sample::REACH;
 /// The noise model describes finished brightness. One raw sample has more.
 const DEMOSAIC_NOISE: f32 = 0.64;
@@ -41,14 +45,14 @@ fn fill_orientation(
     let p = pitch as isize;
     let mut raw_pv = vec![0.5f32; len];
     for v in 2..bh - 2 {
-        let sy = (by0 + v).wrapping_sub(PAD);
+        let sy = by0.wrapping_add(v).wrapping_sub(PAD);
         for u in 2..pitch - 2 {
             let i = v * pitch + u;
             let c0 = data[i];
             if c0 == OUTSIDE {
                 continue;
             }
-            let sx = (x0 + u).wrapping_sub(PAD);
+            let sx = x0.wrapping_add(u).wrapping_sub(PAD);
             let g0 = gains[plane_at(frame, sx, sy)];
             let gh = gains[plane_at(frame, sx.wrapping_add(1), sy)];
             let gv = gains[plane_at(frame, sx, sy.wrapping_add(1))];
@@ -222,22 +226,31 @@ pub(super) fn fill(
             }
             let by0 = y0 + band * BAND;
             let bh = rows.len() / w + 2 * PAD;
-            let mut data = vec![OUTSIDE; bh * pitch];
-            for v in 0..bh {
-                let sy = (by0 + v).wrapping_sub(PAD);
+            let (wide, tall) = (pitch + 2 * LEAD, bh + 2 * LEAD);
+            let mut data = vec![OUTSIDE; tall * wide];
+            for v in 0..tall {
+                let sy = (by0 + v).wrapping_sub(PAD + LEAD);
                 if !(ry..ry + rh).contains(&sy) {
                     continue;
                 }
-                for u in 0..pitch {
-                    let sx = (x0 + u).wrapping_sub(PAD);
+                for u in 0..wide {
+                    let sx = (x0 + u).wrapping_sub(PAD + LEAD);
                     if (rx..rx + rw).contains(&sx) {
-                        data[v * pitch + u] = frame.signed_at(sx, sy);
+                        data[v * wide + u] = frame.signed_at(sx, sy);
                     }
                 }
             }
-            let dims = (x0, by0, pitch, bh);
+            let dims = (x0.wrapping_sub(LEAD), by0.wrapping_sub(LEAD), wide, tall);
             let pv = fill_orientation(frame, &data, gains, dims);
             let green = green::fill_green(frame, &data, &pv, gains, noise, dims);
+            let [data, green] = [data, green].map(|plane| {
+                let mut inner = Vec::with_capacity(bh * pitch);
+                for row in plane[LEAD * wide..].chunks_exact(wide).take(bh) {
+                    inner.extend_from_slice(&row[LEAD..LEAD + pitch]);
+                }
+                inner
+            });
+            let dims = (x0, by0, pitch, bh);
             let [fc_r, fc_b] = fill_color_diffs(frame, &data, &green, gains, dims);
             let band_chroma = chroma::BandChroma::build(&green, [&fc_r, &fc_b], (pitch, bh));
 
