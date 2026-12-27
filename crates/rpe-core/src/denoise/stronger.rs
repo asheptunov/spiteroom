@@ -46,13 +46,19 @@ impl Targets {
 pub(super) type Pair = Arc<Targets>;
 
 #[derive(Clone, Copy, PartialEq)]
-enum Key {
+pub(super) enum Key {
     Guided {
         radius: f32,
         epsilon_bits: u32,
         spread_gain: f32,
     },
     Levels(Reach),
+    /// The color pyramid of V2.0.
+    Pyramid {
+        radius: f32,
+        sensitivity: f32,
+        detail_scale: f32,
+    },
 }
 
 impl Key {
@@ -105,7 +111,7 @@ fn fits(a: usize, b: usize) -> bool {
 }
 
 impl Cache {
-    fn get_or_build(
+    pub(super) fn get_or_build(
         &self,
         key: Key,
         retain: bool,
@@ -133,7 +139,7 @@ impl Cache {
             return None;
         }
         let limit = match key {
-            Key::Guided { .. } => LIMIT,
+            Key::Guided { .. } | Key::Pyramid { .. } => LIMIT,
             Key::Levels(_) => LEVELS_LIMIT,
         };
         let caps = [
@@ -205,6 +211,12 @@ impl DenoisePlanes {
         Arc::downgrade(&slot.as_ref().unwrap().pair)
     }
 
+    /// Rows to build, and whether a pair for the whole guide may be kept.
+    pub(super) fn retention(&self, scope: Scope) -> (usize, bool) {
+        let retain = scope.retain && fits(self.y.len(), self.y.len());
+        (if retain { self.qh } else { scope.rows }, retain)
+    }
+
     pub(super) fn stronger_target(
         &self,
         radius: f32,
@@ -214,9 +226,8 @@ impl DenoisePlanes {
         cancel: Option<&AtomicBool>,
     ) -> Option<Pair> {
         let key = Key::new(radius, epsilon, spread_gain);
-        let retain = scope.retain && fits(self.y.len(), self.y.len());
+        let (rows, retain) = self.retention(scope);
         self.stronger.get_or_build(key, retain, cancel, || {
-            let rows = if retain { self.qh } else { scope.rows };
             self.guided_color(radius, epsilon, spread_gain, rows, cancel)
                 .map(Targets::pair)
         })

@@ -333,9 +333,10 @@ impl RpeApp {
             self.update_flow.state.last_check = Some(chrono::Utc::now().to_rfc3339());
             let _ = self.update_flow.state.save();
         }
-        self.update_flow.last_notes_summary = match &outcome {
-            UpdateCheckOutcome::Available { release, .. } if !release.body.is_empty() => {
-                Some(notes_summary(&release.body))
+        self.update_flow.last_notes = match &outcome {
+            UpdateCheckOutcome::Available { version, release } => {
+                rpe_update::Notes::parse(&release.body, &version.to_string())
+                    .map(std::sync::Arc::new)
             }
             _ => None,
         };

@@ -82,22 +82,6 @@ pub(crate) fn import_row_label(info: &ImportInfo) -> String {
     }
 }
 
-/// A short one-line summary of a release's (Markdown) notes body, shown under
-/// the "Update available" message in the Updates tab: the first non-empty
-/// line, stripped of a leading Markdown heading marker, capped so a long
-/// paragraph doesn't blow out the settings window.
-pub(crate) fn notes_summary(notes: &str) -> String {
-    const MAX_CHARS: usize = 160;
-    let first_line = notes
-        .lines()
-        .map(str::trim)
-        .find(|line| !line.is_empty())
-        .unwrap_or_default()
-        .trim_start_matches('#')
-        .trim();
-    truncate(first_line, MAX_CHARS)
-}
-
 pub(crate) fn asset_preview_full_size(asset: &Asset) -> egui::Vec2 {
     let size = egui::vec2(asset.metadata.width as f32, asset.metadata.height as f32);
     if asset.metadata.orientation.swaps_dimensions() {

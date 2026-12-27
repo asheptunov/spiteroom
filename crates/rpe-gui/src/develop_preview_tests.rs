@@ -125,6 +125,7 @@ fn dcp_retry_reissues_an_unchanged_edit_and_invalidates_stale_texture() {
     let settings = DevelopSettings {
         profile: rpe_core::Profile::Dcp(id),
         process_version: rpe_core::ProcessVersion::V2,
+        v2_minor: rpe_core::V2Minor::LATEST,
         ..Default::default()
     };
     let path = Path::new("raw.dng");

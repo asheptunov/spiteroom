@@ -72,6 +72,7 @@ fn upgrade_selects_current_process_revisions_and_reset_keeps_them() {
         upgraded,
         DevelopSettings {
             process_version: ProcessVersion::V2,
+            v2_minor: rpe_core::V2Minor::LATEST,
             protect_color_fringes: true,
             preserve_point_colors: true,
             noise_before_local: true,
@@ -108,6 +109,7 @@ fn upgrade_selects_current_process_revisions_and_reset_keeps_them() {
         upgraded,
         DevelopSettings {
             process_version: ProcessVersion::V2,
+            v2_minor: rpe_core::V2Minor::LATEST,
             protect_color_fringes: true,
             preserve_point_colors: true,
             noise_before_local: true,
@@ -143,6 +145,7 @@ fn only_a_local_noise_edit_updates_old_v2_mask_compositing() {
     rpe_core::develop::use_current_noise_filters(&mut s);
     assert!(!s.noise_before_local);
     s.process_version = ProcessVersion::V2;
+    s.v2_minor = rpe_core::V2Minor::LATEST;
     s.mark_color_nr_edit();
     s.mark_luma_nr_edit();
     s.signed_luminance = false;
@@ -223,6 +226,7 @@ fn only_luminance_edits_select_the_new_shadow_filter_on_old_v2() {
     assert!(!legacy.signed_luminance);
     assert!(!legacy.match_xtrans_preview);
     legacy.process_version = ProcessVersion::V2;
+    legacy.v2_minor = rpe_core::V2Minor::LATEST;
     assert!(legacy.set_slider("color_detail", 75.));
     assert!(!legacy.to_json().unwrap().contains("smooth_mottling"));
     legacy.smooth_mottling = true;
@@ -396,6 +400,7 @@ fn working_space_rejects_mismatched_or_unknown_recipes() {
     assert!(!edit.uses_wide_linear());
     assert!(edit.to_json().is_err());
     edit.process_version = ProcessVersion::V2;
+    edit.v2_minor = rpe_core::V2Minor::LATEST;
     edit.profile = Profile::Camera;
     assert!(!edit.uses_wide_linear());
     assert!(edit.to_json().is_err());

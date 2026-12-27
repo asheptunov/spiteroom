@@ -55,7 +55,7 @@ fn estimate(a: &Grid, sigma: f32) -> f32 {
     sum / weight
 }
 
-pub(super) fn correction(area: &Neighborhood<'_>, freq: &Block, sigma: f32) -> f32 {
+pub(in crate::render) fn correction(area: &Neighborhood<'_>, freq: &Block, sigma: f32) -> f32 {
     let center = freq[0][0] * 0.125;
     let ac = freq[0][1].abs().max(freq[1][0].abs()).max(freq[1][1].abs());
     if center >= 0.08 || ac >= 4. * sigma || sigma < 0.0005 {

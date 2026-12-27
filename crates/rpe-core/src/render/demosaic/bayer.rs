@@ -8,7 +8,7 @@ use std::sync::atomic::AtomicBool;
 #[path = "bayer_carrier.rs"]
 mod carrier;
 #[path = "bayer_chroma.rs"]
-mod chroma;
+pub(super) mod chroma;
 #[path = "bayer_direction.rs"]
 mod direction;
 #[path = "bayer_green.rs"]

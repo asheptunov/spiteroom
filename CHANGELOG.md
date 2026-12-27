@@ -9,13 +9,16 @@ SemVer with `vX.Y.Z` Git tags.
 ### Added
 
 - Develop: Keep AI Denoise results after closing Spiteroom and choose how much disk space unused results can take.
+- Develop: On photos not yet switched to V2, Develop invites you to try V2 image processing and asks you to confirm before anything changes.
 - Library: Select multiple photos in Library and start AI Denoise for the entire selection in one step.
+- Updates: Read what’s new in an update before installing it, from the update notice or Settings.
 
 ### Changed
 
+- Compatibility: Photos you edited with V2 in 0.6.0 keep their exact look, and only photos you switch to V2 from now on get the newer processing.
 - Develop: In V2, turning on Camera tone for a local profile now gives smoother highlights, deeper blacks in hazy photos, and white clouds where clipping turned them pink.
-- Develop: In V2, including saved edits, Precision sharpening shows crisper fine detail and Luminance noise reduction leaves fewer stray bright and dark dots.
-- Develop: In V2, including many saved edits, Color noise reduction leaves fewer color blotches in high-ISO photos, and zoomed-out previews match exports more closely.
+- Develop: In new V2 edits, Precision sharpening shows crisper fine detail and Luminance noise reduction leaves fewer stray bright and dark dots.
+- Develop: In new V2 edits, Color noise reduction leaves fewer color blotches in high-ISO photos, and zoomed-out previews match exports more closely.
 - Develop: New AI Denoise edits reduce color speckles at low amounts and let you adjust manual noise reduction and save a preferred starting amount.
 - Develop: AI Denoise continues when you open another photo and processes additional photos in order.
 - Develop: AI Denoise shows which acceleration it used for the last photo.
@@ -33,6 +36,8 @@ SemVer with `vX.Y.Z` Git tags.
 - Develop: In V2, bright oranges and yellows keep their natural color with Camera tone and a creative look, instead of turning greenish or cream.
 - Export: Export reuses finished AI Denoise results still available in Develop, even after you adjust Amount.
 - Export: Export shows which photo AI Denoise is processing, updates progress as it works and lets you cancel the remaining exports.
+- Library: In the Classic UI, arrow keys move through the grid, and rating, flag and color label keys apply to every selected photo.
+- Library: `rpe rescan` restores a missing photo only when the file's contents match, so another shot with the same name no longer takes over its edits.
 
 ## 0.6.0 - 2026-12-25
 

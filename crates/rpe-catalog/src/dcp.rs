@@ -143,7 +143,7 @@ impl ProfileStore {
         }
         settings.set_profile(Profile::Dcp(id));
         if let Some(enabled) = camera_tone {
-            rpe_core::develop::set_camera_tone(settings, enabled);
+            settings.dcp_camera_tone = enabled;
         }
         Ok(id)
     }

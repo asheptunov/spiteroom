@@ -31,6 +31,7 @@ pub mod feed;
 pub mod github;
 pub mod install;
 pub mod macos_swap;
+pub mod notes;
 pub mod outcome;
 pub mod sums;
 #[doc(hidden)]
@@ -44,6 +45,7 @@ pub use error::{Result, UpdateError};
 pub use feed::{Release, ReleaseAsset, ReleaseFeed};
 pub use github::GitHubReleaseFeed;
 pub use install::InstallCommand;
+pub use notes::Notes;
 pub use outcome::{check_for_update, UpdateOutcome};
 pub use sums::Sums;
 pub use version::Version;

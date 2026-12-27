@@ -46,7 +46,7 @@ fn row_of(rows: &[Row<'_>], id: AssetId, hint: usize) -> Option<usize> {
 }
 
 /// Up and down keep the column, stopping at the last photo of a short row.
-fn vertical(locations: &[usize], at: usize, rows: isize) -> usize {
+pub(crate) fn vertical(locations: &[usize], at: usize, rows: isize) -> usize {
     let starts: Vec<_> = (0..locations.len())
         .filter(|&i| i == 0 || locations[i] != locations[i - 1])
         .collect();

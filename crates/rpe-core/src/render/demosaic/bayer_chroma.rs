@@ -54,7 +54,7 @@ fn medians(buf: &[f32], at: usize, pitch: usize) -> [f32; LANES] {
 
 /// 3x3 median filter on raw color-difference planes `(cd_r, cd_b)` across
 /// `6..bh-6` to suppress 1px Bayer phase zippers.
-pub(super) fn filter_color_diffs(
+pub(in crate::render::demosaic) fn filter_color_diffs(
     data: &[f32],
     cd_r: &[f32],
     cd_b: &[f32],
@@ -98,15 +98,15 @@ fn larger(a: f32, b: f32) -> f32 {
 /// Band-wide precomputed stride-2 chroma averages and pooled alternating-sign
 /// Nyquist luma amplitude (#668). Cascading stride-4 onto `near` cancels both
 /// 6 px and 12 px aliasing instead of leaking 6 px comb energy back in.
-pub(super) struct BandChroma {
+pub(in crate::render::demosaic) struct BandChroma {
     /// Stride-2 3×3 mean of `fc_r, fc_b` across `8..bh-8, 8..pitch-8`.
-    pub(super) near: [Vec<f32>; 2],
+    pub(in crate::render::demosaic) near: [Vec<f32>; 2],
     /// Alternating-sign Nyquist green amplitude pooled over ±4 px (`9×9` mean).
-    pub(super) nyq: Vec<f32>,
+    pub(in crate::render::demosaic) nyq: Vec<f32>,
 }
 
 impl BandChroma {
-    pub(super) fn build(
+    pub(in crate::render::demosaic) fn build(
         green: &[f32],
         [fc_r, fc_b]: [&[f32]; 2],
         (pitch, bh): (usize, usize),
@@ -185,7 +185,7 @@ fn pool_band_box4(src: &[f32], pitch: usize, bh: usize) -> Vec<f32> {
 /// What the per-pixel steps need to know about one row, worked out in plain
 /// loops over the whole row so that the compiler can use vector instructions.
 #[derive(Default)]
-pub(super) struct RowChecks {
+pub(in crate::render::demosaic) struct RowChecks {
     /// Pooled alternating-sign 2 px green oscillation across H, V, diagonals.
     nyquist: Vec<f32>,
     /// Largest color step across 4 px, horizontally or vertically.
@@ -197,12 +197,12 @@ pub(super) struct RowChecks {
     wide_color: Vec<f32>,
     wide_green: Vec<f32>,
     /// Whether the 3x3 block has a negative sample.
-    pub(super) negative: Vec<bool>,
+    pub(in crate::render::demosaic) negative: Vec<bool>,
 }
 
 impl RowChecks {
     /// Check the `width` pixels from `start`, which need 6 px around them.
-    pub(super) fn fill(
+    pub(in crate::render::demosaic) fn fill(
         &mut self,
         data: &[f32],
         green: &[f32],
@@ -288,7 +288,7 @@ fn average9(
 /// cancel 6–16 px beat waves without leaking 6 px comb energy (#660, #668).
 #[allow(clippy::too_many_arguments)]
 #[inline]
-pub(super) fn refine_pixel(
+pub(in crate::render::demosaic) fn refine_pixel(
     data: &[f32],
     green: &[f32],
     fc_r: &[f32],
