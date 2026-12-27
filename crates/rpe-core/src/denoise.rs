@@ -19,7 +19,7 @@ mod xtrans;
 pub(crate) use chroma::{chroma_sensitivity, chroma_variance, Tuning as ChromaTuning};
 mod box_blur;
 pub(crate) use box_blur::box_blur;
-pub(crate) use color_levels::{filter_preview, preview_support, Reach};
+pub(crate) use color_levels::{filter_preview, preview_support, Reach, Surroundings, REACH};
 pub(crate) use guided::guided_filter;
 use guided::guided_pair;
 pub(crate) use noise_model::NoiseModel;
@@ -268,8 +268,10 @@ impl<'a> DenoiseApply<'a> {
         y: usize,
         cam: [f32; 3],
         y_g: f32,
+        around: Surroundings,
     ) -> [f32; 3] {
-        self.apply_guided(self.planes.x0 + x, self.planes.y0 + y, cam, Some(y_g))
+        let (x, y) = (self.planes.x0 + x, self.planes.y0 + y);
+        self.apply_guided(x, y, cam, Some((y_g, around)))
     }
 
     #[cfg(test)]
@@ -284,14 +286,14 @@ impl<'a> DenoiseApply<'a> {
         x: usize,
         y: usize,
         mut cam: [f32; 3],
-        y_guide: Option<f32>,
+        guide: Option<(f32, Surroundings)>,
     ) -> [f32; 3] {
         let p = self.planes;
         if self.color_amount > 0.0 && self.color_strength > 0.0 {
             let [cr_plane, cb_plane] = self.color_planes();
             let (rn, bn) = (cam[0] * p.wb[0], cam[2] * p.wb[1]);
             let y_pix = (rn + 2.0 * cam[1] + bn) / 4.0;
-            let y_g = y_guide.unwrap_or(y_pix);
+            let (y_g, around) = guide.map_or((y_pix, None), |(y, around)| (y, Some(around)));
             let planes = [cr_plane, cb_plane];
             let mixed = self.mixed_plane();
             let [cr, cb] = match (&self.edge_guard, mixed) {
@@ -301,7 +303,7 @@ impl<'a> DenoiseApply<'a> {
                     mixed,
                     center: guard.grid_center(),
                 }
-                .pixel((x, y), y_pix, y_g),
+                .pixel((x, y), y_pix, y_g, around),
                 (Some(guard), None) => {
                     let raw = [y_pix, rn - y_pix, bn - y_pix];
                     let sampled = p.sample_planes(planes, x, y);

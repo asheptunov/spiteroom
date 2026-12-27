@@ -23,10 +23,13 @@ SemVer with `vX.Y.Z` Git tags.
 
 ### Fixed
 
+- Compatibility: Crash reports and diagnostic files no longer reveal parts of your file paths or photo names that contain spaces.
+- Compatibility: Restoring a catalog from the command line no longer replaces one saved by a newer version unless you add `--force`.
 - Develop: In V2, Recover fine detail leaves fewer stray dots, short lines and jagged edges in Bayer RAW photos.
 - Develop: In V2, Recover fine detail no longer draws a false grid over feathers and other very fine lines in many Bayer RAW photos.
 - Develop: On Windows with NVIDIA acceleration, AI Denoise can be ready sooner for the next photo after a pause in processing.
 - Develop: AI Denoise stays visible in Develop while you adjust Amount.
+- Develop: In V2, Color noise reduction keeps the natural color of thin lines and outlines, with less blue-green tint and fewer gray pixels along edges.
 - Export: Export reuses finished AI Denoise results still available in Develop, even after you adjust Amount.
 - Export: Export shows which photo AI Denoise is processing, updates progress as it works and lets you cancel the remaining exports.
 

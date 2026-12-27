@@ -127,9 +127,10 @@ pub(super) fn support(raw: &DecodedRaw, settings: &DevelopSettings, ds: usize) -
         && settings.smooth_edge_support
         && !uses_v2_0(settings)
     {
-        // Reserve 1 px border for the 3x3 binomial luminance guide (#683) so
-        // 1:1 cropped renders match whole-frame exports bit-for-bit at Luma 0.
-        1
+        // Reserve a border for the 3x3 binomial luminance guide (#683) and the
+        // pixels around thin lines (#715), so 1:1 cropped renders match
+        // whole-frame exports bit-for-bit at Luma 0.
+        denoise::REACH
     } else {
         0
     }
@@ -302,6 +303,11 @@ impl<'a> ManualNr<'a> {
                 head.origin.1 as usize + y,
                 head.cam[index],
                 y_g,
+                denoise::Surroundings {
+                    cam: &head.cam,
+                    width: head.width,
+                    at: (x, y),
+                },
             )
         } else {
             pass.apply_relative(
@@ -431,7 +437,11 @@ mod tests {
     #[test]
     fn color_only_v2_crop_matches_full_frame_with_binomial_guide() {
         let raw = synth_raw(72, 60, 4095, [1.8, 1.0, 1.5, 1.0], None, |x, y| {
-            let v = if x + y >= 66 { 2800 } else { 700 };
+            let v = match (2 * x + y) % 41 {
+                0..=5 => 3700, // thin lines, which look at the pixels around them
+                _ if x + y >= 66 => 2800,
+                _ => 700,
+            };
             (v + ((x * 37 + y * 53) % 190)) as u16
         });
         let cpu = CpuRenderer::default();
@@ -441,7 +451,7 @@ mod tests {
             ..Default::default()
         };
         settings.upgrade_process();
-        assert!(support(&raw, &settings, 1) >= 1);
+        assert!(support(&raw, &settings, 1) >= denoise::REACH);
         let full = cpu.render(&raw, &settings, &RenderParams::full()).unwrap();
         let rect = (13usize, 17usize, 31usize, 29usize);
         let crop = cpu

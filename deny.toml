@@ -34,6 +34,22 @@ ignore = [
     # or user-supplied data. Version pinned by the windowing stack.
     "RUSTSEC-2026-0194",
     "RUSTSEC-2026-0195",
+    # `chrono` unmaintained (maintainer deprecated it; no known vulnerability).
+    # A direct dep of rpe-core, rpe-catalog, rpe-intake and rpe-gui, and pulled
+    # by `rawler`. Replacing it is a code change, too big for 0.6.1.
+    # Revisit in 0.7.0, or at once if a chrono vulnerability is published.
+    "RUSTSEC-2026-0543",
+    # `humantime` unmaintained (repository archived). Test-only: dev-dep
+    # `trycmd` (rpe-cli) → humantime-serde → humantime; never shipped. trycmd
+    # 1.2.1 still needs it. Revisit when a trycmd release drops it.
+    "RUSTSEC-2026-0542",
+    # `zvariant`, `zbus_names`, `zvariant_derive` unmaintained as standalone
+    # crates (merged into zbus 6). Linux-only D-Bus plumbing under AccessKit
+    # (eframe → accesskit_unix → zbus 5); we ship Windows and macOS only.
+    # Revisit when an eframe upgrade brings an accesskit_unix on zbus 6.
+    "RUSTSEC-2026-0370",
+    "RUSTSEC-2026-0371",
+    "RUSTSEC-2026-0372",
 ]
 
 [licenses]

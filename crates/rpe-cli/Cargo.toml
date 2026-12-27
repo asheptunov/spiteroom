@@ -33,6 +33,8 @@ trash = { version = "5.2.6", default-features = false, features = ["coinit_apart
 rawler.workspace = true
 moxcms.workspace = true
 serde_json.workspace = true
+# Stage newer-version and locked catalogs for the restore tests.
+rusqlite.workspace = true
 # Diagnostic denoise profiling only; app runtime and model pins are unchanged.
 ort.workspace = true
 assert_cmd = "2"

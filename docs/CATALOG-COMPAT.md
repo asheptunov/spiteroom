@@ -169,6 +169,21 @@ GUI recovery screen):
 2. Copy the chosen backup (default: the newest) into place.
 3. Reopen.
 
+`rpe catalog restore` replaces an existing catalog without `--force` only if it
+looks damaged (`rpe_catalog::restore_blocker`). It refuses, and leaves the
+catalog in place, when the catalog:
+
+- opens cleanly;
+- was saved by a newer version (`CatalogError::SchemaTooNew`); or
+- can't be opened for a reason other than damage, such as being locked by
+  another program, a denied permission, a read or write error or a full disk.
+
+With `--force`, the replaced file is kept under the `.corrupt-` name in all of
+these cases. Close other programs that use the catalog first.
+
+The recovery screen only restores after you confirm it, and for a catalog from a
+newer version it offers to open a backup as a separate copy instead.
+
 `restore_backup` is a free function, not a `Catalog` method: the catalog must
 already be closed (every `Connection` dropped) before calling it, since it's
 a plain file operation that doesn't coordinate with a live connection —
@@ -194,9 +209,9 @@ The copy holds your library as it was at the upgrade. Edits, ratings, tags,
 collections and imports made afterwards are only in the upgraded catalog, and
 need the newer version. Photo files are not part of a backup.
 
-Avoid `catalog restore` without a new `--catalog` path: it replaces a catalog
-that the older version can't read, setting the newer one aside under a
-`.corrupt-` name.
+In 0.5.0 and 0.6.0, avoid `catalog restore` without a new `--catalog` path: it
+replaces a catalog that the older version can't read, setting the newer one
+aside under a `.corrupt-` name. Later versions refuse and require `--force`.
 
 The first V2 edit moves a catalog to format 9 and takes another
 `premigration` backup. That backup needs a version that reads format 8.
