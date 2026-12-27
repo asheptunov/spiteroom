@@ -580,22 +580,35 @@ fn cmd_catalog_restore(path: &Path, from: Option<PathBuf>, force: bool) -> Resul
                 .path
         }
     };
-    // Only refuse over an *existing* catalog that opens clean — restoring
-    // into a path with no catalog yet (e.g. the original was deleted
-    // outright) is always allowed.
-    if !force && path.exists() {
-        if let Ok(cat) = Catalog::open(path) {
-            drop(cat); // Windows: every Connection must close before the file move below.
-            return Err(anyhow!(
-                "catalog {} currently opens clean; use --force to restore over it",
-                path.display()
-            ));
+    // Restoring where there is no catalog, or over a damaged one, needs no flag.
+    if !force {
+        if let Some(blocker) = rpe_catalog::restore_blocker(path) {
+            return Err(restore_refusal(path, blocker));
         }
     }
     let aside = rpe_catalog::restore_backup(path, &backup_path)?;
     println!("restored {} from {}", path.display(), backup_path.display());
     println!("previous catalog moved to {}", aside.display());
     Ok(())
+}
+
+fn restore_refusal(path: &Path, blocker: rpe_catalog::RestoreBlocker) -> anyhow::Error {
+    use rpe_catalog::RestoreBlocker::{Healthy, Newer, Unavailable};
+    let path = path.display();
+    match blocker {
+        Healthy => {
+            anyhow!("catalog {path} currently opens clean; use --force to restore over it")
+        }
+        Newer { found, supported } => anyhow!(
+            "catalog {path} is from a newer version of Spiteroom (format {found}; this \
+             build reads up to {supported}). Open it with that version, or use --force to \
+             replace it with a backup"
+        ),
+        Unavailable(error) => anyhow!(
+            "couldn't open catalog {path}: {error}. It may not be damaged: close other \
+             programs using it and check its permissions, or use --force to restore over it"
+        ),
+    }
 }
 
 fn print_backups(backups: &[rpe_catalog::BackupInfo]) {
