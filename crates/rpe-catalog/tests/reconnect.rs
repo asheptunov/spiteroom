@@ -8,8 +8,8 @@ use std::path::{Path, PathBuf};
 
 use burst_support::{metadata, write};
 use rpe_catalog::{
-    relink, relink_with, rescan, AssetId, Catalog, NewAsset, RelinkOptions, RelinkReport,
-    RelinkSearch, RelinkTarget,
+    import_dir_with, relink, relink_with, rescan, AssetId, Catalog, NewAsset, RelinkOptions,
+    RelinkReport, RelinkSearch, RelinkTarget, RollPolicy,
 };
 use rpe_core::DevelopSettings;
 use sha2::{Digest, Sha256};
@@ -225,4 +225,74 @@ fn reading_a_drive_changes_none_of_its_files() {
     rescan(&cat).unwrap();
     assert_eq!(fs::read(&found).unwrap(), b"a");
     assert_eq!(fs::metadata(&found).unwrap().modified().unwrap(), modified);
+}
+
+/// #574: two photos of one burst share size, capture time and camera, so only
+/// the contents tell that the second now has the first one's name.
+#[test]
+fn a_same_second_photo_under_the_missing_name_stays_missing() {
+    let Some(fixtures) = rpe_core::test_support::fixtures_or_skip(&["canon_r6.CR3"]) else {
+        return;
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let (first, second) = (dir.path().join("a.CR3"), dir.path().join("b.CR3"));
+    let original = fs::read(&fixtures[0]).unwrap();
+    let mut other = original.clone();
+    *other.last_mut().unwrap() ^= 1;
+    fs::write(&first, &original).unwrap();
+    fs::write(&second, &other).unwrap();
+    let cat = Catalog::open_in_memory().unwrap();
+    import_dir_with(&cat, dir.path(), false, RollPolicy::Unpack).unwrap();
+    let asset = cat.all_assets().unwrap().remove(0);
+    assert_eq!(asset.path.file_name(), first.file_name());
+    assert!(asset.metadata.captured_at.is_some());
+    let found = rpe_core::probe_frame(&second, 0).unwrap();
+    assert_eq!(found.captured_at, asset.metadata.captured_at);
+    assert_eq!(
+        (found.make, found.model),
+        (asset.metadata.make, asset.metadata.model)
+    );
+
+    fs::remove_file(&first).unwrap();
+    assert_eq!(rescan(&cat).unwrap().newly_missing, [asset.id]);
+    fs::rename(&second, &first).unwrap();
+    let report = rescan(&cat).unwrap();
+    assert_eq!(
+        (report.replaced, report.recovered),
+        (vec![asset.id], vec![])
+    );
+    assert!(cat.get(asset.id).unwrap().unwrap().missing);
+
+    fs::write(&first, &original).unwrap();
+    assert_eq!(rescan(&cat).unwrap().recovered, [asset.id]);
+}
+
+#[test]
+fn every_frame_of_a_returning_burst_is_recovered() {
+    let dir = tempfile::tempdir().unwrap();
+    let cat = Catalog::open_in_memory().unwrap();
+    let path = dir.path().join("burst.cr3");
+    let ids = [0, 1, 2].map(|f| insert(&cat, &path, b"burst", f));
+    rescan(&cat).unwrap();
+    write(path, b"burst");
+    assert_eq!(rescan(&cat).unwrap().recovered, ids);
+}
+
+/// Import has always recorded a hash. A row without one cannot be confirmed.
+#[test]
+fn a_photo_with_no_recorded_hash_stays_missing() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("c.rpedb");
+    let cat = Catalog::open(&db).unwrap();
+    let path = dir.path().join("a.arw");
+    let id = insert(&cat, &path, b"photo", 0);
+    rusqlite::Connection::open(&db)
+        .unwrap()
+        .execute("UPDATE assets SET content_hash=''", [])
+        .unwrap();
+    rescan(&cat).unwrap();
+    write(path, b"photo");
+    let report = rescan(&cat).unwrap();
+    assert!(report.recovered.is_empty() && report.replaced.is_empty());
+    assert!(cat.get(id).unwrap().unwrap().missing);
 }
