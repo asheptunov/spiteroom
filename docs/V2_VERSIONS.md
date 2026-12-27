@@ -73,11 +73,11 @@ value, so it keeps the blend of 0.6.0.
 ## Raise the catalog format number too
 
 An app that doesn't know a version refuses to load the edit, because rendering
-it differently would be worse. But one such edit stops the whole list of photos
-from loading, and the library then looks empty without any message. A higher
-format number prevents that. The older app then doesn't open the catalog. It
-says "This catalog requires Spiteroom X.Y.Z or later" and offers to check for
-updates. 0.6.0 and 0.6.1 both do this for any format above 9.
+it differently would be worse. But one such edit stops the whole catalog from
+opening. The app says only "Spiteroom couldn't open this catalog" and hides the
+reason under "Error details". With a higher format number, the older app says
+"This catalog requires Spiteroom X.Y.Z or later" and offers to check for updates
+instead. 0.6.0 and 0.6.1 both do this for any format above 9.
 
 In `crates/rpe-catalog/src`:
 
@@ -98,7 +98,8 @@ as 2.0, as described at the end of this page.
 ## Reference renders
 
 `crates/rpe-core/tests/v2_reference/2.0/` holds renders made with the real 0.6.0
-code. This test compares them with the current code:
+code, and `2.1/` holds renders of 2.1 edits made with the code for 0.6.1. This
+test compares both with the current code:
 
 ```sh
 cargo test -p rpe-core --test v2_reference
@@ -107,7 +108,13 @@ cargo test -p rpe-core --test v2_reference
 If it fails, a saved edit changed. Fix the code. Never regenerate the references
 of a released version to make the test pass.
 
-To make references, name the release tag and the version:
+Until a version is released, its look may still change. If you change it on
+purpose, commit the change, run `scripts/render-references.sh HEAD 2.1` and add
+the new references to the same pull request. Without them the test fails. Once
+0.6.1 is released, never replace the 2.1 references. Add version 2.2 instead.
+
+To make references, name the version and the release tag, or a commit if it
+is not released yet:
 
 ```sh
 scripts/render-references.sh v0.6.0 2.0

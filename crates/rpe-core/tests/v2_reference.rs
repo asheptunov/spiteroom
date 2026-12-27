@@ -26,10 +26,12 @@ fn released_edits_keep_their_pixels() {
         .filter(|path| path.is_dir())
         .collect();
     versions.sort();
-    assert!(
-        versions.iter().any(|dir| dir.ends_with("2.0")),
-        "the V2 2.0 references are missing"
-    );
+    for version in ["2.0", "2.1"] {
+        assert!(
+            versions.iter().any(|dir| dir.ends_with(version)),
+            "the V2 {version} references are missing"
+        );
+    }
 
     let mut sources = render::Sources::default();
     let (mut checked, mut failures) = (0, Vec::new());
