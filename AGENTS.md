@@ -229,8 +229,8 @@ the Lightroom parity gate and `crates/rpe-core/tests/parity_baseline.json`.
 ## Opening PRs
 
 **Read `docs/ci-status.md` FIRST — don't discover hosted CI's state by watching
-a PR.** It is billing-metered and gets turned off; a disabled state produces
-**zero** workflow runs, silent rather than red, so polling `gh pr checks` for a
+a PR.** It has been turned off before, and a disabled state produces **zero**
+workflow runs, silent rather than red, so polling `gh pr checks` for a
 run that will never exist is the exact waste this rule prevents.
 
 - **ENABLED** (the current state): both hosted workflows (`CI` and `PR gate`)

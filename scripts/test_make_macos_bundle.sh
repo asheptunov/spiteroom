@@ -67,16 +67,23 @@ run_bundle() {
 	make_stubs "$case_dir/bin" "$lipo_out" "$lipo_status"
 	printf 'not a real Mach-O\n' >"$case_dir/rpe-gui"
 	OUT_DIR="$case_dir/out"
+	mkdir -p "$case_dir/models"
+	printf graph >"$case_dir/models/scunet_color_real_psnr.onnx"
+	printf weights >"$case_dir/models/scunet_color_real_psnr.onnx.data"
 	LAST_OUTPUT="$(PATH="$case_dir/bin:$PATH" bash "$script" \
 		--version 9.9.9 \
 		--binary "$case_dir/rpe-gui" \
-		--out-dir "$OUT_DIR" 2>&1)"
+		--models "$case_dir/models" --out-dir "$OUT_DIR" 2>&1)"
 	LAST_STATUS=$?
 }
 
 # --- a single-slice binary is named for that slice -------------------------
 run_bundle arm64 arm64
 expect_status "arm64 build succeeds" 0
+resources="$OUT_DIR/dmg-stage/Spiteroom.app/Contents/Resources"
+for file in scunet_color_real_psnr.onnx scunet_color_real_psnr.onnx.data SCUNet-Apache-2.0.txt SCUNet-NOTICE.txt; do
+	[[ -s "$resources/$file" ]] || fail "missing model or notice: $file"
+done
 [[ -f "$OUT_DIR/Spiteroom-9.9.9-arm64.dmg" ]] ||
 	fail "arm64 binary must produce -arm64.dmg, got: $(ls "$OUT_DIR" 2>&1)"
 

@@ -152,3 +152,34 @@ fn a_v2_0_edit_keeps_its_own_amount_when_denoise_is_switched_on() {
     turn_on(&mut edit, 35.);
     assert_eq!(edit.ai_denoise.amount, 35.);
 }
+
+#[test]
+fn denoise_storage_separates_enabled_and_unused_results() {
+    use egui_kittest::{kittest::Queryable, Harness};
+    for gallery in [false, true] {
+        let (app, _) = crate::smoke_helpers::app_in_develop();
+        let mut h = Harness::new_ui_state(
+            |ui, app: &mut RpeApp| {
+                storage(
+                    app,
+                    ui,
+                    crate::denoise_reuse::disk::Usage {
+                        protected: 1 << 30,
+                        unused: 2 << 20,
+                        low: true,
+                        failed: false,
+                    },
+                );
+            },
+            app,
+        );
+        crate::v2::enable(&h.ctx, gallery);
+        h.run();
+        h.get_by_label("Disk space is low. Free up space to save more denoise results.");
+        h.get_by_label("Denoise storage").click();
+        h.run();
+        h.get_by_label("Enabled · 1.0 GiB");
+        h.get_by_label("Unused · 2 MiB");
+        assert_eq!(h.state().settings_flow.settings.denoise_unused_gib, 20);
+    }
+}
