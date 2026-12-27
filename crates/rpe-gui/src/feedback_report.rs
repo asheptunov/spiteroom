@@ -17,6 +17,8 @@ pub(crate) const LOG_BYTES: usize = MAX_LONG_TEXT_BYTES;
 const CONTACT: &str = "\n\nContact allowed: ";
 /// Which wording of "what is sent" the person agreed to by choosing Send.
 const DISCLOSURE: &str = "feedback-2";
+/// The wording shown when images go with the report.
+pub(crate) const IMAGE_DISCLOSURE: &str = "feedback-3";
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) enum Kind {
@@ -43,7 +45,7 @@ impl Kind {
     }
 }
 
-/// Images will join this once the server accepts them.
+/// The words of a report. Its images are kept beside it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Draft {
     pub kind: Kind,
@@ -152,7 +154,7 @@ impl Draft {
     /// `log` is the excerpt the window showed.
     pub(crate) fn submission(&self, build_sha: &str, log: Option<&str>) -> Submission {
         let now = UtcTimestamp::from_datetime(Utc::now());
-        // Images and their attachment descriptors go here.
+        // A report with images declares them in its own request (`rpe_intake`).
         let attachments: Vec<Attachment> = Vec::new();
         Submission::new(
             SubmissionId::new(),

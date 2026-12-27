@@ -322,17 +322,21 @@ Use the release workflow's manual dispatch before the first real tag release:
 4. Confirm `Cargo.toml` workspace version is `X.Y.Z` and run
    `python scripts/release_notes.py check`.
 5. Open and merge the release-prep PR.
-6. Confirm that the `CI` workflow is green on the exact commit you will tag. It
-   runs the release build's format, lint, test and Lightroom comparison checks
-   on Linux, plus clippy on macOS, and publishes nothing:
+6. Start the `CI` workflow by hand on the exact commit you will tag, and wait for
+   it to pass. It runs the release build's format, lint, test and Lightroom
+   comparison checks on Linux, plus clippy on macOS, and publishes nothing. The
+   automatic run on `main` is not enough, because it skips macOS:
 
    ```bash
-   gh run list --workflow ci.yml --commit "$(git rev-parse origin/main)"
+   gh workflow run ci.yml --ref main
+   gh run list --workflow ci.yml --event workflow_dispatch --commit "$(git rev-parse origin/main)"
    ```
 
-   If that commit has no run, start one with `gh workflow run ci.yml --ref main`
-   and wait for it. If the run failed, fix `main` first and don't tag. A green run
-   on an earlier commit doesn't count.
+   If the macOS job was cancelled after 15 minutes without starting, GitHub had no
+   Mac free. Don't tag until the check has passed: rerun that job, or run
+   `RUSTFLAGS="-D warnings" cargo clippy --workspace --all-targets` on a Mac at
+   that commit. If a check failed, fix `main` first and don't tag. A
+   green run on an earlier commit doesn't count.
 7. Create and push the tag:
 
    ```powershell
