@@ -1,5 +1,6 @@
 //! Mouse-wheel and two-finger scrolling over the Develop photo (#755): plain
-//! scrolling moves around a zoomed photo and Shift+scroll changes photos.
+//! scrolling moves around a zoomed photo, Shift+scroll moves it sideways and
+//! Alt+scroll changes photos (#769).
 //!
 //! Raw wheel events are read here rather than egui's smoothed scroll delta,
 //! which folds Shift+scroll into the sideways axis and keeps a gesture's first
@@ -29,6 +30,15 @@ enum Owner {
 enum Turn {
     Lines(f32),
     Points(f32),
+}
+
+/// The way a scroll went furthest. macOS reports Shift+wheel sideways.
+fn furthest(delta: Vec2) -> f32 {
+    if delta.x.abs() > delta.y.abs() {
+        delta.x
+    } else {
+        delta.y
+    }
 }
 
 /// What one frame's scrolling asks for, wherever the pointer is.
@@ -99,13 +109,7 @@ impl Tracker {
             }
             self.owner = Owner::Turning;
             self.keyed = keyed;
-            // macOS reports Shift+wheel sideways, so a held key reads
-            // whichever axis moved furthest.
-            let along = if keyed && delta.x.abs() > delta.y.abs() {
-                delta.x
-            } else {
-                delta.y
-            };
+            let along = if keyed { furthest(delta) } else { delta.y };
             if along != 0.0 {
                 self.frame.turns.push(match unit {
                     MouseWheelUnit::Point => Turn::Points(along),
@@ -117,8 +121,13 @@ impl Tracker {
         self.frame.reset = true;
         if matches!(self.owner, Owner::Turning | Owner::Spent) {
             self.owner = Owner::Spent;
-        } else if !modifiers.any() {
+        } else if !modifiers.alt {
             self.owner = Owner::Moving;
+            let delta = if modifiers.shift {
+                egui::vec2(furthest(delta), 0.0)
+            } else {
+                delta
+            };
             self.frame.pan += match unit {
                 MouseWheelUnit::Point => delta,
                 MouseWheelUnit::Line => delta * points_per.x,
@@ -243,12 +252,13 @@ pub(crate) fn hint(keymap: &Keymap) -> String {
     } else {
         "Ctrl"
     };
+    const MOVES: &str = "Scroll moves around a zoomed photo | ";
+    const SIDEWAYS: &str = "Shift+scroll moves it sideways | ";
     let photos = match keymap.gesture_label(MouseGesture::ScrollPhotos).as_deref() {
         Some("Scroll") => "Scroll changes photo | ".to_string(),
-        Some(held) => {
-            format!("{held}+scroll changes photo | Scroll moves around a zoomed photo | ")
-        }
-        None => "Scroll moves around a zoomed photo | ".to_string(),
+        Some("Shift") => format!("Shift+scroll changes photo | {MOVES}"),
+        Some(held) => format!("{held}+scroll changes photo | {MOVES}{SIDEWAYS}"),
+        None => format!("{MOVES}{SIDEWAYS}"),
     };
     format!(
         "{photos}{zoom}+scroll zooms | click toggles fit/zoom | drag pans | \

@@ -5,7 +5,12 @@ use super::*;
 
 const GESTURE_ID: &str = "develop.scroll-photos";
 /// Stored binding and what the list shows for it.
-const CHOICES: [(&str, &str); 3] = [("Shift", "Shift+scroll"), ("Scroll", "Scroll"), ("", "Off")];
+const CHOICES: [(&str, &str); 4] = [
+    ("Alt", "Alt+scroll"),
+    ("Shift", "Shift+scroll"),
+    ("Scroll", "Scroll"),
+    ("", "Off"),
+];
 
 pub(super) fn controls(ui: &mut egui::Ui, overlay: &mut SettingsOverlay) {
     ui.add_space(12.);
@@ -29,7 +34,8 @@ pub(super) fn controls(ui: &mut egui::Ui, overlay: &mut SettingsOverlay) {
 
 fn gesture(ui: &mut egui::Ui, binding: &mut String) {
     const HELP: &str = "Choose how to change photos with a mouse wheel or trackpad. \
-        With \u{2018}Scroll\u{2019} selected, scrolling can\u{2019}t move around a zoomed photo.";
+        With \u{2018}Scroll\u{2019} selected, scrolling can\u{2019}t move around a zoomed photo. \
+        With \u{2018}Shift+scroll\u{2019} selected, a mouse wheel can\u{2019}t move the photo sideways.";
     let off = binding.is_empty() || binding.eq_ignore_ascii_case("none");
     // A modifier picked on the Keyboard tab is listed by its own name.
     let shown = CHOICES
