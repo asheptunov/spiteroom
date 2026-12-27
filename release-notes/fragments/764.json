@@ -2,7 +2,7 @@
   "schema_version": 1,
   "id": "764",
   "section": "Added",
-  "area": "Library",
+  "area": "Compatibility",
   "surface": "app",
   "platforms": ["all"],
   "summary": "Report a problem or make a suggestion from the File menu, and choose whether to include the app log or your email address."
