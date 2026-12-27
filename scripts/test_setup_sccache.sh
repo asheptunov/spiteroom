@@ -40,6 +40,8 @@ cat >"$tmp/stubs/curl" <<'STUB'
 while (($#)); do [[ "$1" == -o ]] && echo tampered >"$2"; shift; done
 STUB
 chmod +x "$tmp/stubs/curl"
+printf '#!/bin/sh\n' >"$tmp/stubs/x86_64-w64-mingw32-clang"
+chmod +x "$tmp/stubs/x86_64-w64-mingw32-clang"
 
 # Run from a lane, the settings must land in the main checkout, where every lane
 # inherits them.
@@ -50,6 +52,11 @@ config="$(cat "$tmp/fresh/.cargo/config.toml" 2>/dev/null)"
 expect_contains "fresh: turns the wrapper on" "$config" 'rustc-wrapper = "'
 expect_contains "fresh: keeps the cargo aliases" "$config" 'include = ["aliases.toml"]'
 expect_contains "fresh: keeps worktree paths apart" "$config" 'VERBATIM_ENV_DEPS = "CARGO_MANIFEST_DIR,CARGO_MANIFEST_PATH"'
+if command -v cygpath >/dev/null 2>&1; then
+	expect_contains "fresh: sets a working linker on Windows" "$config" "linker = \"$(cygpath -m "$tmp/stubs/x86_64-w64-mingw32-clang")"
+else
+	case "$config" in *linker*) fail "fresh: set a linker outside Windows" ;; esac
+fi
 [[ ! -e "$tmp/fresh/.claude/worktrees/lane/.cargo/config.toml" ]] || fail "fresh: wrote a config into the lane"
 
 # A second run changes nothing.

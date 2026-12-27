@@ -220,7 +220,8 @@ What to expect:
   Windows, 2026-12-27, with some other work running).
 - It helps new lanes, not everyday edits. Cargo already reuses a lane's own builds.
 - Programs, tests, and clippy on our own crates are never cached.
-- Turning it on or off does not force a rebuild.
+- Turning sccache on or off does not force a rebuild. On Windows, setting the linker
+  (below) rebuilds each lane once.
 - The cache lives in `~/.cache/sccache` and stops growing at 20 GB.
 
 `sccache --show-stats` shows hit rates once `SCCACHE_DIR` points at that folder.
@@ -230,8 +231,17 @@ between lanes too, and some test code contains the path of the worktree it was
 compiled in. This setting keeps those crates separate, so a test never reads
 another lane's files.
 
-The config names the program by its full path. If another environment reads the
-same checkout, such as WSL reading a Windows one, that path will not exist there
+**On Windows the script also sets a linker.** Rust's `x86_64-pc-windows-gnu`
+toolchain links with its own GNU ld 2.42, which leaves some Windows functions out
+of a program's import table. The program then crashes with an access violation when
+it calls one, such as `MapViewOfFile`. The script points cargo at
+`x86_64-w64-mingw32-clang` from [llvm-mingw](https://github.com/mstorsjo/llvm-mingw),
+which links with LLD and does not have the problem. It must be on `PATH` when you
+run the script. Don't switch a lane to the `x86_64-pc-windows-gnullvm` toolchain to
+get around the crashes: lanes on different toolchains share nothing.
+
+The config names the programs by their full paths. If another environment reads the
+same checkout, such as WSL reading a Windows one, sccache's path will not exist there
 and every build will fail. Set `CARGO_BUILD_RUSTC_WRAPPER=` (empty) in that
 environment.
 

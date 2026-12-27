@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Install the pinned sccache (a compile cache) and turn it on for this checkout
-# and every worktree inside it. Optional, once per machine; safe to run again.
+# and every worktree inside it. On Windows it also sets a linker that works.
+# Optional, once per machine; safe to run again.
 #
 # Usage: scripts/setup-sccache.sh
 #
@@ -60,6 +61,14 @@ common_dir="$(cd "$repo_root" && cd "$(git rev-parse --git-common-dir)" && pwd)"
 main_checkout="$(dirname "$common_dir")"
 config="$main_checkout/.cargo/config.toml"
 
+mingw_clang=
+case "$platform" in
+*-windows-*)
+	mingw_clang="$(command -v x86_64-w64-mingw32-clang || true)"
+	[[ -n "$mingw_clang" ]] || echo "llvm-mingw is not on PATH, so no linker was set. With the windows-gnu toolchain, many tests will crash. See CONTRIBUTING.md." >&2
+	;;
+esac
+
 settings() {
 	# An absolute path keeps builds working in shells without cargo's bin on PATH.
 	# CLIENT_SIDE compiles under cargo's own job limit, not in sccache's server.
@@ -80,6 +89,16 @@ SCCACHE_ALLOW_INCREMENTAL = "cache"
 SCCACHE_BASEDIRS_GIT_ROOT = "true"
 SCCACHE_BASEDIRS_VERBATIM_ENV_DEPS = "CARGO_MANIFEST_DIR,CARGO_MANIFEST_PATH"
 TOML
+	# Rust's windows-gnu toolchain links with its own GNU ld, which leaves some
+	# Windows functions out of the import table. Programs then crash when they call
+	# one. llvm-mingw's compiler links with LLD instead, which gets it right.
+	if [[ -n "$mingw_clang" ]]; then
+		cat <<TOML
+
+[target.x86_64-pc-windows-gnu]
+linker = "$(native_path "$mingw_clang")"
+TOML
+	fi
 }
 
 if [[ ! -e "$config" ]]; then
