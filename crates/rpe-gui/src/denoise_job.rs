@@ -28,9 +28,9 @@ struct Job {
     cancel: Arc<AtomicBool>,
     obsolete: bool,
 }
-struct Permit(Arc<DenoiseGate>);
+pub(crate) struct Permit(Arc<DenoiseGate>);
 impl Permit {
-    fn try_acquire(gate: &Arc<DenoiseGate>) -> Option<Self> {
+    pub(crate) fn try_acquire(gate: &Arc<DenoiseGate>) -> Option<Self> {
         gate.compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
             .ok()
             .map(|_| Self(gate.clone()))
@@ -58,7 +58,6 @@ pub(crate) use export::{export_plate, ExportInput};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Download {
     Model,
-    Acceleration,
 }
 
 pub(super) struct DenoiseCache {

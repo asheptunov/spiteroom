@@ -42,6 +42,7 @@ mod copy_flow;
 mod crop;
 mod crop_rotate;
 mod cull_toast;
+mod denoise_acceleration;
 mod denoise_gate;
 mod denoise_job;
 mod denoise_preview;

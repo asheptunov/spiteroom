@@ -14,6 +14,9 @@ const IDLE: Duration = Duration::from_secs(120);
 
 #[derive(Default)]
 pub(crate) struct DenoiseGate {
+    pub last_provider: Mutex<Option<String>>,
+    #[cfg(any(windows, test))]
+    pub install: crate::denoise_acceleration::Install,
     pub plates: crate::denoise_reuse::Plates,
     busy: AtomicBool,
     watched: AtomicBool,
