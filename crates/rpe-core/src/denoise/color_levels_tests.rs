@@ -385,6 +385,58 @@ fn moire_from_fine_patterns_counts_as_noise() {
     assert!(left(0.02) < 0.7 * left(0.), "{} {}", left(0.02), left(0.));
 }
 
+/// A gray background and a colored stripe 24 px wide, equally bright.
+fn stripe(x: usize, _: usize) -> Rgb {
+    if (52..76).contains(&x) {
+        [0.075, 0.053, 0.039]
+    } else {
+        [0.055; 3]
+    }
+}
+
+#[test]
+fn a_small_colored_area_does_not_fade_into_an_equally_bright_background() {
+    let own = chroma(stripe(64, 0));
+    for iso in [200, 640] {
+        let photo = |x: usize, y: usize| noisy(stripe(x, y), iso, x, y);
+        let p = planes(128, iso, photo);
+        let pass = pass(&p, 25., &edit(), 128);
+        let mean = |xs: std::ops::Range<usize>| {
+            let mut sum = [0f32; 2];
+            for y in 40..88 {
+                for x in xs.clone() {
+                    // Without noise in brightness, which scales the color too.
+                    let color = chroma(pass.apply(x, y, stripe(x, y)));
+                    (0..2).for_each(|c| sum[c] += color[c] / (48 * xs.len()) as f32);
+                }
+            }
+            sum
+        };
+        let (inside, beside) = (mean(58..70), mean(80..92));
+        let strength = distance(own, [0.; 2]);
+        assert!(distance(inside, own) < 0.2 * strength, "{iso}: {inside:?}");
+        assert!(
+            distance(beside, [0.; 2]) < 0.1 * strength,
+            "{iso}: {beside:?}"
+        );
+    }
+}
+
+#[test]
+fn fine_patterns_do_not_let_a_background_in() {
+    // Fine lines allow false color. The green area beside them isn't any.
+    let (brown, green) = ([0.27, 0.19, 0.11], [0.17, 0.22, 0.15]);
+    let photo = |x: usize, _: usize| if x < 64 { brown } else { green };
+    let mut p = planes(128, 200, photo);
+    p.set_nyquist(vec![0.008; 32 * 32]);
+    let pass = pass(&p, 60., &edit(), 128);
+    let apart = distance(chroma(brown), chroma(green));
+    for (x, own) in [(40, brown), (54, brown), (73, green), (88, green)] {
+        let color = chroma(pass.apply(x, 64, photo(x, 64)));
+        assert!(distance(color, chroma(own)) < 0.2 * apart, "{x}: {color:?}");
+    }
+}
+
 #[test]
 fn every_control_moves_the_right_way() {
     let photo = |x: usize, y: usize| {
