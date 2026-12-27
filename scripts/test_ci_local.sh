@@ -147,6 +147,7 @@ run_ci() {
 		cd "$dir"
 		unset PY
 		export RPE_DISK_CHECK=0
+		export RPE_CPU_SEM_DIR="$tmp/cpu-sem" # never the machine's real claims
 		export PATH="$dir/bin:$PATH"
 		bash scripts/ci-local.sh "$@"
 	)
@@ -158,6 +159,7 @@ run_ci_command() {
 		cd "$dir"
 		unset PY
 		export RPE_DISK_CHECK=0
+		export RPE_CPU_SEM_DIR="$tmp/cpu-sem" # never the machine's real claims
 		export PATH="$dir/bin:$PATH"
 		bash -c "$command"
 	)
