@@ -203,24 +203,21 @@ fn an_edge_keeps_the_color_of_its_own_side() {
     }
 }
 
-/// The filter with the pixels around each one, as in a render.
-fn render<'a>(
-    pass: &'a DenoiseApply,
-    size: usize,
-    photo: impl Fn(usize, usize) -> Rgb,
-) -> impl Fn(usize, usize) -> Rgb + 'a {
-    let cam: Vec<Rgb> = (0..size * size)
+/// All pixels of a square photo.
+fn pixels(size: usize, photo: impl Fn(usize, usize) -> Rgb) -> Vec<Rgb> {
+    (0..size * size)
         .map(|i| photo(i % size, i / size))
-        .collect();
+        .collect()
+}
+
+/// The filter with the pixels around each one, as in a render.
+fn render<'a>(pass: &'a DenoiseApply, cam: &'a [Rgb]) -> impl Fn(usize, usize) -> Rgb + 'a {
+    let width = cam.len().isqrt();
     move |x, y| {
-        let source = cam[y * size + x];
+        let source = cam[y * width + x];
         let y_pix = (source[0] + 2. * source[1] + source[2]) / 4.;
-        let around = Surroundings {
-            cam: &cam,
-            width: size,
-            at: (x, y),
-        };
-        pass.apply_relative_guided(x, y, source, y_pix, around)
+        let at = (x, y);
+        pass.apply_relative_guided(x, y, source, y_pix, Surroundings { cam, width, at })
     }
 }
 
@@ -237,7 +234,8 @@ fn a_thin_line_keeps_its_own_color() {
     };
     let p = planes(128, 1600, photo);
     let pass = pass(&p, 60., &edit(), 128);
-    let filtered = render(&pass, 128, photo);
+    let cam = pixels(128, photo);
+    let filtered = render(&pass, &cam);
     let (mut with, mut without, mut count) = (0., 0., 0.);
     for y in 40..80 {
         for x in (16..112).filter(|x| (30..=35).contains(&((x + y / 2) % 64))) {
@@ -261,10 +259,86 @@ fn pixels_halfway_up_an_edge_get_a_color_between_both_sides() {
     };
     let p = planes(128, 400, photo);
     let pass = pass(&p, 60., &edit(), 128);
-    let filtered = render(&pass, 128, photo);
+    let cam = pixels(128, photo);
+    let filtered = render(&pass, &cam);
     for y in 40..80 {
         let off = distance(chroma(filtered(62, y)), chroma(half));
         assert!(off < 0.3 * distance(chroma(half), [0.; 2]), "{off}");
+    }
+}
+
+#[test]
+fn false_color_along_an_edge_becomes_a_mix_of_both_sides() {
+    // Reconstructing a slanted edge leaves long stretches of teal and magenta
+    // on its last pixels. They are too long to average out.
+    let (blue, brown) = ([0.40, 0.45, 0.62], [0.03, 0.02, 0.01]);
+    let part = |x: usize, y: usize| match (y + x / 24).checked_sub(61) {
+        None => 0.,
+        Some(0) => 0.3,
+        Some(1) => 0.7,
+        Some(_) => 1.,
+    };
+    let clean = |x: usize, y: usize| -> Rgb {
+        let t = part(x, y);
+        std::array::from_fn(|c| brown[c] + t * (blue[c] - brown[c]))
+    };
+    let photo = |x: usize, y: usize| {
+        let [r, g, b] = clean(x, y);
+        let on_edge = (60..64).contains(&(y + x / 24));
+        let tint = match (on_edge, x / 24 % 2) {
+            (false, _) => 0.,
+            (_, 0) => 0.12,
+            _ => -0.12,
+        };
+        [r + tint * g, g, b]
+    };
+    let p = planes(128, 1600, photo);
+    let pass = pass(&p, 25., &edit(), 128);
+    let cam = pixels(128, photo);
+    let filtered = render(&pass, &cam);
+    let (mut before, mut after) = (0., 0.);
+    for x in 30..100 {
+        for y in 50..70 {
+            before += distance(chroma(photo(x, y)), chroma(clean(x, y)));
+            after += distance(chroma(filtered(x, y)), chroma(clean(x, y)));
+        }
+    }
+    assert!(after < 0.35 * before, "{after} of {before}");
+}
+
+#[test]
+fn a_line_near_an_edge_keeps_its_own_color() {
+    // Lines between a blue sky and a dark branch. The first is white and next
+    // to the sky. The second is gray, on the branch, 5 px away from the sky.
+    let (sky, dark) = ([0.10, 0.20, 0.45], [0.01; 3]);
+    let photos: [&(dyn Fn(usize) -> Rgb + Sync); 2] = [
+        &|x| match x {
+            0..=61 => sky,
+            62..=66 => [0.8; 3],
+            67 => [0.3; 3],
+            68 => [0.1; 3],
+            _ => dark,
+        },
+        &|x| match x {
+            0..=61 => sky,
+            67..=69 => [0.08; 3],
+            _ => dark,
+        },
+    ];
+    for photo in photos {
+        let photo = |x: usize, y: usize| photo((x + y / 4).saturating_sub(15));
+        let p = planes(128, 1600, photo);
+        let pass = pass(&p, 60., &edit(), 128);
+        let cam = pixels(128, photo);
+        let filtered = render(&pass, &cam);
+        let mut most = 0f32;
+        for y in 60..90 {
+            for x in 67..71 {
+                let x = x + 15 - y / 4;
+                most = most.max(chroma(filtered(x, y))[1] / photo(x, y)[1]);
+            }
+        }
+        assert!(most < 0.4, "{most}");
     }
 }
 
@@ -273,7 +347,8 @@ fn areas_do_not_depend_on_single_pixels_around() {
     let photo = |x: usize, y: usize| noisy([0.2, 0.15, 0.1], 1600, x, y);
     let p = planes(128, 1600, photo);
     let pass = pass(&p, 25., &edit(), 128);
-    let filtered = render(&pass, 128, photo);
+    let cam = pixels(128, photo);
+    let filtered = render(&pass, &cam);
     for y in 40..80 {
         for x in 40..80 {
             assert_eq!(filtered(x, y), pass.apply(x, y, photo(x, y)), "{x} {y}");
@@ -364,6 +439,7 @@ fn crops_match_the_whole_photo_and_cancel_stops() {
         noisy(base, 3200, x, y)
     };
     let p = planes(256, 3200, photo);
+    let cam = pixels(256, photo);
     for smoothness in [0., 50., 80., 100.] {
         let mut edit = edit();
         edit.color_smoothness = smoothness;
@@ -372,9 +448,9 @@ fn crops_match_the_whole_photo_and_cancel_stops() {
             let part = pass(&p, 60., &edit, rows);
             for y in rows.saturating_sub(9)..rows {
                 for x in 0..256 {
-                    let result =
-                        |pass: &DenoiseApply| pass.apply(x, y, photo(x, y)).map(f32::to_bits);
-                    assert_eq!(result(&full), result(&part), "{smoothness} {rows} {x} {y}");
+                    let part = render(&part, &cam)(x, y).map(f32::to_bits);
+                    let full = render(&full, &cam)(x, y).map(f32::to_bits);
+                    assert_eq!(full, part, "{smoothness} {rows} {x} {y}");
                 }
             }
         }

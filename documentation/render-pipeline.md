@@ -319,6 +319,11 @@ ISO 100 to 20,000.
   (`denoise/color_levels/surroundings.rs`). This gives lines narrower than two
   blocks their own color, and it cancels the opposite lens fringes on their two
   sides. Zoomed-out previews skip this step.
+- A pixel on or next to an edge takes a mix of the colors of the clean blocks on
+  both sides, by its brightness between them (`denoise/color_levels/sides.rs`).
+  This removes false colors that demosaicing leaves along an edge. The step
+  leaves out lines, never makes a color stronger, and skips edges of nearly
+  clipped areas. Zoomed-out previews skip it too.
 - Averages of square roots are too low by a share of the noise variance. The
   filter adds that back. Without it, dark shadows turn green at high ISO.
 

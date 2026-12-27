@@ -301,6 +301,7 @@ impl<'a> DenoiseApply<'a> {
                     planes: p,
                     color: planes,
                     mixed,
+                    rows: mixed.len() / p.qw,
                     center: guard.grid_center(),
                 }
                 .pixel((x, y), y_pix, y_g, around),
