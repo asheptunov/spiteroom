@@ -129,7 +129,8 @@ expect_eq "cap: a solo run is held to MAX_SLICE, not the whole budget" "$got" "8
 got="$(in_sem "$capdir" 'nproc() { echo 20; }; RPE_CPU_USER_RESERVE=4 RPE_CPU_MIN_SLICE=2 RPE_CPU_MAX_SLICE=8; rpe_cpu_claim capped >/dev/null 2>&1; echo "$RUST_TEST_THREADS"')"
 expect_eq "cap: ceiling applies to test threads too" "$got" "8"
 
-# Sharing already divides below the ceiling, so it must not interfere.
+# Runs that overlap split the ceiling, not just the budget. Budget 16 over 4 runs
+# would still allow 4 each, twice the total that one capped run is held to.
 capdir="$tmp/m2"
 mkdir -p "$capdir/claims"
 cap_held=""
@@ -141,11 +142,24 @@ for p in $cap_held; do
 	printf 'pid=%s slice=4 tag=fake started=%s\n' "$p" "$(date +%s)" >"$capdir/claims/$p.claim"
 done
 got="$(in_sem "$capdir" 'nproc() { echo 20; }; RPE_CPU_USER_RESERVE=4 RPE_CPU_MIN_SLICE=2 RPE_CPU_MAX_SLICE=8; rpe_cpu_claim capped-shared >/dev/null 2>&1; echo "$CARGO_BUILD_JOBS"')"
-expect_eq "cap: division below the ceiling is unaffected" "$got" "4"
+expect_eq "cap: four runs split the ceiling of one" "$got" "2"
 for p in $cap_held; do
 	kill "$p" 2>/dev/null
 	wait "$p" 2>/dev/null
 done
+
+# The shipped defaults, on the 20-thread machine they were measured on.
+defdir="$tmp/m4"
+mkdir -p "$defdir/claims"
+defaults='unset RPE_CPU_MAX_SLICE RPE_CPU_MIN_SLICE RPE_CPU_USER_RESERVE; source "$lib"; nproc() { echo 20; }; rpe_cpu_claim d >/dev/null 2>&1; echo "$CARGO_BUILD_JOBS"'
+expect_eq "defaults: a lone run" "$(in_sem "$defdir" "$defaults")" "6"
+sleep 30 &
+other=$!
+mkdir -p "$defdir/claims" # the case above removes $tmp on exit, through our inherited trap
+printf 'pid=%s slice=6 tag=fake started=%s\n' "$other" "$(date +%s)" >"$defdir/claims/$other.claim"
+expect_eq "defaults: two runs share a lone run's slice" "$(in_sem "$defdir" "$defaults")" "3"
+kill "$other" 2>/dev/null
+wait "$other" 2>/dev/null
 
 # The floor outranks the ceiling: a MAX below MIN must not starve a run.
 capdir="$tmp/m3"

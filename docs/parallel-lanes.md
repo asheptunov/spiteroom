@@ -11,7 +11,9 @@ store but have independent working trees, indexes, and branches.
 ## Invariants
 
 - **One lane = one worktree = one branch = one issue.** Keep a session's context
-  to its own lane; do not peek at or build another lane's worktree.
+  to its own lane; do not peek at or build another lane's worktree. The one
+  exception is automatic: `scripts/fetch-sample.sh` copies test fixtures from
+  another worktree's `samples/` and checks each copy against the manifest.
 - **Each lane gets its own `target-dir`** via a per-worktree
   `.cargo/config.toml`. This is the only real contention point: a *shared*
   target-dir makes concurrent `cargo build`/`test` block on cargo's build lock,
@@ -153,9 +155,10 @@ measured timing.
 | `RPE_CPU_SEM_DIR` | `~/.cache/rpe-cpu-sem` | Where claims live |
 | `RPE_CPU_CLAIM_TTL` | `14400` | Seconds before a claim with a recycled PID is reaped |
 
-With the defaults every run gets 2, until eight runs are live and the budget
-starts dividing below the ceiling. An explicit `CARGO_BUILD_JOBS` in your own
-shell is respected and disables the claim.
+Runs that overlap split the ceiling between them, down to the floor, so the
+total load stays close to that of one lone run. Dividing only the budget would
+let two runs take the full ceiling each. An explicit `CARGO_BUILD_JOBS` in your
+own shell is respected and disables the claim.
 
 **The reserve alone is not enough, which is why there are two knobs.** The
 reserve bounds the *total*, so without a per-run ceiling a lone run correctly
@@ -185,6 +188,15 @@ that starts alone correctly takes the whole budget and only gives cores back at
 its next boundary, so the total can transiently exceed the budget when several
 runs start at once. Fixing that exactly needs a jobserver, which would still not
 cover libtest's threads; see issue #441.
+
+### Keep one toolchain per lane
+
+Cargo reuses nothing across Rust toolchains, and on Windows the pinned version
+can be installed as both `x86_64-pc-windows-gnu` and `x86_64-pc-windows-gnullvm`.
+A run that picks the other one rebuilds the whole lane. `ci-local.sh` compares
+its toolchain with the one recorded in the lane's `target/.rustc_info.json`, and
+prints a `[toolchain]` warning with the `RUSTUP_TOOLCHAIN` value to use when they
+differ.
 
 ## Tear down a lane (after the PR merges)
 

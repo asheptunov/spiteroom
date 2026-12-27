@@ -46,7 +46,8 @@ ci_start_shell_tests test \
 	scripts/test_reap_lanes.sh \
 	scripts/test_check_hooks.sh \
 	scripts/test_make_macos_bundle.sh \
-	scripts/test_cpu_semaphore.sh
+	scripts/test_cpu_semaphore.sh \
+	scripts/test_toolchain_warning.sh
 
 # Always execute the real pinned model, rather than the optional-test skip.
 # A configured directory supports offline reruns; otherwise use lane-local storage.

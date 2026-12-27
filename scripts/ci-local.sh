@@ -97,6 +97,9 @@ rpe_require_free_space "ci-local" "$((RPE_DISK_RESERVE_GB + RPE_DISK_LANE_BUDGET
 # shrinking everyone else's slice until the TTL expires.
 rpe_cpu_claim "ci-local"
 
+# gate compiles nothing, so there is no cache to lose.
+[[ "${jobs[*]}" == gate ]] || rpe_warn_toolchain_mismatch
+
 ensure_fixtures_once() {
 	local job="$1"
 	[[ "${RPE_FIXTURES_READY:-0}" != 1 ]] || return 0

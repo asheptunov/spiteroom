@@ -48,7 +48,8 @@ sha256_of() {
 # `check` invocations run in a subshell).
 new_repo() {
 	local dir="$1"
-	mkdir -p "$dir/scripts" "$dir/samples" "$dir/bin" "$dir/gh-control/fail" "$dir/gh-control/corrupt" "$dir/gh-control/calls"
+	mkdir -p "$dir/scripts" "$dir/samples" "$dir/bin" "$dir/gh-control/fail" "$dir/gh-control/corrupt" \
+		"$dir/gh-control/calls" "$dir/gh-control/flaky" "$dir/gh-control/hang" "$dir/gh-control/barrier"
 	cp "$repo_root/scripts/fetch-sample.sh" "$dir/scripts/fetch-sample.sh"
 	chmod +x "$dir/scripts/fetch-sample.sh"
 
@@ -56,6 +57,10 @@ new_repo() {
 	# gh-control/fail/<name>, if present, makes the download for <name> fail.
 	# gh-control/corrupt/<name>, if present, makes the download for <name>
 	# write garbage instead of the good payload.
+	# gh-control/flaky/<name>, if present, makes only the first download fail.
+	# gh-control/hang/<name>, if present, makes the download never finish.
+	# gh-control/barrier-size, if present, holds how many downloads must be
+	# running at the same time before any of them completes.
 	# gh-control/calls/<name> accumulates one line per download attempt, so
 	# tests can assert exact call counts (e.g. the one-retry bound).
 	mkdir -p "$dir/gh-control/payload"
@@ -83,7 +88,27 @@ if [[ "$1" == "release" && "$2" == "download" ]]; then
 	name="$pattern"
 	echo "1" >>"$control/calls/$name"
 	if [[ -f "$control/fail/$name" ]]; then
+		echo "HTTP 503: stub outage for $name" >&2
 		exit 1
+	fi
+	if [[ -f "$control/flaky/$name" ]]; then
+		rm "$control/flaky/$name"
+		printf 'partial' >"$dest/$name"
+		echo "connection reset" >&2
+		exit 1
+	fi
+	if [[ -f "$control/hang/$name" ]]; then
+		printf 'partial' >"$dest/$name"
+		exec sleep 60
+	fi
+	if [[ -f "$control/barrier-size" ]]; then
+		: >"$control/barrier/$name"
+		tries=0
+		while [[ "$(ls "$control/barrier" | wc -l)" -lt "$(cat "$control/barrier-size")" ]]; do
+			tries=$((tries + 1))
+			[[ $tries -lt 100 ]] || { echo "downloads did not overlap" >&2; exit 1; }
+			sleep 0.1
+		done
 	fi
 	if [[ -f "$control/corrupt/$name" ]]; then
 		printf 'corrupt-bytes-not-matching-manifest' >"$dest/$name"
@@ -119,6 +144,10 @@ run_fetch() {
 		export PATH="$dir/bin:$PATH"
 		export GH_CONTROL_DIR="$dir/gh-control"
 		export GITHUB_REPOSITORY="test/repo"
+		export RPE_FIXTURE_RETRY_DELAY=0
+		# Hosted CI sets both; each case that needs one sets it itself.
+		unset CI RPE_REQUIRE_SAMPLES
+		[[ -z "${FETCH_ENV:-}" ]] || export $FETCH_ENV
 		bash scripts/fetch-sample.sh "$@"
 	)
 }
@@ -204,6 +233,9 @@ touch "$r/gh-control/fail/a.ARW"
 check "missing file with failed download is soft" 0 run_fetch "$r"
 check_contains "missing file warns" "$tmp/err" "WARNING"
 check_contains "missing file warning names it" "$tmp/err" "a.ARW"
+check_contains "missing file shows gh's own error" "$tmp/err" "HTTP 503: stub outage for a.ARW"
+calls="$(call_count "$r" "a.ARW")"
+[[ "$calls" == 3 ]] || failures+=("missing file: gh called $calls times, expected 3 attempts")
 
 # --- 7: unmanaged extra file untouched, counted in summary ---
 r="$tmp/repo-unmanaged"
@@ -261,6 +293,68 @@ check_contains "write-manifest downloaded missing asset" "$manifest" "blacks+100
 [[ -f "$r/samples/blacks+100.png" ]] || failures+=("write-manifest: missing asset was not downloaded")
 expected_hash="$(sha256_of "$r/gh-control/payload/blacks+100.png")"
 check_contains "write-manifest hash matches sha256sum format" "$manifest" "$expected_hash  blacks+100.png"
+
+# --- 11: a missing file is an error when the job requires the fixtures ---
+r="$tmp/repo-required"
+new_repo "$r"
+for n in a b c d; do add_fixture "$r" "$n.ARW" "raw-$n-bytes"; done
+touch "$r/gh-control/fail/a.ARW"
+FETCH_ENV="RPE_REQUIRE_SAMPLES=1 RPE_FIXTURE_JOBS=1" check "required missing file is an error" 1 run_fetch "$r"
+check_contains "required missing file is named" "$tmp/err" "error: could not fetch 'a.ARW' after 3 attempt(s): HTTP 503"
+if [[ -f "$r/gh-control/calls/b.ARW" ]]; then
+	failures+=("required missing file: kept downloading after the run was already lost")
+fi
+
+# --- 12: a failure that goes away is retried, and leaves no partial file ---
+r="$tmp/repo-flaky"
+new_repo "$r"
+add_fixture "$r" "a.ARW" "raw-a-bytes"
+touch "$r/gh-control/flaky/a.ARW"
+FETCH_ENV="RPE_REQUIRE_SAMPLES=1" check "transient failure is retried" 0 run_fetch "$r"
+check_contains "retry shows the reason" "$tmp/err" "retrying 'a.ARW' (attempt 1 of 3 failed: connection reset"
+cmp -s "$r/samples/a.ARW" "$r/gh-control/payload/a.ARW" || failures+=("flaky: wrong content after retry")
+
+# --- 13: a download that stops receiving data is ended ---
+r="$tmp/repo-hang"
+new_repo "$r"
+add_fixture "$r" "a.ARW" "raw-a-bytes"
+touch "$r/gh-control/hang/a.ARW"
+t0="$SECONDS"
+FETCH_ENV="RPE_FIXTURE_STALL_SECS=2 RPE_FIXTURE_ATTEMPTS=1" check "stalled download is soft" 0 run_fetch "$r"
+[[ $((SECONDS - t0)) -lt 30 ]] || failures+=("stalled download: took $((SECONDS - t0))s, so it was not stopped")
+check_contains "stalled download says why" "$tmp/err" "timed out: no data for 2s (stopped at 7 bytes)"
+[[ "$(ls -A "$r/samples")" == "" ]] || failures+=("stalled download: left files behind: $(ls -A "$r/samples")")
+
+# --- 14: downloads overlap ---
+r="$tmp/repo-parallel"
+new_repo "$r"
+for n in a b c d; do add_fixture "$r" "$n.ARW" "raw-$n-bytes"; done
+echo 4 >"$r/gh-control/barrier-size"
+FETCH_ENV="RPE_FIXTURE_JOBS=4 RPE_FIXTURE_ATTEMPTS=1 RPE_REQUIRE_SAMPLES=1" check "four downloads run at once" 0 run_fetch "$r"
+check_contains "parallel downloads all counted" "$tmp/out" "fixtures verified: 4/4 (4 newly fetched)"
+
+# --- 15: verified files are copied from another worktree, bad ones are not ---
+r="$tmp/repo-reuse"
+new_repo "$r"
+for n in a b c; do add_fixture "$r" "$n.ARW" "raw-$n-bytes"; done
+(
+	cd "$r"
+	git init -q
+	git -c user.email=t@example.invalid -c user.name=t commit -q --allow-empty -m initial
+	git worktree add -q --detach "$tmp/reuse other lane"
+	mkdir "$tmp/reuse other lane/samples"
+	cp gh-control/payload/a.ARW gh-control/payload/c.ARW "$tmp/reuse other lane/samples/"
+	printf 'half-written' >"$tmp/reuse other lane/samples/b.ARW"
+) 2>/dev/null
+cp -R "$r" "$tmp/repo-reuse-off"
+check "reuse from another worktree" 0 run_fetch "$r"
+check_contains "reuse is reported" "$tmp/out" "fixtures verified: 3/3 (1 newly fetched, 2 copied from other worktrees)"
+[[ ! -f "$r/gh-control/calls/a.ARW" ]] || failures+=("reuse: downloaded a file another worktree had")
+cmp -s "$r/samples/b.ARW" "$r/gh-control/payload/b.ARW" || failures+=("reuse: took an unverified file")
+printf 'x' >>"$r/samples/a.ARW"
+cmp -s "$tmp/reuse other lane/samples/a.ARW" "$r/gh-control/payload/a.ARW" || failures+=("reuse: the copy shares storage with the original")
+FETCH_ENV="RPE_FIXTURE_REUSE=0" check "reuse can be turned off" 0 run_fetch "$tmp/repo-reuse-off"
+check_contains "no reuse downloads everything" "$tmp/out" "(3 newly fetched)"
 
 if [[ ${#failures[@]} -gt 0 ]]; then
 	printf 'FAILED:\n' >&2

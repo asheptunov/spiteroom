@@ -125,7 +125,12 @@ live as assets on a **private GitHub Release** (`test-fixtures` tag) and are
 fetched by `scripts/fetch-sample.sh`:
 
 - **CI** uses the built-in `GITHUB_TOKEN` (repo-scoped, no extra secrets).
-- **Locally** an authenticated `gh` fetches them.
+- **Locally** an authenticated `gh` fetches them. Files that another worktree of
+  the same clone already has are copied from there instead. The copy is checked
+  against the manifest, and `RPE_FIXTURE_REUSE=0` turns this off.
+- Downloads run eight at a time. A download that receives nothing for 20 seconds
+  is stopped, and each file gets three attempts. The header of
+  `scripts/fetch-sample.sh` lists the variables that change these limits.
 - Tests that need them are **gated on their presence** via
   `rpe_core::test_support::fixtures_or_skip`, so they skip cleanly if
   unavailable rather than failing spuriously. CI jobs that fetch fixtures set
@@ -134,8 +139,10 @@ fetched by `scripts/fetch-sample.sh`:
 - Every fixture is checksummed against `scripts/fixture-checksums.sha256`,
   whether it was just downloaded or was already cached from a previous run —
   a corrupt or partial file doesn't sit unnoticed. A mismatch is deleted and
-  re-fetched once; if it still doesn't verify, the script hard-errors (a
-  plain missing fixture stays a soft warning, unchanged from above). Updating
+  re-fetched once; if it still doesn't verify, the script hard-errors. A
+  plain missing fixture is a soft warning, unless `RPE_REQUIRE_SAMPLES` is set.
+  `ci-local.sh` and the hosted jobs set it for the fetch as well, so a file that
+  cannot be fetched fails the job before anything is compiled. Updating
   the `test-fixtures` release's assets requires regenerating the manifest in
   the **same PR** with `scripts/fetch-sample.sh --write-manifest` — see
   `samples/SOURCES.md`.
