@@ -47,6 +47,7 @@ fn all_integration_test_files_are_wired() {
         "demosaic.rs",
         "micro_samples.rs",
         "parity_samples.rs",
+        "v2_reference.rs",
         "viewport.rs",
         "xtrans_highlights.rs",
         // Included modules above:
