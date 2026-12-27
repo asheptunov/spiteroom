@@ -54,6 +54,9 @@ trash = { version = "5.2.6", default-features = false, features = ["coinit_apart
 [target.'cfg(not(target_os = "linux"))'.dependencies]
 rfd = "0.17"
 
+[target.'cfg(windows)'.dependencies]
+rpe-touchpad.workspace = true
+
 [target.'cfg(unix)'.dependencies]
 rustix = { version = "1", features = ["fs"] }
 

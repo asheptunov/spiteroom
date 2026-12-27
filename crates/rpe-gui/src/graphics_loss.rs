@@ -132,6 +132,8 @@ struct Window {
     reopen: &'static Mutex<Vec<OsString>>,
     watching: bool,
     gallery: bool,
+    #[cfg(windows)]
+    touchpad: crate::ui_preview::scroll_gesture::touchpad::Feed,
 }
 
 impl Window {
@@ -146,6 +148,8 @@ impl Window {
             reopen,
             watching: false,
             gallery: false,
+            #[cfg(windows)]
+            touchpad: Default::default(),
         }
     }
 
@@ -207,8 +211,11 @@ impl eframe::App for Window {
         self.state.on_exit(gl);
     }
 
-    #[cfg(feature = "stress-harness")]
+    #[cfg(any(windows, feature = "stress-harness"))]
     fn raw_input_hook(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput) {
+        #[cfg(windows)]
+        self.touchpad.input(ctx, raw);
+        #[cfg(feature = "stress-harness")]
         self.state.raw_input_hook(ctx, raw);
     }
 
@@ -220,6 +227,8 @@ impl eframe::App for Window {
         self.watch(frame);
         self.gallery = crate::v2::enabled(ui.ctx());
         self.state.ui(ui, frame);
+        #[cfg(windows)]
+        self.touchpad.finish(ui.ctx(), frame);
     }
 }
 

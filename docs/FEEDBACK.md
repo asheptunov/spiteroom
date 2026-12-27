@@ -14,7 +14,8 @@ and Linux.
 
 With it go the app version, the full build SHA, the platform, the architecture,
 the consent time, the time of sending and a random submission ID. Choosing
-**Send** is the consent, recorded as disclosure `feedback-2`.
+**Send** is the consent, recorded as disclosure `feedback-2`, or `feedback-3`
+when images go with the report.
 
 The title holds 256 bytes and the description about 16,000 bytes. The fields
 stop at the last whole character that fits. The largest possible request is
@@ -45,20 +46,53 @@ user name and anything in double quotes, because the log quotes the names people
 give to folders and Develop versions. Other text stays, so put any name that a
 person chose in quotes when you log it.
 
+### Images
+
+The window asks the server once each time it opens whether it takes images
+(`GET /v2/capabilities`). Until it says yes, the window says nothing about them.
+The hosted service does not take images yet.
+
+A problem or a suggestion can then carry up to four, within the limits the
+server gives:
+
+- **Add screenshot** takes a picture of the Spiteroom window. The feedback
+  window is left out for a couple of frames first, and comes back with the draft
+  as it was. It gives up after two seconds.
+- **Choose images…** opens the system file dialog for JPEG and PNG files.
+
+Nothing is attached without pressing one of them. Each image is shown as it will
+be sent, can be shown larger, and can be removed. A draft keeps its images until
+it is sent or the app closes.
+
+Before sending, every image is turned upright, converted to sRGB, shrunk to fit
+and written again from its pixels alone, so camera details and location do not go
+with it. File names are not sent. What is visible in the picture is: a
+screenshot can show photos, file names and people's names.
+
+A report with images goes to `/v2/submissions/general`, the text first and then
+each image. If the server stops taking images, the text is still sent and the
+window says how many images did not arrive.
+
 ## Delivery
 
 Choosing Send first saves the report in `<data>/intake/feedback`, then a
 background worker delivers it. `<data>` is `%LOCALAPPDATA%\Spiteroom` on Windows
 and `~/Library/Application Support/Spiteroom` on macOS.
 
-The directory is separate from the crash report spool, `<data>/intake/spool`,
+A report with images is saved in `<data>/intake/feedback-images` instead, one
+folder for each report with its image files. The folder goes once the report is
+sent, given back to the form or too old.
+
+Each directory is separate from the crash report spool, `<data>/intake/spool`,
 because the crash worker drains its whole spool and ignores entries it does not
 know.
 
-- Accepted: the window shows the receipt ID.
+- Accepted: the window shows the receipt ID, and whether the images arrived.
 - No connection, a timeout or a server fault: the report is retried with backoff
   while the app is open, and again at each start, for up to 30 days.
-- Refused: the window shows the reason and puts the text back in the form. After
+- Images still to go after the text arrived: they are retried for up to an hour.
+- Refused: the window shows the reason and puts the text and images back in the
+  form. After
   a restart it waits until the form is empty.
 
 A draft that has not been sent lasts until the app closes.
@@ -68,7 +102,9 @@ A build without a 40-character commit hash cannot send, and the window says why.
 ## Trying it against a local server
 
 Never test against the hosted service. The address is fixed when the app is
-compiled. In the `spiteroom-intake` checkout run `npm run dev`, then:
+compiled. In the `spiteroom-intake` checkout run `npm run dev`, then run the
+commands below. The images section appears only if that server answers
+`/v2/capabilities` with image limits.
 
 ```powershell
 $env:RPE_INTAKE_ENDPOINT = "http://127.0.0.1:8787"

@@ -3,7 +3,7 @@
 use egui::{Context, Response, RichText, TextEdit, Ui};
 
 use super::report::{self, Kind, Limited, DESCRIPTION_BYTES, EMAIL_BYTES, TITLE_BYTES};
-use super::{FeedbackFlow, Phase};
+use super::{images_window, FeedbackFlow, Phase};
 use crate::{v2, RpeApp};
 
 const OPEN: &str = "Send Feedback…";
@@ -47,6 +47,15 @@ pub(crate) fn settings_row(flow: &mut FeedbackFlow, ui: &mut Ui) {
     });
 }
 
+/// Stands in for the window while a screenshot is taken. It draws nothing, and
+/// keeps the app behind it from taking clicks and keys.
+pub(super) fn hidden(ctx: &Context) {
+    egui::Modal::new(egui::Id::new("feedback screenshot"))
+        .backdrop_color(egui::Color32::TRANSPARENT)
+        .frame(egui::Frame::NONE)
+        .show(ctx, |_| {});
+}
+
 pub(super) fn show(flow: &mut FeedbackFlow, ctx: &Context) {
     let mut close = false;
     let bounds = ctx.content_rect();
@@ -74,6 +83,10 @@ pub(super) fn show(flow: &mut FeedbackFlow, ctx: &Context) {
                     });
                     ui.label("You can close this window.");
                 }
+                Phase::Saved(_) if flow.images.text_arrived => {
+                    ui.label("Your report was sent. Some images haven't been sent yet.");
+                    ui.label("Spiteroom will keep trying for up to an hour.");
+                }
                 Phase::Saved(_) => {
                     ui.label("Saved on this computer. Not sent yet.");
                     ui.label(
@@ -81,7 +94,12 @@ pub(super) fn show(flow: &mut FeedbackFlow, ctx: &Context) {
                          for up to 30 days.",
                     );
                 }
-                Phase::Sent(receipt) => sent(ui, &receipt),
+                Phase::Sent(receipt) => {
+                    sent(ui, receipt.as_deref());
+                    if let Some(news) = &flow.images.news {
+                        ui.label(news);
+                    }
+                }
             });
         if let Some(news) = &flow.delivered {
             ui.weak(news);
@@ -97,6 +115,7 @@ pub(super) fn show(flow: &mut FeedbackFlow, ctx: &Context) {
     if close || (!modal.backdrop_response.clicked() && modal.should_close()) {
         flow.close();
     }
+    images_window::enlarged(&mut flow.images, ctx);
 }
 
 fn form(flow: &mut FeedbackFlow, ui: &mut Ui) {
@@ -147,6 +166,8 @@ fn form(flow: &mut FeedbackFlow, ui: &mut Ui) {
         DESCRIPTION_BYTES,
         *description_full,
     );
+
+    images_window::section(&mut flow.images, ui);
 
     ui.add_space(8.);
     v2::toggle(
@@ -230,8 +251,13 @@ fn disclosure(flow: &FeedbackFlow, ui: &mut Ui) {
     ui.label(RichText::new("What gets shared").strong());
     let log = flow.draft.sends_log() && flow.log.is_some();
     ui.label(format!(
-        "Spiteroom's developer will receive what you enter above, {}the time, a random \
+        "Spiteroom's developer will receive what you enter above, {}{}the time, a random \
          report number and these details:",
+        if flow.images.pictures.is_empty() {
+            ""
+        } else {
+            "your images, "
+        },
         if log { "the app log, " } else { "" }
     ));
     egui::Grid::new("feedback details")
@@ -249,11 +275,20 @@ fn disclosure(flow: &FeedbackFlow, ui: &mut Ui) {
                 ui.end_row();
             }
         });
+    if flow.images.shown() {
+        let too = if flow.images.pictures.is_empty() {
+            "Images you add are sent too. "
+        } else {
+            ""
+        };
+        ui.label(format!("{too}A screenshot can show photos and names."));
+    }
     ui.label("The report is deleted after 30 days. Backup copies expire later.");
 }
 
-fn sent(ui: &mut Ui, receipt: &str) {
+fn sent(ui: &mut Ui, receipt: Option<&str>) {
     ui.label("Sent. Thank you.");
+    let Some(receipt) = receipt else { return };
     ui.label("Receipt ID");
     ui.add(egui::Label::new(RichText::new(receipt).monospace()).wrap());
     if ui.button("Copy receipt ID").clicked() {

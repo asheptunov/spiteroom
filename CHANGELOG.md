@@ -24,7 +24,7 @@ SemVer with `vX.Y.Z` Git tags.
 - Develop: AI Denoise continues when you open another photo and processes additional photos in order.
 - Develop: AI Denoise shows which acceleration it used for the last photo.
 - Develop: Use AI Denoise offline immediately after installing Spiteroom.
-- Develop: Move around a zoomed photo with two fingers or a mouse wheel, and hold Alt (Option on Mac) while scrolling to change photos.
+- Develop: Move freely around a zoomed photo with two fingers or a mouse wheel, and hold Alt (Option on Mac) while scrolling to change photos.
 - Develop: Switching a photo to V2 now turns on its tone, color, detail and sharpening improvements together, with no extra switches to find.
 
 ### Fixed
