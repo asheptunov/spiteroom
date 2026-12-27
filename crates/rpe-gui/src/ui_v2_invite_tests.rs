@@ -160,7 +160,7 @@ fn trying_it_asks_first_and_switches_only_this_photo() {
         assert_eq!(version(&h), ProcessVersion::V2, "{why}");
         let other = h.state().session.catalog.get(ids[1]).unwrap().unwrap();
         assert_eq!(other.develop.process_version, ProcessVersion::V1);
-        assert!(h.state().status.contains("Undo goes back to V1"));
+        assert!(h.state().status.contains("Switched 1 photo to V2"));
         assert!(h.state().status.contains("Export Diagnostic Bundle"));
         undo(&mut h);
         assert_eq!(version(&h), ProcessVersion::V1, "{why}");

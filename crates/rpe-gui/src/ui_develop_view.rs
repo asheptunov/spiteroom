@@ -4,7 +4,7 @@ use super::*;
 
 impl RpeApp {
     pub(crate) fn develop_view(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
-        let Some(active_id) = self.session.active_id() else {
+        let Some(mut active_id) = self.session.active_id() else {
             self.preview_state.filmstrip_mut().set_fullscreen(false);
             self.session.enter_module(Module::Library);
             return;
@@ -46,6 +46,8 @@ impl RpeApp {
                     .height()
                     .clamp(FILMSTRIP_MIN_HEIGHT, FILMSTRIP_MAX_HEIGHT),
             );
+            // A click in the strip has already opened another photo.
+            active_id = self.session.active_id().unwrap_or(active_id);
 
             egui::Panel::right("develop_panel")
                 .resizable(true)

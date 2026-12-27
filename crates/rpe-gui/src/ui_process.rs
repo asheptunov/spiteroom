@@ -33,7 +33,8 @@ pub(crate) fn target(app: &RpeApp) -> Option<DevelopVersionId> {
     }
 }
 
-/// Says how to go back, and where this interface keeps the diagnostic bundle.
+/// Says where this interface keeps the diagnostic bundle. Short enough for the
+/// Classic UI status line at the default window size.
 fn switched(ctx: &Context) -> String {
     let route = if v2::enabled(ctx) {
         "Settings > Developer"
@@ -41,7 +42,7 @@ fn switched(ctx: &Context) -> String {
         "File"
     };
     format!(
-        "This photo now uses V2. Undo goes back to V1. \
+        "Switched 1 photo to V2. \
          To report a problem, use {route} > Export Diagnostic Bundle."
     )
 }

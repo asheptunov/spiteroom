@@ -263,3 +263,19 @@ impl RpeApp {
         None
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::a11y_harness::{click, launch};
+
+    #[test]
+    fn clicking_another_photo_moves_the_whole_develop_view_to_it() {
+        let (mut app, ids) = crate::smoke_helpers::app_with_photos(3);
+        app.session.select_single(ids[0]);
+        let mut h = launch(app, false);
+        click(&mut h, "Not now");
+        click(&mut h, "2.arw");
+        assert_eq!(h.state().session.active_id(), Some(ids[2]));
+        assert_eq!(h.state().session.selection(), [ids[2]]);
+    }
+}
