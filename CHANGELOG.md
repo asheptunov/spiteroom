@@ -23,6 +23,7 @@ SemVer with `vX.Y.Z` Git tags.
 
 ### Fixed
 
+- Compatibility: Crash reports and diagnostic files no longer keep parts of file paths or photo names that contain spaces.
 - Develop: In V2, Recover fine detail leaves fewer stray dots, short lines and jagged edges in Bayer RAW photos.
 - Develop: In V2, Recover fine detail no longer draws a false grid over feathers and other very fine lines in many Bayer RAW photos.
 - Develop: On Windows with NVIDIA acceleration, AI Denoise can be ready sooner for the next photo after a pause in processing.
