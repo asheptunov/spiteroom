@@ -2,6 +2,7 @@ use super::super::{
     tests::{synth_raw, XTRANS},
     CpuRenderer,
 };
+use crate::test_support::plain_v2;
 use crate::{
     AdaptiveToneVersion as Rev, DevelopSettings, Mask, MaskGeometry, Profile, RenderParams,
     Renderer,
@@ -33,7 +34,7 @@ fn covered_controls_share_the_global_curve_and_clip_only_after_summing() {
             raw.metadata.black_levels = vec![0.; 36];
         }
         let mut edit = DevelopSettings::default();
-        edit.upgrade_process();
+        plain_v2(&mut edit);
         edit.set_adaptive_tone(true);
         assert_eq!(edit.adaptive_tone_version, Rev::LocalContrastV13);
         let mut old = edit.clone();
@@ -129,7 +130,7 @@ fn feathered_masks_blend_the_joint_and_individual_regions() {
         (65535. * ((x / 4) as f32 / 28.).powi(3)) as u16
     });
     let mut edit = DevelopSettings::default();
-    edit.upgrade_process();
+    plain_v2(&mut edit);
     edit.set_adaptive_tone(true);
     edit.sharpen.amount = 0.;
     edit.color_nr = 0.;

@@ -224,9 +224,7 @@ impl RpeApp {
         let mut edited = false;
         // Vibrance/Saturation span −100..+100 — −100 fully desaturates (the
         // standard Lightroom/Capture One convention), not a 0 floor.
-        if rpe_core::develop::supports_smooth_vibrance(w) {
-            edited |= crate::ui_process::smooth_vibrance(ui, &mut w.smooth_vibrance);
-        }
+        edited |= crate::ui_process::photo_vibrance(ui, w);
         edited |= slider(
             ui,
             "Vibrance",

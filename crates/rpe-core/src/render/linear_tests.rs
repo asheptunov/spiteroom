@@ -4,6 +4,7 @@ use crate::develop::{
     BrushStroke, LocalAdjustments, MaskGeometry, RangeChannel, RangeMask, StrokePoint,
 };
 use crate::render::tests::synth_raw;
+use crate::test_support::plain_v2;
 
 fn source() -> DecodedRaw {
     let mut raw = synth_raw(192, 128, 4095, [1.; 4], None, |x, y| {
@@ -17,7 +18,7 @@ fn source() -> DecodedRaw {
 }
 fn settings() -> DevelopSettings {
     let mut s = DevelopSettings::default();
-    s.upgrade_process();
+    plain_v2(&mut s);
     s.set_profile(Profile::Linear);
     assert!(s.set_working_space(LinearProPhoto));
     s.color_nr = 0.;
@@ -509,4 +510,35 @@ fn linear_exposure_has_no_white_face_jump_on_signed_ramps() {
             last = Some((y, encoded));
         }
     }
+}
+
+#[test]
+fn a_full_mask_looks_like_the_whole_photo_in_a_new_v2_edit() {
+    let raw = source();
+    let cpu = CpuRenderer::default();
+    let mut local = DevelopSettings::default();
+    local.upgrade_process();
+    let mut global = local.clone();
+    let a = LocalAdjustments {
+        highlights: -75.,
+        shadows: 59.,
+        vibrance: 43.,
+        dehaze: 47.,
+        ..Default::default()
+    };
+    global.highlights = a.highlights;
+    global.shadows = a.shadows;
+    global.vibrance = a.vibrance;
+    global.dehaze = a.dehaze;
+    local.masks.push(full(a));
+    let peak = |local: &DevelopSettings| {
+        let (whole, masked) = (image(&cpu, &raw, &global), image(&cpu, &raw, local));
+        let pairs = whole.rgba.iter().zip(&masked.rgba);
+        pairs.map(|(a, b)| a.abs_diff(*b)).max().unwrap()
+    };
+    assert!(peak(&local) <= 6, "{}", peak(&local));
+    // The mask follows the photo, whatever its own saved choice is.
+    let same = image(&cpu, &raw, &local);
+    local.masks[0].adjustments.smooth_vibrance = true;
+    assert_eq!(same, image(&cpu, &raw, &local));
 }

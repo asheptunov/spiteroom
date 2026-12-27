@@ -73,6 +73,14 @@ fn upgrade_selects_current_process_revisions_and_reset_keeps_them() {
         DevelopSettings {
             process_version: ProcessVersion::V2,
             v2_minor: rpe_core::V2Minor::LATEST,
+            adaptive_tone: true,
+            adaptive_tone_version: rpe_core::AdaptiveToneVersion::FixedRecoveryV13,
+            edge_demosaic: true,
+            spatial_dehaze: true,
+            scene_haze: true,
+            scene_dehaze: true,
+            smooth_vibrance: true,
+            float_sharpen: true,
             protect_color_fringes: true,
             preserve_point_colors: true,
             noise_before_local: true,
@@ -110,6 +118,14 @@ fn upgrade_selects_current_process_revisions_and_reset_keeps_them() {
         DevelopSettings {
             process_version: ProcessVersion::V2,
             v2_minor: rpe_core::V2Minor::LATEST,
+            adaptive_tone: true,
+            adaptive_tone_version: rpe_core::AdaptiveToneVersion::FixedRecoveryV13,
+            edge_demosaic: true,
+            spatial_dehaze: true,
+            scene_haze: true,
+            scene_dehaze: true,
+            smooth_vibrance: true,
+            float_sharpen: true,
             protect_color_fringes: true,
             preserve_point_colors: true,
             noise_before_local: true,
@@ -432,4 +448,36 @@ fn process_version_is_independent_of_adobe_xmp() {
     assert_eq!(sidecar.develop.exposure, 1.0);
     assert_eq!(sidecar.develop.process_version, ProcessVersion::default());
     assert!(!sidecar.to_xmp().contains("ProcessVersion"));
+}
+
+#[test]
+fn a_new_v2_edit_starts_with_every_improvement_and_a_reset_keeps_them() {
+    use rpe_core::{
+        develop::{offers_v2_switch, reset_defaults, uses_fixed_recovery},
+        test_support::saved_in_v2_0,
+    };
+    let on = |edit: &DevelopSettings| {
+        [
+            edit.uses_adaptive_tone(),
+            uses_fixed_recovery(edit),
+            edit.uses_spatial_dehaze(),
+            edit.smooth_vibrance,
+            edit.uses_edge_demosaic(),
+            edit.uses_float_sharpen(),
+        ]
+    };
+    let mut new = DevelopSettings::default();
+    new.upgrade_process();
+    let mut old = DevelopSettings::default();
+    saved_in_v2_0(&mut old);
+    for (mut edit, expected) in [(new, true), (old, false), (Default::default(), false)] {
+        let v2 = edit.process_version == ProcessVersion::V2;
+        assert_eq!(on(&edit), [expected; 6]);
+        assert_eq!(offers_v2_switch(&edit, expected), v2 && !expected);
+        assert_eq!(on(&reset_defaults(&edit)), [expected; 6]);
+        edit.exposure = 1.;
+        edit.reset();
+        assert_eq!(edit, reset_defaults(&edit));
+        assert_eq!(on(&edit), [expected; 6]);
+    }
 }

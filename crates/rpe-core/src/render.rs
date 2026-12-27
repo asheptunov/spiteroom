@@ -1714,7 +1714,7 @@ impl<'a> LocalPass<'a> {
             1.0 + calib.dehaze_chroma * dehaze,
             [1.0; 4],
             settings.process_version,
-            a.smooth_vibrance && crate::develop::supports_smooth_vibrance(settings),
+            crate::develop::smooths_mask_vibrance(settings, a.smooth_vibrance),
             settings.process_version == ProcessVersion::V2 && settings.linear_color_adjust,
             calib,
         );

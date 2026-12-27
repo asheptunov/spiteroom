@@ -230,7 +230,7 @@ These are synthetic checks, independent of Lightroom pixel comparisons.
 
 ## Color and Luminance in deep shadows
 
-At 1:1 on a high-ISO RAW, enable Recover fine detail, set Color to 25,
+At 1:1 on a high-ISO RAW, choose Use V2, set Color to 25,
 and sweep Luminance from 0 to 100. Repeat at +2 EV, with sharpening off
 and then at 40. Check for bright speckles, dark areas losing tonal steps
 and changes to narrow colored edges. Compare fine grain separately from

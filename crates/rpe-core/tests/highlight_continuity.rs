@@ -1,5 +1,6 @@
 //! Full render regressions for #514. The synthetic camera matrix makes errors
 //! in extrapolated reds especially visible in the green display channel.
+use rpe_core::test_support::plain_v2;
 use rpe_core::{
     color, test_support::XTRANS, AdaptiveToneVersion as Revision, CpuRenderer, DecodedRaw,
     DevelopSettings, RenderParams, Renderer,
@@ -49,7 +50,7 @@ fn capture(pattern: &str, white: u16, wb: Rgb, scene: impl Fn(usize, usize) -> R
 
 fn edit(version: Revision, highlights: f32) -> DevelopSettings {
     let mut settings = DevelopSettings::default();
-    assert!(settings.upgrade_process());
+    assert!(plain_v2(&mut settings));
     settings.set_adaptive_tone(true);
     settings.adaptive_tone_version = version;
     settings.highlights = highlights;
@@ -325,7 +326,7 @@ fn standard_sharpening_keeps_a_single_code_step_smooth_near_white() {
         let json = saved.to_json().unwrap();
         assert!(!json.contains("smooth_low_bit_edges"));
         let mut old = DevelopSettings::from_json(&json).unwrap();
-        assert!(!old.upgrade_process());
+        assert!(!plain_v2(&mut old));
         let [a, b] = pair.each_ref().map(|raw| render(raw, &old, 1));
         assert_eq!(a.iter().zip(&b).map(|(x, y)| x.abs_diff(*y)).max(), Some(3));
         for balanced in [false, true] {

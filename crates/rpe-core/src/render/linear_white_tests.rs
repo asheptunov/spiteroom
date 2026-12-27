@@ -1,6 +1,7 @@
 use super::super::{
     tests::synth_raw, viewport, CpuRenderer, RenderParams, RenderedImage, Renderer,
 };
+use crate::test_support::plain_v2;
 use crate::{color, DecodedRaw, DevelopSettings, Mask, MaskGeometry, ProcessVersion, Profile};
 
 // Include a plateau exactly at 1/2 sensor white in the gradient. At +1 EV,
@@ -26,7 +27,7 @@ fn chart() -> DecodedRaw {
 
 fn linear() -> DevelopSettings {
     let mut s = DevelopSettings::default();
-    assert!(s.upgrade_process());
+    assert!(plain_v2(&mut s));
     s.set_profile(Profile::Linear);
     s.set_adaptive_tone(true);
     s.color_nr = 0.;
@@ -184,7 +185,7 @@ fn earlier_versions_and_other_profiles_keep_their_encoding() {
             assert!(!saved.contains("smooth_linear_highlights"));
             let mut old = DevelopSettings::from_json(&saved).unwrap();
             if version == ProcessVersion::V2 {
-                assert!(!old.upgrade_process());
+                assert!(!plain_v2(&mut old));
                 old.set_adaptive_tone(false);
                 old.set_adaptive_tone(true);
                 assert!(!old.smooth_linear_highlights);

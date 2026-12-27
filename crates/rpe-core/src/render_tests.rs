@@ -1,4 +1,5 @@
 use super::*;
+use crate::test_support::plain_v2;
 pub(super) use crate::test_support::XTRANS;
 
 #[test]
@@ -2347,13 +2348,13 @@ fn process_upgrade_changes_native_nr_without_changing_the_head_or_ai() {
     let mut legacy = nr_settings(60., 60.);
     let old = cached(&legacy);
     let mut upgraded = legacy.clone();
-    upgraded.upgrade_process();
+    plain_v2(&mut upgraded);
     let new = cached(&upgraded);
     assert_ne!(new.rgba, old.rgba);
     assert_eq!(new, render(&raw, &upgraded, &params).image);
     assert_eq!(old, cached(&legacy));
     let mut local = nr_settings(0., 0.);
-    local.upgrade_process();
+    plain_v2(&mut local);
     local.masks.push(full_mask(LocalAdjustments {
         noise: 60.,
         ..Default::default()
@@ -2369,7 +2370,7 @@ fn process_upgrade_changes_native_nr_without_changing_the_head_or_ai() {
     // This Linear fixture contains channels above white. Compare AI bypass
     // against zero manual NR for each rendering of those highlights.
     let mut clean = nr_settings(0., 0.);
-    clean.upgrade_process();
+    plain_v2(&mut clean);
     assert_eq!(cached(&clean), cached(&upgraded));
     assert_eq!(cached(&clean), cached(&local));
     upgraded.smooth_linear_highlights = false;

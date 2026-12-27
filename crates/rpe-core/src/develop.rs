@@ -9,7 +9,11 @@ use serde::{Deserialize, Serialize};
 use crate::{color::WorkingSpace, metadata::Orientation};
 
 mod v2_minor;
+mod v2_options;
 pub use v2_minor::{uses_v2_0, V2Minor};
+pub use v2_options::{
+    keep_v2_options, offers_v2_switch, smooths_mask_vibrance, use_v2_improvements,
+};
 
 /// Highest settings schema supported. ProPhoto opts into schema 2.
 pub const DEVELOP_SCHEMA_VERSION: u32 = 2;
@@ -1482,7 +1486,7 @@ pub fn uses_scene_camera_tone(edit: &DevelopSettings) -> bool {
 /// Defaults for this photo, including its saved processing revisions.
 /// Reset availability and partial resets use the same values as a full reset.
 pub fn reset_defaults(edit: &DevelopSettings) -> DevelopSettings {
-    DevelopSettings {
+    let mut defaults = DevelopSettings {
         process_version: edit.process_version,
         v2_minor: edit.v2_minor,
         profile_xy_white: edit.profile_xy_white,
@@ -1510,7 +1514,9 @@ pub fn reset_defaults(edit: &DevelopSettings) -> DevelopSettings {
         signed_luminance: edit.signed_luminance,
         match_xtrans_preview: edit.match_xtrans_preview,
         ..DevelopSettings::default()
-    }
+    };
+    use_v2_improvements(&mut defaults);
+    defaults
 }
 
 impl DevelopSettings {
@@ -1641,6 +1647,7 @@ impl DevelopSettings {
                 self.smooth_edge_support = true;
                 self.balance_xtrans_guide = true;
                 use_current_noise_filters(self);
+                use_v2_improvements(self);
                 true
             }
             ProcessVersion::V2 => false,

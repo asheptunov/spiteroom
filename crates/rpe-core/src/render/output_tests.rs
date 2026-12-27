@@ -1,4 +1,5 @@
 use super::super::{tests::synth_raw, *};
+use crate::test_support::plain_v2;
 use std::sync::atomic::AtomicUsize;
 
 fn mosaic() -> DecodedRaw {
@@ -445,7 +446,7 @@ fn managed_standard_strips_develop_each_pixel_once_even_at_seams() {
         .working_image(&raw, &RenderParams::full(), None)
         .unwrap();
     let mut settings = DevelopSettings::default();
-    settings.upgrade_process();
+    plain_v2(&mut settings);
     settings.sharpen.radius = 3.;
     settings.sharpen.masking = 32.;
     let pass = SharpenPass::for_render(&settings, &cpu.calibration, &head);
@@ -482,7 +483,7 @@ fn managed_standard_strips_develop_each_pixel_once_even_at_seams() {
 fn upgraded_strips() -> (DecodedRaw, DevelopSettings) {
     let (raw, original) = sharpened_strips();
     let mut s = DevelopSettings::default();
-    s.upgrade_process();
+    plain_v2(&mut s);
     s.sharpen = original.sharpen;
     s.masks = original.masks;
     let mut vertical = Mask::from_geometry(crate::develop::MaskGeometry::Linear {

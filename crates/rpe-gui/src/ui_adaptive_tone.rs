@@ -1,11 +1,18 @@
 //! Adaptive tone and its optional highlight cast correction.
 use crate::egui;
-use rpe_core::DevelopSettings;
+use rpe_core::{
+    develop::{offers_v2_switch, uses_fixed_recovery},
+    DevelopSettings,
+};
 
 const REPAIR: &str = "Reduce highlight casts";
 const HELP: &str = "Use the original white balance to reduce tints in clipped whites, even when Highlights is zero. Bright colors can lose saturation.";
 
 pub(super) fn controls(ui: &mut egui::Ui, edit: &mut DevelopSettings) -> bool {
+    let complete = edit.adaptive_tone && uses_fixed_recovery(edit);
+    if !offers_v2_switch(edit, complete) {
+        return false;
+    }
     let mut enabled = edit.adaptive_tone;
     let response = crate::v2::toggle(ui, &mut enabled, "Adaptive tone");
     let changed = response.changed();
@@ -23,7 +30,7 @@ pub(super) fn controls(ui: &mut egui::Ui, edit: &mut DevelopSettings) -> bool {
         return changed;
     }
 
-    let mut reduce = rpe_core::develop::uses_fixed_recovery(edit);
+    let mut reduce = uses_fixed_recovery(edit);
     let response = crate::v2::toggle(ui, &mut reduce, REPAIR);
     let toggled = response.changed();
     crate::v2::help(response, HELP);
@@ -36,12 +43,12 @@ mod tests {
     use super::*;
     use crate::smoke_helpers::app_in_develop;
     use egui_kittest::{kittest::Queryable, Harness};
-    use rpe_core::AdaptiveToneVersion as Rev;
+    use rpe_core::{test_support::saved_in_v2_0, AdaptiveToneVersion as Rev};
 
     #[test]
     fn cast_switch_preserves_existing_v7_edits() {
         let mut edit = DevelopSettings::default();
-        edit.upgrade_process();
+        saved_in_v2_0(&mut edit);
         edit.set_adaptive_tone(true);
         edit.adaptive_tone_version = Rev::LocalContrastV7;
         let mut h = Harness::new_ui_state(
@@ -64,7 +71,7 @@ mod tests {
             for theme in [egui::Theme::Light, egui::Theme::Dark] {
                 let (mut app, _) = app_in_develop();
                 let edit = app.develop.working_mut();
-                edit.upgrade_process();
+                saved_in_v2_0(edit);
                 edit.set_adaptive_tone(true);
                 edit.adaptive_tone_version = Rev::LocalContrastV6;
                 app.commit_edit();

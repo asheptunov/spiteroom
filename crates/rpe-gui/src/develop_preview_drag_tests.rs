@@ -20,7 +20,10 @@ impl Probe {
             ),
             None => (
                 PathBuf::from("synthetic.arw"),
-                caches(6400, true),
+                Caches {
+                    quick_from: Some(0),
+                    ..caches(6400, true)
+                },
                 Duration::ZERO,
             ),
         };
@@ -449,4 +452,43 @@ fn denoise_navigation_waits_for_the_selected_photos_edit_in_both_shells() {
         assert!(!request.settings.ai_denoise.enabled);
         assert!(request.ticket.is_none());
     }
+}
+
+#[test]
+fn opening_at_native_zoom_shows_the_same_window_as_zooming_in() {
+    let mut edit = DevelopSettings::default();
+    edit.upgrade_process();
+    assert!(edit.uses_edge_demosaic());
+    let window = |full: egui::Vec2| PreviewOptions {
+        visible: Some(((1600, 0, 1920, full.y as usize), full)),
+        downsample: Some(1),
+        ..Default::default()
+    };
+    let fit = PreviewOptions {
+        downsample: Some(4),
+        ..Default::default()
+    };
+    let (mut probe, worker) = Probe::start();
+    probe.settle("fit", &edit, fit);
+    let full = probe.preview.full_size_for(1, 1, &probe.path).unwrap();
+    let fitted = probe.preview.shown_rgba.clone();
+    probe.settle("zoom", &edit, window(full));
+    let zoomed = probe.pixels().to_vec();
+    drop(probe);
+    worker.join().unwrap();
+
+    let (mut probe, worker) = Probe::start();
+    // The first picture tells the view how large the photo is.
+    probe.submit(&edit, window(full));
+    while probe.preview.native.geometry.is_none() {
+        thread::sleep(Duration::from_millis(2));
+        probe.preview.poll(&probe.ctx);
+        assert_eq!(probe.preview.error(), None);
+    }
+    probe.settle("open", &edit, window(full));
+    assert!(probe.pixels() == zoomed);
+    probe.settle("fit", &edit, fit);
+    assert!(probe.preview.shown_rgba == fitted);
+    drop(probe);
+    worker.join().unwrap();
 }

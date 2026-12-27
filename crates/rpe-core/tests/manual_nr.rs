@@ -4,6 +4,7 @@
 //! micro_samples, where noise itself can increase measured acutance.
 
 use rpe_core::render::{render_luma_candidate, render_luma_working};
+use rpe_core::test_support::plain_v2;
 use rpe_core::test_support::XTRANS;
 use rpe_core::{
     color, CpuRenderer, DecodedRaw, DevelopSettings, ImageMetadata, Orientation, Profile,
@@ -131,7 +132,7 @@ fn x_trans_shadow_noise_falls_without_losing_faint_texture() {
     raw.metadata.black_levels = vec![0.; 36];
     let renderer = CpuRenderer::default();
     let mut edit = manual(100.);
-    edit.upgrade_process();
+    plain_v2(&mut edit);
     edit.edge_demosaic = true;
     let full = renderer
         .render(&raw, &edit, &RenderParams::full())
@@ -191,7 +192,7 @@ fn luma_limits_are_resolved_when_rendering_without_changing_saved_values() {
     let raw = chart();
     let renderer = CpuRenderer::default();
     let mut defaults = manual(75.);
-    defaults.upgrade_process();
+    plain_v2(&mut defaults);
     for downsample in [1, 2] {
         let params = RenderParams {
             downsample,
@@ -226,7 +227,7 @@ fn v2_luminance_controls_target_different_spatial_scales() {
         let head = renderer.working_image(&raw, &params, None).unwrap();
         let sample = |detail, contrast| {
             let mut s = manual(70.);
-            s.upgrade_process();
+            plain_v2(&mut s);
             s.color_nr = 0.;
             s.luma_detail = detail;
             s.luma_contrast = contrast;
@@ -323,9 +324,34 @@ fn v2_retains_more_texture_at_matched_flat_noise() {
     // Exercise the production V2 Color guide and Luminance pass together.
     check_matched_noise(&render(&manual(0.)), &render(&manual(50.)), |amount| {
         let mut edit = manual(amount);
-        assert!(edit.upgrade_process());
+        assert!(plain_v2(&mut edit));
         render(&edit)
     });
+}
+
+/// Recover fine detail smooths this harsh chart before Luminance does, so the
+/// margin over V1 is smaller. On real photos it matches the detail kept above.
+#[test]
+fn new_v2_edits_keep_more_texture_than_v1_at_matched_flat_noise() {
+    let renderer = CpuRenderer::default();
+    let raw = chart();
+    let render = |settings: &DevelopSettings| {
+        renderer
+            .render(&raw, settings, &RenderParams::full())
+            .unwrap()
+            .image
+    };
+    let [_, fine, _] = measure(&render(&manual(0.)));
+    let [target, old, _] = measure(&render(&manual(50.)));
+    let kept = [25., 50.].map(|amount| {
+        let mut edit = manual(amount);
+        assert!(edit.upgrade_process());
+        let [noise, texture, _] = measure(&render(&edit));
+        assert!(noise < target);
+        texture / fine
+    });
+    assert!(kept[0] > old / fine, "{kept:?} vs {:.2}", old / fine);
+    assert!(kept[1] > 0.35, "{kept:?}");
 }
 
 // Compare at equal noise reduction, regardless of slider calibration.
@@ -519,7 +545,7 @@ fn maximum_luminance_tracks_native_detail_below_the_midpoint() {
         raw.metadata.cfa_pattern = cfa.into();
         raw.metadata.black_levels = vec![0.; cfa.len()];
         let mut s = manual(100.);
-        s.upgrade_process();
+        plain_v2(&mut s);
         s.color_nr = 0.;
         s.edge_demosaic = edge;
         let draw = |downsample| {
@@ -563,5 +589,36 @@ fn maximum_luminance_tracks_native_detail_below_the_midpoint() {
                 );
             }
         }
+    }
+}
+
+#[test]
+fn zz_probe() {
+    let renderer = CpuRenderer::default();
+    let raw = chart();
+    let render = |s: &DevelopSettings| {
+        renderer
+            .render(&raw, s, &RenderParams::full())
+            .unwrap()
+            .image
+    };
+    let base = measure(&render(&manual(0.)));
+    let old = measure(&render(&manual(50.)));
+    println!("PROBE v1 off {base:?} v1 50 {old:?}");
+    for (fine, sharp) in [(false, false), (true, false), (false, true), (true, true)] {
+        let mut row = String::new();
+        for amount in [0., 10., 25., 50., 75., 100.] {
+            let mut e = manual(amount);
+            plain_v2(&mut e);
+            e.set_edge_demosaic(fine);
+            e.float_sharpen = sharp;
+            let [sd, a, b] = measure(&render(&e));
+            row += &format!(
+                " {amount}: {sd:.2}/{:.0}%/{:.0}%",
+                100. * a / base[1],
+                100. * b / base[2]
+            );
+        }
+        println!("PROBE fine {fine} sharp {sharp}{row}");
     }
 }

@@ -4,6 +4,7 @@ use super::super::{
     DevelopSettings, DisplayPipeline, ManualNr, RenderParams,
 };
 use super::Mapping;
+use crate::test_support::plain_v2;
 use crate::{test_support::XTRANS, AiPlate, Mask, MaskGeometry, Renderer};
 
 const AMOUNTS: [f32; 9] = [0., 20., 24.999, 25., 25.001, 26., 29.5, 33., 60.];
@@ -44,7 +45,7 @@ fn green_response(raw: &DecodedRaw, smooth: bool, balanced: bool) -> [u8; AMOUNT
     };
     let cpu = CpuRenderer::default();
     let mut edit = DevelopSettings::default();
-    edit.upgrade_process();
+    plain_v2(&mut edit);
     edit.set_adaptive_tone(true);
     edit.highlights = -75.;
     edit.sharpen.amount = 0.;
@@ -113,7 +114,7 @@ fn native_undo_reuses_the_head_but_not_the_wrong_edge_blend() {
     for (pattern, edge) in [(XTRANS, 230), ("RGGB", 311)] {
         let raw = chart(pattern, 1023, edge);
         let mut edit = DevelopSettings::default();
-        edit.upgrade_process();
+        plain_v2(&mut edit);
         edit.set_adaptive_tone(true);
         edit.highlights = -75.;
         let head = cpu
