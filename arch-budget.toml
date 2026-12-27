@@ -85,7 +85,7 @@ note = "10 direct deps / 8"
 [[debt]]
 id = "crate-fan-out:rpe-gui"
 issue = 400
-note = "16 direct deps / 8"
+note = "17 direct deps / 8"
 
 [[debt]]
 id = "crate-missing-lib:rpe-cli"
