@@ -18,7 +18,7 @@ pub(crate) fn run_job(
 ) -> Result<(AiPlate, Vec<crate::denoise_recent::Stamp>), DenoiseFailure> {
     let (input, dims, color) = image;
     let canceled = || cancel.load(Ordering::Relaxed);
-    if let Some(request) = download {
+    if download.is_some() {
         *gate.session.lock().map_err(|e| {
             DenoiseFailure::new(
                 "The denoise session could not be recovered.",
@@ -26,10 +26,7 @@ pub(crate) fn run_job(
                 true,
             )
         })? = Default::default();
-        let total = match request {
-            super::Download::Model => denoise::GRAPH.bytes + denoise::WEIGHTS.bytes,
-            super::Download::Acceleration => denoise_store::download_bytes(),
-        };
+        let total = denoise::GRAPH.bytes + denoise::WEIGHTS.bytes;
         let mut previous = 0;
         for spec in [denoise::WEIGHTS, denoise::GRAPH] {
             if canceled() {
@@ -65,27 +62,6 @@ pub(crate) fn run_job(
                 })?;
             }
             previous += spec.bytes;
-        }
-        #[cfg(windows)]
-        if request == super::Download::Acceleration && rpe_ai::rtx_store::eligible() {
-            rpe_ai::rtx_store::download(
-                dir,
-                |done, _| {
-                    send(DenoiseStatus::Downloading {
-                        downloaded: previous + done,
-                        total,
-                    })
-                },
-                canceled,
-            )
-            .map_err(|e| DenoiseFailure {
-                download: Some(super::Download::Acceleration),
-                ..DenoiseFailure::new(
-                    "NVIDIA denoise acceleration could not be downloaded or verified.",
-                    e,
-                    true,
-                )
-            })?;
         }
     }
     let path = denoise_store::verified(dir).map_err(|e| {
@@ -158,6 +134,9 @@ pub(crate) fn run_job(
             "Choose Retry.",
             true,
         ));
+    }
+    if let Ok(mut last) = gate.last_provider.lock() {
+        *last = Some(provider);
     }
     AiPlate::new(dims.0, dims.1, pixels)
         .map(|plate| (plate, stamp))
