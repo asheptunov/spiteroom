@@ -153,11 +153,13 @@ measured timing.
 | `RPE_CPU_MIN_SLICE` | `2` | Floor per run, so a late arrival is never starved |
 | `RPE_CPU_SEM` | `1` | `0` disables the semaphore entirely |
 | `RPE_CPU_SEM_DIR` | `~/.cache/rpe-cpu-sem` | Where claims live |
+| `RPE_CPU_LOCK_WAIT` | `10` | Seconds to wait for another run's lock before taking it over |
 | `RPE_CPU_CLAIM_TTL` | `14400` | Seconds before a claim with a recycled PID is reaped |
 
 Runs that overlap split the ceiling between them, down to the floor, so the
 total load stays close to that of one lone run. Dividing only the budget would
-let two runs take the full ceiling each. An explicit `CARGO_BUILD_JOBS` in your
+let two runs take the full ceiling each. A run of `gate` alone, which is what the
+pre-push hook starts, compiles nothing and takes no claim. An explicit `CARGO_BUILD_JOBS` in your
 own shell is respected and disables the claim.
 
 **The reserve alone is not enough, which is why there are two knobs.** The
@@ -189,7 +191,7 @@ its next boundary, so the total can transiently exceed the budget when several
 runs start at once. Fixing that exactly needs a jobserver, which would still not
 cover libtest's threads; see issue #441.
 
-### Keep one toolchain per lane
+### Keep one toolchain and one RUSTFLAGS per lane
 
 Cargo reuses nothing across Rust toolchains, and on Windows the pinned version
 can be installed as both `x86_64-pc-windows-gnu` and `x86_64-pc-windows-gnullvm`.
@@ -197,6 +199,20 @@ A run that picks the other one rebuilds the whole lane. `ci-local.sh` compares
 its toolchain with the one recorded in the lane's `target/.rustc_info.json`, and
 prints a `[toolchain]` warning with the `RUSTUP_TOOLCHAIN` value to use when they
 differ.
+
+A different `RUSTFLAGS` has the same effect, dependencies included. That is why
+`ci-local.sh` leaves it alone and denies warnings through clippy's arguments
+(`cargo clippy ... -- -D warnings`), so its builds are shared with your own
+`cargo` commands. Hosted CI sets `RUSTFLAGS="-D warnings"` for every job.
+
+### Empty terminal windows on Windows
+
+Agent tools start Git Bash without a console. Each program it runs then gets a
+hidden console from a helper that must answer within 10 seconds. On an overloaded
+machine it can miss that, and Git Bash opens a visible, empty window instead.
+`ci-local.sh` and the pre-push hook restart themselves once with `exec`, which
+gives the whole run a single hidden console. Other commands started by an agent
+can still open a window, so the lasting remedy is not to overload the machine.
 
 ## Tear down a lane (after the PR merges)
 

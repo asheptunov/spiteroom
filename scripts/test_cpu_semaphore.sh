@@ -152,12 +152,12 @@ done
 defdir="$tmp/m4"
 mkdir -p "$defdir/claims"
 defaults='unset RPE_CPU_MAX_SLICE RPE_CPU_MIN_SLICE RPE_CPU_USER_RESERVE; source "$lib"; nproc() { echo 20; }; rpe_cpu_claim d >/dev/null 2>&1; echo "$CARGO_BUILD_JOBS"'
-expect_eq "defaults: a lone run" "$(in_sem "$defdir" "$defaults")" "6"
+expect_eq "defaults: a lone run" "$(in_sem "$defdir" "$defaults")" "2"
 sleep 30 &
 other=$!
 mkdir -p "$defdir/claims" # the case above removes $tmp on exit, through our inherited trap
-printf 'pid=%s slice=6 tag=fake started=%s\n' "$other" "$(date +%s)" >"$defdir/claims/$other.claim"
-expect_eq "defaults: two runs share a lone run's slice" "$(in_sem "$defdir" "$defaults")" "3"
+printf 'pid=%s slice=2 tag=fake started=%s\n' "$other" "$(date +%s)" >"$defdir/claims/$other.claim"
+expect_eq "defaults: a second run still gets the floor" "$(in_sem "$defdir" "$defaults")" "2"
 kill "$other" 2>/dev/null
 wait "$other" 2>/dev/null
 

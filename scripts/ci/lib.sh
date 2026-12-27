@@ -19,7 +19,10 @@ source "$RPE_REPO_ROOT/scripts/ci/tool-versions.env"
 source "$RPE_REPO_ROOT/scripts/ci/python.sh"
 
 export CARGO_TERM_COLOR=always
-export RUSTFLAGS="${RUSTFLAGS:+$RUSTFLAGS }-D warnings"
+# Warnings are errors, but not through RUSTFLAGS: cargo keys every build on it,
+# dependencies included, so a run after a plain `cargo clippy` or `cargo test`
+# rebuilt everything. lint.sh passes -D warnings to clippy instead, which reaches
+# only this workspace's crates. Hosted CI sets RUSTFLAGS in its workflow file.
 
 ci_section() { printf '\n\033[1;34m=== %s ===\033[0m\n' "$1"; }
 ci_fail() { printf '\033[1;31m[%s] FAILED: %s\033[0m\n' "$1" "$2" >&2; exit 1; }
@@ -99,9 +102,10 @@ rpe_throttle() {
 			# invocations it compiles inherit *its* priority, not ours. A
 			# persistent Normal-priority sccache server predating this run is
 			# the main way rustc can still show up at Normal priority despite
-			# the cap above, so best-effort lower it too.
+			# the cap above, so best-effort lower it too. Only our own priority
+			# decides the exit code: finding no sccache is not a failure.
 			if powershell -NoProfile -Command \
-				"(Get-Process -Id $winpid).PriorityClass = 'BelowNormal'; Get-Process sccache -ErrorAction SilentlyContinue | ForEach-Object { \$_.PriorityClass = 'BelowNormal' }" \
+				"try { (Get-Process -Id $winpid -ErrorAction Stop).PriorityClass = 'BelowNormal' } catch { exit 1 }; Get-Process sccache -ErrorAction SilentlyContinue | ForEach-Object { \$_.PriorityClass = 'BelowNormal' }; exit 0" \
 				>/dev/null 2>&1; then
 				export RPE_CI_THROTTLED=1
 			else
@@ -217,8 +221,10 @@ RPE_CPU_MIN_SLICE="${RPE_CPU_MIN_SLICE:-2}"
 #   slice  8 ->  ~56 threads              (high utilization, still heavy)
 #   slice  2 ->  ~14 threads              (cores genuinely left idle)
 #
-# @@MEASURED@@
-RPE_CPU_MAX_SLICE="${RPE_CPU_MAX_SLICE:-6}"
+# Hence 2, chosen against observed behavior rather than arithmetic on core count:
+# anything higher saturated this machine. Raise it for faster solo runs on a
+# box you are not sitting in front of.
+RPE_CPU_MAX_SLICE="${RPE_CPU_MAX_SLICE:-2}"
 RPE_CPU_SEM_DIR="${RPE_CPU_SEM_DIR:-$HOME/.cache/rpe-cpu-sem}"
 # Stale-claim age (seconds). A claim older than this whose PID is gone is
 # reaped. Generous: a legitimate full run can exceed an hour.
