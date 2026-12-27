@@ -149,7 +149,6 @@ fn a_server_without_images_leaves_the_window_unchanged() {
         assert!(h.query_by_label("Images").is_none());
         assert!(h.query_by_label("Add screenshot").is_none());
         assert!(h.query_by_label("Choose images…").is_none());
-        assert!(h.query_by_label_contains("Images you add").is_none());
         assert!(h.query_by_label_contains("your images").is_none());
     }
     assert_eq!(contents(&h), contents(&offline));
@@ -182,7 +181,6 @@ fn images_are_attached_previewed_removed_and_limited() {
     server.state.lock().unwrap().capabilities = Some((200, limits.to_string()));
     let mut h = ready(dir.path(), &server);
     h.get_by_label("Images");
-    h.get_by_label_contains("A screenshot can show photos and names.");
 
     let notes = dir.path().join("notes.png");
     std::fs::write(&notes, "not a picture").unwrap();

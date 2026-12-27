@@ -78,7 +78,7 @@ pub(super) fn metadata_row(ui: &mut egui::Ui, label: &str, value: &str) {
 pub(super) fn readonly_text(ui: &mut egui::Ui, value: &str, rows: usize) {
     let mut visible = value.to_owned();
     ui.add(
-        egui::TextEdit::multiline(&mut visible)
+        crate::v2::text_area(ui, &mut visible)
             .font(egui::TextStyle::Monospace)
             .desired_width(f32::INFINITY)
             .desired_rows(rows)

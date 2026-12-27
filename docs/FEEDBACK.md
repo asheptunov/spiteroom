@@ -22,6 +22,9 @@ stop at the last whole character that fits. The largest possible request is
 under the hosted limit of 256 KiB. The service deletes report content after 30
 days; its backups expire later.
 
+The window always says in one line what goes to the developer. The closed section
+**What gets shared** has the details and the exact text of the app log.
+
 ### Email address
 
 **Allow contacting me about this** is off for every new report. Turning it on
@@ -34,8 +37,8 @@ into a public issue. The hosted inbox cannot create issues itself.
 
 A problem can carry the newest part of `<data>/logs/app.log`, up to 16,384
 bytes, in the contract's `actual` field. It is on by default, can be turned off,
-and never goes with a suggestion. The person can read the exact text first. When
-a log is sent, `diagnostic_attachment` is `true` in the consent, although the
+and never goes with a suggestion. The person can read the exact text first, under
+**What gets shared**. When a log is sent, `diagnostic_attachment` is `true` in the consent, although the
 text is not an attachment.
 
 The first line adds the interface, window size and display scale. The log itself

@@ -48,7 +48,10 @@ pub(super) fn editor(app: &mut RpeApp, ui: &mut Ui) -> bool {
         app.overlays.rename.explain(&draft.src, draft.text, None);
         return false;
     }
-    let mut out = egui::TextEdit::singleline(&mut draft.text)
+    // No box to inset from: this one is a heading with a line under it.
+    #[expect(clippy::disallowed_methods, reason = "a field without a frame")]
+    let field = egui::TextEdit::singleline(&mut draft.text);
+    let mut out = field
         .font(egui::TextStyle::Heading)
         .id(key().with("field"))
         .frame(egui::Frame::NONE)

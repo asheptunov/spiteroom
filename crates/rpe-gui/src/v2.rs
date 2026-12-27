@@ -13,6 +13,9 @@ mod controls;
 #[path = "v2_section.rs"]
 mod sections;
 pub(crate) use sections::{help, section, section_action, setting_row, settle_scroll};
+#[path = "v2_field.rs"]
+mod fields;
+pub(crate) use fields::{field, text_area};
 #[path = "v2_info.rs"]
 mod help_marker;
 #[path = "v2_lenses.rs"]
@@ -37,14 +40,6 @@ pub(crate) fn scroll_inset(ui: &mut Ui) {
     ui.set_width((ui.available_width() - 15.).max(1.));
 }
 
-pub(crate) fn field<'a>(ui: &Ui, text: &'a mut dyn egui::TextBuffer) -> egui::TextEdit<'a> {
-    let field = egui::TextEdit::singleline(text);
-    if enabled(ui.ctx()) {
-        field.margin(egui::Margin::symmetric(16, 7))
-    } else {
-        field
-    }
-}
 /// A button that deletes something, outlined in red in New UI.
 pub(crate) fn destructive_button(ui: &Ui, label: &str) -> egui::Button<'static> {
     let button = egui::Button::new(destructive(ui, label));
