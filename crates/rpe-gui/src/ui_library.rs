@@ -38,6 +38,9 @@ impl RpeApp {
                         .on_hover_text(&self.status);
                 });
             });
+            if let Some((job, waiting)) = crate::ui_denoise_queue::current(self) {
+                ui.horizontal(|ui| crate::ui_denoise_queue::show(self, ui, &job, waiting));
+            }
         });
     }
 
