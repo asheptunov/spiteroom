@@ -1,7 +1,7 @@
+use std::net::IpAddr;
 use std::time::Duration;
 
-use thiserror::Error;
-use url::{Host, Url};
+use ureq::http::Uri;
 
 use crate::contract::{ApiError, Receipt, RouteClass};
 
@@ -19,20 +19,15 @@ pub fn resolve_endpoint(test_override: Option<&str>) -> String {
         .to_string()
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Error)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TransportError {
-    #[error("network request failed: {0}")]
     Network(String),
-    #[error("request timed out: {0}")]
     Timeout(String),
-    #[error("server returned HTTP {status}")]
     Http {
         status: u16,
         error: Option<ApiError>,
     },
-    #[error("server response was invalid: {0}")]
     InvalidResponse(String),
-    #[error("endpoint must use HTTPS (HTTP is allowed only for a loopback test server)")]
     InsecureEndpoint,
 }
 
@@ -68,8 +63,8 @@ impl RetryClassifier {
 
 #[derive(Debug, Clone)]
 pub struct UreqTransport {
-    endpoint: String,
-    agent: ureq::Agent,
+    pub(crate) endpoint: String,
+    pub(crate) agent: ureq::Agent,
 }
 
 impl UreqTransport {
@@ -79,8 +74,7 @@ impl UreqTransport {
 
     pub fn new(endpoint: impl Into<String>, timeout: Duration) -> Result<Self, TransportError> {
         let endpoint = endpoint.into().trim_end_matches('/').to_string();
-        let parsed = Url::parse(&endpoint).map_err(|_| TransportError::InsecureEndpoint)?;
-        validate_endpoint(&parsed)?;
+        validate_endpoint(&endpoint)?;
         let config = ureq::Agent::config_builder()
             .timeout_global(Some(timeout))
             .http_status_as_error(false)
@@ -133,7 +127,7 @@ fn parse_success_response(endpoint: &str, body: &[u8]) -> Result<Receipt, Transp
     parsed.map_err(|error| TransportError::InvalidResponse(error.to_string()))
 }
 
-fn map_ureq_error(error: ureq::Error) -> TransportError {
+pub(crate) fn map_ureq_error(error: ureq::Error) -> TransportError {
     let message = error.to_string();
     if message.to_ascii_lowercase().contains("timed out")
         || message.to_ascii_lowercase().contains("timeout")
@@ -144,36 +138,62 @@ fn map_ureq_error(error: ureq::Error) -> TransportError {
     }
 }
 
-fn validate_endpoint(endpoint: &Url) -> Result<(), TransportError> {
-    if !endpoint.username().is_empty()
-        || endpoint.password().is_some()
-        || endpoint.query().is_some()
-        || endpoint.fragment().is_some()
-    {
+/// HTTPS, or HTTP to this computer, with no user name, query or fragment.
+/// Parsed by the same URI type that the HTTP client uses to connect.
+fn validate_endpoint(endpoint: &str) -> Result<(), TransportError> {
+    let uri: Uri = endpoint
+        .parse()
+        .map_err(|_| TransportError::InsecureEndpoint)?;
+    let authority = uri.authority().ok_or(TransportError::InsecureEndpoint)?;
+    if endpoint.contains(['?', '#']) || authority.as_str().contains('@') {
         return Err(TransportError::InsecureEndpoint);
     }
-
-    let host = endpoint.host().ok_or(TransportError::InsecureEndpoint)?;
-    let allowed = match endpoint.scheme() {
-        "https" => true,
-        "http" => match host {
-            Host::Domain(domain) => domain.eq_ignore_ascii_case("localhost"),
-            Host::Ipv4(address) => address.is_loopback(),
-            Host::Ipv6(address) => address.is_loopback(),
-        },
-        _ => false,
-    };
-    if allowed {
-        Ok(())
-    } else {
-        Err(TransportError::InsecureEndpoint)
+    let host = authority
+        .host()
+        .trim_start_matches('[')
+        .trim_end_matches(']');
+    let loopback = host.eq_ignore_ascii_case("localhost")
+        || host
+            .parse::<IpAddr>()
+            .is_ok_and(|address| address.is_loopback());
+    match uri.scheme_str() {
+        Some("https") if !host.is_empty() => Ok(()),
+        Some("http") if loopback => Ok(()),
+        _ => Err(TransportError::InsecureEndpoint),
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{parse_success_response, HOSTED_ENDPOINT};
+    use super::{parse_success_response, validate_endpoint, HOSTED_ENDPOINT};
     use crate::Receipt;
+
+    #[test]
+    fn only_https_or_this_computer_is_an_endpoint() {
+        for good in [
+            "https://example.test",
+            "https://example.test/base",
+            "http://localhost:8080",
+            "http://127.0.0.1:8080",
+            "http://[::1]:8080",
+        ] {
+            assert!(validate_endpoint(good).is_ok(), "{good}");
+        }
+        for bad in [
+            "http://example.test",
+            "http://localhost.example.test",
+            "http://127.0.0.1@example.test",
+            "https://user:secret@example.test",
+            "https://example.test?query=1",
+            "https://example.test/#fragment",
+            "ftp://127.0.0.1",
+            "example.test",
+            "https://",
+            "",
+        ] {
+            assert!(validate_endpoint(bad).is_err(), "{bad}");
+        }
+    }
 
     const LEGACY_RECEIPT: &[u8] = br#"{
         "schema_version":"1",

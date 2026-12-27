@@ -7,6 +7,10 @@ use chrono::Utc;
 use egui::Context;
 use rpe_intake::SubmissionId;
 
+#[path = "feedback_images.rs"]
+mod images;
+#[path = "feedback_images_window.rs"]
+mod images_window;
 #[path = "feedback_log.rs"]
 mod log;
 #[path = "feedback_report.rs"]
@@ -18,8 +22,9 @@ mod worker;
 
 pub(crate) use window::{classic_menu_items, menu_item, settings_row};
 
+use images::Images;
 use report::Draft;
-use worker::{Event, Worker};
+use worker::{Event, Returned, Worker};
 
 struct Config {
     data_dir: PathBuf,
@@ -34,7 +39,8 @@ enum Phase {
     Sending(SubmissionId),
     /// Saved on this computer and waiting for another attempt.
     Saved(SubmissionId),
-    Sent(String),
+    /// The receipt ID, unless the server's answer was lost.
+    Sent(Option<String>),
 }
 
 #[derive(Default)]
@@ -57,8 +63,9 @@ pub(crate) struct FeedbackFlow {
     /// An earlier report that has since gone out.
     delivered: Option<String>,
     /// Reports the server refused, with the reason, still saved on disk.
-    refused: Vec<(SubmissionId, String)>,
+    refused: Vec<(SubmissionId, String, Option<Box<Returned>>)>,
     waiting: HashSet<SubmissionId>,
+    images: Images,
 }
 
 impl FeedbackFlow {
@@ -112,6 +119,7 @@ impl FeedbackFlow {
     fn close(&mut self) {
         self.open = false;
         self.delivered = None;
+        self.images.closed();
         if matches!(self.phase, Phase::Saved(_) | Phase::Sent(_)) {
             self.start_over();
         }
@@ -128,6 +136,17 @@ impl FeedbackFlow {
         self.delivered = None;
         self.focus = true;
         self.log_read = false;
+        self.drop_images();
+    }
+
+    /// Frees the pictures and their textures. What the server takes, and the
+    /// opening it was asked in, stay.
+    fn drop_images(&mut self) {
+        self.images.take_back(Vec::new());
+        self.images.errors.clear();
+        self.images.focus = None;
+        self.images.text_arrived = false;
+        self.images.news = None;
     }
 
     /// Why Send is unavailable.
@@ -138,6 +157,7 @@ impl FeedbackFlow {
                 "This copy of Spiteroom has no build ID, so it can't send feedback. \
                  Install the latest release and try again.",
             ),
+            Some(_) if self.images.busy() => Some("Adding images…"),
             Some(_) => self.draft.missing(),
         }
     }
@@ -148,10 +168,14 @@ impl FeedbackFlow {
             return;
         }
         let Some(config) = &self.config else { return };
-        let submission = self
+        let mut submission = self
             .draft
             .submission(&config.build_sha, self.log.as_deref());
-        match worker::spool(&config.data_dir).enqueue(&submission, Utc::now()) {
+        let pictures = self.images.prepared();
+        if !pictures.is_empty() {
+            submission.consent.disclosure_version = report::IMAGE_DISCLOSURE.into();
+        }
+        match worker::save(&config.data_dir, &config.endpoint, &submission, &pictures) {
             Ok(id) => {
                 self.phase = Phase::Sending(id);
                 self.notice = None;
@@ -189,10 +213,21 @@ impl FeedbackFlow {
                 }
             }
         }
+        self.images.poll();
         if self.open {
             self.take_back_refused();
             self.read_log(ctx);
-            window::show(self, ctx);
+            if let Some(config) = &self.config {
+                if report::usable_build(&config.build_sha) {
+                    self.images.ask(&config.endpoint, ctx);
+                }
+            }
+            if self.images.capturing(ctx) {
+                window::hidden(ctx);
+            } else {
+                window::show(self, ctx);
+                self.images.answer(ctx);
+            }
         }
     }
 
@@ -203,27 +238,44 @@ impl FeedbackFlow {
             _ => None,
         };
         match event {
-            Event::Delivered(id, receipt) => {
+            Event::Delivered(id, receipt, pictures) => {
                 self.waiting.remove(&id);
-                let news = format!("Feedback sent. Receipt ID: {receipt}");
+                let arrived = pictures.map(|(sent, total)| images_window::arrival(sent, total));
+                let mut news = match &receipt {
+                    Some(receipt) => format!("Feedback sent. Receipt ID: {receipt}"),
+                    None => "Feedback sent.".into(),
+                };
+                if let Some(arrived) = &arrived {
+                    let end = if receipt.is_some() { "." } else { "" };
+                    news = format!("{news}{end} {arrived}");
+                }
                 if current == Some(id) {
                     self.phase = Phase::Sent(receipt);
                     self.notice = None;
+                    self.drop_images();
+                    self.images.news = arrived;
                 } else {
                     self.delivered = Some(news.clone());
                 }
                 Some(news)
             }
-            Event::Waiting(id) => {
+            Event::Waiting(id, text_arrived) => {
                 let first = self.waiting.insert(id);
                 if current == Some(id) {
                     self.phase = Phase::Saved(id);
+                    self.images.text_arrived = text_arrived;
                 }
-                first.then(|| "Feedback saved. Spiteroom will try to send it again.".into())
+                first.then(|| {
+                    if text_arrived {
+                        "Feedback sent. Some images are still waiting to send.".into()
+                    } else {
+                        "Feedback saved. Spiteroom will try to send it again.".into()
+                    }
+                })
             }
-            Event::Refused(id, reason) => {
+            Event::Refused(id, reason, returned) => {
                 self.waiting.remove(&id);
-                self.refused.push((id, reason));
+                self.refused.push((id, reason, returned));
                 if current == Some(id) {
                     self.phase = Phase::Editing;
                 }
@@ -249,19 +301,26 @@ impl FeedbackFlow {
         }
     }
 
-    /// Put a refused report's text back in the form, unless something else is
-    /// being written there. It stays saved until then.
+    /// Put a refused report back in the form, unless something else is being
+    /// written there. It stays saved until then.
     fn take_back_refused(&mut self) {
         let Some(config) = &self.config else { return };
         if self.phase != Phase::Editing {
             return;
         }
         let store = worker::spool(&config.data_dir);
-        let found = self.refused.iter().position(|(id, _)| {
-            let saved = store.submission(*id, Utc::now()).ok().flatten();
-            let saved = saved.and_then(|s| Draft::from_payload(&s.payload));
+        let empty = self.draft.is_empty() && self.images.pictures.is_empty();
+        let found = self.refused.iter().position(|(id, _, returned)| {
+            let saved = match returned {
+                Some(returned) => Some(returned.draft.clone()),
+                None => store
+                    .submission(*id, Utc::now())
+                    .ok()
+                    .flatten()
+                    .and_then(|s| Draft::from_payload(&s.payload)),
+            };
             saved.is_some_and(|saved| {
-                let fits = self.draft.is_empty() || self.draft.same_report(&saved);
+                let fits = empty || self.draft.same_report(&saved);
                 if fits {
                     self.draft = saved;
                 }
@@ -269,11 +328,21 @@ impl FeedbackFlow {
             })
         });
         let Some(found) = found else { return };
-        let (id, reason) = self.refused.remove(found);
+        let (id, reason, returned) = self.refused.remove(found);
         self.notice = Some(format!(
             "Your feedback wasn't sent. The server refused it: {reason}."
         ));
-        if let Err(error) = store.delete(id) {
+        let removed = match returned {
+            Some(returned) => {
+                // Pictures still in the form are the ones that were sent.
+                if self.images.pictures.is_empty() {
+                    self.images.take_back(returned.pictures);
+                }
+                worker::image_spool(&config.data_dir).delete(id)
+            }
+            None => store.delete(id),
+        };
+        if let Err(error) = removed {
             self.notice = Some(format!("Couldn't remove the saved copy: {error}"));
         }
     }
@@ -286,6 +355,9 @@ pub(crate) fn shortcut(app: &mut crate::RpeApp, action: crate::keymap::Action) {
     }
 }
 
+#[cfg(test)]
+#[path = "feedback_images_tests.rs"]
+mod images_tests;
 #[cfg(test)]
 #[path = "feedback_tests.rs"]
 mod tests;

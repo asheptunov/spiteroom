@@ -93,6 +93,33 @@ pub fn pick_file() -> Option<PathBuf> {
         .pick_file()
 }
 
+/// Choose JPEG or PNG files to send with feedback.
+#[cfg(not(target_os = "linux"))]
+#[cfg_attr(test, allow(dead_code))]
+pub fn pick_images() -> Vec<PathBuf> {
+    rfd::FileDialog::new()
+        .set_title("Choose images")
+        .add_filter("JPEG or PNG image", &["jpg", "jpeg", "png"])
+        .pick_files()
+        .unwrap_or_default()
+}
+
+#[cfg(target_os = "linux")]
+#[cfg_attr(test, allow(dead_code))]
+pub fn pick_images() -> Vec<PathBuf> {
+    zenity_path(&[
+        "--file-selection",
+        "--multiple",
+        "--separator=\n",
+        "--title=Choose images",
+        "--file-filter=JPEG or PNG image | *.jpg *.jpeg *.png *.JPG *.JPEG *.PNG",
+    ])
+    .map_or_else(Vec::new, |paths| {
+        let paths = paths.to_string_lossy().into_owned();
+        paths.lines().map(PathBuf::from).collect()
+    })
+}
+
 #[cfg(not(target_os = "linux"))]
 pub fn pick_camera_profile() -> Option<PathBuf> {
     rfd::FileDialog::new()

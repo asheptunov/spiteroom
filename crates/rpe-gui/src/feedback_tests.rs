@@ -22,14 +22,14 @@ const ACCEPT: u8 = 0;
 const DOWN: u8 = 1;
 const REFUSE: u8 = 2;
 
-struct Server {
+pub(super) struct Server {
     url: String,
     mode: Arc<AtomicU8>,
     requests: Arc<Mutex<Vec<Vec<u8>>>>,
 }
 
 impl Server {
-    fn start(mode: u8) -> Self {
+    pub(super) fn start(mode: u8) -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let url = format!("http://{}", listener.local_addr().unwrap());
         let mode = Arc::new(AtomicU8::new(mode));
@@ -54,6 +54,8 @@ impl Server {
                     continue;
                 }
                 let (status, reply) = match now.load(Ordering::SeqCst) {
+                    // Asked whether images are taken. This server takes none.
+                    _ if body.is_empty() => ("404 Not Found", Vec::new()),
                     DOWN => continue,
                     REFUSE => ("400 Bad Request", Vec::new()),
                     _ => {
@@ -103,13 +105,13 @@ fn receipt(body: &[u8]) -> Vec<u8> {
     .unwrap()
 }
 
-type Window = Harness<'static, FeedbackFlow>;
+pub(super) type Window = Harness<'static, FeedbackFlow>;
 
 fn flow(dir: &std::path::Path, server: &Server) -> FeedbackFlow {
     FeedbackFlow::new(dir.to_owned(), server.url.clone(), SHA.into())
 }
 
-fn window(flow: FeedbackFlow) -> Window {
+pub(super) fn window(flow: FeedbackFlow) -> Window {
     let mut h = Harness::new_ui_state(
         |ui, flow: &mut FeedbackFlow| flow.ui(ui.ctx(), &mut String::new()),
         flow,
@@ -119,24 +121,24 @@ fn window(flow: FeedbackFlow) -> Window {
     h
 }
 
-fn opened(mut flow: FeedbackFlow) -> Window {
+pub(super) fn opened(mut flow: FeedbackFlow) -> Window {
     flow.open();
     window(flow)
 }
 
-fn fill(h: &mut Window, title: &str, description: &str) {
+pub(super) fn fill(h: &mut Window, title: &str, description: &str) {
     h.state_mut().draft.title = title.into();
     h.state_mut().draft.description = description.into();
     h.run_steps(3);
 }
 
-fn press(h: &mut Window, label: &str) {
+pub(super) fn press(h: &mut Window, label: &str) {
     h.get_by_label(label).click();
     h.run_steps(3);
 }
 
 /// Step until the background work has got there.
-fn until(h: &mut Window, what: &str, done: impl Fn(&FeedbackFlow) -> bool) {
+pub(super) fn until(h: &mut Window, what: &str, done: impl Fn(&FeedbackFlow) -> bool) {
     let end = Instant::now() + Duration::from_secs(20);
     while !done(h.state()) {
         let f = h.state();
@@ -161,7 +163,7 @@ fn saved(dir: &std::path::Path) -> usize {
 }
 
 fn sent(flow: &FeedbackFlow) -> bool {
-    flow.phase == Phase::Sent(RECEIPT.into())
+    flow.phase == Phase::Sent(Some(RECEIPT.into()))
 }
 
 #[test]
@@ -603,7 +605,7 @@ fn a_test_build_never_has_the_real_address() {
 }
 
 /// The whole app, with feedback pointed at `server`.
-fn app(preview: bool, dir: &std::path::Path, server: &Server) -> App {
+pub(super) fn app(preview: bool, dir: &std::path::Path, server: &Server) -> App {
     let (app, _) = crate::smoke_helpers::app_with_photos(1);
     let mut h = app_harness::launch(app, preview);
     if preview {
@@ -614,7 +616,7 @@ fn app(preview: bool, dir: &std::path::Path, server: &Server) -> App {
     h
 }
 
-fn is_open(h: &App) -> bool {
+pub(super) fn is_open(h: &App) -> bool {
     h.query_by_label("What gets shared").is_some()
 }
 
@@ -644,7 +646,7 @@ fn both_interfaces_open_it_from_the_file_menu_and_from_settings() {
 }
 
 /// Press Tab until the control with this label has the keyboard.
-fn tab_to(h: &mut App, label: &str) {
+pub(super) fn tab_to(h: &mut App, label: &str) {
     for _ in 0..300 {
         app_harness::press(h, Key::Tab);
         let found = h
@@ -657,7 +659,7 @@ fn tab_to(h: &mut App, label: &str) {
     panic!("Tab never reached {label:?}");
 }
 
-fn type_text(h: &mut App, text: &str) {
+pub(super) fn type_text(h: &mut App, text: &str) {
     h.event(Event::Text(text.into()));
     app_harness::settle(h);
 }
