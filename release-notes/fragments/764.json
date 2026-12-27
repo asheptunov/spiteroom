@@ -5,5 +5,5 @@
   "area": "Library",
   "surface": "app",
   "platforms": ["all"],
-  "summary": "Send a problem or an idea from the File menu or Settings, and see exactly what gets shared before you send it."
+  "summary": "Report a problem or make a suggestion from the File menu, and choose whether to include the app log or your email address."
 }

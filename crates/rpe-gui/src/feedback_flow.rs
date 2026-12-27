@@ -7,6 +7,8 @@ use chrono::Utc;
 use egui::Context;
 use rpe_intake::SubmissionId;
 
+#[path = "feedback_log.rs"]
+mod log;
 #[path = "feedback_report.rs"]
 mod report;
 #[path = "feedback_window.rs"]
@@ -14,7 +16,7 @@ mod window;
 #[path = "feedback_worker.rs"]
 mod worker;
 
-pub(crate) use window::{button, classic_menu_items, menu_item, settings_row};
+pub(crate) use window::{classic_menu_items, menu_item, settings_row};
 
 use report::Draft;
 use worker::{Event, Worker};
@@ -43,8 +45,12 @@ pub(crate) struct FeedbackFlow {
     /// Put the keyboard in the title on the next frame.
     focus: bool,
     draft: Draft,
-    /// Text that did not fit the title, the description.
-    full: [bool; 2],
+    /// Text that did not fit the title, the description, the email address.
+    full: [bool; 3],
+    /// The part of the app log that can go with a problem, as shown.
+    log: Option<String>,
+    log_read: bool,
+    log_shown: bool,
     phase: Phase,
     /// Something the person should read in the window.
     notice: Option<String>,
@@ -84,6 +90,22 @@ impl FeedbackFlow {
     pub(crate) fn open(&mut self) {
         self.open = true;
         self.focus = true;
+        self.log_read = false;
+    }
+
+    /// Read the log once each time the window opens, so that what is shown is
+    /// what gets sent.
+    fn read_log(&mut self, ctx: &Context) {
+        if !std::mem::replace(&mut self.log_read, true) {
+            self.log = self.config.as_ref().and_then(|config| {
+                log::excerpt(
+                    &crate::logging::log_file(&config.data_dir.join("logs")),
+                    &log::about(ctx),
+                    &super::redaction_context(),
+                    report::LOG_BYTES,
+                )
+            });
+        }
     }
 
     /// Closing keeps a draft. A finished report gives way to a new one.
@@ -101,10 +123,11 @@ impl FeedbackFlow {
             kind: self.draft.kind,
             ..Draft::default()
         };
-        self.full = [false; 2];
+        self.full = [false; 3];
         self.notice = None;
         self.delivered = None;
         self.focus = true;
+        self.log_read = false;
     }
 
     /// Why Send is unavailable.
@@ -125,7 +148,9 @@ impl FeedbackFlow {
             return;
         }
         let Some(config) = &self.config else { return };
-        let submission = self.draft.submission(&config.build_sha);
+        let submission = self
+            .draft
+            .submission(&config.build_sha, self.log.as_deref());
         match worker::spool(&config.data_dir).enqueue(&submission, Utc::now()) {
             Ok(id) => {
                 self.phase = Phase::Sending(id);
@@ -166,6 +191,7 @@ impl FeedbackFlow {
         }
         if self.open {
             self.take_back_refused();
+            self.read_log(ctx);
             window::show(self, ctx);
         }
     }

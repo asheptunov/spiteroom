@@ -36,7 +36,7 @@ const SCREENS: &[&str] = &[
     "interface settings",
     "keybinding settings",
     "update settings",
-    "developer settings",
+    "support settings",
     "reset keybindings",
     "catalog settings",
     "about",
@@ -103,7 +103,7 @@ fn open(screen: &str, preview: bool) -> App {
         "interface settings" => settings(app, SettingsTab::Interface),
         "keybinding settings" => settings(app, SettingsTab::Keybindings),
         "update settings" => settings(app, SettingsTab::Updates),
-        "developer settings" => settings(app, SettingsTab::Developer),
+        "support settings" => settings(app, SettingsTab::Support),
         "reset keybindings" => {
             settings(app, SettingsTab::Keybindings);
             app.overlays.settings.as_mut().unwrap().confirm = Some(SettingsConfirm::ResetDefaults);

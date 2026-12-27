@@ -45,7 +45,7 @@ impl RpeApp {
                         (SettingsTab::Interface, "Interface"),
                         (SettingsTab::Keybindings, "Keybindings"),
                         (SettingsTab::Updates, "Updates"),
-                        (SettingsTab::Developer, "Developer"),
+                        (SettingsTab::Support, "Support"),
                     ] {
                         ui.selectable_value(&mut overlay.tab, tab, label);
                     }
@@ -70,7 +70,7 @@ impl RpeApp {
                             SettingsTab::Interface => "Interface",
                             SettingsTab::Catalog => "Catalog",
                             SettingsTab::Updates => "Updates",
-                            SettingsTab::Developer => "Developer",
+                            SettingsTab::Support => "Support",
                             SettingsTab::Keybindings => "Keyboard",
                         })
                         .size(26.)
@@ -92,13 +92,6 @@ impl RpeApp {
                             });
                         }
                         scrolling::controls(ui, &mut overlay);
-                        if gallery {
-                            full::heading(ui, "Help");
-                            crate::diagnostics::feedback::settings_row(
-                                &mut self.support_flow.feedback,
-                                ui,
-                            );
-                        }
                     }
                     SettingsTab::Catalog => self.catalog_preferences(ui),
                     SettingsTab::Keybindings => full::keyboard(ui, &mut overlay, binding_width),
@@ -166,24 +159,27 @@ impl RpeApp {
                         }
                     }
 
-                    SettingsTab::Developer => {
-                        if gallery {
-                            ui.horizontal(|ui| {
-                                ui.label("Diagnostic bundles");
-                                diagnostics = full::action(ui, true, "Export Diagnostic Bundle…");
-                            });
-                        }
+                    SettingsTab::Support => {
+                        full::heading(ui, "Feedback");
+                        crate::diagnostics::feedback::settings_row(
+                            &mut self.support_flow.feedback,
+                            ui,
+                        );
+                        ui.add_space(18.);
+                        full::heading(ui, "Diagnostics");
+                        ui.horizontal(|ui| {
+                            ui.label("Diagnostic bundle");
+                            diagnostics = full::action(ui, true, "Export Diagnostic Bundle…");
+                        });
                         let mut show_debug = debug_overlay;
                         if v2::toggle(ui, &mut show_debug, "Show debug overlay").changed() {
                             toggle_debug = Some(show_debug);
                         }
-                        if gallery {
-                            full::crash_reports(
-                                ui,
-                                &mut self.support_flow.panic_recovery,
-                                &mut overlay.error,
-                            );
-                        }
+                        full::crash_reports(
+                            ui,
+                            &mut self.support_flow.panic_recovery,
+                            &mut overlay.error,
+                        );
                     }
                 }
             };
@@ -220,10 +216,6 @@ impl RpeApp {
                     && ui.button(v2::destructive(ui, "Reset Defaults")).clicked()
                 {
                     reset = true;
-                }
-                // New UI has it under Interface > Help. Here every section offers it.
-                if !gallery {
-                    crate::diagnostics::feedback::button(&mut self.support_flow.feedback, ui);
                 }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if ui_import_overlay::dialog::cancel(ui) {
