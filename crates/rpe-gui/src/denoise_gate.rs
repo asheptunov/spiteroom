@@ -14,6 +14,8 @@ const IDLE: Duration = Duration::from_secs(120);
 
 #[derive(Default)]
 pub(crate) struct DenoiseGate {
+    #[cfg(feature = "stress-harness")]
+    pub runs: std::sync::atomic::AtomicUsize,
     pub plates: crate::denoise_reuse::Plates,
     busy: AtomicBool,
     watched: AtomicBool,

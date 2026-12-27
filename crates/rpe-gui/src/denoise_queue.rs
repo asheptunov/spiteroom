@@ -127,7 +127,7 @@ impl State {
 }
 
 #[derive(Default)]
-pub(crate) struct Queue(Arc<Mutex<State>>);
+pub(crate) struct Queue(Arc<Mutex<State>>, Arc<crate::denoise_reuse::Session>);
 
 impl Drop for Queue {
     fn drop(&mut self) {
@@ -138,6 +138,9 @@ impl Drop for Queue {
 }
 
 impl Queue {
+    pub fn session(&self) -> &Arc<crate::denoise_reuse::Session> {
+        &self.1
+    }
     pub fn current(&self) -> Option<(Ticket, usize)> {
         let state = self.0.lock().unwrap();
         Some((state.active.clone()?, state.pending.len()))
