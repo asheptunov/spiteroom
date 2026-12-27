@@ -65,16 +65,28 @@ switch ($Command) {
             $at = $at.AddHours(1)
         }
 
-        $powerShell = Join-Path $PSHOME "powershell.exe"
-        $quotedScript = [char]34 + $PSCommandPath + [char]34
-        $arguments = "-NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File $quotedScript run"
-        $action = New-ScheduledTaskAction -Execute $powerShell -Argument $arguments
+        $hiddenPyw = Join-Path $PSScriptRoot "reap-lanes-hidden.pyw"
+        $pythonw = Get-Command pythonw.exe -All -ErrorAction SilentlyContinue |
+            Where-Object { $_.Source -and $_.Source -notlike "*WindowsApps*" } |
+            Select-Object -First 1 -ExpandProperty Source
+
+        if ($pythonw -and (Test-Path -LiteralPath $hiddenPyw -PathType Leaf)) {
+            $quotedPyw = [char]34 + $hiddenPyw + [char]34
+            $action = New-ScheduledTaskAction -Execute $pythonw -Argument $quotedPyw
+            $modeNote = "GUI-subsystem pythonw.exe (no console window)"
+        } else {
+            $powerShell = Join-Path $PSHOME "powershell.exe"
+            $quotedScript = [char]34 + $PSCommandPath + [char]34
+            $arguments = "-NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File $quotedScript run"
+            $action = New-ScheduledTaskAction -Execute $powerShell -Argument $arguments
+            $modeNote = "hidden-window PowerShell fallback"
+        }
         $trigger = New-ScheduledTaskTrigger -Once -At $at -RepetitionInterval (New-TimeSpan -Hours 1) -RepetitionDuration (New-TimeSpan -Days 3650)
         $principal = New-ScheduledTaskPrincipal -UserId ([Security.Principal.WindowsIdentity]::GetCurrent().Name) -LogonType Interactive -RunLevel Limited
         $settings = New-ScheduledTaskSettingsSet -StartWhenAvailable -MultipleInstances IgnoreNew -ExecutionTimeLimit (New-TimeSpan -Minutes 30) -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
 
         Register-ScheduledTask -TaskName $TaskName -Description "Safely reap completed RPE lanes hourly at :47 without opening a console window" -Action $action -Trigger $trigger -Principal $principal -Settings $settings -Force | Out-Null
-        Write-Output "installed hidden-window hourly task at minute :47"
+        Write-Output "installed hourly task at minute :47 via $modeNote"
         exit 0
     }
     "status" {
@@ -89,7 +101,7 @@ switch ($Command) {
             LastTaskResult = [int64]$info.LastTaskResult
             LastRunTime = $info.LastRunTime
             NextRunTime = $info.NextRunTime
-            HiddenWindow = $task.Actions.Arguments -match '(^| )-WindowStyle Hidden( |$)'
+            HiddenWindow = ($task.Actions.Execute -match 'pythonw\.exe$') -or ($task.Actions.Arguments -match '(^| )-WindowStyle Hidden( |$)')
         }
         exit 0
     }

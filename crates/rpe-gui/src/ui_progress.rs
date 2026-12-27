@@ -39,7 +39,8 @@ pub(crate) fn show(app: &mut RpeApp, ctx: &Context) {
     } else {
         DenoiseStatus::Off
     };
-    let ai = denoise_preview::running(&status);
+    let current = crate::ui_denoise_queue::current(app);
+    let ai = current.is_some() || denoise_preview::running(&status);
     let key = egui::Id::new("compact import progress");
     if import.is_none() {
         ctx.data_mut(|d| d.remove::<bool>(key));
@@ -79,7 +80,9 @@ pub(crate) fn show(app: &mut RpeApp, ctx: &Context) {
                             }
                         });
                     }
-                    if ai {
+                    if let Some((job, waiting)) = &current {
+                        crate::ui_denoise_queue::show(app, ui, job, *waiting);
+                    } else if ai {
                         ui.push_id("noise reduction", |ui| {
                             let downloading = matches!(status, DenoiseStatus::Downloading { .. });
                             ui.label(if downloading {

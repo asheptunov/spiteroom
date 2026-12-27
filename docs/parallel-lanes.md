@@ -54,14 +54,31 @@ local convenience workflow, not a required gate, and is skippable with
 `RPE_DISK_CHECK=0`.
 
 Create the worktree under `.claude/worktrees/<name>`, then **immediately** write
-a worktree-local cargo config so it doesn't share the main target-dir:
+a worktree-local cargo config pointing `target-dir` at `~/.cache/rpe-target-<lane>`
+(matching the `rpe-target-*` prefix so `scripts/reap-lanes.sh` automatically
+reclaims the cache when the lane finishes):
 
 ```powershell
+# Windows (PowerShell)
 $lane = "issue-NN"   # short slug, e.g. issue-39-slider-calibration
+$target = "$($HOME -replace '\\','/')/.cache/rpe-target-$lane"
 git worktree add ".claude/worktrees/$lane" -b "feat/$lane"
 New-Item -ItemType Directory -Force ".claude/worktrees/$lane/.cargo"
 Set-Content ".claude/worktrees/$lane/.cargo/config.toml" `
-  "[build]`nrustc-wrapper = `"sccache`"`ntarget-dir = `"C:/Users/andri/.cache/rpe-target-$lane`"`njobs = 6"
+  "[build]`nrustc-wrapper = `"sccache`"`ntarget-dir = `"$target`"`njobs = 6"
+```
+
+```bash
+# macOS / Linux
+lane="issue-NN"
+git worktree add ".claude/worktrees/$lane" -b "feat/$lane"
+mkdir -p ".claude/worktrees/$lane/.cargo"
+cat > ".claude/worktrees/$lane/.cargo/config.toml" <<EOF
+[build]
+rustc-wrapper = "sccache"
+target-dir = "$HOME/.cache/rpe-target-$lane"
+jobs = 6
+EOF
 ```
 
 Use the repo's `feat/issue-NN-…` / `fix/issue-NN-…` branch convention. (Claude
@@ -177,8 +194,20 @@ From the main checkout:
 $lane = "issue-NN"
 git worktree remove ".claude/worktrees/$lane"
 git branch -d "feat/$lane"
-Remove-Item -Recurse -Force "C:/Users/andri/.cache/rpe-target-$lane"   # optional, reclaim disk
+Remove-Item -Recurse -Force "$HOME/.cache/rpe-target-$lane"   # optional, reclaim disk
 ```
+
+### Automatic hourly lane reaper (opt-in)
+
+Install the hourly `:47` scheduler once per machine:
+
+* **Windows:** `powershell -NoProfile -ExecutionPolicy Bypass -File scripts/reap-lanes-windows.ps1 install`
+* **macOS:** `bash scripts/reap-lanes-macos.sh install`
+* **Linux / WSL:** `bash scripts/reap-lanes-linux.sh install`
+
+For superseded/squashed lanes whose GitHub issue is already closed, run an
+explicit pass: `bash scripts/reap-lanes.sh --issue-proof` (archives any
+uncommitted diff under `~/scratch/rpe-lane-archive/` before removing).
 
 ## Notes
 

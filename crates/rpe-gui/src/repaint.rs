@@ -45,6 +45,9 @@ pub(crate) fn pump(app: &mut RpeApp, ctx: &egui::Context, gallery: bool) {
     let news = crate::overlays::notices::track(app, ctx);
     crate::input_owner::finish_frame(app, ctx);
     crate::v2_focus::finish_frame(ctx);
+    if crate::ui_denoise_queue::current(app).is_some() {
+        ctx.request_repaint_after(std::time::Duration::from_millis(100));
+    }
     let now_busy = busy(app);
     ctx.data_mut(|d| d.insert_temp(last, now_busy));
     // Cells queue their thumbnails as they are drawn, after this frame's dispatch.
