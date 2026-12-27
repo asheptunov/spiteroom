@@ -112,8 +112,9 @@ keeps the display curve and roll-off described above. In order, V2.1:
 2. Subtracts a black level measured from the darkest 1% of the whole photo,
    with a small red and blue offset at high ISO. Every crop, zoom level and
    export uses the same value, and it scales with Exposure.
-3. Applies the profile's look table, then the creative look's table at 0.78
-   of scene brightness.
+3. Applies the profile's look table, then the creative look's table. The
+   creative table is read at 0.79 of scene brightness in shadows and midtones,
+   falling to 0.52 in highlights.
 4. Maps the lightest and darkest channels through one fitted curve and places
    the middle one between them, in linear light for dark colors and encoded
    light for bright ones.

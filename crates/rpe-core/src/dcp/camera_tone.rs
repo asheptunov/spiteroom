@@ -26,8 +26,13 @@ const ENCODED: [f32; 7] = [
     0.11700, 0.12462, 0.17422, 0.26575, 0.72229, 0.90240, 0.88571,
 ];
 
-/// Lightroom reads creative look tables this much below scene brightness.
-const LOOK_SCALE: f32 = 0.7846;
+/// Lightroom reads creative look tables below scene brightness, and in bright
+/// areas further below, as if highlights were rolled off first. One factor for
+/// all light turned bright oranges yellow. Fitted to its Adobe Color renderings
+/// of 13 photos and checked on photos left out of the fit.
+fn look_scale(light: f32) -> f32 {
+    0.521 + (0.793 - 0.521) / (1. + (light / 0.44).powi(4))
+}
 
 /// Entries by the fourth root of scene light, which spends them on shadows.
 const SIZE: usize = 2048;
@@ -59,7 +64,17 @@ pub(crate) struct CameraTone {
     black: [f32; 3],
     /// Encoded and linear output for each entry.
     curve: Vec<[f32; 2]>,
+    /// [`look_scale`] for each entry of the curve.
+    look_scale: Vec<f32>,
     encoded: [f32; 256],
+}
+
+/// The entry below `light`, and the distance to the next one.
+#[inline]
+fn position(light: f32) -> (usize, f32) {
+    let at = light.max(0.).sqrt().sqrt() * ((SIZE - 1) as f32 / TOP);
+    let i = (at as usize).min(SIZE - 2);
+    (i, (at - i as f32).min(1.))
 }
 
 impl CameraTone {
@@ -68,14 +83,16 @@ impl CameraTone {
     pub(crate) fn new(black: [f32; 3], finish: impl Fn(f32) -> f32) -> Self {
         let base = MonotoneSpline::new(&STOPS, &OUTPUT);
         let share = MonotoneSpline::new(&LEVELS, &ENCODED);
+        let light = |i: usize| (TOP * i as f32 / (SIZE - 1) as f32).powi(4);
         let curve = (0..SIZE).map(|i| {
-            let light = (TOP * i as f32 / (SIZE - 1) as f32).powi(4);
+            let light = light(i);
             let encoded = finish(base.eval(light.max(1e-6).log2()).clamp(0., 1.)).clamp(0., 1.);
             [encoded, srgb_linearize(encoded)]
         });
         Self {
             black,
             curve: curve.collect(),
+            look_scale: (0..SIZE).map(|i| look_scale(light(i))).collect(),
             encoded: std::array::from_fn(|i| share.eval(i as f32 / 255.).clamp(0., 1.)),
         }
     }
@@ -97,17 +114,18 @@ impl CameraTone {
     ) -> [f32; 3] {
         let look = profile.extended_look(self.subtract_black(exposed, exposure));
         creative.map_or(look, |table| {
+            let (i, t) = position(look.into_iter().fold(0., f32::max));
+            let (a, b) = (self.look_scale[i], self.look_scale[i + 1]);
+            let scale = a + t * (b - a);
             table
-                .apply_extended(look.map(|v| v * LOOK_SCALE))
-                .map(|v| v / LOOK_SCALE)
+                .apply_extended(look.map(|v| v * scale))
+                .map(|v| v / scale)
         })
     }
 
     #[inline]
     fn sample(&self, light: f32) -> [f32; 2] {
-        let at = light.max(0.).sqrt().sqrt() * ((SIZE - 1) as f32 / TOP);
-        let i = (at as usize).min(SIZE - 2);
-        let t = (at - i as f32).min(1.);
+        let (i, t) = position(light);
         let (a, b) = (self.curve[i], self.curve[i + 1]);
         [a[0] + t * (b[0] - a[0]), a[1] + t * (b[1] - a[1])]
     }
@@ -185,6 +203,21 @@ mod tests {
         for level in [0.002, 0.02, 0.2, 0.8] {
             let [r, g, b] = tone.encode([level, level * 0.95, level * 0.9]);
             assert!(r > g && g > b, "{level}: {r} {g} {b}");
+        }
+    }
+
+    #[test]
+    fn look_tables_see_highlights_rolled_off() {
+        // One factor in shadows, a lower one in highlights.
+        assert!((look_scale(0.01) - look_scale(0.1)).abs() < 0.001);
+        assert!(look_scale(1.) < 0.7 * look_scale(0.1));
+        // Brighter light must never read a darker entry.
+        let mut last = 0.;
+        for i in 1..4000 {
+            let light = (i as f32 / 1000.).powi(4) / 40.;
+            let seen = light * look_scale(light);
+            assert!(seen > last, "{light}: {last} -> {seen}");
+            last = seen;
         }
     }
 
