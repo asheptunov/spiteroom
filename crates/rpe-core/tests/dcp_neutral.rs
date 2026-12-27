@@ -84,6 +84,7 @@ fn loaded(neutral: [u16; 3], denominator: Option<u16>) -> (CpuRenderer, rpe_core
 fn edit(cpu: &CpuRenderer) -> DevelopSettings {
     let mut settings = DevelopSettings {
         process_version: ProcessVersion::V2,
+        v2_minor: rpe_core::V2Minor::LATEST,
         profile: Profile::Dcp(cpu.dcp.as_ref().unwrap().id()),
         highlights: -70.,
         shadows: 80.,

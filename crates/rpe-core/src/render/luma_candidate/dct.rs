@@ -6,9 +6,9 @@
 use rayon::prelude::*;
 
 #[path = "bayer.rs"]
-mod bayer;
+pub(in crate::render) mod bayer;
 #[path = "midband.rs"]
-mod midband;
+pub(in crate::render) mod midband;
 
 #[path = "spectrum.rs"]
 mod spectrum;
@@ -20,18 +20,19 @@ use crate::{
 };
 pub(in crate::render) use spectrum::Spectrum;
 
-const N: usize = 8;
+pub(in crate::render) const N: usize = 8;
 const STEP: usize = N / 2;
 pub(in crate::render) const SUPPORT: usize = N - 1;
 pub(in crate::render) const WIDE_SUPPORT: usize = SUPPORT + STEP;
 pub(in crate::render) const PLANE_SUPPORT: usize = SUPPORT + N;
-type Block = [[f32; N]; N];
+pub(in crate::render) type Block = [[f32; N]; N];
 
 // Complementary overlap weights sum to one per axis. Tapering the edges of
 // each reconstruction reduces blocking near high-contrast structures.
-const WINDOW: [f32; N] = [0.125, 0.375, 0.625, 0.875, 0.875, 0.625, 0.375, 0.125];
+pub(in crate::render) const WINDOW: [f32; N] =
+    [0.125, 0.375, 0.625, 0.875, 0.875, 0.625, 0.375, 0.125];
 
-fn basis() -> Block {
+pub(in crate::render) fn basis() -> Block {
     std::array::from_fn(|k| {
         std::array::from_fn(|i| {
             let phase = std::f32::consts::PI * k as f32 * (i as f32 + 0.5) / N as f32;
@@ -46,7 +47,7 @@ fn basis() -> Block {
 
 // Matrix product A * B^T. Two applications give the separable transform.
 #[inline]
-fn project(a: &Block, b: &Block) -> Block {
+pub(in crate::render) fn project(a: &Block, b: &Block) -> Block {
     std::array::from_fn(|i| {
         std::array::from_fn(|j| a[i].iter().zip(&b[j]).map(|(p, q)| p * q).sum())
     })
@@ -57,7 +58,7 @@ fn project(a: &Block, b: &Block) -> Block {
 // that covariance onto each cosine and combine the two separable axes. This
 // weights our median and threshold by expected noise at *each* frequency.
 // A change to the demosaic kernel requires revisiting this model.
-fn inverse_noise_scales(forward: &Block, box_demosaic: bool) -> Block {
+pub(in crate::render) fn inverse_noise_scales(forward: &Block, box_demosaic: bool) -> Block {
     if !box_demosaic {
         return [[1.0; N]; N];
     }
@@ -79,7 +80,7 @@ fn inverse_noise_scales(forward: &Block, box_demosaic: bool) -> Block {
 // lowest eight AC terms (wavelengths of roughly six pixels and up).
 // The same head switches back to directional interpolation on detail,
 // so applying a fixed noise spectrum to every block would erase texture.
-fn flat_weight(freq: &Block, sigma: f32, limit: f32) -> f32 {
+pub(in crate::render) fn flat_weight(freq: &Block, sigma: f32, limit: f32) -> f32 {
     let mut energy = 0.;
     for (j, row) in freq[..3].iter().enumerate() {
         for &value in &row[usize::from(j == 0)..3] {
@@ -134,7 +135,7 @@ fn shadow_weight(y: &[f32], width: usize, x: usize, row: usize, limit: f32) -> f
 // correlated noise. Compare it to four adjacent 4×4 means centered six
 // pixels away. Symmetric taps cancel linear ramps. Reject the whole
 // correction when even one neighbor crosses a visible edge.
-fn wide_delta(
+pub(in crate::render) fn wide_delta(
     y: &[f32],
     width: usize,
     left: isize,
@@ -188,7 +189,7 @@ fn wide_delta(
 // Reconstruct just the part to subtract. The basic filter keeps the mean and
 // coefficients above the upper knee. The linear ramp avoids threshold jumps.
 #[allow(clippy::too_many_arguments)]
-fn residual(
+pub(in crate::render) fn residual(
     input: &Block,
     forward: &Block,
     inverse: &Block,
@@ -275,7 +276,7 @@ fn residual(
 
 // Anchor patches to the entire sensor ROI. Include every block overlapping
 // this band, even when the requested crop starts off the block grid.
-fn starts(origin: usize, length: usize) -> impl Iterator<Item = isize> {
+pub(in crate::render) fn starts(origin: usize, length: usize) -> impl Iterator<Item = isize> {
     let first = -((origin % STEP + STEP) as isize);
     (first..length as isize).step_by(STEP)
 }

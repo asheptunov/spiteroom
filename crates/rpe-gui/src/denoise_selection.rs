@@ -88,10 +88,8 @@ fn enable(app: &mut RpeApp, id: AssetId) -> Option<(Owner, DevelopSettings)> {
     };
     let mut settings = app.export_settings_for(id)?;
     if !settings.ai_denoise.enabled {
-        rpe_core::develop::set_ai_denoise(&mut settings, true);
-        settings
-            .ai_denoise
-            .set_amount(app.settings_flow.settings.ai_denoise_amount.clamp(1., 100.));
+        let default = app.settings_flow.settings.ai_denoise_amount.clamp(1., 100.);
+        crate::ui_develop_sliders::denoise::turn_on(&mut settings, default);
         if live {
             app.commit_edit();
             *app.develop.working_mut() = settings.clone();
@@ -167,6 +165,28 @@ mod tests {
             h.run();
             assert!(h.query_by_label("Denoise selected photos").is_none());
         }
+    }
+    #[test]
+    fn denoise_selection_keeps_the_amount_of_a_v2_0_edit() {
+        let (mut app, ids) = crate::smoke_helpers::app_with_photos(2);
+        let mut old = app.export_settings_for(ids[1]).unwrap();
+        old.process_version = rpe_core::ProcessVersion::V2;
+        old.v2_minor = rpe_core::V2Minor::V2_0;
+        old.ai_denoise.amount = 65.;
+        let version = app.asset(ids[1]).unwrap().versions.active_version_id;
+        app.session
+            .catalog
+            .commit_develop(version, &old, DevelopAction::Auto)
+            .unwrap();
+        app.reload_assets();
+        app.settings_flow.settings.ai_denoise_amount = 45.;
+        let mut amounts = vec![];
+        start(&mut app, &ids, |_, _, settings| {
+            amounts.push((settings.v2_minor, settings.ai_denoise.amount));
+            true
+        });
+        assert_eq!(amounts[0].1, 45.);
+        assert_eq!(amounts[1], (rpe_core::V2Minor::V2_0, 65.));
     }
     #[test]
     fn denoise_overlapping_selections_preserve_order_existing_amounts_and_edits() {

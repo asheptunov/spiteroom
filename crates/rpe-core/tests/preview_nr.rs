@@ -232,6 +232,7 @@ fn warmed_v2_sliders_and_concurrent_readers_match_fresh_previews() {
         let check = |(luma, color, detail, contrast)| {
             let settings = DevelopSettings {
                 process_version: ProcessVersion::V2,
+                v2_minor: rpe_core::V2Minor::LATEST,
                 luma_detail: detail,
                 luma_contrast: contrast,
                 ..manual(luma, color)
@@ -300,6 +301,7 @@ fn cached_manual_preview_survives_cancellation_and_ai_plate_replacement() {
     let mut head = cpu.working_image(&raw, &params, None).unwrap();
     let settings = DevelopSettings {
         process_version: ProcessVersion::V2,
+        v2_minor: rpe_core::V2Minor::LATEST,
         ..manual(95., 25.)
     };
     let render =

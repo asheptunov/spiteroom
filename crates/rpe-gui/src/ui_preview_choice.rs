@@ -20,7 +20,7 @@ pub(crate) fn startup(prefs: &settings::Settings) -> bool {
         .unwrap_or(false)
 }
 
-fn save(app: &mut RpeApp, key: &str, value: bool) {
+pub(crate) fn save(app: &mut RpeApp, key: &str, value: bool) {
     let old = app
         .settings_flow
         .settings
@@ -78,13 +78,16 @@ pub(crate) fn switch(app: &mut RpeApp, ctx: &Context) {
     v2::enable(ctx, !v2::enabled(ctx));
     ctx.request_repaint();
 }
-pub(crate) fn toast(app: &mut RpeApp, ctx: &Context) {
-    if v2::enabled(ctx)
+/// Whether the New UI invitation is up. It goes before any other invitation.
+pub(crate) fn pending(app: &RpeApp, ctx: &Context) -> bool {
+    !(v2::enabled(ctx)
         || app.overlays.settings.is_some()
         || app.import_flow.overlay.is_some()
         || app.settings_flow.settings.extra.get(DISMISS) == Some(&json!(true))
-        || ctx.data(|d| d.get_temp::<bool>(Id::new(DISMISS)).unwrap_or(false))
-    {
+        || ctx.data(|d| d.get_temp::<bool>(Id::new(DISMISS)).unwrap_or(false)))
+}
+pub(crate) fn toast(app: &mut RpeApp, ctx: &Context) {
+    if !pending(app, ctx) {
         return;
     }
     egui::Area::new(Id::new("preview invitation")).order(egui::Order::Foreground)

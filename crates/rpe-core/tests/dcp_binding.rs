@@ -11,6 +11,8 @@ use rpe_core::{
 fn edit() -> DevelopSettings {
     DevelopSettings {
         process_version: ProcessVersion::V2,
+        // V2.1 replaces the display curve that these tests describe.
+        v2_minor: rpe_core::V2Minor::V2_0,
         profile: Profile::Dcp(id()),
         ..Default::default()
     }

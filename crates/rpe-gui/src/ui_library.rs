@@ -149,6 +149,7 @@ impl RpeApp {
             let order = dedup_section_order(&sections);
             let cells = OffscreenCells::begin(ctx, "grid", GRID_CELL);
             let Ok(mut cells) = cells.lock() else { return };
+            let mut layout = crate::app_driver::classic_grid::Layout::begin(ui);
             egui::ScrollArea::vertical().show(ui, |ui| {
                 for (key, ids) in &sections {
                     let collapsed = self.browse.is_collapsed(key);
@@ -180,13 +181,17 @@ impl RpeApp {
                     // are unaffected either way (#8 follow-up).
                     if !collapsed {
                         ui.horizontal_wrapped(|ui| {
+                            layout.section();
                             for (index, id) in ids.iter().enumerate() {
-                                if cells.skip(ui, ids, index) {
+                                // A move's target is drawn however far off it is.
+                                if layout.want != Some(*id) && cells.skip(ui, ids, index) {
+                                    layout.cell(ui, *id);
                                     continue;
                                 }
                                 let selected = self.session.is_selected(*id);
                                 let (click, drawn) = self.thumb_cell(ui, *id, selected);
                                 cells.drew(*id, drawn);
+                                layout.cell(ui, *id);
                                 if let Some(click) = click {
                                     self.on_thumb_click(
                                         ui,
@@ -203,6 +208,7 @@ impl RpeApp {
                     }
                 }
             });
+            layout.save(ctx);
         });
     }
 }

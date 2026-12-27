@@ -11,6 +11,7 @@ use crate::{
 fn settings() -> DevelopSettings {
     DevelopSettings {
         process_version: ProcessVersion::V2,
+        v2_minor: crate::V2Minor::LATEST,
         color_nr: 0.,
         shadows: 100.,
         sharpen: Sharpen {
@@ -76,6 +77,7 @@ fn pre_versioned_edits_remain_pointwise_until_a_new_enable() {
         edit,
         DevelopSettings {
             process_version: ProcessVersion::V2,
+            v2_minor: crate::V2Minor::LATEST,
             ..Default::default()
         }
     );

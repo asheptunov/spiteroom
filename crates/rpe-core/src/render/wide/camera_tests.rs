@@ -153,6 +153,7 @@ fn both_trials_follow_the_saved_camera_vibrance_response() {
         for smooth in [false, true] {
             let s = DevelopSettings {
                 process_version: ProcessVersion::V2,
+                v2_minor: crate::V2Minor::LATEST,
                 vibrance: amount,
                 smooth_vibrance: smooth,
                 // Keep the adjustment active at zero Vibrance too.

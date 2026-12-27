@@ -23,6 +23,7 @@ fn clipped_background_does_not_color_thin_neutral_detail() {
                 .apply_relative(32, 16, strand);
             let mut recipe = crate::DevelopSettings {
                 process_version: crate::ProcessVersion::V2,
+                v2_minor: crate::V2Minor::LATEST,
                 ..Default::default()
             };
             for local in [None, Some(amount)] {
@@ -109,6 +110,7 @@ fn broad_chroma_smoothing_does_not_extend_a_halo_or_restore_single_specks() {
         for detail in [0., 50., 100.] {
             let s = crate::DevelopSettings {
                 process_version: crate::ProcessVersion::V2,
+                v2_minor: crate::V2Minor::LATEST,
                 color_detail: detail,
                 color_smoothness: 100.,
                 ..Default::default()

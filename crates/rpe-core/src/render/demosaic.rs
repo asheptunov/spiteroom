@@ -2,17 +2,20 @@
 use super::{
     build_working, is_cancelled, roi, smoothstep, CpuRenderer, Frame, RenderParams, WorkingImage,
 };
-use crate::{CoreError, DecodedRaw, Result};
+use crate::{develop::V2Minor, CoreError, DecodedRaw, Result};
 use rayon::prelude::*;
 use std::sync::atomic::AtomicBool;
 
 mod bayer;
 mod flat;
 mod selection;
+mod v2_0;
 mod xtrans;
 pub use selection::supported;
 use selection::x_trans;
-pub(super) use selection::{guide_sampling, lens_opcodes, matching, reduce, GuideSampling, Head};
+pub(super) use selection::{
+    guide_sampling, lens_opcodes, matching, reduce, GuideSampling, Head, Reconstruction,
+};
 
 /// Build a trial head for [CpuRenderer::render_working] in pre-orientation ROI coords.
 pub fn working_image(
@@ -46,15 +49,11 @@ pub fn working_image(
     if w < frame.cfa_w || h < frame.cfa_h {
         return Err(invalid("render area is smaller than one CFA repeat"));
     }
-    let working = build_working::<true>(
-        raw,
-        params,
-        cancel,
-        &cpu.calibration,
-        GuideSampling::Legacy,
-        None,
-        &mut None,
-    );
+    let how = Reconstruction {
+        edge: Some(V2Minor::LATEST),
+        ..Default::default()
+    };
+    let working = build_working(raw, params, cancel, &cpu.calibration, how, &mut None);
     Ok(working.map(|mut head| {
         head.demosaic = Head::Probe;
         head
@@ -269,11 +268,14 @@ pub(super) fn fill(
     frame: &Frame<'_>,
     raw: &DecodedRaw,
     region: (usize, usize, usize),
+    minor: V2Minor,
     noise: crate::denoise::NoiseModel,
     cam: &mut [[f32; 3]],
     cancel: Option<&AtomicBool>,
 ) -> Option<()> {
-    if frame.bayer {
+    if minor == V2Minor::V2_0 {
+        v2_0::fill(frame, raw, region, cam, cancel)
+    } else if frame.bayer {
         bayer::fill(frame, raw, region, noise, cam, cancel)
     } else {
         xtrans::fill(frame, raw, region, cam, cancel)

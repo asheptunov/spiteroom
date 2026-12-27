@@ -104,9 +104,8 @@ is offline. To clear the local profile and keep the other edits, run
 `cargo run -p rpe-cli -- --catalog photos.rpedb develop set 42 --profile camera`.
 The default render process for new edits is unchanged.
 
-Turning Camera tone on in V2 also stores `dcp_scene_tone`, which selects the
-version that works in scene light. An edit without it keeps the display curve
-and roll-off described above. In order, the current version:
+Since [V2.1](V2_VERSIONS.md), Camera tone works in scene light. A V2.0 edit
+keeps the display curve and roll-off described above. In order, V2.1:
 
 1. Raises channels clipped at the sensor to the selected white. A single
    clipped channel beside dark ones is a real color and is left alone.
@@ -122,7 +121,7 @@ and roll-off described above. In order, the current version:
 
 The curve and black level were fitted to Lightroom's rendering of 12 photos
 from two cameras and checked on 10 others. `dcp_preserve_hue` and
-`Calibration.base_curve` have no effect on this version.
+`Calibration.base_curve` have no effect in V2.1.
 
 For edits with the earlier version, use `--preserve-profile-hue true` with `develop set` to enable both Camera
 tone and Preserve hue. Use `--preserve-profile-hue false` to return to the
