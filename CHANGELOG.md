@@ -10,6 +10,7 @@ SemVer with `vX.Y.Z` Git tags.
 
 - Develop: Keep AI Denoise results after closing Spiteroom and choose how much disk space unused results can take.
 - Library: Select multiple photos in Library and start AI Denoise for the entire selection in one step.
+- Updates: Read what’s new in an update before installing it, from the update notice or Settings.
 
 ### Changed
 

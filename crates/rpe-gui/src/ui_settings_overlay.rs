@@ -7,7 +7,7 @@ mod gallery_tests;
 
 use super::*;
 
-use crate::{ui_update_notice, update_notice};
+use crate::ui_update_notice;
 
 impl RpeApp {
     pub(crate) fn settings_overlay_ui(&mut self, ctx: &egui::Context) {
@@ -98,7 +98,7 @@ impl RpeApp {
                             installer,
                             state: update_state,
                             last_check,
-                            last_notes_summary,
+                            last_notes,
                             ..
                         } = &mut self.update_flow;
 
@@ -131,53 +131,20 @@ impl RpeApp {
                             match outcome {
                                 UpdateCheckOutcome::UpToDate => {}
                                 UpdateCheckOutcome::Available { version, release } => {
-                                    // The result is a callout, not another line
-                                    // of settings prose: a framed group with a
-                                    // headline, the version, and the actions,
-                                    // so the one part of this tab that asks for
-                                    // a decision reads as one block.
-                                    egui::Frame::group(ui.style()).show(ui, |ui| {
-                                        ui.vertical(|ui| {
-                                            ui.colored_label(
-                                                update_notice::accent(ui.visuals()),
-                                                egui::RichText::new(format!(
-                                                    "Update available: v{version}"
-                                                ))
-                                                .strong(),
-                                            );
-                                            ui.label(
-                                                egui::RichText::new(format!(
-                                                    "You have v{}.",
-                                                    rpe_update::Version::current()
-                                                ))
-                                                .weak(),
-                                            );
-                                            if let Some(summary) = &*last_notes_summary {
-                                                ui.add_space(4.0);
-                                                ui.label(summary);
-                                            }
-                                            ui.add_space(8.0);
-                                            ui.horizontal(|ui| {
-                                                let (install, release_page) =
-                                                    ui_update_notice::update_actions(
-                                                        ui,
-                                                        installer.is_busy(),
-                                                        "settings_updates",
-                                                    );
-                                                if install {
-                                                    install_update = Some(release.clone());
-                                                }
-                                                if release_page {
-                                                    if let Err(e) =
-                                                        platform::open_url(&release.html_url)
-                                                    {
-                                                        overlay.error = Some(e);
-                                                    }
-                                                }
-                                            });
-                                            installer.render_status(ui);
-                                        });
-                                    });
+                                    let choice = ui_update_notice::update_callout(
+                                        ui,
+                                        version,
+                                        last_notes.as_deref(),
+                                        installer,
+                                    );
+                                    if choice.install {
+                                        install_update = Some(release.clone());
+                                    }
+                                    if choice.release_page {
+                                        if let Err(e) = platform::open_url(&release.html_url) {
+                                            overlay.error = Some(e);
+                                        }
+                                    }
                                 }
                                 UpdateCheckOutcome::Failed(e) => {
                                     ui.colored_label(
