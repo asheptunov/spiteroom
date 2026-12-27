@@ -356,6 +356,8 @@ pub enum MouseGesture {
     /// ratio; releasing returns to freeform. Only meaningful when no preset
     /// ratio is padlocked.
     ConstrainAspect,
+    /// Held while scrolling over the photo to change photos.
+    ScrollPhotos,
 }
 
 impl MouseGesture {
@@ -366,6 +368,7 @@ impl MouseGesture {
             MouseGesture::SharpenMaskPreview => "Sharpen mask preview drag",
             MouseGesture::ClippingPreview => "Clipping preview drag",
             MouseGesture::ConstrainAspect => "Constrain crop aspect drag",
+            MouseGesture::ScrollPhotos => "Change photos by scrolling",
         }
     }
 }
@@ -486,6 +489,9 @@ impl ModifierBinding {
 
 impl fmt::Display for ModifierBinding {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if !has_any_modifier(self.modifiers) {
+            return f.write_str(scroll::PLAIN);
+        }
         write_modifiers(f, self.modifiers)
     }
 }
@@ -495,6 +501,9 @@ impl FromStr for ModifierBinding {
 
     fn from_str(s: &str) -> Result<Self, Self::Err> {
         let mut modifiers = Modifiers::NONE;
+        if s.trim().eq_ignore_ascii_case(scroll::PLAIN) {
+            return Ok(Self { modifiers });
+        }
         let mut saw = false;
         for token in s.split('+').map(str::trim).filter(|t| !t.is_empty()) {
             if !apply_modifier_token(&mut modifiers, token) {
@@ -977,6 +986,12 @@ const DEFAULT_GESTURE_BINDINGS: &[GestureBindingDef] = &[
         gesture: MouseGesture::ConstrainAspect,
         default: ModifierBinding::shift(),
     },
+    GestureBindingDef {
+        id: "develop.scroll-photos",
+        context: InputContext::Develop,
+        gesture: MouseGesture::ScrollPhotos,
+        default: ModifierBinding::shift(),
+    },
 ];
 
 #[derive(Clone, Debug)]
@@ -1341,7 +1356,9 @@ impl Keymap {
                 self.gesture_modifiers[idx] = if is_cleared_binding(binding) {
                     None
                 } else {
-                    Some(binding.parse::<ModifierBinding>()?)
+                    let parsed = binding.parse::<ModifierBinding>()?;
+                    scroll::check(DEFAULT_GESTURE_BINDINGS[idx].gesture, parsed)?;
+                    Some(parsed)
                 };
             }
         }
@@ -1463,6 +1480,9 @@ fn write_replaceable(path: &Path, text: &str) -> Result<(), String> {
 #[cfg(test)]
 #[path = "keymap_tests.rs"]
 mod tests;
+
+#[path = "keymap_scroll.rs"]
+pub(crate) mod scroll;
 
 #[path = "keymap_grid.rs"]
 pub(crate) mod grid;

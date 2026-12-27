@@ -23,6 +23,7 @@ SemVer with `vX.Y.Z` Git tags.
 - Develop: AI Denoise continues when you open another photo and processes additional photos in order.
 - Develop: AI Denoise shows which acceleration it used for the last photo.
 - Develop: Use AI Denoise offline immediately after installing Spiteroom.
+- Develop: Move around a zoomed photo with two fingers or a mouse wheel, and hold Shift while scrolling to change photos.
 
 ### Fixed
 

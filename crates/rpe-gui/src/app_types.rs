@@ -253,6 +253,9 @@ pub struct SettingsOverlay {
     pub(crate) clip_overlay_flash: bool,
     /// `Settings::clip_overlay_flash` as last saved, to detect unsaved edits.
     pub(crate) saved_clip_overlay_flash: bool,
+    /// Editable copy of `Settings::scroll_reverse`, and its value as saved.
+    pub(crate) scroll_reverse: settings::ScrollReverse,
+    pub(crate) saved_scroll_reverse: settings::ScrollReverse,
     /// Current update channel, shown read-only (see `SettingsTab::Updates`).
     pub(crate) channel: settings::Channel,
     pub(crate) message: Option<String>,
@@ -311,6 +314,8 @@ impl SettingsOverlay {
             saved_auto_check_updates: settings.auto_check_updates,
             clip_overlay_flash: settings.clip_overlay_flash,
             saved_clip_overlay_flash: settings.clip_overlay_flash,
+            scroll_reverse: settings.scroll_reverse,
+            saved_scroll_reverse: settings.scroll_reverse,
             channel: settings.channel,
             message: None,
             error: None,
@@ -322,6 +327,7 @@ impl SettingsOverlay {
         self.rows.iter().any(|row| row.chord != row.saved_chord)
             || self.auto_check_updates != self.saved_auto_check_updates
             || self.clip_overlay_flash != self.saved_clip_overlay_flash
+            || self.scroll_reverse != self.saved_scroll_reverse
     }
 
     pub(crate) fn mark_saved(&mut self) {
@@ -330,6 +336,7 @@ impl SettingsOverlay {
         }
         self.saved_auto_check_updates = self.auto_check_updates;
         self.saved_clip_overlay_flash = self.clip_overlay_flash;
+        self.saved_scroll_reverse = self.scroll_reverse;
     }
 
     pub(crate) fn reset_defaults(&mut self) {

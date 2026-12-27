@@ -4,6 +4,8 @@ pub(crate) use full::{heading, page};
 #[cfg(test)]
 #[path = "ui_settings_gallery_tests.rs"]
 mod gallery_tests;
+#[path = "ui_settings_scroll.rs"]
+mod scrolling;
 
 use super::*;
 
@@ -89,6 +91,7 @@ impl RpeApp {
                                 full::clipping(ui, &mut overlay.clip_overlay_flash)
                             });
                         }
+                        scrolling::controls(ui, &mut overlay);
                     }
                     SettingsTab::Catalog => self.catalog_preferences(ui),
                     SettingsTab::Keybindings => full::keyboard(ui, &mut overlay, binding_width),

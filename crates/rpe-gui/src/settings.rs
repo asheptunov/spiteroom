@@ -55,6 +55,15 @@ impl Channel {
     }
 }
 
+/// Both off by default: scrolling down or left goes to the next photo, and a
+/// zoomed photo follows the fingers in the system's scrolling direction.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ScrollReverse {
+    pub photos: bool,
+    pub moving: bool,
+}
+
 /// Roaming user preferences (`settings.json` in `app_paths::config_dir()`).
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
 #[serde(default)]
@@ -72,6 +81,8 @@ pub struct Settings {
     /// instead of showing it as a static tint, for users who find a moving
     /// warning easier to notice. Off by default (#102).
     pub clip_overlay_flash: bool,
+    /// Which way scrolling over the photo goes (#755).
+    pub scroll_reverse: ScrollReverse,
     /// Kept opaque so older builds can save unrelated changes without
     /// rewriting a newer gallery schema or dropping unknown properties.
     #[serde(skip_serializing_if = "serde_json::Value::is_null")]
@@ -89,6 +100,7 @@ impl Default for Settings {
             channel: Channel::default(),
             collapsed_folders: BTreeSet::new(),
             clip_overlay_flash: false,
+            scroll_reverse: ScrollReverse::default(),
             appearance: Default::default(),
             extra: Default::default(),
         }

@@ -8,6 +8,8 @@ use super::*;
 use crate::develop_preview::native;
 #[path = "ui_preview_framing.rs"]
 pub(crate) mod framing;
+#[path = "scroll_gesture.rs"]
+pub(crate) mod scroll_gesture;
 pub(crate) fn photo_rect(ctx: &egui::Context) -> Option<egui::Rect> {
     ctx.data(|d| d.get_temp(egui::Id::new("gallery current photo")))
 }
@@ -19,8 +21,8 @@ impl RpeApp {
     /// image sits under the zoom/pan view state, laid out manually (rather
     /// than centered_and_justified) so the exact on-screen rect is always
     /// known. Interactions match Lightroom's: a click toggles fit ↔ zoom into
-    /// the clicked point, dragging pans a zoomed image, and Ctrl+scroll (or
-    /// pinch) zooms about the pointer. Crop mode instead pins the view to fit
+    /// the clicked point, dragging or scrolling pans a zoomed image, and
+    /// Ctrl+scroll (or pinch) zooms about the pointer. Crop mode instead pins the view to fit
     /// — its overlay maps the crop rect and handles onto the fitted rect —
     /// and owns the pointer.
     #[cfg(test)]
@@ -93,7 +95,8 @@ impl RpeApp {
         // pointer — the rest of the non-tool gesture set (click-to-toggle,
         // drag-to-pan, the zoom/grab cursor) is superseded by the tool's own
         // handling.
-        if gallery && !popup && crate::v2_develop::picker::pick(self, ctx, &resp) {
+        let picking = gallery && !popup && crate::v2_develop::picker::pick(self, ctx, &resp);
+        if picking {
             // The neutral picker owns this gesture.
         } else if tool_owns_pointer {
             if !popup {
@@ -117,11 +120,6 @@ impl RpeApp {
                             .toggle(resp.interact_pointer_pos());
                     }
                     self.zoom_on_scroll(ui, &resp);
-                    if resp.hovered() {
-                        if let Some(delta) = ui.input(|i| self.preview_wheel_navigation_delta(i)) {
-                            self.navigate(delta);
-                        }
-                    }
                     let cursor = if self.preview_state.zoom().is_fit() {
                         egui::CursorIcon::ZoomIn
                     } else if dragging {
@@ -137,6 +135,13 @@ impl RpeApp {
                 }
                 ComparisonShell::Split => {}
             }
+        }
+
+        // Split always shows both photos whole, so there is nothing to move.
+        if !popup && compare.shell != ComparisonShell::Split {
+            let single = compare.shell == ComparisonShell::Single;
+            let turning = single && !picking && !tool_owns_pointer;
+            scroll_gesture::apply(self, ui, &resp, gallery, turning);
         }
 
         // Middle-button drag pans in every mode — including while crop or masking
@@ -371,17 +376,8 @@ impl RpeApp {
             } else {
                 format!("{percent:.0}%")
             };
-            // egui's zoom modifier is `Modifiers::COMMAND`, which is ⌘ on macOS
-            // and Ctrl elsewhere — name the right key per platform so the hint
-            // doesn't send Mac users to a key that never zooms.
-            let zoom_key = if cfg!(target_os = "macos") {
-                "⌘"
-            } else {
-                "Ctrl"
-            };
-            ui.label(egui::RichText::new(label).weak()).on_hover_text(format!(
-                "Wheel changes photo | {zoom_key}+wheel zooms | click toggles fit/zoom | drag pans | middle-drag pans (works while masking)",
-            ));
+            ui.label(egui::RichText::new(label).weak())
+                .on_hover_text(scroll_gesture::hint(&self.settings_flow.keymap));
         });
     }
 

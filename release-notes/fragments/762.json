@@ -1,0 +1,9 @@
+{
+  "schema_version": 1,
+  "id": "762",
+  "section": "Changed",
+  "area": "Develop",
+  "surface": "app",
+  "platforms": ["all"],
+  "summary": "Move around a zoomed photo with two fingers or a mouse wheel, and hold Shift while scrolling to change photos."
+}
