@@ -1,5 +1,5 @@
 //! Noise-aware one-sided directional green interpolation for Bayer demosaic (#682).
-use super::{plane_at, Frame, OUTSIDE, PAD};
+use super::{direction::Candidates, plane_at, Frame, DEMOSAIC_NOISE, OUTSIDE, PAD};
 use crate::denoise::NoiseModel;
 
 pub(super) fn fill_green(
@@ -12,15 +12,17 @@ pub(super) fn fill_green(
 ) -> Vec<f32> {
     let p = pitch as isize;
     let mut green = vec![0.0f32; bh * pitch];
+    let green_first = plane_at(frame, x0.wrapping_sub(PAD), by0.wrapping_sub(PAD)) == 1;
+    let mut candidates = Candidates::new(pitch, bh, green_first);
     for v in 4..bh - 4 {
-        let sy = (by0 + v).wrapping_sub(PAD);
+        let sy = by0.wrapping_add(v).wrapping_sub(PAD);
         for u in 4..pitch - 4 {
             let i = v * pitch + u;
             let c0 = data[i];
             if c0 == OUTSIDE {
                 continue;
             }
-            let own = plane_at(frame, (x0 + u).wrapping_sub(PAD), sy);
+            let own = plane_at(frame, x0.wrapping_add(u).wrapping_sub(PAD), sy);
             if own == 1 {
                 green[i] = c0;
                 continue;
@@ -63,7 +65,7 @@ pub(super) fn fill_green(
                         let d_a = g_own * (c0 - lo).abs() + (a - g_lo3).abs();
                         let d_b = g_own * (c0 - hi).abs() + (b - g_hi3).abs();
                         let y_loc = 0.5 * (a.max(0.) + b.max(0.));
-                        let sigma_raw = (noise.variance(y_loc) * (1.0 / 0.64)).sqrt();
+                        let sigma_raw = (noise.variance(y_loc) * (1.0 / DEMOSAIC_NOISE)).sqrt();
                         let eps = 2.8 * sigma_raw + 0.01 + 0.02 * y_loc;
                         let w_a = 1.0 / (d_a + eps);
                         let w_b = 1.0 / (d_b + eps);
@@ -105,9 +107,11 @@ pub(super) fn fill_green(
             );
             green[i] = match (est_h, est_v) {
                 (Some(gh), Some(gv)) => {
-                    let q = pv[i];
-                    let wv = (q * q) / (q * q + (1. - q) * (1. - q));
-                    (gh + wv * (gv - gh)).max(floor)
+                    let (gh, gv) = (gh.max(floor), gv.max(floor));
+                    let level = 0.5 * (gh.max(0.) + gv.max(0.));
+                    let variance = (noise.variance(level) / DEMOSAIC_NOISE).max(1e-12);
+                    candidates.set(i, [gh, gv], g_own * c0, variance, pv[i]);
+                    continue;
                 }
                 (Some(g), None) | (None, Some(g)) => g.max(floor),
                 (None, None) => {
@@ -125,5 +129,6 @@ pub(super) fn fill_green(
             };
         }
     }
+    candidates.choose(&mut green);
     green
 }

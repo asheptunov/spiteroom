@@ -344,3 +344,51 @@ fn noisy_crops_match_the_full_frame() {
         }
     }
 }
+
+/// Reconstructed brightness of a noisy scene in one color. `light` gives the
+/// brightness at a pixel, `color` the share of it in red, green and blue.
+fn developed(light: impl Fn(f32, f32) -> f32, color: [f32; 3]) -> Vec<f32> {
+    let (w, h) = (96usize, 96usize);
+    let wb = [2.0f32, 1.0, 1.6];
+    let mut raw = synth_raw(w, h, 16383, [2.0, 1.0, 1.6, 1.0], None, |x, y| {
+        let c = [0, 1, 1, 2][(y & 1) * 2 + (x & 1)];
+        let value = light(x as f32, y as f32) * color[c] / wb[c] + 0.004 * speckle(x, y);
+        (value * 16383.0).round() as u16
+    });
+    raw.metadata.iso = Some(800);
+    let noise = NoiseModel::from_iso(Some(800));
+    let mut cam = vec![[0.0f32; 3]; w * h];
+    fill(&Frame::new(&raw), &raw, (0, 0, w), noise, &mut cam, None).unwrap();
+    let luma = cam
+        .iter()
+        .map(|p| 0.25 * (2.0 * p[0] + 2. * p[1] + 1.6 * p[2]));
+    luma.collect()
+}
+
+#[test]
+fn fine_lines_are_not_crossed_by_false_ones() {
+    // Feather barbs about two pixels apart, leaning a little off upright or
+    // level. What remains across them is mostly the lean itself.
+    let barbs = [(2.1, 0.1, 0.3), (2.2, 0.1, 0.1), (2.1, 0.3, 0.25)];
+    for (level, (spacing, lean, limit)) in [false, true]
+        .into_iter()
+        .flat_map(|l| barbs.map(|b| (l, b)))
+    {
+        let wave = |x: f32, y: f32| {
+            let at = if level { y + lean * x } else { x + lean * y };
+            0.4 + 0.12 * (std::f32::consts::TAU * at / spacing).sin()
+        };
+        let y = developed(wave, [1.0, 0.95, 0.85]);
+        let strength = |step: usize| {
+            let inner = (16..80).flat_map(|v| (16..80).map(move |u| v * 96 + u));
+            let change = inner.map(|i| (y[i] - 0.5 * (y[i - step] + y[i + step])).powi(2));
+            change.sum::<f32>().sqrt()
+        };
+        let (along, across) = if level { (1, 96) } else { (96, 1) };
+        let false_lines = strength(along) / strength(across);
+        assert!(
+            false_lines < limit,
+            "level {level}, {spacing} px, lean {lean}: {false_lines}"
+        );
+    }
+}

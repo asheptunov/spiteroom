@@ -7,16 +7,23 @@
 //!
 //! Red and blue sites are separate witnesses. Real brightness detail opens the
 //! same gap between the two estimates at both. Noise and color do not. Use a
-//! site's own sample as far as its neighbors of the other color agree.
+//! site's own sample as far as its neighbors of the other color agree. They sit
+//! on two diagonals. Fine lines can cancel out along one of them, so the
+//! diagonal that agrees better counts.
 
 /// Neighbors needed on each side: a 7x7 window, and one more for its corners.
 pub(super) const REACH: usize = 4;
 /// Squared correlation between red and blue gaps where the correction starts and
-/// where it is complete. Lower values bring jagged edges back in real photos.
+/// where it is complete. Real brightness detail agrees almost fully. Lower values
+/// let fine color changes through as dots and jagged edges in real photos.
 /// Higher ones lose fine detail that has the same shape in every channel.
-const AGREEMENT: [f32; 2] = [0.2, 0.5];
+const AGREEMENT: [f32; 2] = [0.6, 0.9];
 /// How many times the expected noise the gaps must exceed.
 const DOUBT: f32 = 1.5;
+
+/// Own gap squared and its noise, its products with the mean gap on the falling
+/// and on the rising diagonal, those two squared, and their product.
+type Terms = [f32; 7];
 
 /// A reconstructed pixel before the last two filters.
 #[derive(Clone, Copy, Default)]
@@ -36,25 +43,30 @@ pub(super) struct Pixel {
 /// The outer `REACH` pixels of `pixels` only serve as neighbors.
 pub(super) fn restore(pixels: &mut [Pixel], width: usize, gains: [f32; 3]) {
     let height = pixels.len() / width;
-    // Own gap squared, its product with the other color's, theirs squared, noise.
-    let mut terms = vec![[0.0f32; 4]; pixels.len()];
+    let mut terms = vec![Terms::default(); pixels.len()];
     for y in 1..height - 1 {
         for x in 1..width - 1 {
             let i = y * width + x;
             let p = &pixels[i];
             if p.own != 1 {
-                let other = 0.25
-                    * (pixels[i - width - 1].gap
-                        + pixels[i - width + 1].gap
-                        + pixels[i + width - 1].gap
-                        + pixels[i + width + 1].gap);
-                terms[i] = [p.gap * p.gap, p.gap * other, other * other, p.noise];
+                let pair = |a: usize, b: usize| 0.5 * (pixels[a].gap + pixels[b].gap);
+                let falling = pair(i - width - 1, i + width + 1);
+                let rising = pair(i - width + 1, i + width - 1);
+                terms[i] = [
+                    p.gap * p.gap,
+                    p.noise,
+                    p.gap * falling,
+                    p.gap * rising,
+                    falling * falling,
+                    rising * rising,
+                    falling * rising,
+                ];
             }
         }
     }
-    let mut columns = vec![[0.0f32; 4]; width];
+    let mut columns = vec![Terms::default(); width];
     for y in REACH..height - REACH {
-        columns.fill([0.; 4]);
+        columns.fill(Terms::default());
         for line in terms[(y + 1 - REACH) * width..(y + REACH) * width].chunks(width) {
             for (sum, t) in columns.iter_mut().zip(line) {
                 for (s, v) in sum.iter_mut().zip(t) {
@@ -67,7 +79,7 @@ pub(super) fn restore(pixels: &mut [Pixel], width: usize, gains: [f32; 3]) {
             if p.own == 1 {
                 continue;
             }
-            let mut sums = [0.0f32; 4];
+            let mut sums = Terms::default();
             for c in &columns[x + 1 - REACH..x + REACH] {
                 for (s, v) in sums.iter_mut().zip(c) {
                     *s += v;
@@ -85,11 +97,22 @@ pub(super) fn restore(pixels: &mut [Pixel], width: usize, gains: [f32; 3]) {
 }
 
 /// The part of a gap to trust, 0 to 1.
-fn detail_share([own, both, other, noise]: [f32; 4]) -> f32 {
-    if own <= 0. || other <= 0. {
+fn detail_share([own, noise, falling, rising, falling2, rising2, both]: Terms) -> f32 {
+    if own <= 0. {
         return 0.;
     }
-    let agreement = both * both / (own * other);
+    let agreement = |product: f32, other: f32| {
+        if other > 0. {
+            product * product / (own * other)
+        } else {
+            0.
+        }
+    };
+    // All four neighbors together have the least noise.
+    let all = agreement(falling + rising, falling2 + rising2 + 2. * both);
+    let agreement = agreement(falling, falling2)
+        .max(agreement(rising, rising2))
+        .max(all);
     let [from, full] = AGREEMENT;
     let clear = (1. - DOUBT * noise / own).max(0.);
     ((agreement - from) / (full - from)).clamp(0., 1.) * clear
@@ -139,6 +162,31 @@ mod tests {
     #[test]
     fn detail_that_red_and_blue_both_see_is_restored() {
         assert!(kept(|x, y, _| wave(x, y), 1e-6) > 0.95);
+    }
+
+    #[test]
+    fn lines_that_cancel_out_on_one_diagonal_are_restored() {
+        // Lines along the falling diagonal, four pixels apart on the rising one.
+        let lines = |x: usize, y: usize, _| {
+            0.05 * (std::f32::consts::FRAC_PI_4 * (x as f32 - y as f32) + 0.4).sin()
+        };
+        let share = kept(lines, 1e-6);
+        assert!(share > 0.95, "kept {share}");
+    }
+
+    #[test]
+    fn partly_agreeing_color_texture_is_not_copied_into_green() {
+        // Half of what blue sees is its own, as in orange lichen.
+        let mixed = |x: usize, y: usize, own| {
+            let blue = 0.05 * (0.5 * x as f32 - 2.1 * y as f32).sin();
+            if own == 0 {
+                wave(x, y)
+            } else {
+                0.7 * (wave(x, y) + blue)
+            }
+        };
+        let share = kept(mixed, 1e-6);
+        assert!(share < 0.1, "kept {share}");
     }
 
     #[test]
