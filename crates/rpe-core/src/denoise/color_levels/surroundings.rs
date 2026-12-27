@@ -35,9 +35,10 @@ impl Surroundings<'_> {
         let high = (own + range).powi(2) - roots.offset;
         let (mut sum, mut total) = ([0f32; 2], 0f32);
         for v in y.saturating_sub(REACH)..(y + REACH + 1).min(height) {
-            let row = &self.cam[v * self.width..(v + 1) * self.width];
-            for u in x.saturating_sub(REACH)..(x + REACH + 1).min(self.width) {
-                let [r, g, b] = row[u];
+            let left = x.saturating_sub(REACH);
+            let right = (x + REACH + 1).min(self.width);
+            let row = &self.cam[v * self.width + left..v * self.width + right];
+            for (u, &[r, g, b]) in (left..right).zip(row) {
                 let (r, b) = (r * gains[0], b * gains[1]);
                 let l = (r + 2. * g + b) * 0.25;
                 if l < low || l > high {
