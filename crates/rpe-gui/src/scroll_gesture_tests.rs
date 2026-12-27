@@ -14,15 +14,15 @@ const SHIFT: Modifiers = Modifiers::SHIFT;
 /// The middle of the photo in either interface.
 const PHOTO: Pos2 = egui::pos2(600., 500.);
 
-struct Develop {
-    h: App,
+pub(super) struct Develop {
+    pub(super) h: App,
     ids: Vec<AssetId>,
     _dir: tempfile::TempDir,
 }
 
 impl Develop {
     /// Three editable photos, the middle one open and drawn.
-    fn open(gallery: bool) -> Self {
+    pub(super) fn open(gallery: bool) -> Self {
         let dir = tempfile::tempdir().unwrap();
         let samples: Vec<u16> = (0..1600 * 1200).map(|n| (n % 4000) as u16).collect();
         let dng = rpe_core::test_support::mosaic_dng(1600, 1200, &samples);
@@ -51,7 +51,7 @@ impl Develop {
         develop
     }
 
-    fn drawn(&mut self) {
+    pub(super) fn drawn(&mut self) {
         for _ in 0..600 {
             self.h.step();
             let preview = self.h.state().preview_state.preview();
@@ -64,13 +64,13 @@ impl Develop {
         settle(&mut self.h);
     }
 
-    fn hover(&mut self, pos: Pos2) {
+    pub(super) fn hover(&mut self, pos: Pos2) {
         self.h.event(Event::PointerMoved(pos));
         settle(&mut self.h);
     }
 
     /// Far enough in that the photo overflows on both axes.
-    fn zoom_in(&mut self) {
+    pub(super) fn zoom_in(&mut self) {
         let zoom = self.h.state_mut().preview_state.zoom_mut();
         zoom.zoom_by(10., None);
         settle(&mut self.h);
@@ -124,12 +124,12 @@ impl Develop {
     }
 
     /// Which of the three photos is open.
-    fn photo(&self) -> usize {
+    pub(super) fn photo(&self) -> usize {
         let active = self.h.state().session.active_id().unwrap();
         self.ids.iter().position(|id| *id == active).unwrap()
     }
 
-    fn center(&self) -> Vec2 {
+    pub(super) fn center(&self) -> Vec2 {
         self.h.state().preview_state.zoom().center()
     }
 
@@ -149,12 +149,12 @@ impl Develop {
         (sign(d.x), sign(d.y))
     }
 
-    fn reverse(&mut self, photos: bool, moving: bool) {
+    pub(super) fn reverse(&mut self, photos: bool, moving: bool) {
         self.h.state_mut().settings_flow.settings.scroll_reverse =
             settings::ScrollReverse { photos, moving };
     }
 
-    fn gesture(&mut self, binding: &str) {
+    pub(super) fn gesture(&mut self, binding: &str) {
         let keymap =
             Keymap::from_entries(&[("develop.scroll-photos".into(), binding.into())]).unwrap();
         self.h.state_mut().settings_flow.keymap = keymap;

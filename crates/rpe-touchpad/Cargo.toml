@@ -1,0 +1,23 @@
+[package]
+name = "rpe-touchpad"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+description = "Two-finger touchpad gestures on Windows without the axis lock of wheel messages."
+
+[target.'cfg(windows)'.dependencies]
+raw-window-handle = "0.6.2"
+windows = { version = "0.62.2", features = [
+    "Win32_Graphics_DirectManipulation",
+    "Win32_System_Com",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_Input_Pointer",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
+] }
+# `windows::core::implement` expands to paths in this crate.
+windows-core = "0.62.2"
+
+[lints]
+workspace = true

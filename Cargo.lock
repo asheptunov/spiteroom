@@ -4096,6 +4096,7 @@ dependencies = [
  "rpe-diagnostics",
  "rpe-icc",
  "rpe-intake",
+ "rpe-touchpad",
  "rpe-update",
  "rustix 1.1.4",
  "serde",
@@ -4132,6 +4133,15 @@ dependencies = [
  "ureq",
  "url",
  "uuid",
+]
+
+[[package]]
+name = "rpe-touchpad"
+version = "0.6.0"
+dependencies = [
+ "raw-window-handle",
+ "windows 0.62.2",
+ "windows-core 0.62.2",
 ]
 
 [[package]]
