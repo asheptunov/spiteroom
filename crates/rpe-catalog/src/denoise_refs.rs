@@ -48,3 +48,26 @@ fn denoise_protection_keeps_inactive_enabled_edits_until_the_last_one_is_disable
         .unwrap();
     assert!(enabled(&path).unwrap().is_empty());
 }
+
+#[test]
+fn denoise_protection_distinguishes_two_reconstructions_of_one_frame() {
+    let conn = Connection::open_in_memory().unwrap();
+    conn.execute_batch(
+        r#"CREATE TABLE assets(id,path,frame_index);
+        CREATE TABLE develop_versions(asset_id,current_develop_json);
+        INSERT INTO assets VALUES(1,'a.raw',3);
+        INSERT INTO develop_versions VALUES
+        (1,'{"ai_denoise":{"enabled":true}}'),
+        (1,'{"ai_denoise":{"enabled":true,"recover_detail":true}}');"#,
+    )
+    .unwrap();
+    let mut refs = read(&conn).unwrap();
+    refs.sort();
+    assert_eq!(
+        refs,
+        vec![
+            (PathBuf::from("a.raw"), 3, false),
+            (PathBuf::from("a.raw"), 3, true)
+        ]
+    );
+}
