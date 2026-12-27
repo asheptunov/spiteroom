@@ -8,10 +8,10 @@ SemVer with `vX.Y.Z` Git tags.
 
 ### Added
 
+- Compatibility: Report a problem or make a suggestion from the File menu, and choose whether to include the app log or your email address.
 - Develop: Keep AI Denoise results after closing Spiteroom and choose how much disk space unused results can take.
 - Develop: On photos not yet switched to V2, Develop invites you to try V2 image processing and asks you to confirm before anything changes.
 - Library: Select multiple photos in Library and start AI Denoise for the entire selection in one step.
-- Library: Report a problem or make a suggestion from the File menu, and choose whether to include the app log or your email address.
 - Updates: Read what’s new in an update before installing it, from the update notice or Settings.
 
 ### Changed
