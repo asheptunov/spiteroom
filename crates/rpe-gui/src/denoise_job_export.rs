@@ -44,6 +44,11 @@ pub(crate) fn export_plate(
         gate,
         request.progress,
     )
-    .map(|(plate, _)| plate)
+    .map(|(plate, model)| {
+        if let Some(input) = request.photo {
+            gate.plates.publish(input, dir.to_owned(), model, &plate);
+        }
+        plate
+    })
     .map_err(|failure| format!("{} Check Denoise in Develop.", failure.reason))
 }

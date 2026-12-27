@@ -22,7 +22,7 @@ pub(crate) struct Finished {
 }
 
 /// Two 50-megapixel results.
-const MAX_BYTES: usize = 640 << 20;
+pub(crate) const MAX_BYTES: usize = 640 << 20;
 
 #[derive(Default)]
 pub(crate) struct Recent(VecDeque<(Source, Finished)>);

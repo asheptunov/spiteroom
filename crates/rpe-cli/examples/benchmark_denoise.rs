@@ -3,8 +3,86 @@ use anyhow::{Context, Result};
 use rpe_ai::{denoise::Model, denoise_store, denoise_tiles};
 use rpe_core::{denoise_color::DenoiseColor, AiPlate, CpuRenderer, DevelopSettings, RenderParams};
 use std::{path::PathBuf, time::Instant};
+struct Timed<'a> {
+    model: &'a mut Model,
+    elapsed: std::time::Duration,
+    tiles: usize,
+}
+impl rpe_ai::denoise::Backend for Timed<'_> {
+    fn infer(&mut self, input: Vec<f32>) -> Result<Vec<f32>, rpe_ai::AiError> {
+        let start = Instant::now();
+        let output = rpe_ai::denoise::Backend::infer(self.model, input);
+        self.elapsed += start.elapsed();
+        self.tiles += 1;
+        output
+    }
+}
+
+/// Time uncached photos through a single retained model. This excludes UI
+/// delivery and encoding, and reports each stage rather than just the GPU.
+fn session(args: &[String]) -> Result<()> {
+    anyhow::ensure!(args.len() >= 3, "session MODEL_DIR RAW [RAW ...]");
+    let model_path = denoise_store::verified(std::path::Path::new(&args[1]))?;
+    let start = Instant::now();
+    let mut model = Model::load(&model_path, false)?;
+    println!(
+        "provider={} startup_seconds={:.3}",
+        model.provider,
+        start.elapsed().as_secs_f64()
+    );
+    let mut settings = DevelopSettings::default();
+    settings.upgrade_process();
+    rpe_core::develop::set_ai_denoise(&mut settings, true);
+    let renderer = CpuRenderer::default();
+    for file in &args[2..] {
+        let start = Instant::now();
+        let raw = rpe_core::decode(std::path::Path::new(file))?;
+        let color = DenoiseColor::new(&raw.metadata);
+        let mut head = renderer
+            .working_image_for_settings(&raw, &RenderParams::full(), &settings, None)
+            .context("head")?;
+        let prepare = start.elapsed();
+        let mut timed = Timed {
+            model: &mut model,
+            elapsed: Default::default(),
+            tiles: 0,
+        };
+        let pixels = denoise_tiles::run_cached(
+            &mut timed,
+            head.camera_rgb(),
+            (head.width, head.height),
+            |p| color.prepare(p),
+            |s, c, p| color.decode_prepared(s, c, p),
+            || false,
+            |_| {},
+        )?;
+        let infer = start.elapsed() - prepare;
+        let plate = AiPlate::new(head.width, head.height, pixels).context("plate")?;
+        anyhow::ensure!(
+            renderer.set_ai_plate(&mut head, Some(plate)),
+            "plate dimensions"
+        );
+        let image = renderer
+            .render_working(&head, &raw, &settings, None)
+            .context("full render")?;
+        let total = start.elapsed();
+        println!(
+            "tiles={} backend_seconds={:.3}",
+            timed.tiles,
+            timed.elapsed.as_secs_f64()
+        );
+        println!("file={file} size={}x{} prepare={:.3} infer={:.3} render={:.3} total_excluding_startup={:.3}",image.width,image.height,prepare.as_secs_f64(),infer.as_secs_f64(),(total-prepare-infer).as_secs_f64(),total.as_secs_f64());
+    }
+    Ok(())
+}
 fn main() -> Result<()> {
+    if let Some(result) = rpe_ai::denoise_worker::entry() {
+        return result.map_err(anyhow::Error::msg);
+    }
     let args: Vec<_> = std::env::args().skip(1).collect();
+    if args.first().is_some_and(|a| a == "session") {
+        return session(&args);
+    }
     anyhow::ensure!(
         args.len() >= 3,
         "RAW MODEL_DIR OUTPUT_DIR [cpu] [full] [sweep]"

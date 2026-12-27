@@ -6,7 +6,10 @@
 
 use super::*;
 
-use crate::{ui_release_notes, update_notice};
+use crate::update_notice;
+
+#[path = "ui_release_notes.rs"]
+mod release_notes;
 
 impl RpeApp {
     /// Passive, non-modal "update available" notice (#181's acceptance
@@ -113,7 +116,7 @@ impl RpeApp {
                             ui.add_space(6.0);
                             // Leave room for the title and buttons.
                             let height = (ctx.content_rect().height() - 220.0).clamp(48.0, 220.0);
-                            ui_release_notes::show(ui, notes, "update_toast", height);
+                            release_notes::show(ui, notes, "update_toast", height);
                         }
                         ui.add_space(8.0);
                         ui.horizontal(|ui| {
@@ -176,7 +179,7 @@ pub(crate) fn update_callout(
             if let Some(notes) = notes {
                 ui.add_space(8.0);
                 let height = (ui.ctx().content_rect().height() * 0.3).clamp(48.0, 220.0);
-                ui_release_notes::show(ui, notes, "settings_updates", height);
+                release_notes::show(ui, notes, "settings_updates", height);
             }
         });
     });

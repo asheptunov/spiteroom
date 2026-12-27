@@ -248,6 +248,50 @@ fn closing_during_a_run_writes_nothing() {
     assert!(!dest.exists());
 }
 
+#[test]
+fn denoise_batch_exports_evicted_results_at_different_amounts_without_a_model() {
+    let tmp = tempfile::tempdir().unwrap();
+    let models = tmp.path().join("empty");
+    let gate = Arc::new(denoise_job::DenoiseGate::default());
+    let queue = crate::denoise_queue::Queue::default();
+    let mut jobs = Vec::new();
+    let mut expected_bytes = Vec::new();
+    for i in 1..=4 {
+        let ai = job(tmp.path(), &format!("batch{i}"), i as f32 * 20.);
+        let m = fs::metadata(&ai.src).unwrap();
+        let input = crate::denoise_reuse::Input {
+            catalog: None,
+            path: ai.src.clone(),
+            frame: 0,
+            stamp: (m.len(), m.modified().ok()),
+            lens: false,
+        };
+        gate.plates.select(queue.session(), &ai.src, 0);
+        let plate = AiPlate::new(32, 16, vec![[i * 6000; 3]; 512]).unwrap();
+        gate.plates.publish(
+            input,
+            models.clone(),
+            rpe_ai::denoise_store::stamp(&models),
+            &plate,
+        );
+        expected_bytes.push(expected(&ai, Some(plate)));
+        jobs.push(ai);
+    }
+    let mut worker = Exporter::default();
+    worker.start_with_plate(
+        &Context::default(),
+        jobs,
+        JPEG,
+        None,
+        move |head, meta, request| denoise_job::export_plate(&gate, &models, head, meta, request),
+    );
+    let outcome = wait(&mut worker);
+    assert_eq!(outcome.exported.len(), 4, "{:?}", outcome.failed);
+    for (file, bytes) in outcome.exported.iter().zip(expected_bytes) {
+        assert_eq!(fs::read(file).unwrap(), bytes);
+    }
+}
+
 /// One small RAW in a batch is skipped with a reason; the rest still export.
 #[test]
 fn a_small_raw_is_not_exported_and_the_batch_continues() {

@@ -22,23 +22,30 @@ fn found(body: &str, preview: bool) -> App {
     app.session.select([ids[0]]);
     let mut h = launch(app, preview);
     h.set_size(vec2(1000., 640.));
-    let app: &mut RpeApp = h.state_mut();
+    deliver(h.state_mut(), Some(body));
+    settle(&mut h);
+    h
+}
+
+/// Finish a manual check: an update with `body`, or a failure.
+fn deliver(app: &mut RpeApp, body: Option<&str>) {
     app.update_flow.state.skipped_version = None;
     let (checker, tx) = update_check::hand_driven();
     app.update_flow.checker = checker;
-    tx.send(UpdateCheckOutcome::Available {
-        version: rpe_update::Version::parse_tag("v999.0.0").unwrap(),
-        release: rpe_update::Release {
-            tag_name: "v999.0.0".into(),
-            html_url: "https://example.invalid/r".into(),
-            body: body.into(),
-            assets: vec![],
+    let outcome = body.map_or_else(
+        || UpdateCheckOutcome::Failed("couldn't reach the update server".into()),
+        |body| UpdateCheckOutcome::Available {
+            version: rpe_update::Version::parse_tag("v999.0.0").unwrap(),
+            release: rpe_update::Release {
+                tag_name: "v999.0.0".into(),
+                html_url: "https://example.invalid/r".into(),
+                body: body.into(),
+                assets: vec![],
+            },
         },
-    })
-    .unwrap();
+    );
+    tx.send(outcome).unwrap();
     app.pump_update_check();
-    settle(&mut h);
-    h
 }
 
 fn open_updates(h: &mut App) {

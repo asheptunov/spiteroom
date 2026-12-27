@@ -26,6 +26,7 @@ pub(crate) fn show(ui: &mut egui::Ui, notes: &Notes, id_salt: &str, max_height: 
         .max_height(max_height)
         .auto_shrink([false, true])
         .show(ui, |ui| {
+            crate::v2::scroll_inset(ui);
             if focused {
                 scroll_keys(ui, max_height);
             }
