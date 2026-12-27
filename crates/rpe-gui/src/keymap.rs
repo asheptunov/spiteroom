@@ -1002,7 +1002,7 @@ const DEFAULT_GESTURE_BINDINGS: &[GestureBindingDef] = &[
         id: "develop.scroll-photos",
         context: InputContext::Develop,
         gesture: MouseGesture::ScrollPhotos,
-        default: ModifierBinding::shift(),
+        default: ModifierBinding::alt(),
     },
 ];
 
