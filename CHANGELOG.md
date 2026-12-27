@@ -19,6 +19,7 @@ SemVer with `vX.Y.Z` Git tags.
 - Develop: New AI Denoise edits reduce color speckles at low amounts and let you adjust manual noise reduction and save a preferred starting amount.
 - Develop: AI Denoise continues when you open another photo and processes additional photos in order.
 - Develop: AI Denoise shows which acceleration it used for the last photo.
+- Develop: Use AI Denoise offline immediately after installing Spiteroom.
 
 ### Fixed
 

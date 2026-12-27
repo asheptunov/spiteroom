@@ -19,6 +19,57 @@ pub(crate) fn controls(ui: &mut egui::Ui, gate: &Arc<DenoiseGate>, status: &Deno
     }
 }
 
+pub(crate) fn setup_if_requested() -> Option<eframe::Result<()>> {
+    #[cfg(windows)]
+    if std::env::args_os()
+        .nth(1)
+        .is_some_and(|arg| arg == "--setup-nvidia")
+    {
+        return Some(setup());
+    }
+    None
+}
+
+/// Interactive MSI finish action. No catalog or photo is opened, and
+/// starting the setup window never implies acceptance of NVIDIA's terms.
+#[cfg(windows)]
+fn setup() -> eframe::Result<()> {
+    struct Setup(Arc<DenoiseGate>, bool);
+    impl eframe::App for Setup {
+        fn ui(&mut self, ui: &mut egui::Ui, _: &mut eframe::Frame) {
+            egui::CentralPanel::default().show_inside(ui, |ui| {
+                ui.heading("NVIDIA acceleration");
+                ui.add_space(8.);
+                if self.1 {
+                    controls(ui, &self.0, &DenoiseStatus::Off);
+                } else {
+                    ui.label("NVIDIA acceleration needs an NVIDIA driver and the denoise model.");
+                    ui.label("AI Denoise works without NVIDIA acceleration.");
+                }
+                ui.add_space(8.);
+                if ui.button("Close").clicked() {
+                    ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
+                }
+            });
+        }
+    }
+    let options = eframe::NativeOptions {
+        viewport: egui::ViewportBuilder::default()
+            .with_inner_size([460., 240.])
+            .with_min_inner_size([360., 215.]),
+        ..Default::default()
+    };
+    eframe::run_native(
+        "Spiteroom NVIDIA setup",
+        options,
+        Box::new(|_| {
+            Ok(Box::new(Setup(
+                Arc::default(),
+                rpe_ai::rtx_store::eligible(),
+            )))
+        }),
+    )
+}
 #[cfg(any(windows, test))]
 pub(crate) use runtime::Install;
 
@@ -189,6 +240,23 @@ mod runtime {
             }
         }
 
+        #[test]
+        fn denoise_setup_never_downloads_on_open_or_reprompts_an_installed_user() {
+            let mut h = Harness::new_ui_state(
+                |ui, present: &mut bool| {
+                    show(ui, &Arc::default(), *present, |_, _| unreachable!());
+                },
+                false,
+            );
+            h.run_steps(6);
+            h.get_by_label("Agree and download NVIDIA acceleration");
+            *h.state_mut() = true;
+            h.run_steps(6);
+            h.get_by_label("NVIDIA acceleration installed");
+            assert!(h
+                .query_by_label("Agree and download NVIDIA acceleration")
+                .is_none());
+        }
         #[test]
         fn denoise_acceleration_failure_reports_a_reason_and_offers_retry() {
             let gate = Arc::new(DenoiseGate::default());
