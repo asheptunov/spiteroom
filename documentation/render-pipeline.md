@@ -308,9 +308,15 @@ ISO 100 to 20,000.
   colored details survive in clean photos.
 - A block partway across a brightness edge has an unreliable color: a mix of both
   sides, or a lens fringe. It takes its color from the nearer side and hardly
-  counts for others.
+  counts for others. The same goes for a block on a thin line, which is brighter
+  or darker than the blocks on both sides.
 - Each pixel then combines the 3×3 blocks around it, preferring those of its own
   brightness. A pixel darker than those blocks gets less of their color.
+- If fewer than half of those blocks match, the pixel also uses the average color
+  of similarly bright pixels up to 6 pixels away
+  (`denoise/color_levels/surroundings.rs`). This gives lines narrower than two
+  blocks their own color, and it cancels the opposite lens fringes on their two
+  sides. Zoomed-out previews skip this step.
 - Averages of square roots are too low by a share of the noise variance. The
   filter adds that back. Without it, dark shadows turn green at high ISO.
 
