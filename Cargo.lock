@@ -4034,6 +4034,7 @@ dependencies = [
  "rpe-catalog",
  "rpe-core",
  "rpe-icc",
+ "rusqlite",
  "serde_json",
  "sha2",
  "tempfile",
