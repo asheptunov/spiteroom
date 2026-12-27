@@ -80,64 +80,87 @@ pub fn run(
                         }
                     })
             });
-            for &x0 in group {
-                if cancelled() {
-                    return canceled();
-                }
-                let mut tile = vec![0.0; 3 * SIDE * SIDE];
-                for y in 0..SIDE {
-                    for x in 0..SIDE {
-                        let pixel = cache
-                            [y.min(rows - 1) * columns + (x0 - x_start + x).min(columns - 1)][0];
-                        for c in 0..3 {
-                            tile[c * SIDE * SIDE + y * SIDE + x] = pixel[c];
-                        }
-                    }
-                }
-                let cleaned = backend.infer(tile)?;
-                if cleaned.len() != 3 * SIDE * SIDE || cleaned.iter().any(|v| !v.is_finite()) {
-                    return Err(AiError::Inference("invalid denoise tile".into()));
-                }
-                if cancelled() {
-                    return canceled();
-                }
-                let cols = SIDE.min(width - x0);
-                let mut pixels = vec![[0u16; 3]; rows * cols];
-                parallel(|| {
-                    pixels
-                        .par_chunks_mut(cols)
-                        .enumerate()
-                        .for_each(|(y, row)| {
-                            for (x, pixel) in row.iter_mut().enumerate() {
-                                let rgb = std::array::from_fn(|c| {
-                                    cleaned[c * SIDE * SIDE + y * SIDE + x]
+            // The accelerator can start the next tile while the CPU converts
+            // this one. A rendezvous bounds the handoff to one result, and
+            // one consumer keeps overlap accumulation in reference order.
+            std::thread::scope(|scope| -> Result<(), AiError> {
+                let (send, receive) = std::sync::mpsc::sync_channel::<(usize, Vec<f32>)>(0);
+                let cache = &cache;
+                let decode = &decode;
+                let output = &mut output[y0 * width..(y0 + rows) * width];
+                let weights = &mut weights[y0 * width..(y0 + rows) * width];
+                scope.spawn(move || {
+                    for (x0, cleaned) in receive {
+                        let cols = SIDE.min(width - x0);
+                        parallel(|| {
+                            output
+                                .par_chunks_mut(width)
+                                .zip(weights.par_chunks_mut(width))
+                                .enumerate()
+                                .for_each(|(y, (row, weight))| {
+                                    for x in 0..cols {
+                                        let rgb = std::array::from_fn(|c| {
+                                            cleaned[c * SIDE * SIDE + y * SIDE + x]
+                                        });
+                                        let value = decode(
+                                            input[(y0 + y) * width + x0 + x],
+                                            cache[y * columns + x0 - x_start + x],
+                                            rgb,
+                                        );
+                                        let edge = x.min(SIDE - 1 - x).min(y.min(SIDE - 1 - y));
+                                        let added =
+                                            (edge.min(OVERLAP) * 255 / OVERLAP).max(1) as u16;
+                                        let old = u32::from(weight[x0 + x]);
+                                        let dst = &mut row[x0 + x];
+                                        if old == 0 {
+                                            *dst = value;
+                                        } else {
+                                            let add = u32::from(added);
+                                            for c in 0..3 {
+                                                dst[c] = ((u32::from(dst[c]) * old
+                                                    + u32::from(value[c]) * add
+                                                    + (old + add) / 2)
+                                                    / (old + add))
+                                                    as u16;
+                                            }
+                                        }
+                                        weight[x0 + x] += added;
+                                    }
                                 });
-                                *pixel = decode(
-                                    input[(y0 + y) * width + x0 + x],
-                                    cache[y * columns + x0 - x_start + x],
-                                    rgb,
-                                );
-                            }
-                        })
-                });
-                for y in 0..rows {
-                    for x in 0..cols {
-                        let i = (y0 + y) * width + x0 + x;
-                        let edge = x.min(SIDE - 1 - x).min(y.min(SIDE - 1 - y));
-                        let weight = (edge.min(OVERLAP) * 255 / OVERLAP).max(1) as u16;
-                        let old = u32::from(weights[i]);
-                        let added = u32::from(weight);
-                        for c in 0..3 {
-                            output[i][c] = ((u32::from(output[i][c]) * old
-                                + u32::from(pixels[y * cols + x][c]) * added
-                                + (old + added) / 2)
-                                / (old + added)) as u16;
-                        }
-                        weights[i] += weight;
+                        });
                     }
+                });
+                for &x0 in group {
+                    if cancelled() {
+                        return canceled();
+                    }
+                    let mut tile = vec![0.0; 3 * SIDE * SIDE];
+                    for y in 0..SIDE {
+                        for x in 0..SIDE {
+                            let pixel = cache
+                                [y.min(rows - 1) * columns + (x0 - x_start + x).min(columns - 1)]
+                                [0];
+                            for c in 0..3 {
+                                tile[c * SIDE * SIDE + y * SIDE + x] = pixel[c];
+                            }
+                        }
+                    }
+                    let cleaned = backend.infer(tile)?;
+                    if cleaned.len() != 3 * SIDE * SIDE || cleaned.iter().any(|v| !v.is_finite()) {
+                        return Err(AiError::Inference("invalid denoise tile".into()));
+                    }
+                    if cancelled() {
+                        return canceled();
+                    }
+                    send.send((x0, cleaned))
+                        .map_err(|_| AiError::Inference("tile conversion stopped".into()))?;
+                    completed += 1;
+                    progress(Progress { completed, total });
                 }
-                completed += 1;
-                progress(Progress { completed, total });
+                Ok(())
+            })?;
+            if cancelled() {
+                return canceled();
             }
         }
     }
