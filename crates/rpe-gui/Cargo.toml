@@ -56,7 +56,7 @@ rfd = "0.17"
 moxcms.workspace = true
 # Headless egui UI testing: drives real pointer/keyboard input through the actual
 # widgets so interaction regressions (e.g. Shift fine-adjust) are caught in CI.
-egui_kittest = "0.34"
+egui_kittest = { version = "0.34", features = ["wgpu"] }
 # A GPU-less device for the texture clean-up test. Same version as eframe's.
 wgpu = { version = "29", default-features = false, features = ["noop"] }
 # Import-dialog tests scan real (synthetic) files from a temp source folder.

@@ -1367,10 +1367,15 @@ version = "0.34.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "5cb65436bc6f214ecc8ef4d9056a9344f92e70e22c162dbc3d515913df0fd3c5"
 dependencies = [
+ "eframe",
  "egui",
+ "egui-wgpu",
+ "image",
  "kittest",
+ "pollster",
  "serde",
  "toml 1.1.2+spec-1.1.0",
+ "wgpu",
 ]
 
 [[package]]

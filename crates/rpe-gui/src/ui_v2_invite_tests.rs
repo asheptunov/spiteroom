@@ -266,3 +266,46 @@ fn stays_over_the_photo_and_leaves_small_windows_alone() {
         }
     }
 }
+
+#[test]
+fn screenshots_728() {
+    let out = std::path::PathBuf::from(
+        "C:/Users/Andriy/AppData/Local/Temp/claude/s/456284557114/scratchpad/728",
+    );
+    std::fs::create_dir_all(&out).unwrap();
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("sample.dng");
+    let (w, h_) = (640u32, 424u32);
+    let samples: Vec<u16> = (0..w * h_)
+        .map(|i| (((i % w) * 40 + (i / w) * 30) % 30000 + 2000) as u16)
+        .collect();
+    std::fs::write(&path, rpe_core::test_support::mosaic_dng(w, h_, &samples)).unwrap();
+    for preview in UIS {
+        for (width, height) in [(1400., 900.), (800., 600.)] {
+            let (mut app, _) = crate::smoke_helpers::app_with_asset_path(&path);
+            app.session.enter_module(Module::Develop);
+            app.settings_flow.settings = settings::Settings::default();
+            app.settings_flow.settings.auto_check_updates = false;
+            app.settings_flow.settings_path = Some(folder.path().join("settings.json"));
+            app.catalog_flow.preferences_path = None;
+            let mut frame = eframe::Frame::_new_kittest();
+            let mut h = egui_kittest::Harness::builder()
+                .with_size(egui::vec2(width, height))
+                .wgpu()
+                .build_ui_state(move |ui, app: &mut RpeApp| app.ui(ui, &mut frame), app);
+            crate::configure_egui(&h.ctx);
+            crate::v2::enable(&h.ctx, preview);
+            settle(&mut h);
+            if !preview {
+                click(&mut h, "Not now");
+            }
+            for _ in 0..40 {
+                std::thread::sleep(std::time::Duration::from_millis(100));
+                h.step();
+            }
+            let ui = if preview { "new-ui" } else { "classic-ui" };
+            let name = format!("{ui}-{width}x{height}.png");
+            h.render().unwrap().save(out.join(name)).unwrap();
+        }
+    }
+}
