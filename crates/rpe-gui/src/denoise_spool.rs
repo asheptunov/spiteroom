@@ -78,6 +78,7 @@ impl Session {
                 e.input.path != input.path
                     || e.input.frame != input.frame
                     || e.input.lens != input.lens
+                    || e.input.detail != input.detail
             });
             files.iter().map(Saved::bytes).sum::<usize>()
         };
@@ -170,6 +171,7 @@ mod tests {
             catalog: Some(dir.join("a.db")),
             frame: 0,
             lens: false,
+            detail: false,
             stamp: (3, None),
         };
         let dims = (CHUNK + 1, 1);

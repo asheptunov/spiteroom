@@ -284,6 +284,10 @@ pub(super) fn start_local(
         && !req.cancel.load(Ordering::Relaxed)
     {
         let params = RenderParams::full();
+        let raw = &caches.decoded.as_ref().expect("decoded").2;
+        caches.heads.retain(|(id, ds, head)| {
+            *ds != 1 || (*id == req.id && head.matches_demosaic(raw, &req.settings))
+        });
         if !caches.heads.iter().any(|(_, ds, _)| *ds == 1) {
             if let Some(head) = renderer.ai_input(
                 caches.decoded.as_ref().expect("decoded").2.as_ref(),
@@ -309,6 +313,7 @@ pub(super) fn start_local(
                         frame: req.frame,
                         stamp,
                         lens,
+                        detail: req.settings.ai_denoise.detailed_input(),
                     }),
             );
             let _ = tx.send(Response::status(req.generation, caches.ai.status.clone()));

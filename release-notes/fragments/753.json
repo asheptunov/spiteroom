@@ -1,0 +1,12 @@
+{
+  "schema_version": 1,
+  "id": "753",
+  "section": "Fixed",
+  "area": "Develop",
+  "surface": "app",
+  "platforms": [
+    "windows",
+    "macos"
+  ],
+  "summary": "Turning on AI Denoise in Develop now recovers fine detail automatically in Bayer and X-Trans RAW photos."
+}

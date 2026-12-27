@@ -60,8 +60,8 @@ pub(super) fn render_settings(
     status: &DenoiseStatus,
 ) -> DevelopSettings {
     let mut effective = settings.clone();
-    // AI always starts from the standard mosaic, including while its
-    // model is loading or its plate is unavailable.
+    // The model has its own reconstruction choice. Leave the manual
+    // toggle untouched in the saved edit and show an ordinary fallback.
     effective.edge_demosaic &= !requested(settings);
     if !requested(settings) || *status != DenoiseStatus::Applied {
         rpe_core::develop::set_ai_denoise(&mut effective, false);

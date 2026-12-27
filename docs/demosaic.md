@@ -4,10 +4,16 @@ Choose **Develop → Detail → Recover fine detail** on a V2 Bayer or X-Trans
 RAW photo to try edge-aware reconstruction (#497). Compare fine edges at
 100% zoom. Look for false color in repeating fabric and softened textures
 in dark areas. The choice is saved per edit and can be undone. Resetting
-Detail turns it off. AI denoise temporarily overrides it, including while
-the model is loading. Unsupported sensor layouts use standard reconstruction.
+Detail turns it off.
 
-The default stays Malvar–He–Cutler for Bayer and a centered 6×6 color
+When you enable AI Denoise on a Bayer or X-Trans RAW, Spiteroom recovers
+fine detail automatically in both V1 and V2. The process version stays the
+same. While the model loads, you may see a softer preview. Turning off
+Denoise restores your manual choice. Existing AI edits keep their original
+reconstruction until you turn Denoise off and on again. Unsupported sensor
+layouts use standard reconstruction.
+
+Without either option, the default stays Malvar–He–Cutler for Bayer and a centered 6×6 color
 average for X-Trans at full resolution. Older V1 and V2 edits retain their
 existing previews and exports. The first preview after enabling the option
 can take longer because it reconstructs individual sensor samples.

@@ -811,3 +811,65 @@ fn bayer_nyquist_moire_suppression_preserves_vivid_edges_and_crop_identity() {
         );
     }
 }
+
+#[test]
+fn new_ai_reconstructs_the_same_sensor_detail_on_both_processes() {
+    let cpu = CpuRenderer::default();
+    let params = RenderParams::full();
+    for pattern in PATTERNS {
+        let raw = mosaic(pattern, feather);
+        let original = cpu.working_image(&raw, &params, None).unwrap();
+        let mut v1 = DevelopSettings::default();
+        let before = v1.clone();
+        rpe_core::develop::set_ai_denoise(&mut v1, true);
+        assert_eq!(v1.process_version, before.process_version);
+        let mut v2 = selected();
+        rpe_core::develop::set_ai_denoise(&mut v2, true);
+        let full = cpu.ai_input(&raw, &params, &v1, None).unwrap();
+        assert_eq!(
+            rpe_core::render::camera_dimensions(&raw),
+            (full.width, full.height)
+        );
+        assert_ne!(full.camera_rgb(), original.camera_rgb());
+        let mut manual = selected();
+        manual.signed_color_guide = false;
+        let prior = cpu
+            .working_image_for_settings(&raw, &params, &manual, None)
+            .unwrap();
+        assert!(!prior.matches_demosaic(&raw, &v1));
+        assert_eq!(
+            cpu.ai_input(&raw, &params, &v2, None).unwrap().camera_rgb(),
+            full.camera_rgb()
+        );
+        let mut first = v2.clone();
+        first.v2_minor = rpe_core::V2Minor::V2_0;
+        v2.v2_minor = rpe_core::V2Minor::V2_1;
+        for s in [&v1, &first, &v2] {
+            let loaded = DevelopSettings::from_json(&s.to_json().unwrap()).unwrap();
+            let preview = cpu
+                .working_image_for_settings(&raw, &params, &loaded, None)
+                .unwrap();
+            assert_eq!(preview.camera_rgb(), full.camera_rgb());
+            assert!(!original.matches_demosaic(&raw, s));
+            let mut old = loaded;
+            old.ai_denoise.input_version = rpe_core::V2Minor::V2_0;
+            let saved = old.to_json().unwrap();
+            assert!(!saved.contains("input_version"));
+            assert_eq!(
+                cpu.ai_input(
+                    &raw,
+                    &params,
+                    &DevelopSettings::from_json(&saved).unwrap(),
+                    None
+                )
+                .unwrap()
+                .camera_rgb(),
+                original.camera_rgb()
+            );
+        }
+        rpe_core::develop::set_ai_denoise(&mut v1, false);
+        assert_eq!(v1.process_version, before.process_version);
+        assert!(!v1.edge_demosaic);
+        assert!(!v1.ai_denoise.detailed_input());
+    }
+}

@@ -41,6 +41,20 @@ pub(in crate::render) fn guide_sampling(
     params: &RenderParams,
     settings: &DevelopSettings,
 ) -> GuideSampling {
+    // The reconstruction noise estimate is part of the model input.
+    // Keep it independent of the downstream edit and process version.
+    if params.downsample == 1
+        && settings.ai_denoise.requested()
+        && settings.ai_denoise.detailed_input()
+        && supported(&raw.metadata)
+    {
+        let (_, _, width, height) = roi(raw);
+        return if raw.metadata.cfa_dims() == (6, 6) && width >= 6 && height >= 6 {
+            GuideSampling::BalancedXTrans
+        } else {
+            GuideSampling::Signed
+        };
+    }
     if params.downsample > 1
         || settings.process_version != crate::ProcessVersion::V2
         || !settings.signed_color_guide
@@ -86,13 +100,25 @@ pub(in crate::render) fn lens_opcodes<'a>(
     raw.lens_opcodes().filter(|_| raw.corrects_lens(settings))
 }
 
-fn selected(raw: &DecodedRaw, settings: &DevelopSettings) -> Option<V2Minor> {
-    if !settings.uses_edge_demosaic() || !supported(&raw.metadata) {
+fn selected(
+    raw: &DecodedRaw,
+    settings: &DevelopSettings,
+    params: &RenderParams,
+) -> Option<V2Minor> {
+    // A quick proxy never feeds the model. Only full-resolution AI input
+    // and the matching source for Amount need sensor reconstruction.
+    let ai = settings.ai_denoise;
+    let detailed = ai.requested() && ai.detailed_input() && params.downsample == 1;
+    if !(settings.uses_edge_demosaic() || detailed) || !supported(&raw.metadata) {
         return None;
     }
     let (_, _, w, h) = roi(raw);
     let (cw, ch) = raw.metadata.cfa_dims();
-    (w >= cw && h >= ch).then_some(settings.v2_minor)
+    (w >= cw && h >= ch).then_some(if detailed {
+        ai.input_version
+    } else {
+        settings.v2_minor
+    })
 }
 
 impl WorkingImage {
@@ -190,11 +216,11 @@ impl WorkingImage {
                 sampling,
                 lens,
             } => {
-                // Active AI only consumes camera RGB. At zero strength
+                // Legacy AI only consumes camera RGB. At zero strength
                 // the manual fallback still needs the requested guide.
-                edge == selected(raw, settings)
+                edge == selected(raw, settings, &params)
                     && lens == lens_opcodes(raw, settings).is_some()
-                    && (settings.ai_denoise.requested()
+                    && ((settings.ai_denoise.requested() && !settings.ai_denoise.detailed_input())
                         || sampling == guide_sampling(raw, &params, settings))
             }
         }
@@ -202,7 +228,7 @@ impl WorkingImage {
 }
 
 impl CpuRenderer {
-    /// Standard reconstruction for the AI denoise model, lens-corrected like
+    /// Reconstruction for the AI denoise model, lens-corrected like
     /// the edit it is blended into. An uncorrected plate would show a second,
     /// displaced copy of the photo. Rebuild the plate when
     /// [`DecodedRaw::corrects_lens`] changes.
@@ -213,6 +239,9 @@ impl CpuRenderer {
         settings: &DevelopSettings,
         cancel: Option<&AtomicBool>,
     ) -> Option<WorkingImage> {
+        if settings.ai_denoise.requested() && settings.ai_denoise.detailed_input() {
+            return self.working_image_for_settings(raw, params, settings, cancel);
+        }
         let how = Reconstruction {
             lens: lens_opcodes(raw, settings),
             ..Default::default()
@@ -221,7 +250,7 @@ impl CpuRenderer {
     }
 
     /// Build the head needed by the selected process, including fit views.
-    /// AI's model input is always the standard reconstruction.
+    /// New AI edits use the same detailed source here and during inference.
     pub fn working_image_for_settings(
         &self,
         raw: &DecodedRaw,
@@ -244,7 +273,7 @@ impl CpuRenderer {
             return None;
         }
         let how = Reconstruction {
-            edge: selected(raw, settings),
+            edge: selected(raw, settings, params),
             sampling: guide_sampling(raw, params, settings),
             lens: lens_opcodes(raw, settings),
         };

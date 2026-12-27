@@ -846,6 +846,12 @@ fn noise_model(raw: &DecodedRaw, frame: &Frame) -> denoise::NoiseModel {
     )
 }
 
+/// Unoriented camera plane dimensions before user cropping or rotation.
+pub fn camera_dimensions(raw: &DecodedRaw) -> (usize, usize) {
+    let (_, _, width, height) = roi(raw);
+    (width, height)
+}
+
 fn roi(raw: &DecodedRaw) -> (usize, usize, usize, usize) {
     [raw.metadata.crop_area, raw.metadata.active_area]
         .into_iter()

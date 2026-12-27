@@ -40,13 +40,28 @@ pub(super) fn run(ticket: &Ticket, gate: &Arc<DenoiseGate>, dir: &Path) -> Outpu
     settings.upgrade_process();
     settings.dng_lens_correction = entry.lens;
     rpe_core::develop::set_ai_denoise(&mut settings, true);
+    if !entry.detail {
+        settings.ai_denoise.input_version = rpe_core::V2Minor::V2_0;
+    }
     let input = Input {
         catalog: owner.catalog.clone(),
         path: owner.path.clone(),
         frame: owner.frame,
         stamp: entry.file.expect("checked source"),
         lens: decoded.corrects_lens(&settings),
+        detail: entry.detail,
     };
+    let dims = rpe_core::render::camera_dimensions(&decoded);
+    if dims.0.saturating_mul(dims.1) > MAX_PIXELS {
+        return Err(failure("This photo is too large for AI Denoise."));
+    }
+    let color = DenoiseColor::new(&decoded.metadata);
+    check()?;
+    if entry.download.is_none() {
+        if let Some(plate) = gate.plates.find(&input, dir, dims) {
+            return Ok((plate, rpe_ai::denoise_store::stamp(dir)));
+        }
+    }
     let head = CpuRenderer::default()
         .ai_input(
             &decoded,
@@ -55,18 +70,7 @@ pub(super) fn run(ticket: &Ticket, gate: &Arc<DenoiseGate>, dir: &Path) -> Outpu
             Some(&entry.cancel),
         )
         .ok_or_else(|| failure("Could not prepare this photo for AI Denoise."))?;
-    let dims = (head.width, head.height);
-    if dims.0.saturating_mul(dims.1) > MAX_PIXELS {
-        return Err(failure("This photo is too large for AI Denoise."));
-    }
-    let color = DenoiseColor::new(&decoded.metadata);
     drop(decoded);
-    check()?;
-    if entry.download.is_none() {
-        if let Some(plate) = gate.plates.find(&input, dir, dims) {
-            return Ok((plate, rpe_ai::denoise_store::stamp(dir)));
-        }
-    }
     let (plate, model) = run_job(
         dir,
         entry.download,

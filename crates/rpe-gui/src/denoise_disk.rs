@@ -63,7 +63,7 @@ fn target(root: &Path, i: &Input) -> Option<PathBuf> {
     Some(dir.join(format!(
         "{}-{}.srnr",
         source_id(&i.path, i.frame),
-        u8::from(i.lens)
+        u8::from(i.lens) | (u8::from(i.detail) << 1)
     )))
 }
 fn key(input: &Input, model: &[Stamp], size: (usize, usize)) -> Option<[u8; 32]> {
@@ -72,9 +72,11 @@ fn key(input: &Input, model: &[Stamp], size: (usize, usize)) -> Option<[u8; 32]>
     if !matches(file.metadata().ok()?) {
         return None;
     }
-    let mut hash = Sha256::new().chain_update(b"srnr-v1").chain_update(
-        serde_json::to_vec(&(input.stamp, input.frame, input.lens, model, size)).ok()?,
-    );
+    let mut hash = Sha256::new()
+        .chain_update(if input.detail { b"srnr-v2" } else { b"srnr-v1" })
+        .chain_update(
+            serde_json::to_vec(&(input.stamp, input.frame, input.lens, model, size)).ok()?,
+        );
     io::copy(&mut file, &mut hash).ok()?;
     matches(file.metadata().ok()?).then(|| hash.finalize().into())
 }
@@ -188,6 +190,7 @@ mod tests {
             stamp: (3, Some(modified)),
             frame: 0,
             lens: false,
+            detail: false,
         };
         let root = tmp.path().join("cache");
         let store = || Store {
@@ -197,6 +200,15 @@ mod tests {
         let plate = AiPlate::new(2, 1, vec![[1, 32768, 65535], [100, 20, 0]]).unwrap();
         assert!(store().save(&input, &[], &plate));
         let load = || store().load(&input, &[], (2, 1));
+        assert_eq!(load().unwrap().rgb, plate.rgb);
+        let detailed = Input {
+            detail: true,
+            ..input.clone()
+        };
+        assert!(store().load(&detailed, &[], (2, 1)).is_none());
+        let other = AiPlate::new(2, 1, vec![[67; 3]; 2]).unwrap();
+        assert!(store().save(&detailed, &[], &other));
+        assert_eq!(store().load(&detailed, &[], (2, 1)).unwrap().rgb, other.rgb);
         assert_eq!(load().unwrap().rgb, plate.rgb);
         assert!(store().load(&input, &[(1, None)], (2, 1)).is_none());
         assert!(store().load(&input, &[], (1, 2)).is_none());
@@ -221,7 +233,7 @@ mod tests {
         let a = source_id(Path::new("enabled"), 0);
         let b = source_id(Path::new("unused"), 0);
         let original = dir.join(format!("{a}-0.srnr"));
-        let spare = dir.join(format!("{b}-1.srnr"));
+        let spare = dir.join(format!("{b}-3.srnr"));
         fs::write(&original, b"abc").unwrap();
         fs::write(&spare, b"1234").unwrap();
         let manifest = dir.join("enabled.json");
@@ -237,6 +249,13 @@ mod tests {
         pin(&[&a]);
         assert_eq!(prune::trim(root, 0).unwrap().protected, 3);
         assert!(!spare.exists());
+        let detailed = dir.join(format!("{a}-2.srnr"));
+        fs::write(&detailed, b"new!").unwrap();
+        pin(&[&format!("{a}:0")]);
+        let usage = prune::trim(root, 4).unwrap();
+        assert_eq!((usage.protected, usage.unused), (3, 4));
+        pin(&[&format!("{a}:1")]);
+        assert_eq!(prune::trim(root, 3).unwrap().protected, 4);
         assert_eq!(fs::metadata(original).unwrap().modified().unwrap(), before);
     }
 }

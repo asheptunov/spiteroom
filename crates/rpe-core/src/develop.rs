@@ -295,6 +295,10 @@ pub struct AiDenoise {
     /// edits have no saved pair. They use the original RGB blend and NR bypass.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub prior_manual: Option<[f32; 2]>,
+    /// Reconstruct sensor detail before inference and Amount blending.
+    /// Missing in existing edits, which keep the original model input.
+    #[serde(default, skip_serializing_if = "V2Minor::is_first")]
+    pub input_version: V2Minor,
 }
 
 /// Enabling AI starts a fresh blend. A repeated enable (for example
@@ -317,10 +321,24 @@ pub fn set_ai_denoise(settings: &mut DevelopSettings, enabled: bool) {
         settings.luma_nr = luma;
         settings.color_nr = color;
     }
+    settings.ai_denoise.input_version = if enabled {
+        V2Minor::V2_1
+    } else {
+        V2Minor::V2_0
+    };
     settings.ai_denoise.enabled = enabled;
 }
 
 impl AiDenoise {
+    /// AI owns its input version independently of the photo's rendering process.
+    /// New inputs need distinct cache identities before a new version can be used.
+    pub fn detailed_input(self) -> bool {
+        match self.input_version {
+            V2Minor::V2_0 => false,
+            V2Minor::V2_1 => true,
+        }
+    }
+
     /// Starting strength for a new activation without a user override.
     pub const START_AMOUNT: f32 = 30.;
     pub fn separate_chroma(self) -> bool {
@@ -351,6 +369,7 @@ impl Default for AiDenoise {
             enabled: false,
             amount: default_ai_denoise_amount(),
             prior_manual: None,
+            input_version: V2Minor::V2_0,
         }
     }
 }

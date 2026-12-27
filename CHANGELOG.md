@@ -34,6 +34,7 @@ SemVer with `vX.Y.Z` Git tags.
 - Develop: AI Denoise stays visible in Develop while you adjust Amount.
 - Develop: In V2, Color noise reduction keeps the natural color of thin lines and outlines, with less blue-green tint and fewer gray pixels along edges.
 - Develop: In new V2 edits, bright oranges and yellows keep their natural color with Camera tone and a creative look, instead of turning greenish or cream.
+- Develop: Turning on AI Denoise in Develop now recovers fine detail automatically in Bayer and X-Trans RAW photos.
 - Export: Export reuses finished AI Denoise results still available in Develop, even after you adjust Amount.
 - Export: Export shows which photo AI Denoise is processing, updates progress as it works and lets you cancel the remaining exports.
 - Library: In the Classic UI, arrow keys move through the grid, and rating, flag and color label keys apply to every selected photo.

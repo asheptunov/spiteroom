@@ -18,6 +18,7 @@ pub(crate) struct Source {
 pub(crate) struct Finished {
     pub plate: AiPlate,
     pub lens: bool,
+    pub detail: bool,
     pub model: Vec<Stamp>,
 }
 
@@ -71,6 +72,7 @@ mod tests {
         Finished {
             plate: AiPlate::new(pixels, 1, vec![[1; 3]; pixels]).unwrap(),
             lens: false,
+            detail: false,
             model: Vec::new(),
         }
     }

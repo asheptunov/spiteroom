@@ -7,7 +7,10 @@ pub(super) fn refresh(root: &Path, catalog: &Path, limit: u64) -> io::Result<Usa
     let active = catalog_dir(root, catalog);
     if active.is_dir() {
         let refs = rpe_catalog::denoise_refs::enabled(catalog).map_err(io::Error::other)?;
-        let pins: HashSet<_> = refs.into_iter().map(|(p, f)| source_id(&p, f)).collect();
+        let pins: HashSet<_> = refs
+            .into_iter()
+            .map(|(p, f, detail)| format!("{}:{}", source_id(&p, f), u8::from(detail)))
+            .collect();
         let mut temp = tempfile::NamedTempFile::new_in(&active)?;
         serde_json::to_writer(temp.as_file_mut(), &pins)?;
         temp.persist(active.join("enabled.json"))
@@ -45,11 +48,15 @@ pub(super) fn trim(root: &Path, limit: u64) -> io::Result<Usage> {
             else {
                 continue;
             };
-            if !hash(source) || !matches!(key, "0" | "1") {
+            if !hash(source) || !matches!(key, "0" | "1" | "2" | "3") {
                 continue;
             }
             let info = entry.metadata()?;
-            if pins.as_ref().is_none_or(|set| set.contains(source)) {
+            // Older manifests protect both kinds until this catalog next opens.
+            let detail = u8::from(matches!(key, "2" | "3"));
+            if pins.as_ref().is_none_or(|set| {
+                set.contains(source) || set.contains(&format!("{source}:{detail}"))
+            }) {
                 usage.protected += info.len();
             } else {
                 usage.unused += info.len();
