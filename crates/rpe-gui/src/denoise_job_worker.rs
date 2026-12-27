@@ -8,7 +8,7 @@ use std::sync::{
     atomic::{AtomicBool, Ordering},
     Arc,
 };
-pub(super) fn run_job(
+pub(crate) fn run_job(
     dir: &std::path::Path,
     download: Option<super::Download>,
     cancel: Arc<AtomicBool>,

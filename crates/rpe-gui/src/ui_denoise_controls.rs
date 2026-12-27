@@ -125,7 +125,7 @@ pub(super) fn show(app: &mut RpeApp, ui: &mut egui::Ui, fine: bool) -> (DenoiseS
                 ),
             );
         }
-        if cancel_denoise {
+        if cancel_denoise || (response.changed() && !enabled) {
             queue_denoise(app, DenoiseAction::Cancel);
         }
 

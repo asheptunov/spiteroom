@@ -48,7 +48,7 @@ impl Drop for Job {
     }
 }
 
-const MAX_PIXELS: usize = 128_000_000;
+pub(crate) const MAX_PIXELS: usize = 128_000_000;
 
 #[path = "denoise_job_export.rs"]
 mod export;
@@ -68,7 +68,7 @@ pub(super) struct DenoiseCache {
     job: Option<Job>,
     dir: PathBuf,
     download: Option<Download>,
-    model_stamp: Vec<(u64, Option<std::time::SystemTime>)>,
+    pub(crate) model_stamp: Vec<(u64, Option<std::time::SystemTime>)>,
     recent: Recent,
     pub(crate) gate: Arc<DenoiseGate>,
     #[cfg(test)]
@@ -353,4 +353,4 @@ mod tests;
 
 #[path = "denoise_job_worker.rs"]
 mod worker;
-use worker::run_job;
+pub(crate) use worker::run_job;

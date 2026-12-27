@@ -47,6 +47,7 @@ fn dcp_worker_with_neutral((raw, profile): (Vec<u8>, Vec<u8>), expected_gains: O
     });
     let run = |generation, ds, sharpen_mask, settings: &DevelopSettings| {
         tx.send(Request {
+            ticket: None,
             window: None,
             reuse_base: None,
             screen: None,
@@ -218,6 +219,7 @@ fn edge_demosaic_replaces_cached_heads_and_keeps_ai_input_standard() {
     let mut caches = Caches::default();
     caches.ensure_decoded(ID, &path, 0).unwrap();
     let mut req = Request {
+        ticket: None,
         window: None,
         reuse_base: None,
         screen: None,
@@ -515,6 +517,7 @@ fn worker_delivers_proxy_then_full_and_converges_to_newest() {
         }
         req_tx
             .send(Request {
+                ticket: None,
                 window: None,
                 reuse_base: None,
                 screen: None,
@@ -617,6 +620,7 @@ fn render_pass_returns_matching_mask_coverage_and_recovers_from_invalid_index() 
         ..Default::default()
     };
     let request = |mask_overlay| Request {
+        ticket: None,
         window: None,
         reuse_base: None,
         screen: None,
