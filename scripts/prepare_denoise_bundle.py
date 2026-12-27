@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
-"""Build the accepted SCUNet FP16 graph for the Windows installer, verifying every pin.
+"""Stage verified SCUNet model files for Windows and Mac, converting to FP16 on Windows.
 
-Build-time dependencies only: onnx==1.23.2, onnxconverter-common==1.16.0,
+Windows build-time dependencies only: onnx==1.23.2, onnxconverter-common==1.16.0,
 numpy==2.5.3. The installed application has no Python dependency.
 """
 import argparse
+import shutil
 import hashlib
 from pathlib import Path
 import urllib.request
@@ -20,17 +21,28 @@ OUTPUT_SHA = "6ab5f92c932e1a7d8eed0a713fa3d5e6fa9145c6c51dd21d3f2d5e75e0d00161"
 
 def digest(path):
     with path.open("rb") as stream:
-        return hashlib.file_digest(stream, "sha256").hexdigest()
+        digestor = hashlib.sha256()
+        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+            digestor.update(chunk)
+        return digestor.hexdigest()
 
 
 def prepare(source, output):
     source, output = source.resolve(), output.resolve()
     if output.parent == source or output.name != "scunet-fp16.onnx":
         raise ValueError("Use a separate output directory and the pinned scunet-fp16.onnx name")
+    stage_base(source, output.parent)
     if output.exists():
         if digest(output) != OUTPUT_SHA:
             raise ValueError("Refusing to overwrite a different graph")
         return
+    convert(source, output)
+
+
+def stage_base(source, destination):
+    """Both installers use the same pinned pair, including when FP16 is cached."""
+    if source.resolve() == destination.resolve():
+        raise ValueError("Use a separate staging directory")
     source.mkdir(parents=True, exist_ok=True)
     for name, expected in PINS.items():
         path = source / name
@@ -45,6 +57,19 @@ def prepare(source, output):
                 temporary.unlink(missing_ok=True)
         if digest(path) != expected:
             raise ValueError(f"Invalid source graph/weights: {name}")
+    destination.mkdir(parents=True, exist_ok=True)
+    for name, expected in PINS.items():
+        target = destination / name
+        if target.exists():
+            if digest(target) != expected:
+                raise ValueError(f"Refusing to replace a different model: {name}")
+            continue
+        shutil.copyfile(source / name, target)
+        if digest(target) != expected:
+            raise ValueError(f"Incorrect staged model: {name}")
+
+
+def convert(source, output):
     import onnx
     from onnxconverter_common import float16
     model = onnx.load(source / "scunet_color_real_psnr.onnx")
@@ -71,8 +96,13 @@ def prepare(source, output):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--source", type=Path, required=True)
-    parser.add_argument("--output", type=Path, required=True)
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--output", type=Path)
+    mode.add_argument("--base-only", type=Path)
     args = parser.parse_args()
+    if args.base_only:
+        stage_base(args.source, args.base_only)
+        return
     prepare(args.source, args.output)
     print(f"Verified SCUNet FP16 bundle graph: {args.output} ({OUTPUT_SHA})")
 

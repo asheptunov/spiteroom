@@ -27,6 +27,7 @@ set -euo pipefail
 version=""
 binary=""
 out_dir=""
+models=""
 
 while [[ $# -gt 0 ]]; do
 	case "$1" in
@@ -36,6 +37,10 @@ while [[ $# -gt 0 ]]; do
 		;;
 	--binary)
 		binary="${2:-}"
+		shift 2
+		;;
+	--models)
+		models="${2:-}"
 		shift 2
 		;;
 	--out-dir)
@@ -116,6 +121,14 @@ fi
 # install preserves the executable bit; a non-executable binary makes the app
 # silently fail to launch.
 install -m 0755 "$binary" "$app/Contents/MacOS/rpe-gui"
+if [[ -n "$models" ]]; then
+	for file in scunet_color_real_psnr.onnx scunet_color_real_psnr.onnx.data; do
+		install -m 0644 "$models/$file" "$app/Contents/Resources/$file"
+	done
+	for file in SCUNet-Apache-2.0.txt SCUNet-NOTICE.txt; do
+		install -m 0644 "$script_dir/../assets/licenses/$file" "$app/Contents/Resources/$file"
+	done
+fi
 
 # The icon Info.plist's CFBundleIconFile names. Without it the app shows the
 # generic blank-document icon in Finder and the Dock.

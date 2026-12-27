@@ -6,16 +6,27 @@ SemVer with `vX.Y.Z` Git tags.
 
 ## Unreleased
 
+### Added
+
+- Develop: Keep AI Denoise results after closing Spiteroom and choose how much disk space unused results can take.
+- Library: Select multiple photos in Library and start AI Denoise for the entire selection in one step.
+
 ### Changed
 
 - Develop: In V2, turning on Camera tone for a local profile now gives smoother highlights, deeper blacks in hazy photos, and white clouds where clipping turned them pink.
 - Develop: In V2, including saved edits, Precision sharpening shows crisper fine detail and Luminance noise reduction leaves fewer stray bright and dark dots.
 - Develop: In V2, including many saved edits, Color noise reduction leaves fewer color blotches in high-ISO photos, and zoomed-out previews match exports more closely.
 - Develop: New AI Denoise edits reduce color speckles at low amounts and let you adjust manual noise reduction and save a preferred starting amount.
+- Develop: AI Denoise continues when you open another photo and processes additional photos in order.
+- Develop: AI Denoise shows which acceleration it used for the last photo.
+- Develop: Use AI Denoise offline immediately after installing Spiteroom.
 
 ### Fixed
 
 - Develop: In V2, Recover fine detail leaves fewer stray dots, short lines and jagged edges in Bayer RAW photos.
+- Develop: In V2, Recover fine detail no longer draws a false grid over feathers and other very fine lines in many Bayer RAW photos.
+- Develop: On Windows with NVIDIA acceleration, AI Denoise can be ready sooner for the next photo after a pause in processing.
+- Develop: AI Denoise stays visible in Develop while you adjust Amount.
 - Export: Export reuses finished AI Denoise results still available in Develop, even after you adjust Amount.
 - Export: Export shows which photo AI Denoise is processing, updates progress as it works and lets you cancel the remaining exports.
 
