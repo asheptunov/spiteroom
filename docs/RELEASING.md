@@ -69,10 +69,14 @@ cargo build -p rpe-gui --release
 $targetDir = (cargo metadata --no-deps --format-version 1 | ConvertFrom-Json).target_directory
 $sourceExe = Join-Path $targetDir "release\rpe-gui.exe"
 python scripts/check_git_sha.py $sourceExe
+$runtimeDir = Join-Path $targetDir "release"
+python -m pip install onnx==1.23.2 onnxconverter-common==1.16.0 numpy==2.5.3
+python scripts/prepare_denoise_bundle.py --source "$targetDir/denoise-source" --output "$runtimeDir/scunet-fp16.onnx"
 New-Item -ItemType Directory -Force target\wix | Out-Null
 & $wix build -acceptEula wix7 -arch x64 `
   -d ProductVersion=$version `
   -d SourceExe=$sourceExe `
+  -d SourceRuntimeDir=$runtimeDir `
   -ext WixToolset.UI.wixext `
   -out "target\wix\Spiteroom-$version-x64.msi" `
   "wix\Spiteroom.wxs"
@@ -318,19 +322,30 @@ Use the release workflow's manual dispatch before the first real tag release:
 4. Confirm `Cargo.toml` workspace version is `X.Y.Z` and run
    `python scripts/release_notes.py check`.
 5. Open and merge the release-prep PR.
-6. Create and push the tag:
+6. Confirm that the `CI` workflow is green on the exact commit you will tag. It
+   runs the release build's format, lint, test and Lightroom comparison checks
+   on Linux, plus clippy on macOS, and publishes nothing:
+
+   ```bash
+   gh run list --workflow ci.yml --commit "$(git rev-parse origin/main)"
+   ```
+
+   If that commit has no run, start one with `gh workflow run ci.yml --ref main`
+   and wait for it. If the run failed, fix `main` first and don't tag. A green run
+   on an earlier commit doesn't count.
+7. Create and push the tag:
 
    ```powershell
    git tag vX.Y.Z
    git push origin vX.Y.Z
    ```
 
-7. Watch the `Release` workflow.
-8. Confirm the draft GitHub Release contains both the Windows MSI and the macOS DMG
+8. Watch the `Release` workflow.
+9. Confirm the draft GitHub Release contains both the Windows MSI and the macOS DMG
    plus the changelog notes.
-9. Smoke-test the draft's MSI on Windows and the DMG on macOS.
-10. Download all draft assets into an empty directory and verify both installer digests against `SHA256SUMS`. After both native installers pass first launch, publish the reviewed draft with `gh release edit vX.Y.Z --draft=false --latest`.
-11. Check the anonymous GitHub latest-release endpoint, both website download links, and the app update check.
+10. Smoke-test the draft's MSI on Windows and the DMG on macOS.
+11. Download all draft assets into an empty directory and verify both installer digests against `SHA256SUMS`. After both native installers pass first launch, publish the reviewed draft with `gh release edit vX.Y.Z --draft=false --latest`.
+12. Check the anonymous GitHub latest-release endpoint, both website download links, and the app update check.
 
 ## Rollback
 

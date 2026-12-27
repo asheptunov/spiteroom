@@ -14,7 +14,7 @@ impl Backend for Deterministic {
 #[test]
 fn cached_strips_preserve_reference_pixels_padding_and_tile_progress() {
     // Include a photo wider than one cache group, partial tiles, and one-pixel axes.
-    for (width, height) in [(900, 517), (1, 901), (12001, 3), (7, 1)] {
+    for (width, height) in [(900, 517), (1421, 1001), (1, 901), (12001, 3), (7, 1)] {
         let input: Vec<_> = (0..width * height)
             .map(|i| {
                 [
