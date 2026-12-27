@@ -161,7 +161,7 @@ fn trying_it_asks_first_and_switches_only_this_photo() {
         let other = h.state().session.catalog.get(ids[1]).unwrap().unwrap();
         assert_eq!(other.develop.process_version, ProcessVersion::V1);
         assert!(h.state().status.contains("Switched 1 photo to V2"));
-        assert!(h.state().status.contains("Export Diagnostic Bundle"));
+        assert!(h.state().status.contains("Send Feedback"));
         undo(&mut h);
         assert_eq!(version(&h), ProcessVersion::V1, "{why}");
         assert!(!shown(&h), "{why}: already used");
@@ -191,28 +191,10 @@ fn the_route_named_after_switching_exists_in_that_interface() {
         let (mut h, _) = develop(preview);
         click(&mut h, TRY);
         click(&mut h, "Use V2");
-        // New UI opens Settings from the File menu, and names it as the New UI
-        // invitation does.
-        let (place, route): (&str, &[&str]) = if preview {
-            ("Settings > Developer", &["File", "Settings", "Developer"])
-        } else {
-            ("File", &["File"])
-        };
-        let said = format!("use {place} > Export Diagnostic Bundle.");
-        assert!(h.state().status.ends_with(&said), "{why}: {said}");
-        for step in route {
-            click(&mut h, step);
-        }
-        let found = h.query_by_label("Export Diagnostic Bundle…");
-        assert!(
-            found.is_some(),
-            "{why}: popup {} prompt {} file {:?} import {} bundle {}",
-            egui::Popup::is_any_open(&h.ctx),
-            h.state().develop.process_prompt.is_some(),
-            h.query_by_label("File").map(|n| n.rect()),
-            h.query_by_label("Import…").is_some(),
-            h.query_all_by_label_contains("Diagnostic Bundle").count(),
-        );
+        let said = "use File > Send Feedback.";
+        assert!(h.state().status.ends_with(said), "{why}: {said}");
+        click(&mut h, "File");
+        assert!(h.query_by_label("Send Feedback…").is_some(), "{why}");
     }
 }
 

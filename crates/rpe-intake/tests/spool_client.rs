@@ -295,3 +295,14 @@ fn queued_record_bytes_are_bounded_including_persistence_overhead() {
         Err(SpoolError::ByteLimit(_))
     ));
 }
+
+#[test]
+fn a_queued_submission_can_be_read_back_until_it_is_deleted() {
+    let temp = tempfile::tempdir().unwrap();
+    let store = SpoolStore::new(temp.path(), SpoolPolicy::default());
+    let sent = submission();
+    let id = store.enqueue(&sent, now()).unwrap();
+    assert_eq!(store.submission(id, now()).unwrap(), Some(sent));
+    store.delete(id).unwrap();
+    assert_eq!(store.submission(id, now()).unwrap(), None);
+}
