@@ -1,9 +1,9 @@
 # Send Feedback
 
 Both interfaces offer **Send Feedback…** in the File menu and under
-**Settings > Support**. An
-optional shortcut can be assigned to `app.send-feedback`; it has none by
-default. The window works on Windows, macOS and Linux.
+**Settings > Support**. An optional shortcut can be assigned to
+`app.send-feedback`; it has none by default. The window works on Windows, macOS
+and Linux.
 
 ## What is sent
 
@@ -26,7 +26,8 @@ days; its backups expire later.
 **Allow contacting me about this** is off for every new report. Turning it on
 shows an email field that must be filled in. The intake contract has no contact
 field, so the address is sent as the last line of the description:
-`Contact allowed: name@example.com`.
+`Contact allowed: name@example.com`. Take that line out before copying a report
+into a public issue. The hosted inbox cannot create issues itself.
 
 ### App log
 
