@@ -111,16 +111,22 @@ impl RpeApp {
             }
         }
 
-        let (auto_check_updates, clip_overlay_flash) = {
+        let (auto_check_updates, clip_overlay_flash, scroll_reverse) = {
             let overlay = overlay!();
-            (overlay.auto_check_updates, overlay.clip_overlay_flash)
+            (
+                overlay.auto_check_updates,
+                overlay.clip_overlay_flash,
+                overlay.scroll_reverse,
+            )
         };
         if auto_check_updates != self.settings_flow.settings.auto_check_updates
             || clip_overlay_flash != self.settings_flow.settings.clip_overlay_flash
+            || scroll_reverse != self.settings_flow.settings.scroll_reverse
         {
             let mut settings = self.settings_flow.settings.clone();
             settings.auto_check_updates = auto_check_updates;
             settings.clip_overlay_flash = clip_overlay_flash;
+            settings.scroll_reverse = scroll_reverse;
             let previous = std::mem::replace(&mut self.settings_flow.settings, settings);
             match self.persist_settings() {
                 Ok(path) => {

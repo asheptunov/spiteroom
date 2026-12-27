@@ -211,57 +211,6 @@ impl RpeApp {
             }
         }
     }
-
-    pub(crate) fn preview_wheel_navigation_delta(
-        &mut self,
-        input: &egui::InputState,
-    ) -> Option<isize> {
-        if input.modifiers.any() {
-            self.preview_state.filmstrip_mut().reset_wheel_points();
-            return None;
-        }
-
-        let mut steps = 0isize;
-        let mut saw_point_event = false;
-        for event in &input.events {
-            let egui::Event::MouseWheel {
-                unit,
-                delta,
-                modifiers,
-                ..
-            } = event
-            else {
-                continue;
-            };
-            if modifiers.any() || delta.y == 0.0 {
-                continue;
-            }
-            match unit {
-                egui::MouseWheelUnit::Line | egui::MouseWheelUnit::Page => {
-                    steps += wheel_step_from_lines(delta.y);
-                }
-                egui::MouseWheelUnit::Point => {
-                    saw_point_event = true;
-                    *self.preview_state.filmstrip_mut().wheel_points_mut() -= delta.y;
-                }
-            }
-        }
-
-        if steps != 0 {
-            self.preview_state.filmstrip_mut().reset_wheel_points();
-            return Some(steps);
-        }
-
-        if saw_point_event {
-            let steps =
-                consume_point_wheel_steps(self.preview_state.filmstrip_mut().wheel_points_mut());
-            if steps != 0 {
-                return Some(steps);
-            }
-        }
-
-        None
-    }
 }
 
 #[cfg(test)]

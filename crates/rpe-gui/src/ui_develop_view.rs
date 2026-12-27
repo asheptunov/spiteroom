@@ -114,6 +114,7 @@ impl RpeApp {
             return;
         }
         crate::ui_screen::poll(&mut self.preview_state, ctx);
+        crate::ui_preview::scroll_gesture::read(ctx, &self.settings_flow.keymap);
         let managed = self.preview_state.screen.active();
         let Some((path, frame, original_missing)) = self
             .asset(active_id)
