@@ -149,9 +149,10 @@ fetched by `scripts/fetch-sample.sh`:
 
 ## Platforms
 
-Hosted CI runs every job on **Linux**, plus `clippy` on macOS, so lint errors in
-`#[cfg(target_os = "macos")]` code fail the pull request. Tests don't run on
-macOS or Windows there, although those are the release targets. Run
+Hosted CI runs every job on **Linux**. `clippy` on macOS runs only when the
+workflow is started by hand, which a release requires before its tag, so a pull
+request does not show lint errors in `#[cfg(target_os = "macos")]` code. Tests
+don't run on macOS or Windows there, although those are the release targets. Run
 `scripts/ci-local.sh` on a Mac or a Windows machine to catch failures that only
 happen when the code runs on that platform.
 

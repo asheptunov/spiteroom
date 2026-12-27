@@ -83,8 +83,8 @@ doesn't undo anything: two branches that pass on their own can still break
 compile, and PR #192's merge dropped CHANGELOG content). If `main` advances
 before you merge, integrate the new commits and rerun the checks first.
 
-Hosted CI runs its jobs on Linux, plus `clippy` on macOS. It doesn't run tests
-on macOS or Windows.
+Hosted CI runs its jobs on Linux. `clippy` on macOS runs only when the workflow is
+started by hand, before a release. It doesn't run tests on macOS or Windows.
 
 ## If hosted CI goes away again
 
