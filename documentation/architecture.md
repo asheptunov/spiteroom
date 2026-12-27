@@ -40,6 +40,11 @@ later) without touching the core.
   settings + cull state), directory import, rating/flag/label/tag culling, and
   filter/sort/group queries. Owns the headless `Session`/`Module` state the UI
   mirrors.
+- **`rpe-touchpad`** — two-finger gestures from a Windows precision touchpad,
+  through Direct Manipulation. Windows locks a gesture to one axis before it
+  sends wheel messages, so over a zoomed Develop photo the GUI reads the
+  gesture here and passes it on as ordinary scroll and zoom events. Empty on
+  other platforms.
 - **`rpe-cli`** (`rpe`) — a thin command-line driver over core+catalog. It's
   both a usable tool and our **end-to-end test surface**: anything the GUI can
   do should be reachable here, so behaviour can be tested without a window.
