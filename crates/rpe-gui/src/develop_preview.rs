@@ -73,6 +73,7 @@ type RenderPassResult = Result<RenderPassOutput, String>;
 /// to the edit that originated them, even across queued slider changes.
 #[derive(Clone)]
 struct Request {
+    ticket: Option<crate::denoise_queue::Ticket>,
     window: Option<native::Window>,
     reuse_base: Option<u64>,
     screen: Option<rpe_icc::Transform>,
@@ -194,6 +195,7 @@ pub struct LivePreview {
 
 #[derive(Default)]
 struct PreviewStatus {
+    queue: Option<crate::denoise_queue::Queue>,
     screen: Option<rpe_icc::Transform>,
     error: Option<String>,
     denoise: DenoiseStatus,
@@ -467,6 +469,14 @@ impl LivePreview {
             rx: resp_rx,
         });
     }
+}
+
+pub(crate) fn background(preview: &LivePreview) -> Option<&crate::denoise_queue::Queue> {
+    preview.status.queue.as_ref()
+}
+
+pub(crate) fn enable_background(preview: &mut LivePreview) {
+    preview.status.queue = Some(Default::default());
 }
 
 pub(crate) fn denoise_gate(preview: &LivePreview) -> Arc<crate::denoise_job::DenoiseGate> {

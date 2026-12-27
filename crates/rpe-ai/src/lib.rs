@@ -11,7 +11,7 @@
 //!   provider is registered first; ONNX Runtime falls back to CPU for
 //!   unsupported nodes or platforms, so the same code path serves the future
 //!   Windows target (#15).
-//! - **Model**: `isnet-general-use` (DIS, Apache-2.0), chosen over u2netp in
+//! - **Model**: `isnet-general-use` (DIS, separate model rights), chosen over u2netp in
 //!   the issue-176 spike for sharper edges and tighter background rejection.
 //! - **Weights**: downloaded on first use ([`fetch::fetch_model`]) from a
 //!   pinned URL, verified against a pinned SHA-256, atomically renamed into
@@ -170,7 +170,8 @@ pub struct ModelSpec {
 }
 
 /// Select Subject: ISNet general-use (DIS — "Highly Accurate Dichotomous
-/// Image Segmentation", Qin et al., Apache-2.0), the ONNX export re-hosted by
+/// Image Segmentation", Qin et al.). The upstream code license does not establish redistribution
+/// rights for these weights. The ONNX export is re-hosted by
 /// the rembg project's model release. Verified in the issue-176 spike:
 /// sharper subject edges than u2netp on the repo's real fixture, ~0.6 s CPU
 /// inference at 1024².

@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "id": "738",
+  "section": "Added",
+  "area": "Library",
+  "surface": "app",
+  "platforms": [
+    "all"
+  ],
+  "summary": "Select multiple photos in Library and start AI Denoise for the entire selection in one step."
+}

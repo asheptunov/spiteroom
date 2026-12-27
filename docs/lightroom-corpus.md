@@ -208,6 +208,10 @@ which links each ID to photos, crops, measures and target ranges. Save full-size
 python scripts/score_lr_asks.py "PATH_TO_SET" RENDERS
 ```
 
-It exits with 1 while any target is missed. The table has no filenames or positions, so it can be posted.
+Besides overall measures there are three for spots that averages hide. `cross-lines` finds fine lines
+at right angles to the reference's, `bright-color` compares color in bright areas only, and `edge-noise`
+compares noise 3 to 6 px outside a bright edge.
+
+The script exits with 1 while any target is missed. The table has no filenames or positions, so it can be posted.
 To turn a review screenshot into a crop, run `scripts/locate_screenshot.py`. It also finds spots drawn
 in a marker color. See `--help` for options. Keep its output private, because it lists filenames.

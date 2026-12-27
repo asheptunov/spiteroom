@@ -173,9 +173,9 @@ Add the `[build]` sccache wrapper to the same file if you use it. Worktree lanes
 inherit the aliases automatically: `[alias]` merges across cargo's config
 walk-up, unlike `[build]`, which the nearest file shadows outright.
 
-To reproduce the full CI suite on your machine — for when Actions minutes are
-exhausted, or to catch platform-specific failures the Linux runner can't (e.g. a
-`clippy` lint in a `#[cfg(target_os = "macos")]` branch) — run
+To reproduce the full CI suite on your machine — for when hosted CI is
+unavailable, or to catch platform-specific failures that hosted CI can't (it
+runs tests only on Linux, and only `clippy` on macOS) — run
 `scripts/ci-local.sh`, which mirrors the jobs in
 `.github/workflows/{ci,pr-gate}.yml`:
 

@@ -1,6 +1,7 @@
 //! Scope queued Develop work and preserve the last accepted render.
 
 use super::*;
+use crate::denoise_queue::Owner;
 use crate::denoise_recent::Source;
 use std::sync::mpsc::TrySendError;
 
@@ -55,6 +56,29 @@ pub(crate) fn queue_denoise(app: &mut crate::RpeApp, action: DenoiseAction) {
         frame: asset.frame_index,
         action,
     };
+    // The preview channel coalesces slider gestures. An explicit denoise
+    // request must survive even if another photo opens before the next frame.
+    let preview = app.preview_state.preview();
+    if let Some(queue) = background(preview) {
+        let owner = Owner {
+            id,
+            version: pending.version,
+            catalog: pending.catalog.clone(),
+            path: pending.path.clone(),
+            frame: pending.frame,
+        };
+        match action {
+            DenoiseAction::Retry(download) => {
+                queue.submit(
+                    owner,
+                    app.develop.working(),
+                    denoise_gate(preview),
+                    Some(download),
+                );
+            }
+            DenoiseAction::Cancel => queue.cancel(&owner),
+        }
+    }
     app.preview_state.preview_mut().status.pending = Some(pending);
 }
 
@@ -80,7 +104,18 @@ pub(super) fn submit(preview: &mut LivePreview, ctx: &Context, desired: RequestK
     let reuse_base = preview.native.reuse(preview.requested.as_ref(), &desired);
     let generation = preview.generation.wrapping_add(1);
     let cancel = Arc::new(AtomicBool::new(false));
+    let ticket = background(preview).and_then(|queue| {
+        let owner = Owner {
+            id: desired.id,
+            version: desired.version,
+            catalog: desired.catalog.clone(),
+            path: desired.path.clone(),
+            frame: desired.frame,
+        };
+        queue.submit(owner, &desired.settings, denoise_gate(preview), None)
+    });
     let req = Request {
+        ticket,
         window: desired.window,
         reuse_base,
         screen: preview.status.screen.clone(),
@@ -220,5 +255,64 @@ impl worker::Caches {
             self.ai.enter(source.as_ref());
         }
         Ok(())
+    }
+}
+
+pub(super) fn sync_ticket(
+    caches: &mut worker::Caches,
+    ticket: &crate::denoise_queue::Ticket,
+) -> bool {
+    let (status, plate, model) = ticket.snapshot(caches.source_stamp);
+    let changed = status != caches.ai.status;
+    caches.ai.status = status;
+    caches.ai.plate = plate;
+    caches.ai.model_stamp = model;
+    changed
+}
+
+// Standalone and comparison previews have no catalog queue.
+pub(super) fn start_local(
+    caches: &mut worker::Caches,
+    req: &Request,
+    renderer: &CpuRenderer,
+    lens: bool,
+    tx: &Sender<Response>,
+    ctx: &Context,
+) {
+    if denoise_requested(&req.settings)
+        && caches.ai.needs_head()
+        && !req.cancel.load(Ordering::Relaxed)
+    {
+        let params = RenderParams::full();
+        if !caches.heads.iter().any(|(_, ds, _)| *ds == 1) {
+            if let Some(head) = renderer.ai_input(
+                caches.decoded.as_ref().expect("decoded").2.as_ref(),
+                &params,
+                &req.settings,
+                Some(req.cancel.as_ref()),
+            ) {
+                if caches.heads.len() >= 2 {
+                    caches.heads.remove(0);
+                }
+                caches.heads.push((req.id, 1, head));
+            }
+        }
+        if let Some((_, _, head)) = caches.heads.iter().find(|(_, ds, _)| *ds == 1) {
+            caches.ai.begin(
+                head,
+                &caches.decoded.as_ref().expect("decoded").2.metadata,
+                caches
+                    .source_stamp
+                    .map(|stamp| crate::denoise_reuse::Input {
+                        catalog: req.catalog.clone(),
+                        path: req.path.clone(),
+                        frame: req.frame,
+                        stamp,
+                        lens,
+                    }),
+            );
+            let _ = tx.send(Response::status(req.generation, caches.ai.status.clone()));
+            ctx.request_repaint();
+        }
     }
 }
