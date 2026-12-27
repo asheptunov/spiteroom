@@ -1,4 +1,6 @@
 //! Weak index over live results with catalog-scoped backing for selections.
+#[path = "denoise_disk.rs"]
+pub(crate) mod disk;
 #[path = "denoise_spool.rs"]
 mod spool;
 use crate::denoise_recent::Stamp;
@@ -27,20 +29,24 @@ struct Entry {
 }
 
 #[derive(Default)]
-pub(crate) struct Plates(Mutex<Vec<Entry>>, Mutex<Weak<Session>>);
+pub(crate) struct Plates {
+    entries: Mutex<Vec<Entry>>,
+    session: Mutex<Weak<Session>>,
+    pub disk: disk::Store,
+}
 
 impl Plates {
     fn session(&self) -> Option<Arc<Session>> {
-        self.1.lock().ok()?.upgrade()
+        self.session.lock().ok()?.upgrade()
     }
 
     // Include already completed previews without blocking the selection UI.
     pub fn select(&self, session: &Arc<Session>, path: &Path, frame: u32) {
-        *self.1.lock().unwrap() = Arc::downgrade(session);
+        *self.session.lock().unwrap() = Arc::downgrade(session);
         if !session.select(path, frame) {
             return;
         }
-        let entries = self.0.lock().unwrap();
+        let entries = self.entries.lock().unwrap();
         if let Some((input, dir, model, plate)) = entries.iter().rev().find_map(|e| {
             if e.input.path != path || e.input.frame != frame {
                 return None;
@@ -56,6 +62,9 @@ impl Plates {
                 },
             ))
         }) {
+            if input.catalog.as_ref().is_some_and(|p| p.is_absolute()) {
+                return;
+            }
             let session = Arc::downgrade(session);
             std::thread::spawn(move || {
                 if let Some(s) = session.upgrade() {
@@ -66,7 +75,7 @@ impl Plates {
     }
 
     pub fn publish(&self, input: Input, dir: PathBuf, model: Vec<Stamp>, plate: &AiPlate) {
-        let Ok(mut entries) = self.0.lock() else {
+        let Ok(mut entries) = self.entries.lock() else {
             return;
         };
         entries.retain(|item| item.rgb.strong_count() != 0);
@@ -78,6 +87,9 @@ impl Plates {
             rgb: Arc::downgrade(&plate.rgb),
         });
         drop(entries);
+        if self.disk.save(&input, &model, plate) || self.disk.usage().low {
+            return;
+        }
         if let Some(session) = self.session() {
             session.save(&input, &dir, &model, plate);
         }
@@ -85,7 +97,7 @@ impl Plates {
 
     pub fn find(&self, input: &Input, dir: &Path, size: (usize, usize)) -> Option<AiPlate> {
         let model = rpe_ai::denoise_store::stamp(dir);
-        let hot = self.0.lock().ok()?.iter().rev().find_map(|entry| {
+        let hot = self.entries.lock().ok()?.iter().rev().find_map(|entry| {
             if entry.input != *input
                 || entry.dir != dir
                 || entry.size != size
@@ -100,6 +112,7 @@ impl Plates {
             })
         });
         hot.or_else(|| self.session()?.load(input, dir, &model, size))
+            .or_else(|| self.disk.load(input, &model, size))
     }
 }
 

@@ -217,6 +217,9 @@ pub fn run() -> eframe::Result<()> {
         panic!("controlled packaged-app panic for recovery testing");
     }
     platform::prepare();
+    if let Some(result) = denoise_gate::acceleration::setup_if_requested() {
+        return result;
+    }
     // Bound the thumbnail cache once, at launch, on a background thread. Never
     // mid-session: a sweep then could delete an entry the grid is about to ask
     // for (#345 decision 8).
