@@ -151,6 +151,7 @@ run_ci() {
 		unset PY
 		export RPE_DISK_CHECK=0
 		export RPE_CPU_SEM_DIR="$tmp/cpu-sem" # never the machine's real claims
+		export RPE_CI_THROTTLE=0 # low priority starves these stubs on a busy machine
 		export PATH="$dir/bin:$PATH"
 		bash scripts/ci-local.sh "$@"
 	)
@@ -163,6 +164,7 @@ run_ci_command() {
 		unset PY
 		export RPE_DISK_CHECK=0
 		export RPE_CPU_SEM_DIR="$tmp/cpu-sem" # never the machine's real claims
+		export RPE_CI_THROTTLE=0 # low priority starves these stubs on a busy machine
 		export PATH="$dir/bin:$PATH"
 		bash -c "$command"
 	)
