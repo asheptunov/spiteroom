@@ -3,12 +3,16 @@ use super::recovery::{newest, sync_ticket};
 use super::*;
 use crate::denoise_preview::{render_settings, DenoiseCache};
 
+#[path = "develop_preview_ai_proxy.rs"]
+mod ai_proxy;
+
 /// Per-asset worker caches: the decoded RAW (decode is the costly one-time step)
 /// and up to two demosaic heads — the proxy- and full-resolution
 /// [`WorkingImage`]s — reused across edits so a slider drag only re-runs the
 /// cheap tail. Keys include resolution, padded region and demosaic mode.
 #[derive(Default)]
 pub(super) struct Caches {
+    pub(super) reduced: Option<ai_proxy::Reduced>,
     pub(super) native: native::Cache,
     pub(super) decoded: Option<(AssetId, PathBuf, Arc<DecodedRaw>)>,
     pub(super) heads: Vec<(AssetId, usize, WorkingImage)>,
@@ -210,7 +214,7 @@ pub(super) fn worker_loop_cached(
             if transient {
                 req.settings.edge_demosaic = false;
             }
-            let proxy = native::base_pass(&renderer, &mut caches, &req, proxy_ds);
+            let proxy = ai_proxy::render(&renderer, &mut caches, &req, proxy_ds);
             req.settings.edge_demosaic = edge;
             match proxy {
                 Some(result) => {
@@ -221,7 +225,8 @@ pub(super) fn worker_loop_cached(
                     }
                     ctx.request_repaint();
                 }
-                None => continue, // cancelled — a newer edit is already waiting
+                None if req.cancel.load(Ordering::Relaxed) => continue,
+                None => {} // No compatible proxy. Continue to full resolution.
             }
 
             // If a newer edit already arrived, stay responsive: skip the full
@@ -350,7 +355,12 @@ pub(super) fn render_pass_with_ai(
     };
     let settings = render_settings(&req.settings, &pass_status);
     let head = &mut caches.heads[head_index].2;
-    renderer.set_ai_plate(head, plate);
+    if !renderer.set_ai_plate(head, plate) {
+        renderer.set_ai_plate(head, None);
+        return Some(Err(
+            "The denoise result does not match this preview size.".into()
+        ));
+    }
     let decoded = &caches.decoded.as_ref().expect("decoded ensured").2;
     let (image, screen, mask_overlay) = if req.sharpen_mask {
         match renderer.render_sharpen_mask(head, decoded, &settings, cancel) {
