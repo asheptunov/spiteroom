@@ -62,8 +62,10 @@ fn both() -> [DevelopSettings; 2] {
 
 #[test]
 fn an_edit_without_a_number_is_v2_0_and_a_new_one_gets_the_latest() {
-    let old =
-        DevelopSettings::from_json(r#"{"version":1,"process_version":"v2","luma_nr":40}"#).unwrap();
+    let [_, latest] = both();
+    let mut saved: serde_json::Value = serde_json::from_str(&latest.to_json().unwrap()).unwrap();
+    assert!(saved.as_object_mut().unwrap().remove("v2_minor").is_some());
+    let old = DevelopSettings::from_json(&saved.to_string()).unwrap();
     assert!(uses_v2_0(&old));
     assert!(!old.to_json().unwrap().contains("v2_minor"));
 
