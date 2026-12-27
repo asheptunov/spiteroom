@@ -43,9 +43,12 @@ jobs:
         run: bash scripts/ci/jobs/lint.sh
 
   # Linux never compiles `#[cfg(target_os = "macos")]` code, so its lint errors
-  # used to surface only while building a release (#687).
+  # used to surface only while building a release (#687). GitHub often has no Mac
+  # free, which failed unrelated pull requests, so this runs only when the
+  # workflow is started by hand. docs/RELEASING.md requires that before a tag.
   lint-macos:
     name: clippy (macOS)
+    if: github.event_name == 'workflow_dispatch'
     runs-on: macos-15 # same runner as the release DMG
     steps:
       - uses: actions/checkout@v7

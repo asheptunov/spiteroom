@@ -175,7 +175,7 @@ from parent folders key by key.
 
 To reproduce the full CI suite on your machine — for when hosted CI is
 unavailable, or to catch platform-specific failures that hosted CI can't (it
-runs tests only on Linux, and only `clippy` on macOS) — run
+runs only on Linux, plus `clippy` on macOS before a release) — run
 `scripts/ci-local.sh`, which mirrors the jobs in
 `.github/workflows/{ci,pr-gate}.yml`:
 

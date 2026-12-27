@@ -306,3 +306,33 @@ fn a_queued_submission_can_be_read_back_until_it_is_deleted() {
     store.delete(id).unwrap();
     assert_eq!(store.submission(id, now()).unwrap(), None);
 }
+
+#[test]
+fn a_report_queued_by_an_older_version_still_loads_and_sends() {
+    let temp = tempfile::tempdir().unwrap();
+    let body = String::from_utf8(submission().to_json_bytes(now()).unwrap()).unwrap();
+    let id = submission().submission_id;
+    let record = serde_json::json!({
+        "record_version": 1, "generation": 0, "submission_id": id.to_string(),
+        "route_class": "general", "request_body": body,
+        "enqueued_at": "2026-01-02T03:04:05Z", "expires_at": "2026-02-01T03:04:05Z",
+        "attempts": 0, "next_attempt_at": "2026-01-02T03:04:05Z",
+        "status": {"state": "pending"}
+    });
+    fs::write(
+        temp.path().join(format!("{id}.00000000000000000000.json")),
+        serde_json::to_vec(&record).unwrap(),
+    )
+    .unwrap();
+    let transport = ScriptedTransport::new([ScriptedOutcome::Receipt(ReceiptStatus::Accepted)]);
+    let mut client = client(
+        SpoolStore::new(temp.path(), SpoolPolicy::default()),
+        transport.clone(),
+        TestClock::new(now()),
+    );
+    assert!(matches!(
+        client.process_due().unwrap()[..],
+        [DeliveryOutcome::Delivered(_)]
+    ));
+    assert_eq!(transport.bodies(), [body.into_bytes()]);
+}

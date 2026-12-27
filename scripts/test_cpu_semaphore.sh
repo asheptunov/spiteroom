@@ -29,6 +29,17 @@ in_sem() {
 	)
 }
 
+# --- priority on Windows --------------------------------------------------
+# Windows can leave low-priority programs waiting for full efficiency cores
+# while fast ones are idle, so a run there must keep its normal priority. The
+# stubs make this check the Windows branch on every platform.
+got="$(in_sem "$tmp/prio" 'unset CI RPE_CI_THROTTLED; RPE_CI_THROTTLE=1
+	uname() { echo MINGW64_NT-10.0; }
+	powershell() { echo "$*" >"$tmp/priority-change"; }
+	rpe_throttle 2>&1')"
+expect_eq "windows: throttle is silent" "$got" ""
+[[ ! -e "$tmp/priority-change" ]] || fail "windows: run lowered its priority: $(cat "$tmp/priority-change")"
+
 # --- budget derivation ---------------------------------------------------
 # The budget must come from the host's CPU count, never a constant, so the
 # same code is sensible on a 4-core laptop and a 64-core workstation.

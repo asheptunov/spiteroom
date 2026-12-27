@@ -5,7 +5,6 @@ use std::path::{Path, PathBuf};
 
 use chrono::{DateTime, Duration, Utc};
 use serde::{Deserialize, Serialize};
-use thiserror::Error;
 
 use crate::contract::{RouteClass, Submission, SubmissionId, SubmissionKind, ValidationError};
 
@@ -60,27 +59,18 @@ pub struct QueueState {
     pub expired: Vec<SubmissionId>,
 }
 
-#[derive(Debug, Error)]
+#[derive(Debug)]
 pub enum SpoolError {
-    #[error("spool I/O failed at {path}: {source}")]
     Io {
         path: PathBuf,
-        #[source]
         source: std::io::Error,
     },
-    #[error("submission is not valid: {0}")]
-    InvalidSubmission(#[from] ValidationError),
-    #[error("spool contains the maximum of {0} submissions")]
+    InvalidSubmission(ValidationError),
     ItemLimit(usize),
-    #[error("spool would exceed its {0}-byte disk bound")]
     ByteLimit(u64),
-    #[error("submission ID already exists with different request bytes")]
     IdCollision,
-    #[error("submission {0} is not queued")]
     NotFound(SubmissionId),
-    #[error("unsafe corrupt-entry file name")]
     UnsafeFileName,
-    #[error("spool record cannot be serialized: {0}")]
     Serialize(serde_json::Error),
 }
 
