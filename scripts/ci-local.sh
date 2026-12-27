@@ -22,6 +22,20 @@
 #   3 = selected checks were blocked by missing prerequisites or metadata
 set -uo pipefail
 
+# On Windows, restart once so that the whole run shares one hidden console.
+# Agent tools start Git Bash without any console. Every subprocess then makes a
+# hidden one of its own, through a helper program that has 10 seconds to answer.
+# On a busy machine some miss that, and Git Bash opens a visible, empty terminal
+# window instead. The exec makes one console, which everything after it inherits.
+case "${OSTYPE:-}" in
+msys* | cygwin*)
+	if [[ -z "${RPE_SHARED_CONSOLE:-}" ]]; then
+		export RPE_SHARED_CONSOLE=1
+		exec "$BASH" "$0" "$@"
+	fi
+	;;
+esac
+
 _rpe_script_src="${BASH_SOURCE[0]}"
 _rpe_script_dir="${_rpe_script_src%/*}"
 [[ "$_rpe_script_dir" == "$_rpe_script_src" ]] && _rpe_script_dir="."

@@ -173,6 +173,10 @@ check "help" 0 run_ci "$r" --help
 check_contains "help mentions body file" "$tmp/out" "--pr-body-file"
 check "unknown option" 2 run_ci "$r" --bogus
 
+# Windows restarts the script once to share a console; arguments must survive.
+check "restart keeps arguments" 2 run_ci_command "$r" 'unset RPE_SHARED_CONSOLE; OSTYPE=msys bash scripts/ci-local.sh --list-nothing "a b"'
+check_contains "restart keeps arguments" "$tmp/err" "unknown argument: --list-nothing"
+
 r="$tmp/repo-blocked"
 new_repo "$r"
 check "missing selected tool blocks" 3 run_ci_command "$r" 'CARGO_DENY_MISSING=1 bash scripts/ci-local.sh deny'

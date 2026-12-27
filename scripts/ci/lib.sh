@@ -313,10 +313,13 @@ rpe_file_mtime() {
 # `mkdir` is atomic on every filesystem we target and, unlike flock(1), is
 # actually present in this repo's Git Bash — verified: Git for Windows ships
 # no flock. Spins briefly, then breaks a lock whose owner is dead or ancient,
-# so one killed run can't wedge every future one.
+# so one killed run can't wedge every future one. The wait is measured in time,
+# not attempts: on an overloaded machine starting `ps` or `sleep` can take
+# seconds, and 50 attempts meant as 5 seconds once lasted over 5 minutes.
+RPE_CPU_LOCK_WAIT="${RPE_CPU_LOCK_WAIT:-10}"
 rpe_cpu_sem_lock() {
-	local lock="$RPE_CPU_SEM_DIR/lock.d" waited=0
-	while ((waited < 50)); do
+	local lock="$RPE_CPU_SEM_DIR/lock.d" deadline=$((SECONDS + RPE_CPU_LOCK_WAIT))
+	while ((SECONDS < deadline)); do
 		if mkdir "$lock" 2>/dev/null; then
 			printf '%s' "$RPE_SELF_PID" >"$lock/owner" 2>/dev/null
 			return 0
@@ -328,9 +331,8 @@ rpe_cpu_sem_lock() {
 			continue
 		fi
 		sleep 0.1
-		waited=$((waited + 1))
 	done
-	# Held for 5s straight by a live owner, or an owner we can't identify:
+	# Held all that time by a live owner, or an owner we can't identify:
 	# break it rather than stall the build. Worst case is a racy claim count,
 	# which self-corrects on the next re-read.
 	rm -rf "$lock" 2>/dev/null
@@ -339,7 +341,7 @@ rpe_cpu_sem_lock() {
 	return 0
 }
 
-# Release the lock only if we still own it. The 5s breaker above means another
+# Release the lock only if we still own it. The breaker above means another
 # run may have taken the lock from us while we held it; removing it blindly
 # would delete *their* lock and let a third run in alongside them. An owner file
 # we cannot read is treated as not-ours, which only risks leaving a lock the

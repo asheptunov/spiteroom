@@ -277,7 +277,7 @@ expect_contains "signals: caller's own INT handler survives" "$out" "CALLER_INT"
 expect_contains "signals: caller's own EXIT handler survives" "$out" "CALLER_EXIT"
 
 # --- lock ownership ------------------------------------------------------
-# The 5s breaker means another run can take the lock while we hold it. Removing
+# The breaker means another run can take the lock while we hold it. Removing
 # it blindly would delete *their* lock and admit a third run alongside them.
 
 semdir="$tmp/lock1"
@@ -285,6 +285,20 @@ mkdir -p "$semdir/claims" "$semdir/lock.d"
 echo "999999" >"$semdir/lock.d/owner"
 in_sem "$semdir" 'rpe_cpu_sem_unlock' || fail "lock: unlock returned non-zero"
 [[ -d "$semdir/lock.d" ]] || fail "lock: unlock deleted a lock owned by another run"
+
+# The wait for a live owner is bounded by time, not attempts. Here every attempt
+# is slow, as on an overloaded machine: 50 of them would take over 50 seconds.
+slowdir="$tmp/slow-lock"
+mkdir -p "$slowdir/lock.d"
+sleep 60 &
+holder=$!
+printf '%s' "$holder" >"$slowdir/lock.d/owner"
+t0="$SECONDS"
+in_sem "$slowdir" 'RPE_CPU_LOCK_WAIT=2; sleep() { command sleep 1; }; rpe_cpu_sem_lock' || fail "lock: gave up instead of taking over"
+took=$((SECONDS - t0))
+[[ $took -lt 30 ]] || fail "lock: waited ${took}s with a limit of 2s"
+kill "$holder" 2>/dev/null
+wait "$holder" 2>/dev/null
 
 # --- overrides and opt-out -----------------------------------------------
 
