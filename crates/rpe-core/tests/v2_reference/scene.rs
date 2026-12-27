@@ -46,7 +46,11 @@ fn light(x: usize, y: usize) -> [i64; 3] {
         1 => {
             let period = [2, 3, 4, 5, 7, 12][x / 64];
             let t = if y < 96 { x } else { x + y / 2 };
-            let base = if (y / 16).is_multiple_of(2) { 2_400 } else { 16_000 };
+            let base = if (y / 16).is_multiple_of(2) {
+                2_400
+            } else {
+                16_000
+            };
             gray(base + base * 3 / 4 * wave(t, period) / 1024)
         }
         // Saturated blocks, thin colored lines and small lights.
