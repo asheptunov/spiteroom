@@ -82,7 +82,7 @@ fn invites_only_on_a_v1_photo_in_develop() {
 #[test]
 fn a_catalog_with_a_v2_photo_is_not_invited_again() {
     for preview in UIS {
-        let (mut app, ids) = app_with_photos(2);
+        let (app, ids) = app_with_photos(2);
         let other = app.session.catalog.develop_versions(ids[1]).unwrap()[0].id;
         app.session.catalog.upgrade_process(other).unwrap();
         let h = start(app, preview);
@@ -219,7 +219,7 @@ fn keyboard_and_screen_reader_can_use_it_without_losing_shortcuts() {
         // A Develop shortcut still works with the invitation up.
         press(&mut h, Key::Num3);
         let rated = h.state().session.active_id().unwrap();
-        assert_eq!(h.state().asset(rated).unwrap().rating, 3, "{why}");
+        assert_eq!(h.state().asset(rated).unwrap().cull.rating, 3, "{why}");
 
         focus(&mut h, Role::Button, "Not now");
         press(&mut h, Key::Tab);
