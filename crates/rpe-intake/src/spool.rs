@@ -226,6 +226,16 @@ impl SpoolStore {
         })
     }
 
+    /// The queued request, so a caller can give a refused report's text back.
+    pub fn submission(
+        &self,
+        id: SubmissionId,
+        now: DateTime<Utc>,
+    ) -> Result<Option<Submission>, SpoolError> {
+        let item = self.load(id, now)?;
+        Ok(item.and_then(|item| Submission::from_json(item.request_body.as_bytes(), now).ok()))
+    }
+
     pub fn delete(&self, id: SubmissionId) -> Result<bool, SpoolError> {
         let mut removed = false;
         if !self.root.exists() {

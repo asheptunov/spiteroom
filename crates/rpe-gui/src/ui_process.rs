@@ -33,19 +33,8 @@ pub(crate) fn target(app: &RpeApp) -> Option<DevelopVersionId> {
     }
 }
 
-/// Says where this interface keeps the diagnostic bundle. Short enough for the
-/// Classic UI status line at the default window size.
-fn switched(ctx: &Context) -> String {
-    let route = if v2::enabled(ctx) {
-        "Settings > Developer"
-    } else {
-        "File"
-    };
-    format!(
-        "Switched 1 photo to V2. \
-         To report a problem, use {route} > Export Diagnostic Bundle."
-    )
-}
+/// Short enough for the Classic UI status line at the default window size.
+const SWITCHED: &str = "Switched 1 photo to V2. To report a problem, use File > Send Feedback.";
 
 const HELP: &str = "See what V2 changes before you switch this photo.";
 
@@ -275,7 +264,7 @@ pub(crate) fn dialog(app: &mut RpeApp, ctx: &Context) {
         match app.session.catalog.upgrade_process(prompt.version) {
             Ok(Some(entry)) => {
                 app.accept_saved_edit(entry);
-                app.status = switched(ctx);
+                app.status = SWITCHED.into();
                 if prompt.invited {
                     invite::accepted(app);
                 }

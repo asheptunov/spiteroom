@@ -65,9 +65,7 @@ impl RpeApp {
     }
 
     pub(crate) fn enable_panic_recovery(mut self) -> Self {
-        if cfg!(target_os = "windows") {
-            self.support_flow = diagnostics::SupportFlow::production();
-        }
+        self.support_flow = diagnostics::SupportFlow::production();
         self
     }
 

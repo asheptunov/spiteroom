@@ -270,6 +270,7 @@ impl RpeApp {
                 }
             } else {
                 ui.separator();
+                crate::diagnostics::feedback::menu_item(self, ui);
                 if ui.button("Settings").clicked() {
                     self.open_settings_overlay();
                     if let Some(o) = &mut self.overlays.settings {
@@ -312,14 +313,7 @@ impl RpeApp {
                 ui.close();
             }
             ui.separator();
-            if ui
-                .button("Export Diagnostic Bundle…")
-                .on_hover_text("Review and save privacy-redacted support diagnostics")
-                .clicked()
-            {
-                self.open_diagnostics_overlay();
-                ui.close();
-            }
+            crate::diagnostics::feedback::classic_menu_items(self, ui);
             if ui.button("Manage Tags…").clicked() {
                 self.open_manage_tags_overlay();
                 ui.close();

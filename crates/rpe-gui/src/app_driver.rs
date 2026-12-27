@@ -75,9 +75,7 @@ impl RpeApp {
             crate::ui_progress::show(self, &ctx);
         }
         self.update_toast_ui(&ctx);
-        self.support_flow
-            .panic_recovery
-            .ui(&ctx, &mut self.status, !screen);
+        self.support_flow.ui(&ctx, &mut self.status, !screen);
 
         if gallery {
             if !screen {
@@ -152,6 +150,7 @@ impl RpeApp {
             if action == Action::ToggleDebugOverlay {
                 self.debug_overlay = !self.debug_overlay;
             }
+            crate::diagnostics::feedback::shortcut(self, action);
             if action == Action::OpenImport {
                 self.open_import_overlay();
             }
@@ -299,6 +298,7 @@ impl RpeApp {
                 | Action::InterfaceSmaller
                 | Action::OpenImport
                 | Action::CheckForUpdates
+                | Action::SendFeedback
                 | Action::SelectAll
                 | Action::DeletePhotos
                 | Action::FocusTagField => {}

@@ -116,6 +116,8 @@ pub enum Action {
     ToggleDebugOverlay,
     OpenImport,
     CheckForUpdates,
+    /// Open the Send Feedback window.
+    SendFeedback,
     /// Develop: hide the surrounding panels and show only the image.
     ToggleFullscreen,
     /// Library: add every visible photo to the multi-selection.
@@ -170,6 +172,7 @@ impl Action {
             Action::ToggleDebugOverlay => "Toggle debug overlay".into(),
             Action::OpenImport => "Import photos".into(),
             Action::CheckForUpdates => "Check for updates".into(),
+            Action::SendFeedback => "Send feedback".into(),
             Action::ToggleFullscreen => "Toggle fullscreen".into(),
             Action::CopyEdits => "Copy edits".into(),
             Action::PasteEdits => "Paste edits".into(),
@@ -193,6 +196,7 @@ impl Action {
             | Action::ToggleDebugOverlay
             | Action::OpenImport
             | Action::CheckForUpdates
+            | Action::SendFeedback
             | Action::CopyEdits
             | Action::PasteEdits
             | Action::SelectAll
@@ -261,6 +265,7 @@ impl fmt::Display for Action {
             Action::ToggleDebugOverlay => f.write_str("toggle-debug-overlay"),
             Action::OpenImport => f.write_str("open-import"),
             Action::CheckForUpdates => f.write_str("check-for-updates"),
+            Action::SendFeedback => f.write_str("send-feedback"),
             Action::ToggleFullscreen => f.write_str("toggle-fullscreen"),
             Action::CopyEdits => f.write_str("copy-edits"),
             Action::PasteEdits => f.write_str("paste-edits"),
@@ -308,6 +313,7 @@ impl FromStr for Action {
             "toggle-debug-overlay" => return Ok(Action::ToggleDebugOverlay),
             "open-import" => return Ok(Action::OpenImport),
             "check-for-updates" => return Ok(Action::CheckForUpdates),
+            "send-feedback" => return Ok(Action::SendFeedback),
             "toggle-fullscreen" => return Ok(Action::ToggleFullscreen),
             "copy-edits" => return Ok(Action::CopyEdits),
             "paste-edits" => return Ok(Action::PasteEdits),
@@ -667,6 +673,12 @@ const DEFAULT_KEY_BINDINGS: &[KeyBindingDef] = &[
         context: InputContext::App,
         action: Action::CheckForUpdates,
         default: Some(Chord::command_shift(Key::K)),
+    },
+    KeyBindingDef {
+        id: "app.send-feedback",
+        context: InputContext::App,
+        action: Action::SendFeedback,
+        default: None,
     },
     KeyBindingDef {
         id: "app.delete-photos",

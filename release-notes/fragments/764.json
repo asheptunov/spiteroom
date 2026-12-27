@@ -1,0 +1,9 @@
+{
+  "schema_version": 1,
+  "id": "764",
+  "section": "Added",
+  "area": "Library",
+  "surface": "app",
+  "platforms": ["all"],
+  "summary": "Send a problem or an idea from the File menu or Settings, and see exactly what gets shared before you send it."
+}

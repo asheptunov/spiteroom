@@ -1,0 +1,557 @@
+//! Send Feedback against a server on this computer. Nothing here can reach the
+//! real one: the worker refuses any other address in a test build.
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::TcpListener;
+use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use egui::{accesskit::Role, Event, Key};
+use egui_kittest::{kittest::NodeT, kittest::Queryable, Harness};
+use rpe_intake::{
+    canonical_request_sha256, Payload, SpoolPolicy, SpoolStore, Submission, TransportError,
+};
+
+use super::report::{self, Draft, Kind, Limited};
+use super::*;
+use crate::a11y_harness::{self as app_harness, App, UIS};
+
+const SHA: &str = "0123456789abcdef0123456789abcdef01234567";
+const RECEIPT: &str = "01890f4c-7c00-7000-8000-000000000001";
+const ACCEPT: u8 = 0;
+const DOWN: u8 = 1;
+const REFUSE: u8 = 2;
+
+struct Server {
+    url: String,
+    mode: Arc<AtomicU8>,
+    requests: Arc<Mutex<Vec<Vec<u8>>>>,
+}
+
+impl Server {
+    fn start(mode: u8) -> Self {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let mode = Arc::new(AtomicU8::new(mode));
+        let requests = Arc::new(Mutex::new(Vec::new()));
+        let (now, seen) = (mode.clone(), requests.clone());
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let mut stream = stream.unwrap();
+                let mut reader = BufReader::new(stream.try_clone().unwrap());
+                let mut length = 0;
+                loop {
+                    let mut line = String::new();
+                    if reader.read_line(&mut line).unwrap_or(0) == 0 || line == "\r\n" {
+                        break;
+                    }
+                    if let Some(v) = line.to_ascii_lowercase().strip_prefix("content-length:") {
+                        length = v.trim().parse().unwrap();
+                    }
+                }
+                let mut body = vec![0; length];
+                if reader.read_exact(&mut body).is_err() {
+                    continue;
+                }
+                let (status, reply) = match now.load(Ordering::SeqCst) {
+                    DOWN => continue,
+                    REFUSE => ("400 Bad Request", Vec::new()),
+                    _ => {
+                        seen.lock().unwrap().push(body.clone());
+                        ("202 Accepted", receipt(&body))
+                    }
+                };
+                let _ = write!(
+                    stream,
+                    "HTTP/1.1 {status}\r\nContent-Type: application/json\r\n\
+                     Content-Length: {}\r\nConnection: close\r\n\r\n",
+                    reply.len()
+                );
+                let _ = stream.write_all(&reply);
+            }
+        });
+        Self {
+            url,
+            mode,
+            requests,
+        }
+    }
+
+    fn set(&self, mode: u8) {
+        self.mode.store(mode, Ordering::SeqCst);
+    }
+
+    fn received(&self) -> Vec<Submission> {
+        let requests = self.requests.lock().unwrap();
+        requests
+            .iter()
+            .map(|body| Submission::from_json(body, Utc::now()).unwrap())
+            .collect()
+    }
+}
+
+fn receipt(body: &[u8]) -> Vec<u8> {
+    let sent = Submission::from_json(body, Utc::now()).unwrap();
+    serde_json::to_vec(&serde_json::json!({
+        "schema_version": "1",
+        "receipt_id": RECEIPT,
+        "submission_id": sent.submission_id.to_string(),
+        "received_at": "2026-01-02T03:04:06Z",
+        "canonical_request_sha256": canonical_request_sha256(body).unwrap(),
+        "status": "accepted",
+    }))
+    .unwrap()
+}
+
+type Window = Harness<'static, FeedbackFlow>;
+
+fn flow(dir: &std::path::Path, server: &Server) -> FeedbackFlow {
+    FeedbackFlow::new(dir.to_owned(), server.url.clone(), SHA.into())
+}
+
+fn window(flow: FeedbackFlow) -> Window {
+    let mut h = Harness::new_ui_state(
+        |ui, flow: &mut FeedbackFlow| flow.ui(ui.ctx(), &mut String::new()),
+        flow,
+    );
+    h.set_size(egui::vec2(900., 900.));
+    h.run_steps(3);
+    h
+}
+
+fn opened(mut flow: FeedbackFlow) -> Window {
+    flow.open();
+    window(flow)
+}
+
+fn fill(h: &mut Window, title: &str, description: &str) {
+    h.state_mut().draft.title = title.into();
+    h.state_mut().draft.description = description.into();
+    h.run_steps(3);
+}
+
+fn press(h: &mut Window, label: &str) {
+    h.get_by_label(label).click();
+    h.run_steps(3);
+}
+
+/// Step until the background work has got there.
+fn until(h: &mut Window, what: &str, done: impl Fn(&FeedbackFlow) -> bool) {
+    let end = Instant::now() + Duration::from_secs(20);
+    while !done(h.state()) {
+        let f = h.state();
+        assert!(
+            Instant::now() < end,
+            "never {what}: {:?} {:?}",
+            f.phase,
+            f.notice
+        );
+        std::thread::sleep(Duration::from_millis(10));
+        h.step();
+    }
+    h.run_steps(3);
+}
+
+fn saved(dir: &std::path::Path) -> usize {
+    worker::spool(dir)
+        .recover(Utc::now())
+        .unwrap()
+        .entries
+        .len()
+}
+
+fn sent(flow: &FeedbackFlow) -> bool {
+    flow.phase == Phase::Sent(RECEIPT.into())
+}
+
+#[test]
+fn a_report_is_sent_and_shows_its_receipt() {
+    let (dir, server) = (tempfile::tempdir().unwrap(), Server::start(ACCEPT));
+    let mut h = opened(flow(dir.path(), &server));
+    fill(&mut h, "  Crop jumps ", "It moved.\n");
+    press(&mut h, "Send");
+    until(&mut h, "sent", sent);
+    h.get_by_label(RECEIPT);
+    h.get_by_label("Copy receipt ID").click();
+    h.step();
+    let copied = h.output().platform_output.commands.iter();
+    let copied: Vec<_> = copied.collect();
+    assert!(
+        copied
+            .iter()
+            .any(|c| matches!(c, egui::OutputCommand::CopyText(t) if t == RECEIPT)),
+        "{copied:?}"
+    );
+    let got = server.received();
+    assert_eq!(got.len(), 1);
+    assert!(matches!(&got[0].payload, Payload::BugReport(p)
+        if p.title == "Crop jumps" && p.description == "It moved."));
+    assert_eq!(saved(dir.path()), 0);
+
+    press(&mut h, "Write More Feedback");
+    assert!(h.state().draft.is_empty());
+    h.get_by_label("Add a title and a description.");
+}
+
+#[test]
+fn each_kind_becomes_its_own_payload_with_consent_and_no_attachments() {
+    for kind in Kind::ALL {
+        let draft = Draft {
+            kind,
+            title: "T".into(),
+            description: "D".into(),
+        };
+        let s = draft.submission(SHA);
+        s.to_json_bytes(Utc::now()).unwrap();
+        assert!(match &s.payload {
+            Payload::BugReport(p) => kind == Kind::Problem && p.title == "T",
+            Payload::FeatureRequest(p) => kind == Kind::Idea && p.description == "D",
+            _ => false,
+        });
+        assert!(s.consent.report_content && !s.consent.diagnostic_attachment);
+        assert!(s.attachments.is_empty());
+        assert_eq!(s.app.build_sha, SHA);
+        assert_eq!(Draft::from_payload(&s.payload), Some(draft));
+    }
+}
+
+#[test]
+fn the_largest_report_fits_the_hosted_limit() {
+    // Control characters grow the most when written as JSON.
+    let draft = Draft {
+        kind: Kind::Problem,
+        title: "\u{1}".repeat(report::TITLE_BYTES),
+        description: "\u{1}".repeat(report::DESCRIPTION_BYTES),
+    };
+    let bytes = draft.submission(SHA).to_json_bytes(Utc::now()).unwrap();
+    assert!(bytes.len() < 256 * 1024, "{}", bytes.len());
+}
+
+#[test]
+fn text_stops_at_the_last_whole_character_that_fits() {
+    use egui::TextBuffer as _;
+    let (mut text, mut full) = ("ab".to_owned(), false);
+    let mut buffer = Limited {
+        text: &mut text,
+        max: 9,
+        full: &mut full,
+    };
+    // Two bytes, then a four byte character that fits, then one that doesn't.
+    assert_eq!(buffer.insert_text("é😀é", 2), 2);
+    assert_eq!(buffer.as_str(), "abé😀");
+    assert_eq!(buffer.insert_text("é", 0), 0);
+    assert!(*buffer.full);
+    buffer.delete_char_range(0..1);
+    assert!(!*buffer.full);
+}
+
+#[test]
+fn typing_and_pasting_past_a_limit_says_so_and_still_sends() {
+    let (dir, server) = (tempfile::tempdir().unwrap(), Server::start(ACCEPT));
+    let mut h = opened(flow(dir.path(), &server));
+    // The title has the keyboard when the window opens.
+    h.event(Event::Text("é".repeat(200)));
+    h.run_steps(3);
+    assert_eq!(h.state().draft.title, "é".repeat(128));
+    h.get_by_label("The title is full. Some text didn't fit.");
+    h.get_by_label("Description").focus();
+    h.run_steps(2);
+    h.event(Event::Paste(format!("a{}", "漢".repeat(6000))));
+    h.run_steps(3);
+    assert_eq!(h.state().draft.description.len(), 1 + 5461 * 3);
+    h.get_by_label("The description is full. Some text didn't fit.");
+    press(&mut h, "Send");
+    until(&mut h, "sent", sent);
+}
+
+#[test]
+fn send_says_why_it_is_unavailable() {
+    let (dir, server) = (tempfile::tempdir().unwrap(), Server::start(ACCEPT));
+    let mut h = opened(flow(dir.path(), &server));
+    h.get_by_label("Add a title and a description.");
+    fill(&mut h, "Title", "  \n ");
+    h.get_by_label("Add a description.");
+    assert!(h.get_by_label("Send").accesskit_node().is_disabled());
+    fill(&mut h, "", "Words");
+    h.get_by_label("Add a title.");
+
+    let mut unbuilt = FeedbackFlow::new(dir.path().into(), server.url.clone(), "unknown".into());
+    unbuilt.open();
+    let mut h = window(unbuilt);
+    fill(&mut h, "T", "D");
+    h.get_by_label_contains("has no build ID");
+    assert!(h.get_by_label("Send").accesskit_node().is_disabled());
+    h.state_mut().send();
+    assert_eq!(saved(dir.path()), 0);
+}
+
+#[test]
+fn a_double_click_sends_one_report_and_leaves_the_window_open() {
+    let (dir, server) = (tempfile::tempdir().unwrap(), Server::start(ACCEPT));
+    let mut h = opened(flow(dir.path(), &server));
+    fill(&mut h, "T", "D");
+    let at = h.get_by_label("Send").rect().center();
+    for _ in 0..2 {
+        for pressed in [true, false] {
+            h.event(Event::PointerMoved(at));
+            h.event(Event::PointerButton {
+                pos: at,
+                pressed,
+                button: egui::PointerButton::Primary,
+                modifiers: Default::default(),
+            });
+            h.step();
+        }
+        h.run_steps(2);
+    }
+    until(&mut h, "sent", sent);
+    assert!(h.state().open);
+    assert_eq!(server.received().len(), 1);
+}
+
+#[test]
+fn closing_keeps_the_draft_and_escape_closes() {
+    let (dir, server) = (tempfile::tempdir().unwrap(), Server::start(ACCEPT));
+    let mut h = opened(flow(dir.path(), &server));
+    h.event(Event::Text("Half a thought".into()));
+    h.run_steps(2);
+    h.key_press(Key::Escape);
+    h.run_steps(3);
+    assert!(!h.state().open);
+    h.state_mut().open();
+    h.run_steps(3);
+    assert_eq!(h.state().draft.title, "Half a thought");
+    press(&mut h, "Close feedback");
+    assert!(!h.state().open);
+    assert!(server.received().is_empty());
+}
+
+#[test]
+fn offline_saves_the_report_and_sends_it_later() {
+    let (dir, server) = (tempfile::tempdir().unwrap(), Server::start(DOWN));
+    let mut h = opened(flow(dir.path(), &server));
+    fill(&mut h, "T", "D");
+    press(&mut h, "Send");
+    until(&mut h, "saved", |f| matches!(f.phase, Phase::Saved(_)));
+    h.get_by_label("Saved on this computer. Not sent yet.");
+    assert_eq!(saved(dir.path()), 1);
+    server.set(ACCEPT);
+    until(&mut h, "retried", sent);
+    assert_eq!(server.received().len(), 1);
+    assert_eq!(saved(dir.path()), 0);
+}
+
+#[test]
+fn a_saved_report_is_sent_after_a_restart() {
+    let (dir, server) = (tempfile::tempdir().unwrap(), Server::start(DOWN));
+    let mut h = opened(flow(dir.path(), &server));
+    fill(&mut h, "T", "D");
+    press(&mut h, "Send");
+    until(&mut h, "saved", |f| matches!(f.phase, Phase::Saved(_)));
+    drop(h);
+    server.set(ACCEPT);
+    let mut h = window(flow(dir.path(), &server));
+    until(&mut h, "sent", |f| f.delivered.is_some());
+    h.state_mut().open();
+    h.run_steps(3);
+    h.get_by_label(&format!("Feedback sent. Receipt ID: {RECEIPT}"));
+    assert_eq!(server.received().len(), 1);
+    assert_eq!(saved(dir.path()), 0);
+}
+
+#[test]
+fn a_refused_report_keeps_its_text() {
+    let (dir, server) = (tempfile::tempdir().unwrap(), Server::start(REFUSE));
+    let mut h = opened(flow(dir.path(), &server));
+    fill(&mut h, "My title", "My words");
+    press(&mut h, "Send");
+    until(&mut h, "refused", |f| f.notice.is_some());
+    assert_eq!(h.state().phase, Phase::Editing);
+    assert_eq!(h.state().draft.title, "My title");
+    let reason = TransportError::Http {
+        status: 400,
+        error: None,
+    };
+    h.get_by_label(&format!(
+        "Your feedback wasn't sent. The server refused it: {reason}."
+    ));
+    assert_eq!(saved(dir.path()), 0, "not sent again by itself");
+    server.set(ACCEPT);
+    press(&mut h, "Send");
+    until(&mut h, "sent", sent);
+}
+
+#[test]
+fn a_refusal_after_a_restart_waits_for_an_empty_form() {
+    let (dir, server) = (tempfile::tempdir().unwrap(), Server::start(DOWN));
+    let mut h = opened(flow(dir.path(), &server));
+    fill(&mut h, "Old title", "Old words");
+    press(&mut h, "Send");
+    until(&mut h, "saved", |f| matches!(f.phase, Phase::Saved(_)));
+    drop(h);
+    server.set(REFUSE);
+    let mut h = window(flow(dir.path(), &server));
+    until(&mut h, "refused", |f| !f.refused.is_empty());
+    fill(&mut h, "New title", "");
+    h.state_mut().open();
+    h.run_steps(3);
+    assert_eq!(h.state().draft.title, "New title");
+    assert_eq!(saved(dir.path()), 1, "still on disk");
+    fill(&mut h, "", "");
+    assert_eq!(h.state().draft.title, "Old title");
+    assert_eq!(h.state().draft.description, "Old words");
+    h.get_by_label_contains("wasn't sent");
+    assert_eq!(saved(dir.path()), 0);
+}
+
+#[test]
+fn the_crash_report_queue_and_the_feedback_queue_stay_apart() {
+    let (dir, server) = (tempfile::tempdir().unwrap(), Server::start(ACCEPT));
+    let crashes = SpoolStore::new(
+        dir.path().join("intake").join("spool"),
+        SpoolPolicy::default(),
+    );
+    let draft = Draft {
+        kind: Kind::Idea,
+        title: "T".into(),
+        description: "D".into(),
+    };
+    let crash = draft.submission(SHA);
+    crashes.enqueue(&crash, Utc::now()).unwrap();
+    let mut h = opened(flow(dir.path(), &server));
+    fill(&mut h, "Mine", "D");
+    press(&mut h, "Send");
+    until(&mut h, "sent", sent);
+    assert_eq!(server.received().len(), 1);
+    assert_eq!(crashes.recover(Utc::now()).unwrap().entries.len(), 1);
+
+    // And the crash worker leaves a saved feedback report alone.
+    let feedback = worker::spool(dir.path());
+    let mine = draft.submission(SHA);
+    feedback.enqueue(&mine, Utc::now()).unwrap();
+    let crash_worker = crate::panic_worker::PanicWorker::spawn(
+        crate::panic_worker::WorkerConfig {
+            data_dir: dir.path().into(),
+            endpoint_override: Some(server.url.clone()),
+        },
+        egui::Context::default(),
+    );
+    let end = Instant::now() + Duration::from_secs(20);
+    while server.received().len() < 2 {
+        assert!(Instant::now() < end, "the crash spool was never drained");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    drop(crash_worker);
+    assert_eq!(server.received()[1].submission_id, crash.submission_id);
+    assert_eq!(
+        feedback.submission(mine.submission_id, Utc::now()).unwrap(),
+        Some(mine)
+    );
+}
+
+#[test]
+fn a_test_build_never_has_the_real_address() {
+    let config = FeedbackFlow::production().config.unwrap();
+    assert!(config.endpoint.starts_with("http://127.0.0.1:"));
+}
+
+/// The whole app, with feedback pointed at `server`.
+fn app(preview: bool, dir: &std::path::Path, server: &Server) -> App {
+    let (app, _) = crate::smoke_helpers::app_with_photos(1);
+    let mut h = app_harness::launch(app, preview);
+    if preview {
+        h.state_mut().session.enter_module(crate::Module::Library);
+    }
+    h.state_mut().support_flow.feedback = flow(dir, server);
+    app_harness::settle(&mut h);
+    h
+}
+
+fn is_open(h: &App) -> bool {
+    h.query_by_label("What gets shared").is_some()
+}
+
+#[test]
+fn both_interfaces_open_it_from_the_file_menu_and_from_settings() {
+    let (dir, server) = (tempfile::tempdir().unwrap(), Server::start(ACCEPT));
+    for preview in UIS {
+        let why = app_harness::name(preview);
+        let mut h = app(preview, dir.path(), &server);
+        app_harness::click(&mut h, "File");
+        app_harness::click(&mut h, "Send Feedback…");
+        assert!(is_open(&h), "{why}: File");
+        app_harness::press(&mut h, Key::Escape);
+        assert!(!is_open(&h), "{why}");
+
+        app_harness::click(&mut h, "File");
+        let settings = if preview { "Settings" } else { "Settings..." };
+        app_harness::click(&mut h, settings);
+        app_harness::click(&mut h, "Send Feedback…");
+        assert!(is_open(&h), "{why}: Settings");
+        // Escape closes this window and leaves Settings open under it.
+        app_harness::press(&mut h, Key::Escape);
+        assert!(!is_open(&h), "{why}");
+        assert!(h.state().overlays.settings.is_some(), "{why}");
+    }
+}
+
+/// Press Tab until the control with this label has the keyboard.
+fn tab_to(h: &mut App, label: &str) {
+    for _ in 0..300 {
+        app_harness::press(h, Key::Tab);
+        let found = h
+            .query_all_by_label(label)
+            .any(|n| n.accesskit_node().is_focused());
+        if found {
+            return;
+        }
+    }
+    panic!("Tab never reached {label:?}");
+}
+
+fn type_text(h: &mut App, text: &str) {
+    h.event(Event::Text(text.into()));
+    app_harness::settle(h);
+}
+
+#[test]
+fn it_can_be_sent_with_the_keyboard_alone() {
+    for preview in UIS {
+        let why = app_harness::name(preview);
+        let (dir, server) = (tempfile::tempdir().unwrap(), Server::start(ACCEPT));
+        let mut h = app(preview, dir.path(), &server);
+        tab_to(&mut h, "File");
+        app_harness::press(&mut h, Key::Enter);
+        tab_to(&mut h, "Send Feedback…");
+        app_harness::press(&mut h, Key::Enter);
+        assert!(is_open(&h), "{why}");
+        type_text(&mut h, "Keys");
+        app_harness::press(&mut h, Key::Tab);
+        let description = h.get_by_role_and_label(Role::MultilineTextInput, "Description");
+        assert!(description.accesskit_node().is_focused(), "{why}");
+        type_text(&mut h, "No pointer");
+        tab_to(&mut h, "Send");
+        app_harness::press(&mut h, Key::Enter);
+        let end = Instant::now() + Duration::from_secs(20);
+        while h.query_by_label(RECEIPT).is_none() {
+            assert!(Instant::now() < end, "{why}: never sent");
+            std::thread::sleep(Duration::from_millis(10));
+            h.step();
+        }
+        app_harness::press(&mut h, Key::Escape);
+        assert!(!is_open(&h), "{why}");
+        assert_eq!(server.received().len(), 1, "{why}");
+    }
+}
+
+#[test]
+fn an_assigned_shortcut_opens_it() {
+    for preview in UIS {
+        let (dir, server) = (tempfile::tempdir().unwrap(), Server::start(ACCEPT));
+        let mut h = app(preview, dir.path(), &server);
+        h.state_mut().settings_flow.keymap =
+            crate::keymap::Keymap::from_config("app.send-feedback = F1").unwrap();
+        app_harness::press(&mut h, Key::F1);
+        assert!(is_open(&h), "{}", app_harness::name(preview));
+    }
+}

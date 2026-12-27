@@ -92,6 +92,13 @@ impl RpeApp {
                             });
                         }
                         scrolling::controls(ui, &mut overlay);
+                        if gallery {
+                            full::heading(ui, "Help");
+                            crate::diagnostics::feedback::settings_row(
+                                &mut self.support_flow.feedback,
+                                ui,
+                            );
+                        }
                     }
                     SettingsTab::Catalog => self.catalog_preferences(ui),
                     SettingsTab::Keybindings => full::keyboard(ui, &mut overlay, binding_width),
@@ -213,6 +220,10 @@ impl RpeApp {
                     && ui.button(v2::destructive(ui, "Reset Defaults")).clicked()
                 {
                     reset = true;
+                }
+                // New UI has it under Interface > Help. Here every section offers it.
+                if !gallery {
+                    crate::diagnostics::feedback::button(&mut self.support_flow.feedback, ui);
                 }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if ui_import_overlay::dialog::cancel(ui) {
