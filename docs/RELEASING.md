@@ -69,10 +69,14 @@ cargo build -p rpe-gui --release
 $targetDir = (cargo metadata --no-deps --format-version 1 | ConvertFrom-Json).target_directory
 $sourceExe = Join-Path $targetDir "release\rpe-gui.exe"
 python scripts/check_git_sha.py $sourceExe
+$runtimeDir = Join-Path $targetDir "release"
+python -m pip install onnx==1.23.2 onnxconverter-common==1.16.0 numpy==2.5.3
+python scripts/prepare_denoise_bundle.py --source "$targetDir/denoise-source" --output "$runtimeDir/scunet-fp16.onnx"
 New-Item -ItemType Directory -Force target\wix | Out-Null
 & $wix build -acceptEula wix7 -arch x64 `
   -d ProductVersion=$version `
   -d SourceExe=$sourceExe `
+  -d SourceRuntimeDir=$runtimeDir `
   -ext WixToolset.UI.wixext `
   -out "target\wix\Spiteroom-$version-x64.msi" `
   "wix\Spiteroom.wxs"

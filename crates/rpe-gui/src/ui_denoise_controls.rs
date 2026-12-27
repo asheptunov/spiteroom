@@ -9,6 +9,7 @@ pub(super) fn show(app: &mut RpeApp, ui: &mut egui::Ui, fine: bool) -> (DenoiseS
     let mut controls = |ui: &mut egui::Ui| {
         let default = app.settings_flow.settings.ai_denoise_amount.clamp(1., 100.);
         let mut enabled = app.develop.working().ai_denoise.enabled;
+        let gate = crate::develop_preview::denoise_gate(app.preview_state.preview());
         let w = app.develop.working_mut();
         let mut edited = false;
         ui.separator();
@@ -24,7 +25,11 @@ pub(super) fn show(app: &mut RpeApp, ui: &mut egui::Ui, fine: bool) -> (DenoiseS
             let bytes = rpe_ai::denoise::GRAPH.bytes + rpe_ai::denoise::WEIGHTS.bytes;
             ui.horizontal(|ui|{
                 ui.label("Denoise");
-                crate::v2::info(ui,&format!("Spiteroom downloads a model ({} MB) on first use to reduce noise on this computer.", bytes.div_ceil(1_000_000)));
+                if installed {
+                    crate::v2::info(ui,"AI Denoise runs on this computer. Adjust Amount without running the model again.");
+                } else {
+                    crate::v2::info(ui,&format!("Spiteroom downloads a model ({} MB) on first use to reduce noise on this computer.", bytes.div_ceil(1_000_000)));
+                }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui|{
                     crate::v2::switch(ui,&mut enabled,"Denoise")
                 }).inner
@@ -68,7 +73,6 @@ pub(super) fn show(app: &mut RpeApp, ui: &mut egui::Ui, fine: bool) -> (DenoiseS
             denoise_preview::controls(ui, &denoise_status);
         }
         let mut download_denoise = first_download(retry_denoise, installed);
-        let mut acceleration = false;
         if let Some((caption, download)) =
             action(&denoise_status, installed).filter(|(label, _)| !gallery || *label != "Download")
         {
@@ -84,7 +88,6 @@ pub(super) fn show(app: &mut RpeApp, ui: &mut egui::Ui, fine: bool) -> (DenoiseS
             )
             .clicked()
             {
-                acceleration = matches!(&denoise_status, DenoiseStatus::Unavailable(e) if e.download==Some(crate::denoise_job::Download::Acceleration));
                 download_denoise = download;
                 retry_denoise = !download;
             }
@@ -96,10 +99,7 @@ pub(super) fn show(app: &mut RpeApp, ui: &mut egui::Ui, fine: bool) -> (DenoiseS
                 w.ai_denoise.set_amount(default);
             }
         }
-        if installed {
-            acceleration |= denoise_preview::acceleration_download(ui, &denoise_status);
-        }
-        download_denoise |= acceleration;
+        crate::denoise_gate::acceleration::controls(ui, &gate, &denoise_status);
         let cancel_denoise = !gallery
             && denoise_preview::running(&denoise_status)
             && ui
@@ -115,6 +115,7 @@ pub(super) fn show(app: &mut RpeApp, ui: &mut egui::Ui, fine: bool) -> (DenoiseS
             rpe_core::develop::set_ai_denoise(w, false);
             edited = true;
         }
+        storage(app, ui, gate.plates.disk.usage());
         if save {
             save_default(app, selected);
         }
@@ -124,11 +125,9 @@ pub(super) fn show(app: &mut RpeApp, ui: &mut egui::Ui, fine: bool) -> (DenoiseS
         if retry_denoise || download_denoise {
             queue_denoise(
                 app,
-                DenoiseAction::Retry(if acceleration {
-                    Some(crate::denoise_job::Download::Acceleration)
-                } else {
-                    download_denoise.then_some(crate::denoise_job::Download::Model)
-                }),
+                DenoiseAction::Retry(
+                    download_denoise.then_some(crate::denoise_job::Download::Model),
+                ),
             );
         }
         if cancel_denoise || (response.changed() && !enabled) {
@@ -268,6 +267,48 @@ fn action(status: &DenoiseStatus, installed: bool) -> Option<(&'static str, bool
 
 fn first_download(turned_on: bool, installed: bool) -> bool {
     turned_on && !installed
+}
+
+fn storage(app: &mut RpeApp, ui: &mut egui::Ui, usage: crate::denoise_reuse::disk::Usage) {
+    if usage.low {
+        ui.colored_label(
+            ui.visuals().warn_fg_color,
+            "Disk space is low. Free up space to save more denoise results.",
+        );
+    } else if usage.failed {
+        ui.colored_label(
+            ui.visuals().warn_fg_color,
+            "Denoise storage is unavailable. Some photos may need to run again.",
+        );
+    }
+    ui.collapsing("Denoise storage", |ui| {
+        let size = |bytes: u64| {
+            if bytes >= 1 << 30 {
+                format!("{:.1} GiB", bytes as f64 / 1073741824.)
+            } else {
+                format!("{} MiB", bytes.div_ceil(1 << 20))
+            }
+        };
+        ui.label(format!("Enabled · {}", size(usage.protected)));
+        ui.label(format!("Unused · {}", size(usage.unused)));
+        let previous = app.settings_flow.settings.denoise_unused_gib;
+        let mut limit = previous;
+        egui::ComboBox::from_label("Unused storage limit")
+            .selected_text(format!("{limit} GiB"))
+            .show_ui(ui, |ui| {
+                for n in [0, 5, 10, 20, 50, 100] {
+                    ui.selectable_value(&mut limit, n, format!("{n} GiB"));
+                }
+            });
+        ui.weak("The oldest unused results are removed first across all catalogs.");
+        if previous != limit {
+            app.settings_flow.settings.denoise_unused_gib = limit;
+            if let Err(e) = app.persist_settings() {
+                app.settings_flow.settings.denoise_unused_gib = previous;
+                app.status = format!("Could not save the denoise storage limit. {e}");
+            }
+        }
+    });
 }
 
 #[cfg(test)]

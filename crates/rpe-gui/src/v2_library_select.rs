@@ -88,6 +88,9 @@ pub(super) fn actions(app: &mut RpeApp, ui: &mut Ui) {
             app.open_export_dialog();
             close(ui.ctx());
         }
+        if crate::denoise_selection::button(app, ui) {
+            close(ui.ctx());
+        }
     });
     ui.separator();
 }
