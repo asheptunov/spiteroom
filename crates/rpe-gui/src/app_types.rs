@@ -200,7 +200,7 @@ pub(crate) struct RpeApp {
     /// `Some` exactly while open. See [`Overlays`].
     pub(crate) overlays: Overlays,
     /// Show the developer debug overlay (top-left). Session-only: resets to
-    /// `false` on every launch, toggled from Settings > Developer or a keybind.
+    /// `false` on every launch, toggled from Settings > Support or a keybind.
     pub(crate) debug_overlay: bool,
 }
 
@@ -270,7 +270,7 @@ pub(crate) enum SettingsTab {
     #[default]
     Keybindings,
     Updates,
-    Developer,
+    Support,
 }
 
 #[derive(Clone)]

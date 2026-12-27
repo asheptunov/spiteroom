@@ -149,16 +149,5 @@ fn millis(since: Instant) -> f32 {
 
 /// The graphics adapter actually in use, without commas.
 fn adapter(frame: &eframe::Frame) -> String {
-    let name = if let Some(state) = frame.wgpu_render_state() {
-        let info = state.adapter.get_info();
-        format!("{:?} {}", info.backend, info.name)
-    } else if let Some(gl) = frame.gl() {
-        use eframe::glow::HasContext;
-        // SAFETY: a parameter query on the context eframe is painting with.
-        let renderer = unsafe { gl.get_parameter_string(eframe::glow::RENDERER) };
-        format!("OpenGL {renderer}")
-    } else {
-        "unknown".into()
-    };
-    name.replace(',', " ")
+    crate::graphics::name(frame.wgpu_render_state(), frame.gl().map(|gl| &**gl)).replace(',', " ")
 }
