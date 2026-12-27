@@ -5,5 +5,5 @@
   "area": "Compatibility",
   "surface": "app",
   "platforms": ["all"],
-  "summary": "Crash reports and diagnostic files no longer keep parts of file paths or photo names that contain spaces."
+  "summary": "Crash reports and diagnostic files no longer reveal parts of your file paths or photo names that contain spaces."
 }
