@@ -127,6 +127,52 @@ fn denoise_queue_disable_remove_catalog_switch_and_exit_cancel_without_publishin
 }
 
 #[test]
+fn denoise_queue_reports_a_background_failure_and_continues() {
+    let tmp = tempfile::tempdir().unwrap();
+    let queue = Queue::default();
+    let (done, rx) = mpsc::channel::<()>();
+    let (resume, wait) = mpsc::channel();
+    let first = queue
+        .enqueue(
+            owner(1, tmp.path()),
+            &edit(),
+            tmp.path(),
+            START,
+            move |t, dir| {
+                let _ = &done;
+                if t.owner().id == 1 {
+                    wait.recv_timeout(Duration::from_secs(15)).unwrap();
+                    Err(DenoiseFailure::new("Missing original.", "Retry", true))
+                } else {
+                    result(dir)
+                }
+            },
+        )
+        .unwrap();
+    let second = queue
+        .enqueue(
+            owner(2, tmp.path()),
+            &edit(),
+            tmp.path(),
+            START,
+            |_, _| unreachable!(),
+        )
+        .unwrap();
+    resume.send(()).unwrap();
+    assert!(matches!(
+        rx.recv_timeout(Duration::from_secs(15)),
+        Err(mpsc::RecvTimeoutError::Disconnected)
+    ));
+    assert!(matches!(first.status(), DenoiseStatus::Unavailable(_)));
+    assert_eq!(second.status(), DenoiseStatus::Applied);
+    assert_eq!(
+        queue.take_warning().unwrap(),
+        "AI Denoise failed for 1.dng. Missing original."
+    );
+    assert!(queue.take_warning().is_none());
+}
+
+#[test]
 fn denoise_queue_cancel_from_either_interface_edits_only_the_displayed_job() {
     use crate::smoke_helpers::app_with_photos;
     use egui_kittest::{kittest::Queryable, Harness};

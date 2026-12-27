@@ -35,8 +35,8 @@ pub(crate) fn button(app: &mut RpeApp, ui: &mut egui::Ui) -> bool {
 }
 
 pub(crate) fn warnings(app: &mut RpeApp) {
-    if let Some(message) = develop_preview::background(app.preview_state.preview())
-        .and_then(|q| q.session().take_warning())
+    if let Some(message) =
+        develop_preview::background(app.preview_state.preview()).and_then(|q| q.take_warning())
     {
         app.status = message;
     }
