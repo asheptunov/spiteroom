@@ -74,63 +74,44 @@ returns `UNKNOWN` on the first call, which is **not** a clean bill of health.
 Only an explicit non-`CONFLICTING` value rules this out; on `UNKNOWN`, re-query
 after a few seconds or check `mergeable` alongside it.
 
-## No post-merge check on `main` — by decision
+## What runs on `main`, and what doesn't
 
-Nothing validates `main` after a merge, and nothing is going to. A self-hosted
-runner for a slim `main-integrity` job (lint + test on `push: main`) was
-installed and working, then **torn down on 2026-07-25**: the owner does not want
-this machine as a 24/7 CI runner, and does not want Actions re-enabled repo-wide
-just to get that one check. That end state — hosted Actions running *only*
-`release.yml` on `v*` tags — is the one in place now.
+`ci.yml` runs on every push to `main` as well as on pull requests, so a merge
+that breaks the combined code shows up there. It reports after the fact and
+doesn't undo anything: two branches that pass on their own can still break
+`main` together. That has happened twice (PR #217 landed code that didn't
+compile, and PR #192's merge dropped CHANGELOG content). If `main` advances
+before you merge, integrate the new commits and rerun the checks first.
 
-This blind spot is therefore permanent, not a gap awaiting a fix. `ci-local.sh`
-validates *branches*; it has never validated post-merge `main`. It has already
-cost twice — PR #217 landed a non-compiling `main`, and PR #192's merge dropped
-CHANGELOG content. Validate the combined changes against the latest origin/main.
-If main advances before delivery, integrate the new commits and rerun the
-checks before pushing or merging.
+Hosted CI runs its jobs on Linux, plus `clippy` on macOS. It doesn't run tests
+on macOS or Windows.
 
-The repo Actions toggle is all-or-nothing, which is why the tag-only state takes
-two things and not one: Actions on repo-wide, *and* `ci.yml` / `pr-gate.yml`
-narrowed to `workflow_dispatch` so they don't fire on push or PR. The narrowing
-landed in #431; the settings flip is the owner's, done manually right after that
-merged — only they can do it, and nothing in the repo can verify it. If tag
-pushes produce no run at all, that flip is the first thing to check: the state
-is then effectively still DISABLED. Do not re-add a `pull_request` or
-`push: main` trigger to either workflow without reversing that decision
-deliberately (see below); they would start billing again the moment they land.
+## If hosted CI goes away again
 
-## If per-PR CI is ever restored
+Pull request checks were off until 26 December 2026, first because the
+repository was private and used up its free Actions minutes, and then by choice
+until it was public. Standard runners cost nothing for a public repository, so
+that reason is gone. It would come back if the repository were made private.
 
-Restoring full per-PR CI is a deliberate reversal of the tag-only decision
-above, not a default to drift back into. It means re-adding the `pull_request`
-(and `push: main`) triggers to `ci.yml` and `pr-gate.yml`, restoring the
-`github.event_name`/`github.base_ref` plumbing those jobs used to read instead
-of the `base` dispatch input, and confirming the billing headroom that caused
-the original shutdown is actually there. Then replace the status block with:
+If that happens, change the status block at the top to one of these, and correct
+the state that `AGENTS.md` names under **Opening PRs**.
+
+Only `release.yml` runs, on `v*` tags. This needs `ci.yml` and `pr-gate.yml`
+narrowed to `workflow_dispatch`:
 
 ```
-**Status: ENABLED**
+**Status: TAG-ONLY**
 
-Hosted GitHub Actions runs on every push and PR. After opening a PR, watch it to
-green (`gh pr checks <N> --watch`). Local `scripts/ci-local.sh` remains the
-recommended pre-push gate — it catches fmt/clippy/gate failures without an
-Actions round-trip — but it is no longer the *only* gate.
+Hosted GitHub Actions runs only `release.yml`, on `v*` tags. Pushes and PRs get
+**zero** workflow runs. Use a full local CI run as the merge gate.
 ```
 
-And if Actions gets switched off again at the repo level, restore:
+Actions is switched off for the whole repository, which only the owner can do:
 
 ```
 **Status: DISABLED**
 
-Hosted GitHub Actions is intentionally off: the repo is private and CI burned
-through the monthly free minutes, so the owner disabled/limited it. Pushes and
-PRs get **zero** workflow runs — this is silent, not a red check. Do **not**
-open a PR and watch `gh pr checks`/`gh run watch` expecting them to go green;
-they won't, and polling them is wasted effort.
+Hosted GitHub Actions is off. Pushes and PRs get **zero** workflow runs. This is
+silent, not a red check, so do **not** wait for `gh pr checks` or `gh run watch`.
+Use a full local CI run as the merge gate.
 ```
-
-Flipping between these three states is almost always an edit to the block above
-and nothing else — the `/handoff` skill defers to this file for the live on/off
-bit. `AGENTS.md`'s **Opening PRs** list is the one exception: it names the
-current state inline, so correct it there too.

@@ -10,6 +10,12 @@ impl RpeApp {
     pub(crate) fn reload_assets(&mut self) {
         self.assets
             .replace_all(self.session.catalog.all_assets().unwrap_or_default());
+        if let Some(queue) = develop_preview::background(self.preview_state.preview()) {
+            queue.retain(|job| {
+                self.asset(job.id)
+                    .is_some_and(|a| a.path == job.path && a.frame_index == job.frame)
+            });
+        }
         self.hidden_assets = self.session.catalog.hidden_assets().unwrap_or_default();
         v2_library::albums::refresh(self);
         self.images.clear();

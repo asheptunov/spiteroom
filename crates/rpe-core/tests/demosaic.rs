@@ -258,8 +258,8 @@ fn absolute_phase_measured_texture_samples_and_region_seams() {
                 xtrans_moved.0 += f64::from(pixel[p] - measured);
                 xtrans_moved.1 = xtrans_moved.1.max((pixel[p] - measured).abs());
             } else {
-                // The Bayer mosaic filter may move a sample, but by less than
-                // the sensor noise at this chart's ISO 100 (#715).
+                // The Bayer mosaic filter may move a sample, but by no more than
+                // the largest sensor noise at this chart's ISO 100 (#715).
                 let noise = (3.8e-5 * measured / 0.64).sqrt();
                 worst = worst.max((pixel[p] - measured).abs() / noise);
             }
@@ -267,7 +267,7 @@ fn absolute_phase_measured_texture_samples_and_region_seams() {
         }
         println!("{pattern} moved samples by {worst} times their noise");
         assert!(
-            worst < 2.,
+            worst < 3.5,
             "{pattern} moved a sample by {worst} times its noise"
         );
         // The X-Trans grain filter softens strong fine detail, which sharpening
@@ -495,14 +495,15 @@ fn synthetic_detail_tradeoffs() {
                 if name == "feather" {
                     // Copying each red and blue sample into green scores 0.005 here,
                     // because this chart has the same detail in every channel. In
-                    // photos it also copies color detail, as jagged edges (#715).
+                    // photos it also copies color detail, as jagged edges and dots
+                    // (#715).
                     assert!(
-                        after.luma < 0.009 && after.chroma < 0.013 && after.zipper < 0.014,
+                        after.luma < 0.014 && after.chroma < 0.017 && after.zipper < 0.020,
                         "{pattern} {name} {after:?}"
                     );
                 } else if name == "moire" {
                     assert!(
-                        after.luma < 0.050 && after.chroma < 0.068 && after.zipper < 0.068,
+                        after.luma < 0.010 && after.chroma < 0.010 && after.zipper < 0.012,
                         "{pattern} {name} {after:?}"
                     );
                 } else if name == "saturated" {

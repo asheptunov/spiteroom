@@ -19,6 +19,8 @@ path = "src/main.rs"
 stress-harness = []
 
 [dependencies]
+tempfile = "3"
+flate2.workspace = true
 rpe-core.workspace = true
 rpe-icc = { workspace = true, features = ["system-display"] }
 rpe-catalog.workspace = true
@@ -52,6 +54,9 @@ trash = { version = "5.2.6", default-features = false, features = ["coinit_apart
 [target.'cfg(not(target_os = "linux"))'.dependencies]
 rfd = "0.17"
 
+[target.'cfg(unix)'.dependencies]
+rustix = { version = "1", features = ["fs"] }
+
 [dev-dependencies]
 moxcms.workspace = true
 # Headless egui UI testing: drives real pointer/keyboard input through the actual
@@ -59,8 +64,6 @@ moxcms.workspace = true
 egui_kittest = "0.34"
 # A GPU-less device for the texture clean-up test. Same version as eframe's.
 wgpu = { version = "29", default-features = false, features = ["noop"] }
-# Import-dialog tests scan real (synthetic) files from a temp source folder.
-tempfile = "3"
 
 [lints]
 workspace = true

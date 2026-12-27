@@ -38,6 +38,10 @@ impl RpeApp {
                         .on_hover_text(&self.status);
                 });
             });
+            crate::denoise_selection::warnings(self);
+            if let Some((job, waiting)) = crate::ui_denoise_queue::current(self) {
+                ui.horizontal(|ui| crate::ui_denoise_queue::show(self, ui, &job, waiting));
+            }
         });
     }
 
@@ -241,6 +245,9 @@ impl RpeApp {
                 .clicked()
             {
                 self.open_export_dialog();
+                ui.close();
+            }
+            if crate::denoise_selection::button(self, ui) {
                 ui.close();
             }
             history_menu(self, ui);
