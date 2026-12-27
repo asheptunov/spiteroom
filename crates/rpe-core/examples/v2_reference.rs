@@ -52,6 +52,7 @@ fn main() {
             width: image.width,
             height: image.height,
             hash: store::hash(image.rgba.iter().copied()),
+            other_systems: Vec::new(),
             settings,
         });
     }

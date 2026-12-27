@@ -33,8 +33,10 @@ const LINE: f32 = 0.8;
 const TAPS: [f32; 5] = [1. / 16., 4. / 16., 6. / 16., 4. / 16., 1. / 16.];
 
 mod pass;
+mod sides;
 mod surroundings;
 use pass::{Pass, Row};
+use sides::length;
 pub(crate) use surroundings::{Surroundings, REACH};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -260,7 +262,8 @@ where
     }
 }
 
-/// Filter the first `rows` rows of blocks.
+/// Filter the first `rows` rows of blocks, which hold the pixels to denoise,
+/// and those below them that [`Blocks::mix_of_sides`] reads.
 pub(super) fn filter(
     p: &DenoisePlanes,
     reach: Reach,
@@ -277,7 +280,11 @@ pub(super) fn filter(
         cell: |k| [p.y[k], p.raw_cr[k], p.raw_cb[k]],
         pattern: |k| moire::extra_variance(p, k),
     }
-    .smooth(reach, rows, cancel)?;
+    .smooth(
+        reach,
+        rows.saturating_add(sides::REACH as usize - 1),
+        cancel,
+    )?;
     let chroma = [0, 1].map(|c| smooth.color.iter().map(|v| v[c]).collect());
     Some(Targets::levels(chroma, smooth.mixed))
 }
@@ -322,6 +329,7 @@ pub(super) struct Blocks<'a> {
     pub color: [&'a [f32]; 2],
     /// [`between`] of each block.
     pub mixed: &'a [f32],
+    pub rows: usize,
     /// Position of a block's center from its first pixel.
     pub center: f32,
 }
@@ -340,18 +348,15 @@ impl Blocks<'_> {
         let p = self.planes;
         let roots = Roots::new(p.noise_model());
         let own = roots.of(guide);
-        let h = self.mixed.len() / p.qw;
         let u = ((x - p.x0) as f32 - self.center) / SCALE as f32;
         let v = ((y - p.y0) as f32 - self.center) / SCALE as f32;
         let (i, j) = (u.round() as isize, v.round() as isize);
-        let column = |i: isize| i.clamp(0, p.qw as isize - 1) as usize;
-        let line = |j: isize| j.clamp(0, h as isize - 1) as usize * p.qw;
         let near = |distance: f32| (1.5 - distance.abs()).max(0.).powi(2);
-        let by_y = 0.5 / brightness_limit(PICK, self.mixed[line(j) + column(i)]);
+        let by_y = 0.5 / brightness_limit(PICK, self.mixed[self.index(i, j)]);
         let (mut sum, mut total, mut all) = ([0f32; 3], 0f32, 0f32);
         for b in j - 1..=j + 1 {
             for a in i - 1..=i + 1 {
-                let k = line(b) + column(a);
+                let k = self.index(a, b);
                 let block = roots.of(p.y[k]);
                 let place = near(a as f32 - u) * near(b as f32 - v);
                 let weight =
@@ -372,6 +377,16 @@ impl Blocks<'_> {
             let (found, trust) = around.color(p.wb, roots, own);
             for (c, found) in color.iter_mut().zip(found) {
                 *c += unknown * trust * (found - *c);
+            }
+        }
+        let sides = around.and_then(|a| self.mix_of_sides((u, v), own, roots, unknown, a));
+        if let Some((mix, amount)) = sides {
+            // Only remove or shift color. A darker mix of a pale highlight would
+            // otherwise put a strong outline around it.
+            let [before, after] = [color, mix].map(length);
+            let limit = (before / after.max(1e-6)).min(1.);
+            for (c, mix) in color.iter_mut().zip(mix) {
+                *c += amount * (limit * mix - *c);
             }
         }
         let root = roots.of(l);

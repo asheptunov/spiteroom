@@ -1,6 +1,6 @@
 //! Color of pixels that the blocks around them do not describe, such as those
 //! of a line only a few pixels wide, or halfway up an edge.
-use super::{falloff, Roots};
+use super::{falloff, length, Roots};
 
 /// How far to look, in pixels.
 pub(crate) const REACH: usize = 6;
@@ -57,5 +57,58 @@ impl Surroundings<'_> {
         } else {
             ([0.; 2], 0.)
         }
+    }
+
+    /// Towards the bright side of an edge, brightness only rises, up to that of
+    /// the side, and it only falls the other way. How far it strays from that,
+    /// or `None` if that is `limit` or more.
+    pub(super) fn stray(
+        self,
+        direction: [f32; 2],
+        gains: [f32; 2],
+        roots: Roots,
+        own: f32,
+        [dark, bright]: [f32; 2],
+        limit: f32,
+    ) -> Option<f32> {
+        let length = length(direction).max(1e-6);
+        let [dx, dy] = direction.map(|d| d / length);
+        let reach = REACH as f32;
+        let light = |along: f32, across: f32| {
+            let near = |at: usize, offset: f32, size: usize| {
+                (at as isize + offset.clamp(-reach, reach).round() as isize)
+                    .clamp(0, size as isize - 1) as usize
+            };
+            let x = near(self.at.0, along * dx - across * dy, self.width);
+            let y = near(
+                self.at.1,
+                along * dy + across * dx,
+                self.cam.len() / self.width,
+            );
+            let [r, g, b] = self.cam[y * self.width + x];
+            (r * gains[0] + 2. * g + b * gains[1]) * 0.25
+        };
+        let root = |along: f32| {
+            let sum: f32 = [-1., 0., 1.]
+                .map(|across| light(along, across))
+                .iter()
+                .sum();
+            roots.of(sum / 3.)
+        };
+        let (mut most, mut brightest, mut darkest) = (0f32, own, own);
+        for step in 1..=REACH {
+            let (up, down) = (root(step as f32), root(-(step as f32)));
+            most = most
+                .max(brightest - up)
+                .max(up - bright)
+                .max(down - darkest)
+                .max(dark - down);
+            if most >= limit {
+                return None;
+            }
+            brightest = brightest.max(up);
+            darkest = darkest.min(down);
+        }
+        Some(most)
     }
 }
