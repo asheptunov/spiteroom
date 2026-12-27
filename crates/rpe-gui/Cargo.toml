@@ -61,7 +61,7 @@ rustix = { version = "1", features = ["fs"] }
 moxcms.workspace = true
 # Headless egui UI testing: drives real pointer/keyboard input through the actual
 # widgets so interaction regressions (e.g. Shift fine-adjust) are caught in CI.
-egui_kittest = { version = "0.34", features = ["wgpu"] }
+egui_kittest = "0.34"
 # A GPU-less device for the texture clean-up test. Same version as eframe's.
 wgpu = { version = "29", default-features = false, features = ["noop"] }
 

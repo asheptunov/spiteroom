@@ -4,7 +4,8 @@ use crate::{effective_missing, egui, input_owner, ui_preview_choice, ui_process,
 use egui::{accesskit::Live, pos2, Context, Id, Rect, Sense, Ui, UiBuilder};
 use rpe_core::ProcessVersion;
 
-/// Saved permanently by "Never show again" and by accepting the invitation.
+/// Saved permanently by "Never show again", and once an accepted invitation
+/// has switched a photo.
 const DISMISS: &str = "v2_invite_dismissed";
 const TITLE: &str = "V2 image processing";
 const BODY: &str = "V2 has newer color, noise and detail processing. \
@@ -119,11 +120,18 @@ fn accept(app: &mut RpeApp, ctx: &Context, opener: Id) {
     let Some(version) = ui_process::target(app) else {
         return;
     };
-    // Accepting is final, even if the dialog is then cancelled.
+    // Someone who cancels the dialog is asked again after a restart.
     hide_for_session(ctx);
-    ui_preview_choice::save(app, DISMISS, true);
     ui_process::open(app, version, opener);
+    if let Some(prompt) = &mut app.develop.process_prompt {
+        prompt.invited = true;
+    }
     ctx.request_repaint();
+}
+
+/// The invited photo now uses V2.
+pub(super) fn accepted(app: &mut RpeApp) {
+    ui_preview_choice::save(app, DISMISS, true);
 }
 
 #[cfg(test)]

@@ -13,6 +13,8 @@ pub(crate) struct Prompt {
     first_save: bool,
     opening: bool,
     error: Option<String>,
+    /// Opened by the invitation, which stops asking once the photo switches.
+    invited: bool,
 }
 
 pub(crate) fn target(app: &RpeApp) -> Option<DevelopVersionId> {
@@ -31,8 +33,18 @@ pub(crate) fn target(app: &RpeApp) -> Option<DevelopVersionId> {
     }
 }
 
-const SWITCHED: &str = "This photo now uses V2. Undo goes back to V1. \
-                        To report a problem, use File > Export Diagnostic Bundle.";
+/// Says how to go back, and where this interface keeps the diagnostic bundle.
+fn switched(ctx: &Context) -> String {
+    let route = if v2::enabled(ctx) {
+        "Settings > Developer"
+    } else {
+        "File"
+    };
+    format!(
+        "This photo now uses V2. Undo goes back to V1. \
+         To report a problem, use {route} > Export Diagnostic Bundle."
+    )
+}
 
 const HELP: &str = "Review V2 noise reduction, DNG brightness and local camera profiles.";
 
@@ -172,6 +184,7 @@ pub(crate) fn open(app: &mut RpeApp, version: DevelopVersionId, opener: Id) {
             .unwrap_or(true),
         opening: true,
         error: None,
+        invited: false,
     });
 }
 
@@ -251,7 +264,10 @@ pub(crate) fn dialog(app: &mut RpeApp, ctx: &Context) {
         match app.session.catalog.upgrade_process(prompt.version) {
             Ok(Some(entry)) => {
                 app.accept_saved_edit(entry);
-                app.status = SWITCHED.into();
+                app.status = switched(ctx);
+                if prompt.invited {
+                    invite::accepted(app);
+                }
                 ctx.request_repaint();
                 return;
             }

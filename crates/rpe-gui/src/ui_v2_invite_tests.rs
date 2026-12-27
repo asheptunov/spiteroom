@@ -165,11 +165,12 @@ fn trying_it_asks_first_and_switches_only_this_photo() {
         undo(&mut h);
         assert_eq!(version(&h), ProcessVersion::V1, "{why}");
         assert!(!shown(&h), "{why}: already used");
+        assert_eq!(saved(&h).extra[DISMISS], true, "{why}");
     }
 }
 
 #[test]
-fn accepting_then_cancelling_does_not_ask_again() {
+fn accepting_then_cancelling_asks_again_only_after_a_restart() {
     for preview in UIS {
         let why = name(preview);
         let (mut h, _) = develop(preview);
@@ -177,7 +178,41 @@ fn accepting_then_cancelling_does_not_ask_again() {
         click(&mut h, "Cancel");
         assert_eq!(version(&h), ProcessVersion::V1, "{why}");
         assert!(!shown(&h), "{why}");
-        assert_eq!(saved(&h).extra[DISMISS], true, "{why}");
+        assert!(!saved(&h).extra.contains_key(DISMISS), "{why}");
+        assert!(!h.state().settings_flow.settings.extra.contains_key(DISMISS));
+        assert!(shown(&develop(preview).0), "{why}: next start");
+    }
+}
+
+#[test]
+fn the_route_named_after_switching_exists_in_that_interface() {
+    for preview in UIS {
+        let why = name(preview);
+        let (mut h, _) = develop(preview);
+        click(&mut h, TRY);
+        click(&mut h, "Use V2");
+        // New UI opens Settings from the File menu, and names it as the New UI
+        // invitation does.
+        let (place, route): (&str, &[&str]) = if preview {
+            ("Settings > Developer", &["File", "Settings", "Developer"])
+        } else {
+            ("File", &["File"])
+        };
+        let said = format!("use {place} > Export Diagnostic Bundle.");
+        assert!(h.state().status.ends_with(&said), "{why}: {said}");
+        for step in route {
+            click(&mut h, step);
+        }
+        let found = h.query_by_label("Export Diagnostic Bundle…");
+        assert!(
+            found.is_some(),
+            "{why}: popup {} prompt {} file {:?} import {} bundle {}",
+            egui::Popup::is_any_open(&h.ctx),
+            h.state().develop.process_prompt.is_some(),
+            h.query_by_label("File").map(|n| n.rect()),
+            h.query_by_label("Import…").is_some(),
+            h.query_all_by_label_contains("Diagnostic Bundle").count(),
+        );
     }
 }
 
@@ -244,7 +279,9 @@ fn stays_over_the_photo_and_leaves_small_windows_alone() {
             h.set_size(egui::vec2(width, height));
             settle(&mut h);
             if !shown(&h) {
-                assert!(width < 800., "{at}");
+                // Classic UI's side panel leaves too little photo at 800.
+                let narrow = width < 800. || !preview && width <= 800.;
+                assert!(narrow, "{at}");
                 continue;
             }
             let card = [TITLE, TRY, "Not now", "Never show again"]
@@ -263,49 +300,6 @@ fn stays_over_the_photo_and_leaves_small_windows_alone() {
                     assert!(!card.intersects(node.rect()), "{at}: covers {label}");
                 }
             }
-        }
-    }
-}
-
-#[test]
-fn screenshots_728() {
-    let out = std::path::PathBuf::from(
-        "C:/Users/Andriy/AppData/Local/Temp/claude/s/456284557114/scratchpad/728",
-    );
-    std::fs::create_dir_all(&out).unwrap();
-    let folder = tempfile::tempdir().unwrap();
-    let path = folder.path().join("sample.dng");
-    let (w, h_) = (640u32, 424u32);
-    let samples: Vec<u16> = (0..w * h_)
-        .map(|i| (((i % w) * 40 + (i / w) * 30) % 30000 + 2000) as u16)
-        .collect();
-    std::fs::write(&path, rpe_core::test_support::mosaic_dng(w, h_, &samples)).unwrap();
-    for preview in UIS {
-        for (width, height) in [(1400., 900.), (800., 600.)] {
-            let (mut app, _) = crate::smoke_helpers::app_with_asset_path(&path);
-            app.session.enter_module(Module::Develop);
-            app.settings_flow.settings = settings::Settings::default();
-            app.settings_flow.settings.auto_check_updates = false;
-            app.settings_flow.settings_path = Some(folder.path().join("settings.json"));
-            app.catalog_flow.preferences_path = None;
-            let mut frame = eframe::Frame::_new_kittest();
-            let mut h = egui_kittest::Harness::builder()
-                .with_size(egui::vec2(width, height))
-                .wgpu()
-                .build_ui_state(move |ui, app: &mut RpeApp| app.ui(ui, &mut frame), app);
-            crate::configure_egui(&h.ctx);
-            crate::v2::enable(&h.ctx, preview);
-            settle(&mut h);
-            if !preview {
-                click(&mut h, "Not now");
-            }
-            for _ in 0..40 {
-                std::thread::sleep(std::time::Duration::from_millis(100));
-                h.step();
-            }
-            let ui = if preview { "new-ui" } else { "classic-ui" };
-            let name = format!("{ui}-{width}x{height}.png");
-            h.render().unwrap().save(out.join(name)).unwrap();
         }
     }
 }
