@@ -4125,13 +4125,13 @@ name = "rpe-intake"
 version = "0.6.0"
 dependencies = [
  "chrono",
+ "image",
+ "moxcms",
  "serde",
  "serde_json",
  "sha2",
  "tempfile",
- "thiserror 2.0.18",
  "ureq",
- "url",
  "uuid",
 ]
 

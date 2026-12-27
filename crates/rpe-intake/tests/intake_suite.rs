@@ -1,6 +1,10 @@
 //! Consolidated integration test binary for `rpe-intake`.
 
 mod contract_compatibility;
+mod image_delivery;
+mod image_prep;
+#[path = "support/image_server.rs"]
+mod image_server;
 mod mock_transport;
 mod panic_store;
 mod spool_client;
@@ -13,6 +17,8 @@ fn all_integration_test_files_are_wired() {
     let wired: BTreeSet<&str> = [
         "intake_suite.rs",
         "contract_compatibility.rs",
+        "image_delivery.rs",
+        "image_prep.rs",
         "mock_transport.rs",
         "panic_store.rs",
         "spool_client.rs",

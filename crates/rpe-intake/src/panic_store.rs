@@ -7,7 +7,6 @@ use std::path::{Path, PathBuf};
 
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
-use thiserror::Error;
 use uuid::Uuid;
 
 use crate::{PanicCapture, Submission, SubmissionId, SubmissionKind, ValidationError};
@@ -319,27 +318,18 @@ impl StoredQueuedPanic {
     }
 }
 
-#[derive(Debug, Error)]
+#[derive(Debug)]
 pub enum PanicStoreError {
-    #[error("panic recovery I/O failed at {path}: {source}")]
     Io {
         path: PathBuf,
-        #[source]
         source: std::io::Error,
     },
-    #[error("panic recovery JSON is invalid: {0}")]
     Serialize(serde_json::Error),
-    #[error("panic submission is invalid: {0}")]
-    InvalidSubmission(#[from] ValidationError),
-    #[error("panic capture is malformed")]
+    InvalidSubmission(ValidationError),
     MalformedCapture,
-    #[error("panic recovery file name is unsafe")]
     UnsafeFileName,
-    #[error("panic queue record version is unsupported")]
     UnsupportedQueueRecord,
-    #[error("panic queue record identity does not match its request")]
     MismatchedQueueRecord,
-    #[error("panic delivery queue reached its local storage limit")]
     QueueLimit,
 }
 
