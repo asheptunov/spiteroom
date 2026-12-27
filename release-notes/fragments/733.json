@@ -1,0 +1,9 @@
+{
+  "schema_version": 1,
+  "id": "733",
+  "section": "Fixed",
+  "area": "Compatibility",
+  "surface": "command-line",
+  "platforms": ["all"],
+  "summary": "Restoring a catalog from the command line no longer replaces one saved by a newer version unless you add `--force`."
+}
