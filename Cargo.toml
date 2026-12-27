@@ -93,12 +93,35 @@ criterion = "0.8"
 # Debug info is line-tables-only: backtraces keep file:line, but artifacts are
 # far smaller and link faster. Override locally (debug = true) for stepping
 # through with full variable info in a debugger.
+# External crates get opt-level 3 from here and each crate of ours gets 1 below.
+# `[profile.dev.package."*"]` would be shorter, but it also fully optimizes macro
+# crates and build scripts, which only run during compilation. That made a
+# from-scratch clippy run take about half as long again. New workspace crates need
+# an entry below too; the lint job checks that.
 [profile.dev]
-opt-level = 1
+opt-level = 3
 debug = "line-tables-only"
 
-[profile.dev.package."*"]
-opt-level = 3
+[profile.dev.package.rpe-ai]
+opt-level = 1
+[profile.dev.package.rpe-catalog]
+opt-level = 1
+[profile.dev.package.rpe-cli]
+opt-level = 1
+[profile.dev.package.rpe-core]
+opt-level = 1
+[profile.dev.package.rpe-diagnostics]
+opt-level = 1
+[profile.dev.package.rpe-gui]
+opt-level = 1
+[profile.dev.package.rpe-icc]
+opt-level = 1
+[profile.dev.package.rpe-intake]
+opt-level = 1
+[profile.dev.package.rpe-touchpad]
+opt-level = 1
+[profile.dev.package.rpe-update]
+opt-level = 1
 
 [profile.release]
 opt-level = 3

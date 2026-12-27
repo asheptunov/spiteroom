@@ -30,10 +30,11 @@ ci_block() { printf '\033[1;33m[%s] BLOCKED: %s\033[0m\n' "$1" "$2" >&2; exit 3;
 ci_warn_tag() { printf '\033[1;33m[%s] %s\033[0m\n' "$1" "$2" >&2; }
 ci_warn() { ci_warn_tag throttle "$1"; }
 
-# rpe_throttle: drop this process tree to background priority and cap cargo's
-# parallelism, so a local CI/build run doesn't saturate the machine. Call once
-# from ci-local.sh after argument parsing, only on paths that actually run
-# jobs (not --list/--help/bad-arg). No-op under CI=true unless
+# rpe_throttle: drop this process tree to background priority, so a local
+# CI/build run doesn't get in the way of other work. Does nothing on Windows,
+# for the reason given in that branch below. Call once from ci-local.sh after
+# argument parsing, only on paths that actually run jobs (not
+# --list/--help/bad-arg). No-op under CI=true unless
 # RPE_CI_THROTTLE=1 forces it (for a self-hosted runner, once one is wired
 # in via ci-local.sh — no hosted or self-hosted workflow calls ci-local.sh
 # today, so this override is currently unused in practice). Local runs can
@@ -92,28 +93,13 @@ rpe_throttle() {
 		fi
 		;;
 	MINGW* | MSYS* | CYGWIN*)
-		local winpid
-		winpid="$(ps -p $$ 2>/dev/null | awk 'NR==2 {print $4}')"
-		if [[ -n "$winpid" ]] && command -v powershell >/dev/null 2>&1; then
-			# One PowerShell invocation for both: our own priority, and any
-			# already-running sccache server's. sccache runs as a long-lived
-			# server the first client spawns; later clients (including our
-			# throttled cargo) just dispatch to it over IPC, so rustc
-			# invocations it compiles inherit *its* priority, not ours. A
-			# persistent Normal-priority sccache server predating this run is
-			# the main way rustc can still show up at Normal priority despite
-			# the cap above, so best-effort lower it too. Only our own priority
-			# decides the exit code: finding no sccache is not a failure.
-			if powershell -NoProfile -Command \
-				"try { (Get-Process -Id $winpid -ErrorAction Stop).PriorityClass = 'BelowNormal' } catch { exit 1 }; Get-Process sccache -ErrorAction SilentlyContinue | ForEach-Object { \$_.PriorityClass = 'BelowNormal' }; exit 0" \
-				>/dev/null 2>&1; then
-				export RPE_CI_THROTTLED=1
-			else
-				ci_warn "failed to set Windows process priority; continuing unthrottled"
-			fi
-		else
-			ci_warn "could not resolve Windows PID (via 'ps -p \$\$') or powershell missing; continuing unthrottled"
-		fi
+		# Deliberately left at normal priority. On a CPU with fast and
+		# efficiency cores, Windows queues BelowNormal programs on the
+		# efficiency cores even when those are full and fast ones are idle.
+		# Next to other lanes' builds, a small program that starts in under a
+		# second at normal priority had not started after 8 to 12 seconds, so
+		# cargo's steps stalled one by one. The compile-job cap from
+		# rpe_cpu_claim() is what limits the load here.
 		;;
 	*)
 		ci_warn "unrecognized platform '$uname_s'; continuing unthrottled"
@@ -208,8 +194,7 @@ RPE_CPU_MIN_SLICE="${RPE_CPU_MIN_SLICE:-2}"
 # The reserve alone is not enough. It bounds the total, so a lone run legitimately
 # claims the entire budget — on a 20-thread box that is 16 cores of compilation
 # and 16 test threads, which reads as a pegged machine even though 4 cores are
-# held back and everything runs at BelowNormal. The reserve protects
-# responsiveness; this protects visible headroom.
+# held back. The reserve protects responsiveness; this protects visible headroom.
 #
 # The slice is a count of *processes*, not threads, and that distinction sets the
 # default. Measured on the live workspace: each rustc carries ~7 threads of its
