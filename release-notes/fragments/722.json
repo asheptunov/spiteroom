@@ -5,5 +5,5 @@
   "area": "Develop",
   "surface": "app",
   "platforms": ["all"],
-  "summary": "In new V2 edits, Color noise reduction leaves fewer color blotches in high-ISO photos, and zoomed-out previews match exports more closely."
+  "summary": "In V2, including many saved edits, Color noise reduction leaves fewer color blotches in high-ISO photos, and zoomed-out previews match exports more closely."
 }

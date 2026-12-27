@@ -67,12 +67,33 @@ value, so it keeps the blend of 0.6.0.
    and mask Noise results.
 4. Before the release, save reference renders of the version you are about to
    ship. See the next section.
-5. Add a row to the table at the top.
+5. Raise the catalog format number. See the next section.
+6. Add a row to the table at the top.
+
+## Raise the catalog format number too
 
 An app that doesn't know a version refuses to load the edit, because rendering
-it differently would be worse. A library that contains such an edit then fails to
-load in that app. This affects people who go back to an older app after trying a
-new one, so say so in the release notes.
+it differently would be worse. One such edit stops the whole library from
+loading, and the person only sees a load error. A higher format number prevents
+that. The older app then doesn't open the catalog. It says "This catalog requires
+Spiteroom X.Y.Z or later" and offers to check for updates. 0.6.0 and 0.6.1 both
+do this for any format above 9.
+
+In `crates/rpe-catalog/src`:
+
+1. Add 1 to `MAX_READABLE_SCHEMA` in `store.rs`.
+2. Set `PROCESS_BASELINE` in `compatibility.rs` to the new number and the first
+   release that can read it. `require_process` then raises the number, after a
+   backup, when someone saves a V2 edit.
+3. Teach `attach` in the same file about the previous number. It knows only two
+   formats today and would describe a format 9 catalog as format 8.
+4. Test that a catalog at the old number opens unchanged, and that saving a V2
+   edit raises it.
+
+Say in the release notes that older apps can't open the catalog afterwards.
+
+2.1 did not raise the number. 0.6.0 opens catalogs with 2.1 edits and shows them
+as 2.0, as described at the end of this page.
 
 ## Reference renders
 
