@@ -36,6 +36,32 @@ fn smooth_vibrance_follows_its_own_adjustment_on_paste() {
 }
 
 #[test]
+fn a_paste_keeps_the_v2_version_of_the_destination() {
+    use rpe_core::{develop::set_ai_denoise, V2Minor};
+    let mut new = DevelopSettings::default();
+    new.upgrade_process();
+    new.luma_nr = 40.;
+    set_ai_denoise(&mut new, true);
+    let mut old = DevelopSettings::default();
+    old.upgrade_process();
+    old.v2_minor = V2Minor::V2_0;
+    let everything = (1 << LABELS.len()) - 1;
+    for (from, to) in [(&new, &old), (&old, &new)] {
+        let mut dest = to.clone();
+        Recipe {
+            source: Arc::new(from.clone()),
+            selected: everything,
+        }
+        .apply(&mut dest);
+        assert_eq!(dest.v2_minor, to.v2_minor);
+        assert_eq!(dest.ai_denoise.enabled, from.ai_denoise.enabled);
+        // V2.0 has no separate brightness blend.
+        assert!(!dest.ai_denoise.separate_chroma());
+        assert_eq!(dest.luma_nr, if from.ai_denoise.enabled { 40. } else { 0. });
+    }
+}
+
+#[test]
 fn profile_paste_copies_the_selected_highlight_mapping() {
     let mut source = DevelopSettings::default();
     source.upgrade_process();
@@ -192,6 +218,7 @@ fn float_sharpen_pastes_with_sharpening_only_between_v2_photos() {
     assert_eq!(dst.sharpen.amount, 85.);
     recipe.source = Arc::new(DevelopSettings {
         process_version: rpe_core::ProcessVersion::V2,
+        v2_minor: rpe_core::V2Minor::LATEST,
         ..Default::default()
     });
     recipe.apply(&mut dst);
@@ -290,6 +317,7 @@ fn transferring_only_mask_noise_updates_the_native_guide_on_v2() {
     assert!(!dst.signed_luminance);
     assert!(!dst.noise_before_local);
     dst.process_version = rpe_core::ProcessVersion::V2;
+    dst.v2_minor = rpe_core::V2Minor::LATEST;
     paste.apply(&mut dst);
     assert!(dst.signed_color_guide);
     assert!(dst.align_xtrans_color);
@@ -353,6 +381,7 @@ fn adaptive_tone_paste_preserves_revision_only_within_v2() {
     local.set_adaptive_tone(true);
     let legacy = DevelopSettings {
         process_version: rpe_core::ProcessVersion::V2,
+        v2_minor: rpe_core::V2Minor::LATEST,
         protect_color_fringes: true,
         preserve_point_colors: true,
         noise_before_local: true,
@@ -495,6 +524,7 @@ fn local_noise_blend_copies_to_v2_without_planting_an_absolute_amount_in_v1() {
     assert!(!dst.masks[1].adjustments.blend_noise);
     assert_eq!(dst.masks[1].adjustments.exposure, 0.5);
     dst.process_version = rpe_core::ProcessVersion::V2;
+    dst.v2_minor = rpe_core::V2Minor::LATEST;
     paste.apply(&mut dst);
     assert_eq!(dst.masks, paste.source.masks);
     assert!(dst.noise_before_local);

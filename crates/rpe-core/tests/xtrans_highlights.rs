@@ -45,6 +45,7 @@ fn edit(revision: Rev) -> DevelopSettings {
         highlights: -100.,
         profile: Profile::Linear,
         process_version: ProcessVersion::V2,
+        v2_minor: rpe_core::V2Minor::LATEST,
         exposure: -1.0,
         color_nr: 0.,
         luma_nr: 0.,

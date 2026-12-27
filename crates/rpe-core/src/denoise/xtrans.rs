@@ -4,15 +4,20 @@
 use super::{chroma::EdgeGuard, DenoiseApply, DenoisePlanes, SCALE};
 
 pub(super) struct Grid {
-    center: f32,
-    signed_dims: Option<(usize, usize)>,
+    pub(super) center: f32,
+    pub(super) signed_dims: Option<(usize, usize)>,
 }
 
 // A signed guide moves the last 6x6 block inward to keep it fully
 // inside the active image. The final interval can be 1 to 4 pixels long.
 // When two filtered entries represent the same center, clamp to the
 // first one so the interpolation stays continuous at that endpoint.
-fn axis(offset: usize, count: usize, center: f32, extent: Option<usize>) -> (usize, usize, f32) {
+pub(super) fn axis(
+    offset: usize,
+    count: usize,
+    center: f32,
+    extent: Option<usize>,
+) -> (usize, usize, f32) {
     let u = ((offset as f32 - center) / SCALE as f32).clamp(0., (count - 1) as f32);
     let lo = u as usize;
     if let Some(size) = extent {

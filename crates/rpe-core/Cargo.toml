@@ -44,6 +44,10 @@ name = "demosaic"
 path = "tests/demosaic.rs"
 
 [[test]]
+name = "v2_reference"
+path = "tests/v2_reference.rs"
+
+[[test]]
 name = "viewport"
 path = "tests/viewport.rs"
 

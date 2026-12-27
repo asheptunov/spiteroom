@@ -21,7 +21,7 @@ fn planes(size: usize, iso: u32, photo: impl Fn(usize, usize) -> Rgb + Sync) -> 
     };
     let calib = Calibration::default();
     let mut p = DenoisePlanes::build((0, 0, size, size), [1.; 2], &calib, block, None).unwrap();
-    p.set_noise_model(NoiseModel::from_iso(Some(iso)));
+    p.set_noise_model(NoiseModel::from_iso(Some(iso)), Default::default());
     p
 }
 

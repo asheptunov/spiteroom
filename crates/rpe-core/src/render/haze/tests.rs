@@ -251,6 +251,7 @@ fn reactivating_adaptive_dehaze_selects_both_current_responses() {
 fn edits() -> DevelopSettings {
     DevelopSettings {
         process_version: ProcessVersion::V2,
+        v2_minor: crate::V2Minor::LATEST,
         spatial_dehaze: true,
         color_nr: 0.,
         sharpen: Sharpen {

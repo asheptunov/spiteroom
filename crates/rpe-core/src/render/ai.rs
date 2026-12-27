@@ -104,7 +104,7 @@ pub(super) fn manual_input<'a>(
         },
         cancel,
     )?;
-    planes.set_noise_model(original.noise_model());
+    planes.set_noise_model(original.noise_model(), original.noise_v2_0());
     Some(Cow::Owned(WorkingImage {
         width: w,
         height: h,

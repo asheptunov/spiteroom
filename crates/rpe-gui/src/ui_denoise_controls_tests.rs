@@ -138,6 +138,22 @@ fn denoise_manual_fallback_uses_the_pre_ai_strengths() {
 }
 
 #[test]
+fn a_v2_0_edit_keeps_its_own_amount_when_denoise_is_switched_on() {
+    let mut edit = rpe_core::DevelopSettings::default();
+    edit.upgrade_process();
+    let mut old = edit.clone();
+    old.v2_minor = rpe_core::V2Minor::V2_0;
+    old.ai_denoise.amount = 65.;
+    turn_on(&mut old, 30.);
+    assert_eq!(old.ai_denoise.amount, 65.);
+    old.ai_denoise.amount = 0.;
+    turn_on(&mut old, 30.);
+    assert!(old.ai_denoise.requested());
+    turn_on(&mut edit, 35.);
+    assert_eq!(edit.ai_denoise.amount, 35.);
+}
+
+#[test]
 fn denoise_storage_separates_enabled_and_unused_results() {
     use egui_kittest::{kittest::Queryable, Harness};
     for gallery in [false, true] {

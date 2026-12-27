@@ -1,5 +1,6 @@
 //! Prepared manual noise reduction shared by display, export and range masks.
 use super::*;
+use crate::develop::uses_v2_0;
 use luma_candidate::dct;
 use std::sync::Arc;
 
@@ -46,12 +47,16 @@ pub(super) enum ManualNr<'a> {
         wb: [f32; 2],
         preserve_hue_clamp: bool,
     },
+    V2_0(v2_0::manual::Native<'a>),
     Preview(preview_nr::Filter),
     Blend(std::sync::Arc<Vec<[f32; 3]>>),
 }
 
+// V2.0 masks left out balance_xtrans_guide, limit_color_spread,
+// smooth_edge_support and smooth_halo_guard. A V2.0 preview reads none of them.
 fn local_settings(settings: &DevelopSettings, amount: f32) -> DevelopSettings {
     DevelopSettings {
+        v2_minor: settings.v2_minor,
         process_version: ProcessVersion::V2,
         smooth_color_steps: settings.smooth_color_steps,
         balance_xtrans_guide: settings.balance_xtrans_guide,
@@ -117,7 +122,11 @@ pub(super) fn support(raw: &DecodedRaw, settings: &DevelopSettings, ds: usize) -
         } else {
             dct::SUPPORT
         }
-    } else if settings.color_nr > 0. && settings.smooth_halo_guard && settings.smooth_edge_support {
+    } else if settings.color_nr > 0.
+        && settings.smooth_halo_guard
+        && settings.smooth_edge_support
+        && !uses_v2_0(settings)
+    {
         // Reserve 1 px border for the 3x3 binomial luminance guide (#683) so
         // 1:1 cropped renders match whole-frame exports bit-for-bit at Luma 0.
         1
@@ -183,6 +192,12 @@ impl<'a> ManualNr<'a> {
                 .map(Self::Preview),
             );
         };
+        if uses_v2_0(settings) {
+            let native = v2_0::manual::Native::prepare;
+            return Some(Some(Self::V2_0(native(
+                head, planes, raw, settings, calib, local, cancel,
+            )?)));
+        }
         let color = local.unwrap_or(settings.color_nr);
         let luma = local.unwrap_or(settings.luma_nr);
         let wb = planes.neutral_gains();
@@ -222,7 +237,7 @@ impl<'a> ManualNr<'a> {
                 {
                     let (box_head, signed_dims) = match head.demosaic {
                         demosaic::Head::Cached { edge, sampling, .. } => (
-                            !edge,
+                            edge.is_none(),
                             (sampling != demosaic::GuideSampling::Legacy).then_some(head.full_dims),
                         ),
                         demosaic::Head::Probe => (false, None),
@@ -237,14 +252,13 @@ impl<'a> ManualNr<'a> {
                     if settings.signed_luminance {
                         pass.blend_signed_color(dct::blend_weight(controls.amount));
                     }
-                    Some(luma_cache::correction(
-                        head,
-                        wb,
-                        controls,
-                        dct::Spectrum::new(head, raw, settings.process_version),
-                        local.is_none(),
-                        cancel,
-                    )?)
+                    let spectrum = dct::Spectrum::new(head, raw, settings.process_version);
+                    let key = luma_cache::Key::new(wb, controls, spectrum, settings.v2_minor);
+                    let noise = Some(planes.noise_model());
+                    let global = local.is_none();
+                    Some(luma_cache::cached(head, key, global, cancel, |y, at| {
+                        dct::correction(y, head.width, at, controls, spectrum, noise, cancel)
+                    })?)
                 } else {
                     None
                 };
@@ -268,6 +282,7 @@ impl<'a> ManualNr<'a> {
         let (pass, luma, wb, preserve_hue_clamp) = match self {
             Self::Blend(values) => return values[index],
             Self::Preview(filter) => return filter.pixel(index, head.cam[index]),
+            Self::V2_0(native) => return native.pixel(head, x, y),
             Self::Native {
                 pass,
                 luma,
@@ -357,6 +372,7 @@ mod tests {
         let params = RenderParams::full();
         let standard = DevelopSettings {
             process_version: ProcessVersion::V2,
+            v2_minor: crate::V2Minor::LATEST,
             luma_nr: 80.,
             ..Default::default()
         };

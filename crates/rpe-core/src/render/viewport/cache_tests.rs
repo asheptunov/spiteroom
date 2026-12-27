@@ -172,13 +172,12 @@ fn cancellation_never_promotes_a_partial_or_foreign_head() {
     cache.pending = cache.head.take().unwrap().1.denoise;
     let other = (122, 63, 61, 47);
     let q = params(&raw, &s, other).unwrap();
-    assert!(crate::render::build_working::<false>(
+    assert!(crate::render::build_working(
         &raw,
         &q,
         Some(&flag),
         &cpu.calibration,
-        demosaic::GuideSampling::Legacy,
-        None,
+        Default::default(),
         &mut cache.pending
     )
     .is_none());

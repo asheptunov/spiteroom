@@ -40,6 +40,7 @@ fn chart_at(mean: f32, amplitude: f32, contrast: f32) -> DecodedRaw {
 fn settings() -> DevelopSettings {
     let mut s = DevelopSettings {
         process_version: ProcessVersion::V2,
+        v2_minor: crate::V2Minor::LATEST,
         edge_demosaic: true,
         color_nr: 100.,
         luma_nr: 100.,

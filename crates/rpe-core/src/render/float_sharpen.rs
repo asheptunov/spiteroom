@@ -1,15 +1,15 @@
 //! V2 sharpening on display RGB before quantization.
 //! Local edits are ordered and feed the global pass, including its overlay.
 use super::*;
-use crate::develop::Sharpen;
+use crate::develop::{uses_v2_0, Sharpen};
 
 #[path = "float_sharpen_response.rs"]
 mod response;
 
-const MIN_SIGMA: f32 = 0.5;
+pub(super) const MIN_SIGMA: f32 = 0.5;
 const ROWS: usize = 128;
 
-fn radius(value: f32) -> f32 {
+pub(super) fn radius(value: f32) -> f32 {
     if value.is_finite() {
         value.clamp(0.5, 3.)
     } else {
@@ -17,14 +17,20 @@ fn radius(value: f32) -> f32 {
     }
 }
 
-fn resolve(mut sh: Sharpen, calib: &Calibration, working: &WorkingImage) -> Option<SharpenPass> {
+/// `scale` narrows the detail blur relative to the requested radius.
+fn resolve(
+    mut sh: Sharpen,
+    scale: f32,
+    calib: &Calibration,
+    working: &WorkingImage,
+) -> Option<SharpenPass> {
     sh.amount = sh.amount.clamp(0., 150.);
     sh.radius = radius(sh.radius);
     if !sh.detail.is_finite() {
         sh.detail = LOCAL_SHARPEN_DETAIL;
     }
     let mut pass = SharpenPass::resolve(&sh, calib, working)?;
-    pass.sigma *= response::SIGMA;
+    pass.sigma *= scale;
     // A sampled Gaussian rapidly becomes a point below half a preview
     // pixel. Instead blend with identity to scale its second moment with
     // the square of the requested radius, without a zoom-dependent cutoff.
@@ -35,15 +41,24 @@ fn resolve(mut sh: Sharpen, calib: &Calibration, working: &WorkingImage) -> Opti
     Some(pass)
 }
 
+fn sigma_scale(settings: &DevelopSettings) -> f32 {
+    if uses_v2_0(settings) {
+        1.
+    } else {
+        response::SIGMA
+    }
+}
+
 fn global(
     settings: &DevelopSettings,
     calib: &Calibration,
     working: &WorkingImage,
 ) -> Option<SharpenPass> {
-    resolve(settings.sharpen, calib, working)
+    resolve(settings.sharpen, sigma_scale(settings), calib, working)
 }
 
 pub(super) fn local(
+    settings: &DevelopSettings,
     amount: f32,
     calib: &Calibration,
     working: &WorkingImage,
@@ -55,6 +70,7 @@ pub(super) fn local(
             detail: LOCAL_SHARPEN_DETAIL,
             masking: 0.,
         },
+        sigma_scale(settings),
         calib,
         working,
     )
@@ -70,6 +86,9 @@ fn detail_reach(sigma: f32) -> usize {
 /// Each local pass reads the output of its predecessor. Region padding must
 /// account for the complete chain, even when a mask ends just outside a tile.
 pub(super) fn support(s: &DevelopSettings, downsample: usize) -> usize {
+    if uses_v2_0(s) {
+        return v2_0::sharpen::support(s, downsample);
+    }
     let widest = |r: f32| (r / downsample.max(1) as f32).max(MIN_SIGMA / response::SIGMA);
     let reach = |r: f32| detail_reach(widest(r) * response::SIGMA);
     let global = if s.sharpen.amount > 0. {
@@ -93,6 +112,10 @@ enum Response {
     /// `camera` is the sensor's strength.
     Precision {
         camera: f32,
+    },
+    /// Precision of V2.0, limited by the noise expected after reduction.
+    V2_0 {
+        noise: f32,
     },
 }
 
@@ -118,10 +141,13 @@ pub(super) fn plan(
     let (global, response) = if precision {
         let xtrans = raw.metadata.cfa_dims() == (6, 6);
         let camera = if xtrans { response::XTRANS } else { 1. };
-        (
-            global(settings, calib, working),
-            Response::Precision { camera },
-        )
+        let response = if uses_v2_0(settings) {
+            let noise = v2_0::sharpen::post_nr_noise_sigma(settings, raw, working);
+            Response::V2_0 { noise }
+        } else {
+            Response::Precision { camera }
+        };
+        (global(settings, calib, working), response)
     } else if overlay {
         (
             SharpenPass::for_mask(settings, calib, working),
@@ -144,10 +170,10 @@ pub(super) fn plan(
 
 type Pixel = [f32; 3];
 
-struct Strip {
-    width: usize,
-    start: usize,
-    pixels: Vec<Pixel>,
+pub(super) struct Strip {
+    pub(super) width: usize,
+    pub(super) start: usize,
+    pub(super) pixels: Vec<Pixel>,
 }
 
 impl Strip {
@@ -159,6 +185,9 @@ impl Strip {
         overlay: bool,
         cancel: Option<&AtomicBool>,
     ) -> Option<()> {
+        if let Response::V2_0 { noise } = response {
+            return v2_0::sharpen::apply(self, pass, noise, local, overlay, cancel);
+        }
         let w = self.width;
         let h = self.pixels.len() / w;
         let luma: Vec<f32> = self
@@ -174,7 +203,7 @@ impl Strip {
                 let edges = gaussian_blur(&luma, w, h, pass.sigma / response::SIGMA, cancel)?;
                 Some(pass.mask_weights(&edges, w, h, t, cancel)?)
             }
-            (Some(t), Response::Standard) => Some(pass.mask_weights(&blurred, w, h, t, cancel)?),
+            (Some(t), _) => Some(pass.mask_weights(&blurred, w, h, t, cancel)?),
             (None, _) => None,
         };
         // The mean square of the detail around each pixel.
@@ -208,6 +237,7 @@ impl Strip {
                         continue;
                     }
                     match response {
+                        Response::V2_0 { .. } => {}
                         Response::Standard => {
                             // Sharpen the unrounded luma and mix the bounded
                             // result through the mask before quantizing once.
@@ -265,12 +295,12 @@ pub(super) fn render(
         .iter()
         .filter_map(|l| l.sharpen.as_ref().map(|s| (l, s)))
         .collect();
-    let reach = |pass: &SharpenPass| {
-        if response == Response::Standard {
+    let reach = |pass: &SharpenPass| match response {
+        Response::Standard => {
             gaussian_half_width(pass.sigma) + usize::from(pass.mask_threshold.is_some())
-        } else {
-            detail_reach(pass.sigma)
         }
+        Response::Precision { .. } => detail_reach(pass.sigma),
+        Response::V2_0 { .. } => v2_0::sharpen::reach(pass.sigma),
     };
     let pad = global.as_ref().map_or(0, reach)
         + local_passes.iter().map(|(_, p)| reach(p)).sum::<usize>();

@@ -19,6 +19,9 @@ step. `Catalog::upgrade_process` handles already saved edits in a single
 transaction. A second upgrade is a no-op. See [catalog compatibility](../docs/CATALOG-COMPAT.md)
 for the backup and reader requirements.
 
+V2 edits also save a minor version, which freezes how V2 looked when the edit
+was made. [V2 versions](../docs/V2_VERSIONS.md) explains when to add one.
+
 Preview requests compare all settings, including the process, so an
 upgrade or undo cancels stale work. V1 and V2 use the same working image
 when their selected reconstruction matches. The cache key includes that
@@ -294,8 +297,7 @@ Concurrent renders may still hold a previous pair until they finish.
 
 #### Color in current V2 edits
 
-Edits that have all current Color revision flags (new V2 upgrades, or recent V2
-edits after a Color or mask Noise change) use `denoise/color_levels.rs` instead of the guided
+V2.1 edits that have all Color revision flags (every new V2 upgrade) use `denoise/color_levels.rs` instead of the guided
 filter (#715). Its tolerances were fitted to Lightroom exports of 22 photos at
 ISO 100 to 20,000.
 
@@ -320,9 +322,9 @@ level. The filtered colors are cached with the guide, in three planes (about
 36 MiB at 50 MP). Previews run the same filter on their own pixels, starting at
 the level that matches their size, so they show the same colors as the export.
 
-The filter changes with app updates, because edits don't store a version of it.
-The rest of this section describes older saved edits, which keep the guided
-filter and its later corrections.
+[V2.0 edits](../docs/V2_VERSIONS.md) never use this filter. They keep the one
+from 0.6.0 in `denoise/v2_0/`. The rest of this section describes edits without
+all Color revision flags, which keep the guided filter and its corrections.
 
 #### Color in older edits, and Luminance
 
