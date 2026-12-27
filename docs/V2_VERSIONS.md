@@ -73,9 +73,9 @@ value, so it keeps the blend of 0.6.0.
 ## Raise the catalog format number too
 
 An app that doesn't know a version refuses to load the edit, because rendering
-it differently would be worse. One such edit stops the whole library from
-loading, and the person only sees a load error. A higher format number prevents
-that. The older app then doesn't open the catalog. It says "This catalog requires
+it differently would be worse. But one such edit stops the whole list of photos
+from loading, and the library then looks empty without any message. A higher
+format number prevents that. The older app then doesn't open the catalog. It says "This catalog requires
 Spiteroom X.Y.Z or later" and offers to check for updates. 0.6.0 and 0.6.1 both
 do this for any format above 9.
 
