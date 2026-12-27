@@ -108,10 +108,10 @@ cargo test -p rpe-core --test v2_reference
 If it fails, a saved edit changed. Fix the code. Never regenerate the references
 of a released version to make the test pass.
 
-Until a version is released, its renders may still change. If you change its
-look on purpose, make its references again from the commit that has the change,
-such as `scripts/render-references.sh origin/main 2.1` after the merge, or from
-your branch before it. Once 0.6.1 is released, 2.1 is fixed too.
+Until a version is released, its look may still change. If you change it on
+purpose, commit the change, run `scripts/render-references.sh HEAD 2.1` and add
+the new references to the same pull request. Without them the test fails. Once
+0.6.1 is released, never replace the 2.1 references. Add version 2.2 instead.
 
 To make references, name the version and the release tag, or a commit if it
 is not released yet:
