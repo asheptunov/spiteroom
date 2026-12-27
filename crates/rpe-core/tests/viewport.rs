@@ -40,6 +40,7 @@ fn mosaic() -> DecodedRaw {
 fn settings() -> DevelopSettings {
     DevelopSettings {
         process_version: ProcessVersion::V2,
+        v2_minor: rpe_core::V2Minor::LATEST,
         color_nr: 0.,
         sharpen: Sharpen {
             amount: 0.,

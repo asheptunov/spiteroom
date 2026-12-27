@@ -218,6 +218,7 @@ fn float_sharpen_pastes_with_sharpening_only_between_v2_photos() {
     assert_eq!(dst.sharpen.amount, 85.);
     recipe.source = Arc::new(DevelopSettings {
         process_version: rpe_core::ProcessVersion::V2,
+        v2_minor: rpe_core::V2Minor::LATEST,
         ..Default::default()
     });
     recipe.apply(&mut dst);
@@ -316,6 +317,7 @@ fn transferring_only_mask_noise_updates_the_native_guide_on_v2() {
     assert!(!dst.signed_luminance);
     assert!(!dst.noise_before_local);
     dst.process_version = rpe_core::ProcessVersion::V2;
+    dst.v2_minor = rpe_core::V2Minor::LATEST;
     paste.apply(&mut dst);
     assert!(dst.signed_color_guide);
     assert!(dst.align_xtrans_color);
@@ -379,6 +381,7 @@ fn adaptive_tone_paste_preserves_revision_only_within_v2() {
     local.set_adaptive_tone(true);
     let legacy = DevelopSettings {
         process_version: rpe_core::ProcessVersion::V2,
+        v2_minor: rpe_core::V2Minor::LATEST,
         protect_color_fringes: true,
         preserve_point_colors: true,
         noise_before_local: true,
@@ -521,6 +524,7 @@ fn local_noise_blend_copies_to_v2_without_planting_an_absolute_amount_in_v1() {
     assert!(!dst.masks[1].adjustments.blend_noise);
     assert_eq!(dst.masks[1].adjustments.exposure, 0.5);
     dst.process_version = rpe_core::ProcessVersion::V2;
+    dst.v2_minor = rpe_core::V2Minor::LATEST;
     paste.apply(&mut dst);
     assert_eq!(dst.masks, paste.source.masks);
     assert!(dst.noise_before_local);

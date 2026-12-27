@@ -175,6 +175,7 @@ fn masked_recovery_uses_the_same_transition_as_global_rendering() {
     let raw = chart(XTRANS);
     let mut settings = DevelopSettings {
         process_version: ProcessVersion::V2,
+        v2_minor: rpe_core::V2Minor::LATEST,
         ..Default::default()
     };
     settings.set_adaptive_tone(true);
@@ -211,6 +212,7 @@ fn older_camera_edits_opt_in_only_while_a_new_adaptive_tone_is_active() {
     };
     let mut edit = DevelopSettings {
         process_version: ProcessVersion::V2,
+        v2_minor: rpe_core::V2Minor::LATEST,
         ..Default::default()
     };
     assert!(!edit.upgrade_process());
@@ -283,6 +285,7 @@ fn camera_shoulder_does_not_change_joint_recovery_on_other_profiles() {
     };
     let mut edit = DevelopSettings {
         process_version: ProcessVersion::V2,
+        v2_minor: rpe_core::V2Minor::LATEST,
         exposure: 2.,
         highlights: -25.,
         shadows: 80.,

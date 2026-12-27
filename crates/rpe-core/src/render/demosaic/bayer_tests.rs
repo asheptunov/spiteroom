@@ -208,6 +208,7 @@ fn one_sided_green_non_multiple_of_4_crop_matches_full_frame() {
     let cpu = CpuRenderer::default();
     let settings = DevelopSettings {
         process_version: crate::ProcessVersion::V2,
+        v2_minor: crate::V2Minor::LATEST,
         ..DevelopSettings::default()
     };
     let full = cpu

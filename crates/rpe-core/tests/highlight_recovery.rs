@@ -233,6 +233,7 @@ fn old_and_new_edge_recovery_remain_distinct_on_the_same_cached_head() {
         let old = DevelopSettings {
             profile: Profile::Linear,
             process_version: ProcessVersion::V2,
+            v2_minor: rpe_core::V2Minor::LATEST,
             adaptive_tone: true,
             highlights: -100.,
             exposure: -3.,
@@ -299,6 +300,7 @@ fn adaptive_highlights_only_repair_physical_clips_and_match_export_tiles() {
             color_nr: 0.,
             adaptive_tone: true,
             process_version: ProcessVersion::V2,
+            v2_minor: rpe_core::V2Minor::LATEST,
             sharpen: Sharpen {
                 amount: 0.,
                 ..Default::default()
@@ -408,6 +410,7 @@ fn colored_clips_under_a_gradient_match_global_endpoints_and_native_crops() {
         ] {
             let mut s = DevelopSettings {
                 process_version: ProcessVersion::V2,
+                v2_minor: rpe_core::V2Minor::LATEST,
                 profile: Profile::Linear,
                 edge_demosaic: true,
                 exposure,

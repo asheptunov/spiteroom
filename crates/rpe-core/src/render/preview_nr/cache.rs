@@ -243,6 +243,7 @@ mod tests {
                 .unwrap();
             let edit = DevelopSettings {
                 process_version: ProcessVersion::V2,
+                v2_minor: crate::V2Minor::LATEST,
                 smooth_color_steps: true,
                 color_nr: 60.,
                 luma_nr: 80.,
@@ -317,6 +318,7 @@ mod tests {
                 .unwrap();
             let mut edit = DevelopSettings {
                 process_version: ProcessVersion::V2,
+                v2_minor: crate::V2Minor::LATEST,
                 color_nr: 25.,
                 luma_nr: 80.,
                 luma_detail: 78.,

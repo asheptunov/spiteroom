@@ -420,6 +420,7 @@ mod tests {
         let before = head.clone();
         let mut settings = DevelopSettings {
             process_version: ProcessVersion::V2,
+            v2_minor: crate::V2Minor::LATEST,
             color_nr: 25.,
             luma_nr: 0.,
             ..Default::default()

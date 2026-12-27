@@ -24,6 +24,7 @@ fn sharpened_strips() -> (DecodedRaw, DevelopSettings) {
     mask.adjustments.sharpness = 90.;
     let mut settings = DevelopSettings {
         process_version: ProcessVersion::V2,
+        v2_minor: crate::V2Minor::LATEST,
         float_sharpen: true,
         masks: vec![mask],
         color_nr: 0.,

@@ -11,6 +11,7 @@ use rpe_core::{
 fn edit() -> DevelopSettings {
     DevelopSettings {
         process_version: ProcessVersion::V2,
+        v2_minor: rpe_core::V2Minor::LATEST,
         profile: Profile::Dcp(id()),
         ..Default::default()
     }
