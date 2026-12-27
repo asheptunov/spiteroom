@@ -1,7 +1,7 @@
 //! Keep native Color continuous when the predicted tint changes sides
 //! of a brightness boundary. Return the prediction and the share of the
 //! ordinary local correction that should still be applied.
-use super::{DenoisePlanes, EdgeGuard, SCALE};
+use super::{DenoisePlanes, EdgeGuardV2_0, SCALE};
 use crate::denoise::v2_0::{
     cells::{straddle_at, Cells},
     chroma_pyramid::purity,
@@ -61,7 +61,7 @@ fn local_support(
     (support, sum, power, different)
 }
 
-impl EdgeGuard {
+impl EdgeGuardV2_0 {
     /// At a brightness step, a quarter-resolution block can sample more
     /// of the bright surface at red sites than at blue sites. Use nearby
     /// block means from the pixel's side of the edge to check the guided

@@ -2,7 +2,7 @@
 use super::dct;
 use crate::{
     calibration::Calibration,
-    denoise::{self, v2_0::DenoiseApply},
+    denoise::{self, v2_0::DenoiseApplyV2_0},
     render::{
         demosaic,
         luma_candidate::dct::Spectrum,
@@ -13,7 +13,7 @@ use crate::{
 use std::sync::{atomic::AtomicBool, Arc};
 
 pub(in crate::render) struct Native<'a> {
-    pass: DenoiseApply<'a>,
+    pass: DenoiseApplyV2_0<'a>,
     luma: Option<Arc<Vec<f32>>>,
     wb: [f32; 2],
 }
@@ -32,7 +32,8 @@ impl<'a> Native<'a> {
         // Masks may borrow a matching target but never replace the global one.
         let scope = planes.scope(local.is_none(), head.origin.1 as usize + head.height);
         let iso = raw.metadata.iso;
-        let mut pass = DenoiseApply::prepare(planes, settings, local, iso, calib, scope, cancel)?;
+        let mut pass =
+            DenoiseApplyV2_0::prepare(planes, settings, local, iso, calib, scope, cancel)?;
         if smooth_low_bit_edges(settings, raw) {
             let step = Frame::new(raw).inv_range.into_iter().fold(0., f32::max);
             pass.scale_edge_guard(step * wb[0].max(wb[1]).max(1.));

@@ -6,7 +6,7 @@ mod light_ranges;
 #[path = "light_step.rs"]
 mod light_step;
 
-use super::{is_cancelled, AtomicBool, Calibration, DenoiseApply, DenoisePlanes, SCALE};
+use super::{is_cancelled, AtomicBool, Calibration, DenoiseApplyV2_0, DenoisePlanes, SCALE};
 use crate::denoise::{
     chroma::{chroma_sensitivity, chroma_variance},
     moire,
@@ -131,7 +131,7 @@ impl Tuning {
 }
 
 #[derive(Default)]
-pub(super) struct EdgeGuard {
+pub(super) struct EdgeGuardV2_0 {
     ranges: Option<Box<light_ranges::LightRanges>>,
     pub(super) xtrans_grid: Option<crate::denoise::xtrans::Grid>,
     sensitivity: f32,
@@ -148,7 +148,7 @@ pub(super) struct EdgeGuard {
     protect_points: bool,
 }
 
-impl DenoiseApply<'_> {
+impl DenoiseApplyV2_0<'_> {
     pub(crate) fn scale_edge_guard(&mut self, code_step: f32) {
         if let Some(guard) = self.edge_guard.as_mut() {
             if guard.smooth_edge_support {
@@ -226,7 +226,7 @@ impl DenoiseApply<'_> {
     /// Joint guidance is opt-in. The original process keeps its exact guided
     /// targets, bilinear reconstruction and arithmetic.
     pub(crate) fn protect_color_edges(mut self, iso: Option<u32>) -> Self {
-        self.edge_guard = Some(EdgeGuard {
+        self.edge_guard = Some(EdgeGuardV2_0 {
             sensitivity: chroma_sensitivity(iso),
             ..Default::default()
         });
@@ -234,7 +234,7 @@ impl DenoiseApply<'_> {
     }
 }
 
-impl EdgeGuard {
+impl EdgeGuardV2_0 {
     pub(super) fn variance(&self, l: f32) -> f32 {
         chroma_variance(self.sensitivity, l)
     }

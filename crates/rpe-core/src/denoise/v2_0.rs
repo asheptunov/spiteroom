@@ -13,13 +13,14 @@ mod chroma;
 mod chroma_pyramid;
 mod moire;
 mod noise_model;
+mod upsample;
 mod xtrans;
 pub(crate) use noise_model::NoiseModel;
 
 /// Once-per-render color targets borrowed from a settings-free head.
-pub(crate) struct DenoiseApply<'a> {
+pub(crate) struct DenoiseApplyV2_0<'a> {
     planes: &'a DenoisePlanes,
-    edge_guard: Option<chroma::EdgeGuard>,
+    edge_guard: Option<chroma::EdgeGuardV2_0>,
     negative_weight: f32,
     color_amount: f32,
     color_strength: f32,
@@ -28,7 +29,7 @@ pub(crate) struct DenoiseApply<'a> {
     target_rows: usize,
 }
 
-impl<'a> DenoiseApply<'a> {
+impl<'a> DenoiseApplyV2_0<'a> {
     /// `local` is the strength of a mask, which has neutral color controls.
     pub(crate) fn prepare(
         planes: &'a DenoisePlanes,
@@ -104,7 +105,7 @@ impl<'a> DenoiseApply<'a> {
             let (rn, bn) = (cam[0] * p.wb[0], cam[2] * p.wb[1]);
             let y_pix = (rn + 2.0 * cam[1] + bn) / 4.0;
             let [cr, cb] = match &self.edge_guard {
-                Some(g) => chroma_pyramid::apply_guard(
+                Some(g) => upsample::apply_guard(
                     p,
                     g,
                     (x, y),

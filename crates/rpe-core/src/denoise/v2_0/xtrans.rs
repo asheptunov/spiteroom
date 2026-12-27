@@ -1,8 +1,8 @@
 //! Native X-Trans Color at strong brightness transitions in V2.0 (#480).
-use super::{chroma::EdgeGuard, DenoiseApply, DenoisePlanes};
+use super::{chroma::EdgeGuardV2_0, DenoiseApplyV2_0, DenoisePlanes};
 use crate::denoise::xtrans::{axis, Grid};
 
-impl DenoiseApply<'_> {
+impl DenoiseApplyV2_0<'_> {
     pub(crate) fn align_xtrans(&mut self, box_head: bool, signed_dims: Option<(usize, usize)>) {
         // The guide block centered at +2.5 overlaps its neighbors. An
         // edge-aware sample is centered on the photosite. Standard X-Trans
@@ -16,7 +16,7 @@ impl DenoiseApply<'_> {
     }
 }
 
-impl EdgeGuard {
+impl EdgeGuardV2_0 {
     pub(super) fn align_target(
         &self,
         p: &DenoisePlanes,

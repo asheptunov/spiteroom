@@ -2,7 +2,7 @@
 //! Legacy edits use sparse compass rings (`RADII`); revised edits (`smooth_halo_guard`)
 //! use exact 4×4 supercell sliding min/max (radius 6 supercells = ±96 full-res px)
 //! to eliminate blind spots while staying under 2 MiB even on 50 MP exports.
-use super::{is_cancelled, AtomicBool, DenoiseApply, DenoisePlanes, SCALE};
+use super::{is_cancelled, AtomicBool, DenoiseApplyV2_0, DenoisePlanes, SCALE};
 use rayon::prelude::*;
 use std::collections::VecDeque;
 
@@ -243,7 +243,7 @@ fn build_box(
     }))
 }
 
-impl DenoiseApply<'_> {
+impl DenoiseApplyV2_0<'_> {
     pub(crate) fn prepare_light_ranges(
         &mut self,
         origin: (usize, usize),
