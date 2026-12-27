@@ -309,7 +309,10 @@ tearing down a lane. The invariants:
 
 - **One lane = one worktree = one branch = one issue.** Do not peek at or build
   another lane's worktree.
-- **Each lane gets its own `.cargo/config.toml`** setting `target-dir`,
+- **Each lane gets its own `.cargo/config.toml`** setting `target-dir` to
+  `~/.cache/rpe-target-<lane>` (the exact `rpe-target-*` prefix under `~/.cache`
+  is required so `scripts/reap-lanes.sh` can reclaim the cache when the lane
+  finishes — never invent ad-hoc cache names outside `~/.cache/rpe-target-*`),
   `jobs = 6`, and (if you use sccache) `rustc-wrapper`. A lane config shadows
   the repo-root one entirely — cargo does not merge `[build]` tables — so a
   lane that sets only `target-dir` silently loses the cache. The file is
