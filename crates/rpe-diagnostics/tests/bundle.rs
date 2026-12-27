@@ -224,6 +224,7 @@ fn redacts_windows_macos_linux_homes_users_emails_paths_and_filenames() {
             "mac /Users/alice/Pictures/private.dng\n",
             "linux /home/alice/photos/portrait.jpg\n",
             "other /var/tmp/export/hidden.nef and loose.cr3\n",
+            "bad file lonely.orf\n",
             "quoted \"C:\\Photo Trips\\trip one.raw\"\n",
         )
         .as_bytes()
@@ -247,6 +248,7 @@ fn redacts_windows_macos_linux_homes_users_emails_paths_and_filenames() {
         "portrait.jpg",
         "hidden.nef",
         "loose.cr3",
+        "lonely.orf",
         "Photo Trips",
     ] {
         assert!(!log.contains(secret), "leaked {secret}: {log}");
