@@ -65,6 +65,7 @@ pub(super) struct DenoiseCache {
     pub plate: Option<AiPlate>,
     /// Was the plate, or the one in progress, made from lens-corrected pixels?
     lens: bool,
+    detail: bool,
     job: Option<Job>,
     dir: PathBuf,
     download: Option<Download>,
@@ -80,6 +81,7 @@ impl Default for DenoiseCache {
             status: DenoiseStatus::Off,
             plate: None,
             lens: false,
+            detail: false,
             job: None,
             dir: crate::app_paths::denoise_models_dir(),
             download: None,
@@ -101,10 +103,12 @@ impl DenoiseCache {
     }
     /// Lens correction moves pixels, so a plate made without it can't be
     /// blended into a corrected edit, or the reverse. Start over on a change.
-    pub fn match_lens(&mut self, corrected: bool) {
-        if std::mem::replace(&mut self.lens, corrected) != corrected
-            && (self.plate.is_some() || self.job.as_ref().is_some_and(|job| !job.obsolete))
-        {
+    /// Likewise, a different reconstruction changes the model input.
+    pub fn match_input(&mut self, corrected: bool, detail: bool) {
+        let changed = (self.lens, self.detail) != (corrected, detail);
+        self.lens = corrected;
+        self.detail = detail;
+        if changed && (self.plate.is_some() || self.job.as_ref().is_some_and(|job| !job.obsolete)) {
             self.reset();
         }
     }
@@ -151,6 +155,7 @@ impl DenoiseCache {
             let finished = Finished {
                 plate,
                 lens: self.lens,
+                detail: self.detail,
                 model: std::mem::take(&mut self.model_stamp),
             };
             self.recent.keep(source.clone(), finished);
@@ -158,11 +163,12 @@ impl DenoiseCache {
         self.reset();
     }
     /// Use the finished result of a photo opened earlier. `state_for` and
-    /// `match_lens` still drop it when the model or lens correction changed.
+    /// `match_input` still drop it when the model or lens correction changed.
     pub fn enter(&mut self, source: Option<&Source>) {
         if let Some(finished) = source.and_then(|source| self.recent.take(source)) {
             self.plate = Some(finished.plate);
             self.lens = finished.lens;
+            self.detail = finished.detail;
             self.model_stamp = finished.model;
         }
     }

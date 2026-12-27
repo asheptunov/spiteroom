@@ -18,6 +18,7 @@ pub(crate) struct Input {
     pub frame: u32,
     pub stamp: Stamp,
     pub lens: bool,
+    pub detail: bool,
 }
 
 struct Entry {
@@ -129,6 +130,7 @@ mod tests {
             frame: 0,
             stamp: (42, None),
             lens: false,
+            detail: false,
         };
         let plate = AiPlate::new(2, 1, vec![[0; 3]; 2]).unwrap();
         let plates = Plates::default();
@@ -141,6 +143,10 @@ mod tests {
         let lookup = |key: &Input| plates.find(key, path, (2, 1));
         assert!(Arc::ptr_eq(&lookup(&input).unwrap().rgb, &plate.rgb));
         for mismatch in [
+            Input {
+                detail: true,
+                ..input.clone()
+            },
             Input {
                 frame: 1,
                 ..input.clone()

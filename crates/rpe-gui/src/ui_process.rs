@@ -40,14 +40,21 @@ pub(crate) fn recover_detail(app: &mut RpeApp, ui: &mut Ui) -> bool {
         .and_then(|id| app.asset(id))
         .is_some_and(|asset| rpe_core::render::demosaic::supported(&asset.metadata));
     let ai = crate::denoise_preview::requested(app.develop.working());
+    let detail = app.develop.working().ai_denoise.recover_detail;
     let help = if !supported {
         "Choose a Bayer or X-Trans RAW photo to use this setting."
+    } else if ai && detail {
+        "Denoise recovers fine detail automatically. Turn off Denoise to choose this setting."
     } else if ai {
         "Turn off Denoise to recover fine detail."
     } else {
         "Rebuild fine edges from the original RAW samples. The first preview can take longer."
     };
-    let mut enabled = app.develop.working().edge_demosaic;
+    let mut enabled = if ai {
+        supported && detail
+    } else {
+        app.develop.working().edge_demosaic
+    };
     let label = "Recover fine detail";
     let available = supported && !ai;
     if !available && v2::enabled(ui.ctx()) {

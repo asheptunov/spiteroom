@@ -175,7 +175,11 @@ pub(super) fn worker_loop_cached(
         // coarser pass shown first for instant feedback; when the target is
         // already that coarse (small image / zoomed way out) there's no proxy.
         let lens = caches.decoded().corrects_lens(&req.settings);
-        caches.ai.match_lens(lens);
+        if denoise_requested(&req.settings) {
+            caches
+                .ai
+                .match_input(lens, req.settings.ai_denoise.recover_detail);
+        }
         if let Some(ticket) = &req.ticket {
             sync_ticket(&mut caches, ticket);
         }
@@ -308,12 +312,19 @@ pub(super) fn render_pass_with_ai(
         return None;
     }
     let decoded = &caches.decoded.as_ref().expect("decoded ensured").2;
+    let fallback;
+    let source = if denoise_requested(&req.settings) && (ds != 1 || caches.ai.plate.is_none()) {
+        fallback = render_settings(&req.settings, &DenoiseStatus::Pending);
+        &fallback
+    } else {
+        &req.settings
+    };
     // Drop stale pixels before allocating their replacement. An AI job
     // may also take the cached 1:1 head after a reduced preview.
     caches.heads.retain(|(id, scale, head)| {
         *id == req.id
             && ((*scale != ds && !denoise_requested(&req.settings))
-                || head.matches_demosaic(decoded, &req.settings))
+                || head.matches_demosaic(decoded, source))
     });
 
     // Build (and cache) the demosaic head for this resolution if we lack it.
@@ -326,12 +337,8 @@ pub(super) fn render_pass_with_ai(
             downsample: ds,
             ..Default::default()
         };
-        let head = renderer.working_image_for_settings(
-            caches.decoded(),
-            &params,
-            &req.settings,
-            cancel,
-        )?;
+        let head =
+            renderer.working_image_for_settings(caches.decoded(), &params, source, cancel)?;
         // Keep only the active asset's heads, capped at the two resolutions used.
         if caches.heads.len() >= 2 {
             caches.heads.remove(0);

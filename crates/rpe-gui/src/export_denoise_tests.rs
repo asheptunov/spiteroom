@@ -265,6 +265,7 @@ fn denoise_batch_exports_evicted_results_at_different_amounts_without_a_model() 
             frame: 0,
             stamp: (m.len(), m.modified().ok()),
             lens: false,
+            detail: ai.settings.ai_denoise.recover_detail,
         };
         gate.plates.select(queue.session(), &ai.src, 0);
         let plate = AiPlate::new(32, 16, vec![[i * 6000; 3]; 512]).unwrap();
@@ -331,6 +332,7 @@ fn export_reuses_the_live_preview_at_each_amount_without_a_model() {
         frame: 0,
         stamp: (m.len(), m.modified().ok()),
         lens: false,
+        detail: ai.settings.ai_denoise.recover_detail,
     };
     gate.plates.publish(
         input,

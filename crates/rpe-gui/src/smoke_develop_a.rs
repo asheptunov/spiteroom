@@ -448,6 +448,17 @@ fn edge_demosaic_keyboard_click_and_undo_cover_both_interfaces() {
         h.run();
         let edit = h.state().develop.working();
         assert!(edit.edge_demosaic && !edit.uses_edge_demosaic());
+        let edit = h.state_mut().develop.working_mut();
+        rpe_core::develop::set_ai_denoise(edit, false);
+        rpe_core::develop::set_ai_denoise(edit, true);
+        h.run();
+        let reason =
+            "Denoise recovers fine detail automatically. Turn off Denoise to choose this setting.";
+        if gallery {
+            h.get_by_role_and_label(egui::accesskit::Role::Button, reason);
+        } else {
+            h.get_by_label(reason);
+        }
     }
 }
 

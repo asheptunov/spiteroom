@@ -292,6 +292,10 @@ pub struct AiDenoise {
     /// have no saved pair and retain the original RGB blend and NR bypass.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub prior_manual: Option<[f32; 2]>,
+    /// Reconstruct sensor detail before inference and Amount blending.
+    /// Missing in existing edits, which keep the original model input.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub recover_detail: bool,
 }
 
 /// Enabling AI starts a fresh blend. A repeated enable (for example
@@ -309,6 +313,7 @@ pub fn set_ai_denoise(settings: &mut DevelopSettings, enabled: bool) {
         settings.luma_nr = luma;
         settings.color_nr = color;
     }
+    settings.ai_denoise.recover_detail = enabled;
     settings.ai_denoise.enabled = enabled;
 }
 
@@ -343,6 +348,7 @@ impl Default for AiDenoise {
             enabled: false,
             amount: default_ai_denoise_amount(),
             prior_manual: None,
+            recover_detail: false,
         }
     }
 }

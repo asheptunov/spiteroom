@@ -128,20 +128,26 @@ fn shared_native_permit_waits_without_allocating_another_photo_and_releases_on_d
 fn lens_correction_changes_discard_misaligned_plates() {
     let plate = || Message::Done(Ok(AiPlate::new(1, 1, vec![[1; 3]]).unwrap()));
     let (mut cache, _dir) = cache();
-    cache.match_lens(true);
+    cache.match_input(true, false);
     let tx = pending(&mut cache);
-    cache.match_lens(true);
+    cache.match_input(true, false);
     tx.send(plate()).unwrap();
     assert!(cache.poll());
-    cache.match_lens(true);
+    cache.match_input(true, false);
     assert!(cache.plate.is_some());
+    cache.match_input(true, true);
+    assert!(cache.plate.is_none());
+    cache.match_input(true, false);
+    let tx = pending(&mut cache);
+    tx.send(plate()).unwrap();
+    assert!(cache.poll());
     // Undoing an upgrade to V2 turns the correction off again.
-    cache.match_lens(false);
+    cache.match_input(false, false);
     assert!(cache.plate.is_none());
 
     // A job started before the change must not deliver its old pixels.
     let tx = pending(&mut cache);
-    cache.match_lens(true);
+    cache.match_input(true, false);
     assert!(cache.job.as_ref().unwrap().cancel.load(Ordering::Relaxed));
     tx.send(plate()).unwrap();
     cache.poll();
@@ -149,7 +155,7 @@ fn lens_correction_changes_discard_misaligned_plates() {
 
     // Changing the edit is not a request to resume canceled work.
     cache.cancel();
-    cache.match_lens(false);
+    cache.match_input(false, false);
     assert_eq!(cache.status, DenoiseStatus::Canceled);
 }
 #[test]
@@ -173,7 +179,7 @@ fn returning_to_a_denoised_photo_reuses_its_result_and_unfinished_work_is_droppe
 
     cache.leave(Some(&source(2)));
     cache.enter(Some(&source(1)));
-    cache.match_lens(false);
+    cache.match_input(false, false);
     cache.state_for(true);
     assert_eq!(cache.status, DenoiseStatus::Applied);
     assert_eq!(cache.plate.as_ref().unwrap().rgb[0], [7; 3]);
@@ -185,7 +191,7 @@ fn returning_to_a_denoised_photo_reuses_its_result_and_unfinished_work_is_droppe
     // Lens correction moves pixels, so the kept result no longer fits.
     cache.leave(Some(&source(1)));
     cache.enter(Some(&source(1)));
-    cache.match_lens(true);
+    cache.match_input(true, false);
     assert!(cache.plate.is_none());
 
     // So does a different model.

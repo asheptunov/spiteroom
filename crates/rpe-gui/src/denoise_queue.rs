@@ -34,6 +34,7 @@ struct Entry {
     owner: Owner,
     file: Option<Stamp>,
     lens: bool,
+    detail: bool,
     download: Option<Download>,
     cancel: Arc<AtomicBool>,
     result: Mutex<ResultState>,
@@ -207,11 +208,16 @@ impl Queue {
     ) -> Option<Ticket> {
         let file = stamp(&owner.path);
         let lens = settings.process_version == ProcessVersion::V2 && settings.dng_lens_correction;
+        let detail = settings.ai_denoise.recover_detail;
         let download = retry.flatten();
         let model = rpe_ai::denoise_store::stamp(dir);
         let mut state = self.0.lock().unwrap();
         let same = |t: &Ticket| {
-            t.owner() == &owner && t.0.file == file && t.0.lens == lens && !t.canceled()
+            t.owner() == &owner
+                && t.0.file == file
+                && t.0.lens == lens
+                && t.0.detail == detail
+                && !t.canceled()
         };
         if let Some(job) = state
             .active
@@ -238,6 +244,7 @@ impl Queue {
             owner,
             file,
             lens,
+            detail,
             download,
             cancel: Arc::default(),
             result: Mutex::new(ResultState {

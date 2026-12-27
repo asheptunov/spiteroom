@@ -12,15 +12,16 @@ impl Catalog {
 }
 
 /// Use a separate read-only connection so a large catalog never stalls the UI.
-pub fn enabled(path: &Path) -> crate::Result<Vec<(PathBuf, u32)>> {
+pub fn enabled(path: &Path) -> crate::Result<Vec<(PathBuf, u32, bool)>> {
     let conn = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
     read(&conn)
 }
-fn read(conn: &Connection) -> crate::Result<Vec<(PathBuf, u32)>> {
-    let mut stmt=conn.prepare("SELECT DISTINCT a.path, a.frame_index FROM develop_versions v
+fn read(conn: &Connection) -> crate::Result<Vec<(PathBuf, u32, bool)>> {
+    let mut stmt=conn.prepare("SELECT DISTINCT a.path, a.frame_index,
+        coalesce(json_extract(v.current_develop_json,'$.ai_denoise.recover_detail'),0) FROM develop_versions v
         JOIN assets a ON a.id=v.asset_id WHERE json_extract(v.current_develop_json,'$.ai_denoise.enabled')=1")?;
     let rows = stmt.query_map([], |r| {
-        Ok((PathBuf::from(r.get::<_, String>(0)?), r.get(1)?))
+        Ok((PathBuf::from(r.get::<_, String>(0)?), r.get(1)?, r.get(2)?))
     })?;
     Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
 }
@@ -39,7 +40,10 @@ fn denoise_protection_keeps_inactive_enabled_edits_until_the_last_one_is_disable
     db.execute_batch(r#"CREATE TABLE assets(id,path,frame_index); CREATE TABLE develop_versions(asset_id,current_develop_json);
         INSERT INTO assets VALUES(1,'a.raw',2),(2,'b.raw',0);
         INSERT INTO develop_versions VALUES(1,'{}'),(1,'{"ai_denoise":{"enabled":true,"amount":0}}'),(2,'{"ai_denoise":{"enabled":false}}');"#).unwrap();
-    assert_eq!(enabled(&path).unwrap(), vec![(PathBuf::from("a.raw"), 2)]);
+    assert_eq!(
+        enabled(&path).unwrap(),
+        vec![(PathBuf::from("a.raw"), 2, false)]
+    );
     db.execute("UPDATE develop_versions SET current_develop_json='{}'", [])
         .unwrap();
     assert!(enabled(&path).unwrap().is_empty());

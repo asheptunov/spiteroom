@@ -308,6 +308,7 @@ fn run_export(
                     frame: job.frame,
                     stamp,
                     lens: decoded.corrects_lens(&job.settings),
+                    detail: job.settings.ai_denoise.recover_detail,
                 }),
                 cancel: job.cancel.clone(),
             },
