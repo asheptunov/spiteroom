@@ -216,11 +216,13 @@ needs the same settings in its own `.cargo/config.toml`.
 What to expect:
 
 - In a second fresh lane at the same commit, `scripts/ci-local.sh arch lint parity`
-  took 6m 41s instead of 9m 45s, and building all tests took 7m 22s instead of
-  10m 28s. Those are single runs on an i9-12900H with Windows and some other work
-  running (2026-12-27). Running the tests takes as long as before.
-- A full test build reused 418 of 420 cacheable compiles. If `--show-stats` shows
-  far fewer, compare the `CARGO_*` environment variables of the two builds: sccache
+  took 6m 41s instead of 9m 45s. Building all tests took 7m 22s instead of 10m 28s,
+  and 11m 08s instead of 13m 48s in a second comparison. Those are single runs on
+  an i9-12900H with Windows and other work running (2026-12-27). Running the tests
+  takes as long as before.
+- A full test build reused 439 of 440 cacheable compiles. The time left goes to our
+  own programs and tests, which are always compiled and linked. If `--show-stats`
+  shows far fewer hits, compare the `CARGO_*` environment variables of the two builds: sccache
   treats some of them as part of a compile.
 - It helps new lanes, not everyday edits. Cargo already reuses a lane's own builds.
 - Programs, tests, and clippy on our own crates are never cached.
