@@ -97,6 +97,7 @@ jobs:
       - name: Fetch test fixtures from release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RPE_REQUIRE_SAMPLES: 1 # a missing fixture fails here, not after the build
         run: bash scripts/fetch-sample.sh
       - name: Run workspace test suite
         env:
@@ -122,6 +123,7 @@ jobs:
       - name: Fetch test fixtures from private release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RPE_REQUIRE_SAMPLES: 1 # a missing fixture fails here, not after the build
         run: bash scripts/fetch-sample.sh
       - name: Parity non-regression vs committed baseline
         env:
@@ -145,6 +147,7 @@ jobs:
       - name: Fetch test fixtures from private release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RPE_REQUIRE_SAMPLES: 1 # a missing fixture fails here, not after the build
         run: bash scripts/fetch-sample.sh
       - name: Run decode + render benchmarks
         env:

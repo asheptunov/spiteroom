@@ -22,6 +22,17 @@
 # Bypass in an emergency (discouraged): git push --no-verify
 set -uo pipefail
 
+# Share one hidden console on Windows, so that no empty terminal windows open;
+# scripts/ci-local.sh explains. Must stay above the first read of stdin.
+case "${OSTYPE:-}" in
+msys* | cygwin*)
+	if [[ -z "${RPE_SHARED_CONSOLE:-}" ]]; then
+		export RPE_SHARED_CONSOLE=1
+		exec "$BASH" "$0" "$@"
+	fi
+	;;
+esac
+
 repo_root="$(git rev-parse --show-toplevel 2>/dev/null)" || exit 0
 
 # git feeds one "<local ref> <local sha> <remote ref> <remote sha>" line per ref
