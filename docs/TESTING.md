@@ -156,6 +156,10 @@ don't run on macOS or Windows there, although those are the release targets. Run
 `scripts/ci-local.sh` on a Mac or a Windows machine to catch failures that only
 happen when the code runs on that platform.
 
+The hosted `test` job is split over two machines, shown as `test part 1/2` and
+`test part 2/2`. The required `test` check passes only if both do. To run one
+part yourself, set `RPE_TEST_PARTITION=1/2`; without it, every test runs.
+
 ## Offline Lightroom corpus scorers
 
 Private-corpus calibration and parity checks live in `scripts/` (each paired
