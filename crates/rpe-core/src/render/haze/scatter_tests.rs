@@ -112,3 +112,13 @@ fn flat_dark_tiny_and_invalid_photos_are_safe() {
     let stop = AtomicBool::new(true);
     assert!(Scatter::fit(1, 1, Y, &[[0.1; 3]], 1., Some(&stop)).is_none());
 }
+
+#[test]
+fn channels_brighter_than_the_haze_keep_their_value() {
+    let scatter = fit(&cells(), 1.);
+    for amount in [-100., -20., 20., 100.] {
+        let white = scatter.apply([0.5, 0.1], [1.2, 0.9, 0.2], amount);
+        assert_eq!(white[..2], [1.2, 0.9]);
+        assert!((white[2] - 0.2) * amount < 0.);
+    }
+}

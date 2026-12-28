@@ -92,6 +92,9 @@ haze as one color that covers distant parts of the scene more than near ones.
 4. **Negative amounts** mix the haze color into the linear pixel. **Positive
    amounts** remove a part of the same mix, about a sixth of the depth.
 
+Haze only adds light. Channels brighter than the haze color, such as white
+clouds and windows, keep their value in both directions.
+
 Both happen in linear light before the tone curve, and nothing follows after
 it. Near-black areas therefore stay dark. The Exposure slider scales the haze
 like the rest of the photo and does not change its strength.

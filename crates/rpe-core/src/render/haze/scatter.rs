@@ -189,12 +189,15 @@ impl Scatter {
         let light = (luminance(rgb, self.weights) * self.inverse_luma).clamp(0., 1.5);
         let map = (slope * light.sqrt() + offset).clamp(0., 1.5);
         let map = map * map;
+        // Haze only adds light, so channels brighter than its color stay as
+        // they are in both directions.
+        let missing: Rgb = std::array::from_fn(|i| (self.color[i] - rgb[i]).max(0.));
         if amount < 0. {
             let haze = 1. - decay(self.depth * map * share(strength));
-            return std::array::from_fn(|i| rgb[i] + haze * (self.color[i] - rgb[i]));
+            return std::array::from_fn(|i| rgb[i] + haze * missing[i]);
         }
         let gain = 1. / decay(strength * (CLEAR * map).min(MAX_CLEAR)) - 1.;
-        std::array::from_fn(|i| (rgb[i] + gain * (rgb[i] - self.color[i])).max(rgb[i].min(0.)))
+        std::array::from_fn(|i| (rgb[i] - gain * missing[i]).max(rgb[i].min(0.)))
     }
 }
 
