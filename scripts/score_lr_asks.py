@@ -192,7 +192,44 @@ def color_blotch(ours, ref):
     return ratio(energy(ours), energy(ref))
 
 
+def local_color(image):
+    """How a*/b* differ from their surroundings, for areas about 6 to 60 px wide."""
+    return np.stack([band(image[..., i], 3, 32)[CORE] for i in (1, 2)], -1)
+
+
+def color_lost(ours, ref):
+    """Percentage of clearly colored pixels that keep less than 40% of that color."""
+    a, b = local_color(ours), local_color(ref)
+    strength = np.hypot(b[..., 0], b[..., 1])
+    clear = strength > 8
+    if clear.sum() < 50:
+        raise ValueError("color-lost needs an area that stands out by its color")
+    kept = (a * b).sum(-1) / np.maximum(strength, 1e-6) ** 2
+    return float(100 * nd.binary_opening(clear & (kept < .4), iterations=2).sum() / clear.sum())
+
+
+def color_edge(ours, ref):
+    """Steepness of the sharpest changes in color. Below 1, color runs across edges more than in the reference."""
+    def steepest(image):
+        smooth = [nd.gaussian_filter(image[..., i], 1.5) for i in (1, 2)]
+        slope = np.sqrt(sum(nd.sobel(plane, axis) ** 2 for plane in smooth for axis in (0, 1))) / 8
+        return np.percentile(slope[CORE], 98)
+    return ratio(steepest(ours), steepest(ref))
+
+
+def patch_color(ours, ref):
+    """Strength of the average color of the largest patch that stands out by its color."""
+    regions, count = nd.label(np.hypot(*np.moveaxis(local_color(ref), -1, 0)) > 4)
+    if not count:
+        raise ValueError("patch-color needs an area that stands out by its color")
+    patch = regions == np.argmax(np.bincount(regions.ravel())[1:]) + 1
+    return ratio(*(np.hypot(*v[CORE][patch][:, 1:].mean(0)) for v in (ours, ref)))
+
+
 MEASURES = {
+    "color-lost": color_lost,
+    "color-edge": color_edge,
+    "patch-color": patch_color,
     "edge-rough": edge_rough,
     "lines": lines,
     "spots": spots,

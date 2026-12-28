@@ -2,9 +2,10 @@
 //!
 //! Averages the color of 4x4 blocks, or of the pixels of a preview, over wider
 //! and wider neighborhoods, but only across those of similar brightness and
-//! color. Everything happens on square roots of the channels, where sensor noise
-//! is equally strong at every brightness. Color differences measured there also keep neutral areas
-//! neutral when a pixel is a little brighter or darker than its block.
+//! color, in areas of a similar average color. Everything happens on square
+//! roots of the channels, where sensor noise is equally strong at every
+//! brightness. Color differences measured there also keep neutral areas neutral
+//! when a pixel is a little brighter or darker than its block.
 //!
 //! The tolerances were fitted to Lightroom exports of 22 photos at ISO 100 to
 //! 20000, with its Color slider at 25 and 60.
@@ -25,16 +26,14 @@ const NOISE: [f32; 6] = [2.58, 1.29, 0.29, 0.125, 0.0595, 0.0297];
 const PICK: f32 = 0.07;
 /// Below this share of blocks that match a pixel, look at the pixels around it.
 const KNOWN: f32 = 0.5;
-/// Blocks at least this far from two opposite neighbors in brightness lie on an
-/// edge or a thin line. Their color is a mix of both sides, or a lens fringe.
-const EDGE: f32 = 0.06;
-/// How much the difference counts on a thin line, compared to an edge.
-const LINE: f32 = 0.8;
 const TAPS: [f32; 5] = [1. / 16., 4. / 16., 6. / 16., 4. / 16., 1. / 16.];
 
+mod areas;
+mod edges;
 mod pass;
 mod sides;
 mod surroundings;
+use edges::{between, brightness_limit, trust, EDGE};
 use pass::{Pass, Row};
 use sides::length;
 pub(crate) use surroundings::{Surroundings, REACH};
@@ -64,7 +63,8 @@ impl Reach {
 
     /// How many cells away the result can depend on.
     fn support(self, first: i32) -> usize {
-        self.steps(first).map(|(_, step)| 2 * step).sum::<usize>() + 1
+        let steps = self.steps(first).map(|(_, step)| step);
+        2 * steps.chain(areas::steps(first)).sum::<usize>() + 1
     }
 }
 
@@ -110,39 +110,6 @@ fn falloff(x: f32) -> f32 {
     let b = a * a;
     let c = b * b;
     c * c
-}
-
-/// How far block `k` lies from two opposite neighbors in brightness: between
-/// them on an edge, above or below both on a thin line.
-fn between(y: &[f32], w: usize, h: usize, k: usize) -> f32 {
-    let (i, j) = (k % w, k / w);
-    if i == 0 || j == 0 || i + 1 >= w || j + 1 >= h {
-        return 0.;
-    }
-    [1, w, w + 1, w - 1].into_iter().fold(0., |most, o| {
-        let (a, b) = (y[k - o] - y[k], y[k] - y[k + o]);
-        let part = if a * b > 0. { 1. } else { LINE };
-        f32::max(most, part * a.abs().min(b.abs()))
-    })
-}
-
-/// 1 on an edge, 0 inside an area.
-#[inline]
-fn on_edge(between: f32) -> f32 {
-    smoothstep(1., 2., between)
-}
-
-/// A block on an edge says little about the color of either side.
-#[inline]
-fn trust(between: f32) -> f32 {
-    1. - 0.98 * on_edge(between)
-}
-
-/// Squared brightness tolerance. A block or pixel on an edge has few others of
-/// its own brightness around it, so accept those of the side it is closer to.
-#[inline]
-fn brightness_limit(tolerance: f32, between: f32) -> f32 {
-    tolerance * tolerance + on_edge(between) * (0.8 * EDGE * between).powi(2)
 }
 
 /// Colors to filter, in cells of several pixels.
@@ -201,10 +168,21 @@ where
             .par_iter()
             .map(|&m| (trust(m), 0.5 / brightness_limit(root * BRIGHTNESS, m)))
             .unzip();
+        let shared = Pass {
+            y: &y,
+            color: &color,
+            areas: &color,
+            trust: &trust,
+            by_brightness: &by_brightness,
+            size: (w, h),
+            step: 1,
+        };
+        let areas = shared.average_areas(self.first, cancel)?;
         let mut next = vec![[0f32; 2]; w * h];
         // Red and blue get a quarter of the samples each, and are amplified by
         // the white balance.
         let block_noise = 0.265 * roots.noise * (self.gains[0] + self.gains[1]).sqrt();
+        let area_limit = reach.tolerance * areas::limit(roots.noise);
         for (level, step) in reach.steps(self.first) {
             let noise = 3. * reach.tolerance * block_noise * NOISE[(level + 1) as usize];
             let limit = (root * COLOR * COLOR_FALLOFF.powi(level)).powi(2) + noise.powi(2);
@@ -212,6 +190,7 @@ where
             let pass = Pass {
                 y: &y,
                 color: &color,
+                areas: &areas,
                 trust: &trust,
                 by_brightness: &by_brightness,
                 size: (w, h),
@@ -223,12 +202,13 @@ where
                     if is_cancelled(cancel) {
                         return None;
                     }
-                    for (i, by_color) in row.by_color.iter_mut().enumerate() {
+                    for (i, [by_color, by_area]) in row.limits.iter_mut().enumerate() {
                         let k = j * w + i;
                         // Fine patterns turn into false color. Accept as much of
                         // a difference as the pattern can cause.
                         let pattern = 6. * (self.pattern)(k) / (y[k] * y[k]).max(roots.offset);
                         *by_color = 0.5 * trust[k] / (limit + pattern);
+                        *by_area = areas::tolerance(area_limit, level, mixed[k], pattern);
                     }
                     pass.run(j, amount, row, out);
                     Some(())

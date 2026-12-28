@@ -5,6 +5,8 @@ use super::{falloff, TAPS};
 pub(super) struct Pass<'a> {
     pub y: &'a [f32],
     pub color: &'a [[f32; 2]],
+    /// Average color of the area around each cell.
+    pub areas: &'a [[f32; 2]],
     /// How much each cell counts for the others.
     pub trust: &'a [f32],
     /// Half the inverse of each cell's squared brightness tolerance.
@@ -15,11 +17,13 @@ pub(super) struct Pass<'a> {
 
 /// Buffers for a row.
 pub(super) struct Row {
-    own: [Vec<f32>; 3],
-    /// Another row with the border repeated: brightness, colors and trust.
-    other: [Vec<f32>; 4],
-    /// Half the inverse of each cell's squared color tolerance.
-    pub by_color: Vec<f32>,
+    own: [Vec<f32>; 5],
+    /// Another row with the border repeated: brightness, colors, colors of the
+    /// areas and trust.
+    other: [Vec<f32>; 6],
+    /// Half the inverse of each cell's squared tolerance for colors and for those
+    /// of the areas. Zero, the default, accepts any.
+    pub limits: Vec<[f32; 2]>,
     /// Weighted color changes and the total weight.
     sums: [Vec<f32>; 3],
 }
@@ -30,7 +34,7 @@ impl Row {
         Self {
             own: std::array::from_fn(|_| empty()),
             other: Default::default(),
-            by_color: empty(),
+            limits: vec![[0.; 2]; width],
             sums: std::array::from_fn(|_| empty()),
         }
     }
@@ -39,7 +43,7 @@ impl Row {
         let w = pass.size.0;
         let border = 2 * pass.step;
         let cells = line * w..(line + 1) * w;
-        let [y, r, b, trust] = &mut self.other;
+        let [y, colors @ .., trust] = &mut self.other;
         let fill = |out: &mut Vec<f32>, values: &mut dyn Iterator<Item = f32>| {
             out.clear();
             out.resize(border, 0.);
@@ -49,15 +53,17 @@ impl Row {
             out.resize(w + 2 * border, last);
         };
         fill(y, &mut pass.y[cells.clone()].iter().copied());
-        fill(r, &mut pass.color[cells.clone()].iter().map(|c| c[0]));
-        fill(b, &mut pass.color[cells.clone()].iter().map(|c| c[1]));
+        let planes = [pass.color, pass.areas].map(|plane| &plane[cells.clone()]);
+        for (n, out) in colors.iter_mut().enumerate() {
+            fill(out, &mut planes[n / 2].iter().map(|c| c[n % 2]));
+        }
         fill(trust, &mut pass.trust[cells].iter().copied());
     }
 }
 
 impl Pass<'_> {
     /// Add `amount` of the change to each color of row `j`. Expects
-    /// `row.by_color` for this row.
+    /// `row.limits` for this row.
     pub fn run(&self, j: usize, amount: f32, row: &mut Row, out: &mut [[f32; 2]]) {
         let (w, h) = self.size;
         let border = 2 * self.step;
@@ -87,13 +93,17 @@ impl Row {
     #[inline]
     fn tap(&mut self, offset: usize, spatial: f32, by_brightness: &[f32]) {
         let w = by_brightness.len();
-        let [y, r, b, trust] = self.other.each_ref().map(|v| &v[offset..offset + w]);
-        let [own_y, own_r, own_b] = self.own.each_ref().map(|v| &v[..w]);
+        let [y, r, b, area_r, area_b, trust] =
+            self.other.each_ref().map(|v| &v[offset..offset + w]);
+        let [own_y, own_r, own_b, own_area_r, own_area_b] = self.own.each_ref().map(|v| &v[..w]);
         let [red, blue, total] = self.sums.each_mut().map(|v| &mut v[..w]);
-        let by_color = &self.by_color[..w];
+        let limits = &self.limits[..w];
         for i in 0..w {
             let (dy, dr, db) = (y[i] - own_y[i], r[i] - own_r[i], b[i] - own_b[i]);
-            let far = dy * dy * by_brightness[i] + (dr * dr + db * db) * by_color[i];
+            let (ar, ab) = (area_r[i] - own_area_r[i], area_b[i] - own_area_b[i]);
+            let far = dy * dy * by_brightness[i]
+                + (dr * dr + db * db) * limits[i][0]
+                + (ar * ar + ab * ab) * limits[i][1];
             let weight = spatial * falloff(far) * trust[i];
             total[i] += weight;
             red[i] += weight * dr;
