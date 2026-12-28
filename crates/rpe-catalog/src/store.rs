@@ -110,7 +110,8 @@ pub const SCHEMA_VERSION: i32 = 8;
 
 /// Format 9 has the same tables as 8 but can contain V2 edits that readers
 /// predating process versioning would silently interpret as V1.
-pub const MAX_READABLE_SCHEMA: i32 = 9;
+/// Format 10 adds managed originals and shoot boundaries on first use.
+pub const MAX_READABLE_SCHEMA: i32 = 10;
 
 /// A catalog database.
 pub struct Catalog {

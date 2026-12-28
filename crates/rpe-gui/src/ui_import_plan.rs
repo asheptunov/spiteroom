@@ -5,7 +5,7 @@ use std::{
     path::PathBuf,
     sync::{Arc, Mutex},
 };
-type Probe = (PathBuf, Option<(PathBuf, usize)>);
+type Probe = (PathBuf, Option<(PathBuf, usize, Option<String>)>);
 #[derive(Clone)]
 struct Plan {
     key: egui::Id,
@@ -17,15 +17,24 @@ fn key() -> egui::Id {
 pub(crate) fn clear(ctx: &egui::Context) {
     ctx.data_mut(|d| d.remove::<Plan>(key()));
 }
+pub(crate) struct Shoot {
+    pub date: String,
+    pub existing: Option<String>,
+    pub start: String,
+    pub end: String,
+    pub count: usize,
+}
 #[derive(Default)]
-pub(super) struct Summary {
+pub(crate) struct Summary {
     pub dates: BTreeSet<PathBuf>,
+    pub shoots: Vec<Shoot>,
+    pub undated: usize,
     pub bursts: usize,
     pub missing: usize,
     pub pending: usize,
 }
-pub(super) fn selected(ui: &egui::Ui, ov: &ImportOverlay) -> Summary {
-    let dates = ov.copy && ov.dated;
+pub(crate) fn selected(ui: &egui::Ui, ov: &ImportOverlay) -> Summary {
+    let dates = ov.organization.group || ov.organization.managed || (ov.copy && ov.dated);
     let id = egui::Id::new((
         dates,
         &ov.dir,
@@ -53,12 +62,16 @@ pub(super) fn selected(ui: &egui::Ui, ov: &ImportOverlay) -> Summary {
                     let result = std::panic::catch_unwind(|| {
                         let n = rpe_core::frame_count(&path).ok()?;
                         if !dates {
-                            return Some((PathBuf::new(), n));
+                            return Some((PathBuf::new(), n, None));
                         }
                         let meta = rpe_core::probe_frame(&path, 0).ok()?;
                         Some((
                             rpe_catalog::import::dated_subdir(meta.captured_at.as_deref(), &path),
                             n,
+                            meta.captured_at
+                                .as_deref()
+                                .and_then(rpe_catalog::shoots::stamp)
+                                .map(str::to_owned),
                         ))
                     })
                     .ok()
@@ -80,24 +93,49 @@ pub(super) fn selected(ui: &egui::Ui, ov: &ImportOverlay) -> Summary {
         });
     let mut summary = Summary::default();
     let rows = plan.rows.lock().unwrap();
+    let mut groups = std::collections::BTreeMap::new();
     for (i, (c, checked)) in ov.rows.iter().enumerate() {
         if !checked {
             continue;
         }
         match rows.get(i) {
-            Some((path, Some((dir, n)))) if path == &c.path => {
+            Some((path, Some((dir, n, day)))) if path == &c.path => {
                 if *n > 1 {
                     summary.bursts += 1;
                     if ov.rolls == rpe_catalog::RollPolicy::Skip {
                         continue;
                     }
                 }
-                summary.dates.insert(dir.clone());
+                if ov.organization.group {
+                    if let Some(ts) = day {
+                        let key = (&ts[..10], ov.shoots.existing(ts));
+                        let time = &ts[11..16];
+                        let (first, last, count) = groups.entry(key).or_insert((time, time, 0));
+                        *first = (*first).min(time);
+                        *last = (*last).max(time);
+                        *count += 1;
+                    } else {
+                        summary.undated += 1;
+                    }
+                }
+                if !summary.dates.contains(dir) {
+                    summary.dates.insert(dir.clone());
+                }
             }
             Some(_) => summary.missing += 1,
             None => summary.pending += 1,
         }
     }
+    summary.shoots = groups
+        .into_iter()
+        .map(|((date, existing), (start, end, count))| Shoot {
+            date: date.to_owned(),
+            existing: existing.map(str::to_owned),
+            start: start.to_owned(),
+            end: end.to_owned(),
+            count,
+        })
+        .collect();
     summary
 }
 
@@ -142,7 +180,7 @@ pub(super) fn warning(ui: &mut egui::Ui, ov: &ImportOverlay) -> bool {
         if summary.missing > 0 {
             ui.weak(format!("Couldn’t check {} file(s) for RAW bursts. Any burst frames will be extracted as separate DNG files.", summary.missing));
         }
-        if !ov.copy {
+        if !ov.copy && !ov.organization.managed {
             ui.label("Separate DNGs need extra space. After the import, you can choose whether to delete the original bursts.");
         }
     }

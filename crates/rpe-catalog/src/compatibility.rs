@@ -12,13 +12,14 @@ const VERSION: &str = env!("CARGO_PKG_VERSION");
 // release bump replace None with Some("X.Y.Z") using that exact tag version.
 const BASELINE: (i32, Option<&str>) = (8, Some("0.6.0"));
 const PROCESS_BASELINE: (i32, Option<&str>) = (9, Some("0.6.0"));
+const ORGANIZED: (i32, Option<&str>) = (10, None);
 const _: () = assert!(
-    BASELINE.0 == SCHEMA_VERSION && PROCESS_BASELINE.0 == MAX_READABLE_SCHEMA,
+    BASELINE.0 == SCHEMA_VERSION && ORGANIZED.0 == MAX_READABLE_SCHEMA,
     "Declare a reader baseline for the new catalog format"
 );
 const _: () = assert!(
     option_env!("RPE_OFFICIAL_TAG").is_none()
-        || (BASELINE.1.is_some() && PROCESS_BASELINE.1.is_some()),
+        || (BASELINE.1.is_some() && PROCESS_BASELINE.1.is_some() && ORGANIZED.1.is_some()),
     "Specify the first public reader version in compatibility.rs before shipping"
 );
 
@@ -112,7 +113,7 @@ pub(crate) fn require_process(
     if version > MAX_READABLE_SCHEMA {
         return Err(CatalogError::SchemaTooNew(version, MAX_READABLE_SCHEMA));
     }
-    if version == PROCESS_BASELINE.0 {
+    if version >= PROCESS_BASELINE.0 {
         return Ok(());
     }
     if let Some(path) = path {
@@ -143,7 +144,9 @@ pub(crate) fn attach(db: &Connection, previous: i32) -> Result<()> {
     if existing.is_some_and(|format| format != 1) {
         return Ok(());
     }
-    let (schema, minimum) = if previous == PROCESS_BASELINE.0 {
+    let (schema, minimum) = if previous == ORGANIZED.0 {
+        ORGANIZED
+    } else if previous == PROCESS_BASELINE.0 {
         PROCESS_BASELINE
     } else {
         BASELINE

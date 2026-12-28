@@ -85,7 +85,7 @@ fn extract_frames(
             return Ok(false);
         }
         let frame = cand.new.frame_index as usize;
-        let dng = start(&dir)?;
+        let dng = start(&dir, plan)?;
         plan.backend
             .extract_frame(&file.path, frame, dng.path())
             .map_err(|e| format!("frame {}: {e}", frame + 1))?;

@@ -12,6 +12,9 @@ use crate::import::Importer;
 /// State of the Import… dialog (Lightroom-style): a scanned source folder
 /// shown as a checkable thumbnail grid, plus the options applied on import.
 pub struct ImportOverlay {
+    pub shoots: rpe_catalog::shoots::Preview,
+    pub organization: rpe_catalog::organization::Organization,
+    pub settings_message: Option<String>,
     /// Source folder as picked/typed; scanned on pick, Enter, or Scan.
     pub dir: String,
     /// Include subfolders in the scan.
@@ -57,6 +60,15 @@ pub struct ImportFlow {
     pub extract_frames: bool,
 }
 
+impl ImportOverlay {
+    pub fn needs_destination(&self) -> bool {
+        if self.organization.managed {
+            self.organization.root.as_os_str().is_empty()
+        } else {
+            self.copy && self.copy_dest.trim().is_empty()
+        }
+    }
+}
 impl ImportFlow {
     /// A flow with no dialog open and the shipped default options.
     ///
@@ -82,6 +94,9 @@ impl ImportFlow {
             }
         };
         self.overlay = Some(ImportOverlay {
+            shoots: Default::default(),
+            organization: Default::default(),
+            settings_message: None,
             dir: String::new(),
             recursive: true,
             rolls: self.roll_policy,

@@ -504,6 +504,9 @@ pub(crate) fn import_source() -> tempfile::TempDir {
 /// A fresh overlay scanned over `dir`, on an app with an empty catalog.
 pub(crate) fn scanned_overlay(app: &mut RpeApp, dir: &std::path::Path) -> ImportOverlay {
     let mut ov = ImportOverlay {
+        shoots: Default::default(),
+        organization: Default::default(),
+        settings_message: None,
         dir: dir.display().to_string(),
         recursive: true,
         rolls: rpe_catalog::RollPolicy::Unpack,

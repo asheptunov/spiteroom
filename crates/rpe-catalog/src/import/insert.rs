@@ -111,7 +111,14 @@ fn insert_frames(
             None => {
                 let mut new = new.clone();
                 new.import_id = import_id;
-                frames.imported.push(insert_asset_in(&tx, catalog, &new)?);
+                let id = insert_asset_in(&tx, catalog, &new)?;
+                if file.group {
+                    crate::shoots::assign(&tx, id, new.captured_at.as_deref())?;
+                }
+                if let Some(dest) = &file.destination {
+                    dest.record(&tx, id, &new.path)?;
+                }
+                frames.imported.push(id);
                 used.extend(written);
             }
         }

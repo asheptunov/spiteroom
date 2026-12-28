@@ -60,7 +60,7 @@ struct Actions {
 #[path = "ui_import_folders.rs"]
 mod tree;
 
-fn folders(ui: &mut Ui, ov: &mut ImportOverlay, a: &mut Actions) {
+fn folders(ui: &mut Ui, ov: &mut ImportOverlay, a: &mut Actions, catalog: &Catalog) {
     v2::section(ui, "Source", true, |ui| {
         let (browse, response) = tree::path_row(ui, &mut ov.dir, "Source folder");
         a.pick = browse;
@@ -76,6 +76,9 @@ fn folders(ui: &mut Ui, ov: &mut ImportOverlay, a: &mut Actions) {
         tree::source(ui, ov, false);
     });
     v2::section(ui, "Destination", true, |ui| {
+        if organization::show(ui, ov, catalog) {
+            return;
+        }
         ui.horizontal(|ui| {
             ui.label("File handling");
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -108,7 +111,7 @@ fn folders(ui: &mut Ui, ov: &mut ImportOverlay, a: &mut Actions) {
     });
 }
 #[path = "ui_import_plan.rs"]
-pub(super) mod plan;
+pub(crate) mod plan;
 fn options(ui: &mut Ui, ov: &mut ImportOverlay) {
     v2::section(ui, "Frames", true, |ui| {
         ui.horizontal(|ui| {
@@ -139,9 +142,16 @@ fn summary(ui: &mut Ui, ov: &ImportOverlay) -> usize {
     selected
 }
 
-fn panel(ui: &mut Ui, side: Side, ov: &mut ImportOverlay, a: &mut Actions, wait: Option<&str>) {
+fn panel(
+    ui: &mut Ui,
+    side: Side,
+    ov: &mut ImportOverlay,
+    a: &mut Actions,
+    wait: Option<&str>,
+    catalog: &Catalog,
+) {
     match side {
-        Side::Left => folders(ui, ov, a),
+        Side::Left => folders(ui, ov, a, catalog),
         Side::Right => options(ui, ov),
         Side::Top => {
             crate::v2_library::grid_keys::slider(ui, true);
@@ -159,7 +169,16 @@ fn panel(ui: &mut Ui, side: Side, ov: &mut ImportOverlay, a: &mut Actions, wait:
         }
         Side::Bottom => {
             let count = summary(ui, ov);
-            if ov.copy {
+            if ov.organization.managed {
+                if ov.needs_destination() {
+                    ui.label("Choose a library folder in Folders.");
+                } else {
+                    ui.label(format!(
+                        "Copy to {}",
+                        ov.organization.destination().display()
+                    ));
+                }
+            } else if ov.copy {
                 if ov.copy_dest.trim().is_empty() {
                     ui.label("Choose a destination in Folders first.");
                 } else {
@@ -169,10 +188,7 @@ fn panel(ui: &mut Ui, side: Side, ov: &mut ImportOverlay, a: &mut Actions, wait:
                 ui.label("Add in place");
             }
             let checked = plan::warning(ui, ov);
-            let ready = checked
-                && count > 0
-                && wait.is_none()
-                && (!ov.copy || !ov.copy_dest.trim().is_empty());
+            let ready = checked && count > 0 && wait.is_none() && !ov.needs_destination();
             a.import = ui
                 .add_enabled(ready, egui::Button::new("Import checked photos"))
                 .clicked();
@@ -254,7 +270,7 @@ pub(super) fn show(app: &mut RpeApp, ctx: &Context) {
             false,
             false,
             [false; 4],
-            |side, ui| panel(ui, side, ov, &mut a, wait),
+            |side, ui| panel(ui, side, ov, &mut a, wait, &app.session.catalog),
         );
     });
     let mut leave = false;

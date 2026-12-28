@@ -12,7 +12,30 @@ impl RpeApp {
     /// is a no-op if the dialog is already open, so it never clobbers
     /// in-progress selections.
     pub(crate) fn open_import_overlay(&mut self) {
-        self.import_flow.open();
+        if !self.import_flow.open() {
+            return;
+        }
+        match rpe_catalog::organization::Organization::load(&self.session.catalog) {
+            Ok(settings) => {
+                if let Some(ov) = &mut self.import_flow.overlay {
+                    if settings.managed {
+                        ov.extract_frames = false;
+                    }
+                    ov.organization = settings;
+                    match rpe_catalog::shoots::Preview::load(&self.session.catalog) {
+                        Ok(preview) => ov.shoots = preview,
+                        Err(e) => {
+                            ov.settings_message =
+                                Some(format!("Could not preview existing shoots. {e}"))
+                        }
+                    }
+                }
+            }
+            Err(e) => {
+                self.import_flow.overlay = None;
+                self.status = format!("Could not load import settings. {e}");
+            }
+        }
     }
 
     /// Kick off a background import of the dialog's checked files and remember
@@ -35,7 +58,13 @@ impl RpeApp {
         let scanned_dir = PathBuf::from(ov.dir.trim());
         let kickoff = rpe_catalog::split_new_paths(&self.session.catalog, picked).and_then(
             |(to_probe, already_catalogued)| {
-                let plan = rpe_catalog::ProbePlan::new(&self.session.catalog, options)?;
+                let mut sources = Vec::new();
+                if !scanned_dir.as_os_str().is_empty() {
+                    sources.push(scanned_dir.clone())
+                }
+                let plan = ov
+                    .organization
+                    .plan(&self.session.catalog, options, &sources)?;
                 let import_id = self.session.catalog.begin_import(
                     (!scanned_dir.as_os_str().is_empty()).then_some(scanned_dir.as_path()),
                 )?;

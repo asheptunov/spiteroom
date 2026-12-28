@@ -3,6 +3,67 @@ use super::*;
 use rpe_catalog::Catalog;
 
 #[test]
+fn managed_import_remembers_switches_and_populates_shoots() {
+    let Some(files) = rpe_core::test_support::fixtures_or_skip(&["DSC00121.ARW", "DSC08132.ARW"])
+    else {
+        return;
+    };
+    let card = tempfile::tempdir().unwrap();
+    let dest = tempfile::tempdir().unwrap();
+    // Filename counters can restart across folders. A folder date is not
+    // evidence of when a photo was taken.
+    for (dir, fixture) in ["DCIM/100MSDCF", "custom/1999-01-01/stills"]
+        .into_iter()
+        .zip(files)
+    {
+        let parent = card.path().join(dir);
+        std::fs::create_dir_all(&parent).unwrap();
+        std::fs::copy(fixture, parent.join("1.ARW")).unwrap();
+    }
+    let mut app = RpeApp::new(Catalog::open_in_memory().unwrap());
+    let mut ov = scanned_overlay(&mut app, card.path());
+    ov.organization = rpe_catalog::organization::Organization {
+        managed: true,
+        group: true,
+        root: dest.path().into(),
+    };
+    app.import_checked(&egui::Context::default(), &ov);
+    // This fixture needs two full reads in addition to metadata probing.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    while app.import_flow.importer.is_busy() {
+        app.pump_import();
+        assert!(
+            std::time::Instant::now() < deadline,
+            "managed import stalled"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    app.pump_import();
+    assert_eq!(app.catalog_flow.albums.shoots.len(), 2, "{}", app.status);
+    let assets = app.session.catalog.all_assets().unwrap();
+    assert_eq!(assets.len(), 2);
+    assert_ne!(assets[0].path, assets[1].path);
+    for asset in &assets {
+        let day = &asset.captured_at.as_ref().unwrap()[..10];
+        assert!(asset
+            .path
+            .ends_with(std::path::Path::new(day).join("1.ARW")));
+        assert!(asset.path.is_file());
+    }
+    app.open_import_overlay();
+    let restored = app.import_flow.overlay.take().unwrap();
+    assert_eq!(restored.organization, ov.organization);
+    assert!(!restored.extract_frames);
+    let saved = app.session.catalog.all_assets().unwrap()[0].path.clone();
+    assert!(saved.starts_with(ov.organization.destination()));
+    ov.organization.managed = false;
+    ov.organization.save(&app.session.catalog).unwrap();
+    app.open_import_overlay();
+    let manual = app.import_flow.overlay.take().unwrap();
+    assert!(!manual.organization.managed && manual.organization.group);
+    assert!(saved.exists());
+}
+#[test]
 fn import_dialog_scans_and_imports_only_the_checked_subset() {
     let src = import_source();
     let cat = Catalog::open_in_memory().unwrap();
@@ -92,6 +153,9 @@ fn open_import_is_idempotent_while_overlay_is_open() {
     let cat = Catalog::open_in_memory().unwrap();
     let mut app = RpeApp::new(cat);
     app.import_flow.overlay = Some(ImportOverlay {
+        shoots: Default::default(),
+        organization: Default::default(),
+        settings_message: None,
         dir: "sentinel".into(),
         recursive: true,
         rolls: rpe_catalog::RollPolicy::Unpack,

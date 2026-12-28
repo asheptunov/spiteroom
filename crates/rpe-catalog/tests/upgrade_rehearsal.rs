@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 
 use rpe_catalog::{
     collections, list_backups, management, restore_backup, BackupReason, Catalog, CatalogError,
-    MAX_READABLE_SCHEMA, SCHEMA_VERSION,
+    SCHEMA_VERSION,
 };
 use rpe_core::ProcessVersion;
 use rusqlite::{types::Value, Connection, OpenFlags};
@@ -226,7 +226,7 @@ fn the_first_v2_save_needs_a_backup_and_moves_to_format_9_once() {
     };
     let upgrade_backup = premigration().remove(0);
     v2_edit(&catalog).unwrap();
-    assert_eq!(version(&path), MAX_READABLE_SCHEMA);
+    assert_eq!(version(&path), 9);
     let backups = premigration();
     assert_eq!(backups.len(), 2);
     assert_eq!(backups[1], upgrade_backup, "the 0.5.0 backup stays");
