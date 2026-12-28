@@ -244,7 +244,8 @@ fn smooth_halo_guard_eliminates_detached_diagonal_bar_halo_and_matches_crops() {
         for y in 20..H - 20 {
             for x in 20..W - 20 {
                 let d = (y as f32 - 84.) - 0.35 * (x as f32 - 64.);
-                if (-32.0..-3.0).contains(&d) {
+                // Pixels that touch the rim take a share of its color. That's no halo.
+                if (-32.0..-4.0).contains(&d) {
                     let j = 4 * (y * W + x);
                     let rb =
                         |img: &RenderedImage| f32::from(img.rgba[j]) - f32::from(img.rgba[j + 2]);

@@ -61,6 +61,23 @@ class Measures(unittest.TestCase):
         with self.assertRaises(ValueError):
             s.edge_rough(patch(), patch())
 
+    def test_lost_color_is_found_in_a_patch_but_not_in_a_paler_photo(self):
+        def beak(strength, blur=1):
+            y, x = np.mgrid[0:SIZE, 0:SIZE]
+            out = patch()
+            inside = (np.hypot(y - 64, x - 64) < 12).astype(float)
+            out[..., 1] = strength * s.nd.gaussian_filter(inside, blur)
+            return out
+        for strength, lost, kept in ((20, 0, 1), (14, 0, .7), (3, 80, .15)):
+            self.assertAlmostEqual(s.patch_color(beak(strength), beak(20)), kept, places=2)
+            self.assertGreaterEqual(s.color_lost(beak(strength), beak(20)), lost)
+        self.assertEqual(s.color_lost(beak(14), beak(20)), 0)
+        self.assertLess(s.color_edge(beak(20, 4), beak(20)), .7)
+        self.assertGreater(s.color_edge(beak(20), beak(20, 4)), 1.4)
+        for measure in (s.color_lost, s.patch_color):
+            with self.assertRaises(ValueError):
+                measure(patch(), patch())
+
     def test_color_blotch_sees_patches_and_ignores_pixel_noise(self):
         rng = np.random.default_rng(5)
         ref, blotchy, fine = patch(), patch(), patch()
