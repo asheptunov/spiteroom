@@ -16,11 +16,13 @@ pub enum V2Minor {
     /// New noise model, noise reduction, sharpening, Recover fine detail,
     /// Camera tone and AI Denoise blend.
     V2_1,
+    /// Color noise reduction lets less color run across faint edges.
+    V2_2,
 }
 
 impl V2Minor {
     /// The version that new V2 edits use.
-    pub const LATEST: Self = Self::V2_1;
+    pub const LATEST: Self = Self::V2_2;
 
     pub(super) fn is_first(&self) -> bool {
         *self == Self::V2_0
@@ -32,6 +34,7 @@ impl From<V2Minor> for u8 {
         match minor {
             V2Minor::V2_0 => 0,
             V2Minor::V2_1 => 1,
+            V2Minor::V2_2 => 2,
         }
     }
 }
@@ -43,6 +46,7 @@ impl TryFrom<u8> for V2Minor {
         match minor {
             0 => Ok(Self::V2_0),
             1 => Ok(Self::V2_1),
+            2 => Ok(Self::V2_2),
             _ => Err(format!(
                 "this edit uses V2.{minor}, which needs a newer version of Spiteroom"
             )),

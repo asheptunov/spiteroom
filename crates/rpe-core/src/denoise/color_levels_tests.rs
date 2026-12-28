@@ -2,6 +2,7 @@ use super::*;
 use crate::{
     calibration::Calibration,
     denoise::{ChromaTuning, DenoiseApply, NoiseModel},
+    develop::V2Minor,
     DevelopSettings,
 };
 
@@ -422,6 +423,41 @@ fn a_small_colored_area_does_not_fade_into_an_equally_bright_background() {
     }
 }
 
+/// A dark gray head below a green background that is almost as bright, with a
+/// thin light rim between them.
+fn head(_: usize, y: usize) -> Rgb {
+    match y {
+        0..=95 => [0.046, 0.062, 0.043],
+        96..=99 => [0.086, 0.082, 0.092],
+        _ => [0.054, 0.048, 0.062],
+    }
+}
+
+/// How far the color of the top 16 px of the head moves towards the background.
+fn bled(iso: u32, version: V2Minor) -> f32 {
+    let p = planes(192, iso, |x, y| noisy(head(x, y), iso, x, y));
+    let mut edit = edit();
+    edit.v2_minor = version;
+    let pass = pass(&p, 60., &edit, 192);
+    let (own, other) = (chroma(head(0, 104)), chroma(head(0, 40)));
+    let mut mean = [0f32; 2];
+    for y in 100..116 {
+        for x in 48..144 {
+            let color = chroma(pass.apply(x, y, head(x, y)));
+            (0..2).for_each(|c| mean[c] += color[c] / (16. * 96.));
+        }
+    }
+    distance(mean, own) / distance(other, own)
+}
+
+#[test]
+fn a_background_does_not_color_the_outline_of_a_subject_as_bright_as_itself() {
+    // The simulated sensor at ISO 2400 is as noisy as a real one at about 5000.
+    let [before, now] = [V2Minor::V2_1, V2Minor::V2_2].map(|version| bled(2400, version));
+    assert!(before > 0.2, "{before}");
+    assert!(now < 0.1, "{now}");
+}
+
 /// Orange turns blue over 80 px, in patches of 12 px like feathers.
 fn feathers(x: usize, y: usize) -> Rgb {
     let (orange, blue) = ([0.17, 0.04, 0.01], [0.02, 0.05, 0.14]);
@@ -530,5 +566,11 @@ fn crops_match_the_whole_photo_and_cancel_stops() {
         }
     }
     let cancel = AtomicBool::new(true);
-    assert!(filter(&p, Reach::new(25., 0., 0.), 64, Some(&cancel)).is_none());
+    assert!(filter(
+        &p,
+        Reach::new(25., 0., 0., Limit::Strict),
+        64,
+        Some(&cancel)
+    )
+    .is_none());
 }

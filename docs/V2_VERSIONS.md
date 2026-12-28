@@ -8,6 +8,7 @@ make a saved photo look different, it needs a new minor version.
 | --- | --- | --- |
 | 2.0 | 0.6.0 | no `v2_minor` value |
 | 2.1 | 0.6.1 | `"v2_minor": 1` |
+| 2.2 | not yet | `"v2_minor": 2` |
 
 People still choose "V2" in the app. The number is internal.
 
@@ -64,6 +65,12 @@ you change such a helper, copy the old one into the 2.0 module.
 
 Small differences are a branch on `uses_v2_0` instead. See
 `render/preview_nr.rs`, `render/float_sharpen.rs` and `uses_scene_camera_tone`.
+
+## How 2.2 differs from 2.1
+
+2.2 changes one step of Color noise reduction: how different two areas may be in
+color and still mix. `Limit` in `denoise/color_levels/areas.rs` holds both rules
+and is part of the cache key. Never change what `Limit::V2_1` computes.
 
 AI Denoise is the exception. Its newer brightness blend applies to any edit that
 has `ai_denoise.prior_manual`, including V1 edits. A 2.0 edit never gets that

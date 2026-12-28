@@ -74,12 +74,12 @@ fn an_edit_without_a_number_is_v2_0_and_a_new_one_gets_the_latest() {
     assert!(new.upgrade_process());
     assert_eq!(new.v2_minor, V2Minor::LATEST);
     let json = new.to_json().unwrap();
-    assert!(json.contains(r#""v2_minor":1"#));
+    assert!(json.contains(r#""v2_minor":2"#));
     assert_eq!(DevelopSettings::from_json(&json).unwrap(), new);
     // Never render an edit from a newer app with the wrong version.
-    let newer = json.replace(r#""v2_minor":1"#, r#""v2_minor":2"#);
+    let newer = json.replace(r#""v2_minor":2"#, r#""v2_minor":3"#);
     let error = DevelopSettings::from_json(&newer).unwrap_err().to_string();
-    assert!(error.contains("V2.2"), "{error}");
+    assert!(error.contains("V2.3"), "{error}");
 }
 
 #[test]
@@ -161,6 +161,37 @@ fn cached_results_never_cross_versions() {
                     assert!(warm == own, "{at}: version {i} used another's result");
                 }
             }
+        }
+    }
+}
+
+#[test]
+fn v2_1_and_v2_2_can_share_a_photo_but_not_its_color() {
+    let cpu = CpuRenderer::default();
+    let raw = photo("RGGB");
+    let edits = [V2Minor::V2_1, V2Minor::V2_2].map(|version| {
+        let [_, mut edit] = both();
+        edit.v2_minor = version;
+        // Its result has the version in its key, so nothing would be shared.
+        edit.set_edge_demosaic(false);
+        edit
+    });
+    for downsample in [1, 2] {
+        let params = RenderParams {
+            downsample,
+            region: None,
+        };
+        let cold = edits
+            .clone()
+            .map(|s| cpu.render(&raw, &s, &params).unwrap().image);
+        assert!(cold[0] != cold[1], "{downsample}: the versions look alike");
+        let head = cpu
+            .working_image_for_settings(&raw, &params, &edits[0], None)
+            .unwrap();
+        for i in [0, 1, 0, 1, 1, 0] {
+            assert!(head.matches_demosaic(&raw, &edits[i]));
+            let warm = cpu.render_working(&head, &raw, &edits[i], None).unwrap();
+            assert!(warm == cold[i], "{downsample}: version {i} is wrong");
         }
     }
 }
