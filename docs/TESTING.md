@@ -175,6 +175,7 @@ the repo):
 | `scripts/score_lightroom_nr.py` | Measure 1:1 manual Luminance and Color NR against Lightroom exports | [`lightroom-nr.md`](lightroom-nr.md) |
 | `scripts/score_camera_looks.py` | Compare camera profiles/looks by color and lightness group against Lightroom | [`camera-looks.md`](camera-looks.md) |
 | `scripts/score_lr_asks.py` | Score every open Lightroom review ask on its private 1:1 crops (tests: `scripts/test_score_lr_asks.py`) | [`lightroom-corpus.md`](lightroom-corpus.md) |
+| `scripts/sensor_color.py` | Compare the color of a spot with the RAW samples, where Lightroom may be wrong too (tests: `scripts/test_sensor_color.py`) | [`lightroom-corpus.md`](lightroom-corpus.md) |
 | `scripts/locate_screenshot.py` | Find where a review screenshot and its marked spots lie in a full-size export | [`lightroom-corpus.md`](lightroom-corpus.md) |
 | `scripts/score_vibrance.py` | Measure signed Vibrance and Saturation response per color group | [`lightroom-corpus.md`](lightroom-corpus.md) |
 

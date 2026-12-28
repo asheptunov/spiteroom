@@ -308,7 +308,8 @@ fn unknown_v2_minor_version_cannot_be_overwritten_or_copied() {
     let mut edit = DevelopSettings::default();
     edit.upgrade_process();
     let saved = edit.to_json().unwrap();
-    let newer = saved.replace(r#""v2_minor":1"#, r#""v2_minor":99"#);
+    let latest = format!(r#""v2_minor":{}"#, u8::from(edit.v2_minor));
+    let newer = saved.replace(&latest, r#""v2_minor":99"#);
     assert_ne!(newer, saved);
     verify_unsupported_recipe(newer);
 }
@@ -467,7 +468,7 @@ fn process_upgrade_is_atomic_and_reversible_across_reopen() {
     );
     assert!(cat.upgrade_process(version).unwrap().is_none());
     assert_eq!(cat.develop_history(version).unwrap().len(), 3);
-    assert_eq!(peek(&db).unwrap().schema_version, 9);
+    assert_eq!(peek(&db).unwrap().schema_version, 10);
     let backups = || {
         list_backups(&db)
             .unwrap()
@@ -525,7 +526,7 @@ fn process_upgrade_is_atomic_and_reversible_across_reopen() {
             |row| row.get(0),
         )
         .unwrap();
-    assert_eq!(schema, 9);
+    assert_eq!(schema, 10);
 }
 
 #[test]
@@ -535,6 +536,7 @@ fn imported_tone_revision_requires_v2_and_survives_reopen_and_restore() {
     let cat = Catalog::open(&db).unwrap();
     let mut local = DevelopSettings {
         process_version: rpe_core::ProcessVersion::V2,
+        v2_minor: rpe_core::V2Minor::LATEST,
         ..Default::default()
     };
     local.set_adaptive_tone(true);
@@ -706,7 +708,7 @@ fn versioned_import_and_normal_edit_both_guard_against_older_readers() {
             id
         };
         assert_eq!(cat.primary_version(id).unwrap().develop, settings);
-        assert_eq!(rpe_catalog::peek(&db).unwrap().schema_version, 9);
+        assert_eq!(rpe_catalog::peek(&db).unwrap().schema_version, 10);
     }
 }
 

@@ -63,7 +63,7 @@ fn offer(app: &RpeApp, ctx: &Context) -> Option<bool> {
     // confirmed the switch in it.
     ((ready || dragging)
         && !missing
-        && rpe_catalog::compatibility::needs_process_upgrade(&app.session.catalog).unwrap_or(false))
+        && !rpe_catalog::compatibility::has_stored_v2(&app.session.catalog).unwrap_or(true))
     .then_some(ready)
 }
 

@@ -81,13 +81,16 @@ fn invites_only_on_a_v1_photo_in_develop() {
 
 #[test]
 fn a_catalog_with_a_v2_photo_is_not_invited_again() {
-    for preview in UIS {
+    // Saving V2.2 would still raise the format of a catalog with a V2.1 edit.
+    for (preview, minor) in UIS.into_iter().flat_map(|ui| [(ui, 1), (ui, 2)]) {
         let (app, ids) = app_with_photos(2);
-        let other = app.session.catalog.develop_versions(ids[1]).unwrap()[0].id;
-        app.session.catalog.upgrade_process(other).unwrap();
+        let mut edit = rpe_core::DevelopSettings::default();
+        edit.upgrade_process();
+        edit.v2_minor = minor.try_into().unwrap();
+        app.session.catalog.update_develop(ids[1], &edit).unwrap();
         let h = start(app, preview);
         assert_eq!(version(&h), ProcessVersion::V1);
-        assert!(!shown(&h), "{}", name(preview));
+        assert!(!shown(&h), "{} V2.{minor}", name(preview));
     }
 }
 

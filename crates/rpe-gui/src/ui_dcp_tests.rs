@@ -208,7 +208,7 @@ fn camera_tone_is_saved_undoable_and_cleared_with_the_profile() {
         assert_eq!(history.len(), before + 1);
         assert_eq!(history[0].label, "Camera tone on");
         // V2.1 places hues itself. V2.0 edits still offer the choice.
-        assert_eq!(h.state().develop.working().v2_minor, V2Minor::V2_1);
+        assert_eq!(h.state().develop.working().v2_minor, V2Minor::LATEST);
         assert!(h.query_by_label("Preserve hue").is_none());
         h.state_mut().develop.working_mut().v2_minor = V2Minor::V2_0;
         h.state_mut().commit_edit();
@@ -240,7 +240,7 @@ fn camera_tone_is_saved_undoable_and_cleared_with_the_profile() {
         assert!(!h.state().develop.working().dcp_preserve_hue);
         h.state_mut().undo();
         h.run();
-        assert_eq!(h.state().develop.working().v2_minor, V2Minor::V2_1);
+        assert_eq!(h.state().develop.working().v2_minor, V2Minor::LATEST);
         h.state_mut().undo();
         h.run();
         assert!(!h.state().develop.working().dcp_camera_tone);

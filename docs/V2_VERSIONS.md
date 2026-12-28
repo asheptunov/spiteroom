@@ -8,6 +8,7 @@ make a saved photo look different, it needs a new minor version.
 | --- | --- | --- |
 | 2.0 | 0.6.0 | no `v2_minor` value |
 | 2.1 | 0.6.1 | `"v2_minor": 1` |
+| 2.2 | not yet | `"v2_minor": 2` |
 
 People still choose "V2" in the app. The number is internal.
 
@@ -96,24 +97,31 @@ instead. 0.6.0 and 0.6.1 both do this for any format above 9.
 In `crates/rpe-catalog/src`:
 
 1. Add 1 to `MAX_READABLE_SCHEMA` in `store.rs`.
-2. Set `PROCESS_BASELINE` in `compatibility.rs` to the new number and the first
-   release that can read it. `require_process` then raises the number, after a
-   backup, when someone saves a V2 edit.
-3. Teach `attach` in the same file about the previous number. It knows only two
-   formats today and would describe a format 9 catalog as format 8.
-4. Test that a catalog at the old number opens unchanged, and that saving a V2
-   edit raises it.
+2. Add a baseline like `V2_2_BASELINE` in `compatibility.rs` with the new number
+   and the first release that can read it, or `None` until that is known. A test
+   fails when the app's version changes and it is still `None`.
+3. Return it from `required` for edits of the new version only. `require_process`
+   then raises the number, after a backup, when someone saves such an edit. Add
+   it to `attach` too.
+4. Test that a catalog at the old number opens unchanged, that older edits keep
+   its number, and that an edit of the new version raises it.
 
 Say in the release notes that older apps can't open the catalog afterwards.
 
-2.1 did not raise the number. 0.6.0 opens catalogs with 2.1 edits and shows them
+2.2 raised it to 10. 2.1 did not raise the number. 0.6.0 opens catalogs with 2.1 edits and shows them
 as 2.0, as described at the end of this page.
+
+## How 2.2 differs from 2.1
+
+2.2 changes one step of Color noise reduction: how different two areas may be in
+color and still mix. `Limit` in `denoise/color_levels/areas.rs` holds both rules
+and is part of the cache key. Never change what `Limit::V2_1` computes.
 
 ## Reference renders
 
 `crates/rpe-core/tests/v2_reference/2.0/` holds renders made with the real 0.6.0
-code, and `2.1/` holds renders of 2.1 edits made with the code for 0.6.1. This
-test compares both with the current code:
+code, and `2.1/` holds renders of 2.1 edits made with the code for 0.6.1. `2.2/`
+is not released yet. This test compares all of them with the current code:
 
 ```sh
 cargo test -p rpe-core --test v2_reference
@@ -131,9 +139,9 @@ add the second system's hash to `other_systems` of that case in
 `manifest.json`. Never use it to accept a changed look.
 
 Until a version is released, its look may still change. If you change it on
-purpose, commit the change, run `scripts/render-references.sh HEAD 2.1` and add
+purpose, commit the change, run `scripts/render-references.sh HEAD 2.2` and add
 the new references to the same pull request. Without them the test fails. Once
-0.6.1 is released, never replace the 2.1 references. Add version 2.2 instead.
+2.2 is released, never replace its references. Add version 2.3 instead.
 
 To make references, name the version and the release tag, or a commit if it
 is not released yet:

@@ -268,7 +268,7 @@ impl DenoiseApply<'_> {
 impl Tuning {
     /// Settings of the `color_levels` filter, unless this is an older edit.
     pub fn reach(&self, amount: f32) -> Option<Reach> {
-        let reach = Reach::new(amount, self.detail, self.smoothness);
+        let reach = Reach::new(amount, self.detail, self.smoothness, self.areas);
         self.filter.levels.then_some(reach)
     }
 }
@@ -280,7 +280,8 @@ impl DenoiseApply<'_> {
         tuning: &Tuning,
         cancel: Option<&AtomicBool>,
     ) -> Option<()> {
-        let reach = |smoothness| Reach::new(self.color_amount, tuning.detail, smoothness);
+        let reach =
+            |smoothness| Reach::new(self.color_amount, tuning.detail, smoothness, tuning.areas);
         let scope = |retain| Scope {
             retain,
             rows: self.target_rows,

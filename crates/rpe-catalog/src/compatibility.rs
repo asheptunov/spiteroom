@@ -2,7 +2,7 @@
 //! Set the minimum to the first shipping X.Y.Z during release preparation.
 //! Keep it unchanged across maintenance releases of the same schema.
 use crate::{backup, BackupReason, CatalogError, Result, MAX_READABLE_SCHEMA, SCHEMA_VERSION};
-use rpe_core::ProcessVersion;
+use rpe_core::{DevelopSettings, ProcessVersion, V2Minor};
 use rusqlite::{params, Connection, OpenFlags, OptionalExtension};
 use std::path::Path;
 pub const KIND: &str = env!("RPE_BUILD_KIND");
@@ -10,15 +10,19 @@ pub const COMMIT: &str = env!("RPE_GIT_SHA");
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 // None means the schema has no public reader yet. During the first
 // release bump replace None with Some("X.Y.Z") using that exact tag version.
-const BASELINE: (i32, Option<&str>) = (8, Some("0.6.0"));
-const PROCESS_BASELINE: (i32, Option<&str>) = (9, Some("0.6.0"));
+const BASELINE: Baseline = (8, Some("0.6.0"));
+/// For V2.0 and V2.1 edits, which every reader of format 9 can load.
+const V2_BASELINE: Baseline = (9, Some("0.6.0"));
+/// For V2.2 edits.
+const V2_2_BASELINE: Baseline = (10, None);
+type Baseline = (i32, Option<&'static str>);
 const _: () = assert!(
-    BASELINE.0 == SCHEMA_VERSION && PROCESS_BASELINE.0 == MAX_READABLE_SCHEMA,
+    BASELINE.0 == SCHEMA_VERSION && V2_2_BASELINE.0 == MAX_READABLE_SCHEMA,
     "Declare a reader baseline for the new catalog format"
 );
 const _: () = assert!(
     option_env!("RPE_OFFICIAL_TAG").is_none()
-        || (BASELINE.1.is_some() && PROCESS_BASELINE.1.is_some()),
+        || (BASELINE.1.is_some() && V2_BASELINE.1.is_some() && V2_2_BASELINE.1.is_some()),
     "Specify the first public reader version in compatibility.rs before shipping"
 );
 
@@ -87,13 +91,35 @@ fn valid_version(s: &str) -> bool {
             .all(|n| n.parse::<u64>().is_ok_and(|x| x.to_string() == n))
 }
 
-/// Check before asking the user to opt in. The edit transaction repeats
-/// this check before writing, even if the catalog has changed since.
-pub fn needs_process_upgrade(catalog: &crate::Catalog) -> Result<bool> {
-    let version: i32 = catalog
+/// What a reader must support to load `edit`, beyond the tables.
+fn required(edit: &DevelopSettings) -> Option<Baseline> {
+    match (edit.process_version, edit.v2_minor) {
+        (ProcessVersion::V1, _) => None,
+        (ProcessVersion::V2, V2Minor::V2_0 | V2Minor::V2_1) => Some(V2_BASELINE),
+        (ProcessVersion::V2, V2Minor::V2_2) => Some(V2_2_BASELINE),
+    }
+}
+
+fn format(catalog: &crate::Catalog) -> Result<i32> {
+    Ok(catalog
         .conn
-        .query_row("PRAGMA user_version", [], |r| r.get(0))?;
-    Ok(version < PROCESS_BASELINE.0)
+        .query_row("PRAGMA user_version", [], |r| r.get(0))?)
+}
+
+/// Whether switching a photo to V2 raises the format, so that older versions
+/// can't open the catalog. Check before asking the user to opt in. The edit
+/// transaction repeats this check before writing, even if the catalog has
+/// changed since.
+pub fn needs_process_upgrade(catalog: &crate::Catalog) -> Result<bool> {
+    let mut edit = DevelopSettings::default();
+    edit.upgrade_process();
+    let format = format(catalog)?;
+    Ok(required(&edit).is_some_and(|(needed, _)| format < needed))
+}
+
+/// Whether the catalog has ever stored a V2 edit, of any version.
+pub fn has_stored_v2(catalog: &crate::Catalog) -> Result<bool> {
+    Ok(format(catalog)? >= V2_BASELINE.0)
 }
 
 /// Called before any writes in the edit transaction. The first read pins
@@ -102,27 +128,26 @@ pub fn needs_process_upgrade(catalog: &crate::Catalog) -> Result<bool> {
 pub(crate) fn require_process(
     tx: &rusqlite::Transaction<'_>,
     path: Option<&Path>,
-    process: ProcessVersion,
+    edit: &DevelopSettings,
 ) -> Result<()> {
-    match process {
-        ProcessVersion::V1 => return Ok(()),
-        ProcessVersion::V2 => {}
-    }
+    let Some((needed, minimum)) = required(edit) else {
+        return Ok(());
+    };
     let version: i32 = tx.query_row("PRAGMA user_version", [], |r| r.get(0))?;
     if version > MAX_READABLE_SCHEMA {
         return Err(CatalogError::SchemaTooNew(version, MAX_READABLE_SCHEMA));
     }
-    if version == PROCESS_BASELINE.0 {
+    if version >= needed {
         return Ok(());
     }
     if let Some(path) = path {
         backup::perform_backup(tx, path, BackupReason::PreMigration)?;
     }
-    tx.pragma_update(None, "user_version", PROCESS_BASELINE.0)?;
+    tx.pragma_update(None, "user_version", needed)?;
     tx.execute(
         "UPDATE catalog_compatibility SET schema_version=?1, minimum_version=?2
          WHERE id=1 AND format=1",
-        params![PROCESS_BASELINE.0, PROCESS_BASELINE.1],
+        params![needed, minimum],
     )?;
     Ok(())
 }
@@ -143,11 +168,10 @@ pub(crate) fn attach(db: &Connection, previous: i32) -> Result<()> {
     if existing.is_some_and(|format| format != 1) {
         return Ok(());
     }
-    let (schema, minimum) = if previous == PROCESS_BASELINE.0 {
-        PROCESS_BASELINE
-    } else {
-        BASELINE
-    };
+    let (schema, minimum) = [V2_BASELINE, V2_2_BASELINE]
+        .into_iter()
+        .find(|(format, _)| *format == previous)
+        .unwrap_or(BASELINE);
     if previous != schema || existing.is_none() {
         db.execute(
             "INSERT OR REPLACE INTO catalog_compatibility VALUES(1,1,?1,?2,?3,?4,?5)",

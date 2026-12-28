@@ -6,7 +6,13 @@ SemVer with `vX.Y.Z` Git tags.
 
 ## Unreleased
 
-No user-facing changes yet.
+### Changed
+
+- Compatibility: Once you switch a photo to V2, earlier versions can’t open your catalog, but 0.6.1 can open the backup made just before.
+
+### Fixed
+
+- Develop: Color noise reduction on photos switched to V2 in this version no longer bleeds a background’s color into an equally bright subject’s outline.
 
 ## 0.6.1 - 2026-12-27
 

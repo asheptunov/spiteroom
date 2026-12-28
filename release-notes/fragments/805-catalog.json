@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "id": "805-catalog",
+  "section": "Changed",
+  "area": "Compatibility",
+  "surface": "app",
+  "platforms": [
+    "all"
+  ],
+  "summary": "Once you switch a photo to V2, earlier versions can’t open your catalog, but 0.6.1 can open the backup made just before."
+}

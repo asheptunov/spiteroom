@@ -33,6 +33,7 @@ mod edges;
 mod pass;
 mod sides;
 mod surroundings;
+pub(crate) use areas::Limit;
 use edges::{between, brightness_limit, trust, EDGE};
 use pass::{Pass, Row};
 use sides::length;
@@ -43,15 +44,17 @@ pub(crate) struct Reach {
     /// Each level doubles the distance. A fraction applies the last one partly.
     levels: f32,
     tolerance: f32,
+    areas: Limit,
 }
 
 impl Reach {
     /// `detail` and `smoothness` run from -1 to 1, with 0 as the default.
     /// Amounts below 25 use the filter of 25 and blend it in.
-    pub(super) fn new(amount: f32, detail: f32, smoothness: f32) -> Self {
+    pub(super) fn new(amount: f32, detail: f32, smoothness: f32, areas: Limit) -> Self {
         Self {
             levels: 4. + smoothness,
             tolerance: (amount / 25.).max(1.).powf(0.25) * (-detail).exp2(),
+            areas,
         }
     }
 
@@ -64,7 +67,7 @@ impl Reach {
     /// How many cells away the result can depend on.
     fn support(self, first: i32) -> usize {
         let steps = self.steps(first).map(|(_, step)| step);
-        2 * steps.chain(areas::steps(first)).sum::<usize>() + 1
+        2 * steps.chain(self.areas.steps(first)).sum::<usize>() + 1
     }
 }
 
@@ -177,12 +180,12 @@ where
             size: (w, h),
             step: 1,
         };
-        let areas = shared.average_areas(self.first, cancel)?;
+        let areas = shared.average_areas(self.first, (reach.areas, roots.noise), cancel)?;
         let mut next = vec![[0f32; 2]; w * h];
         // Red and blue get a quarter of the samples each, and are amplified by
         // the white balance.
         let block_noise = 0.265 * roots.noise * (self.gains[0] + self.gains[1]).sqrt();
-        let area_limit = reach.tolerance * areas::limit(roots.noise);
+        let area_limit = reach.tolerance * reach.areas.at(roots.noise);
         for (level, step) in reach.steps(self.first) {
             let noise = 3. * reach.tolerance * block_noise * NOISE[(level + 1) as usize];
             let limit = (root * COLOR * COLOR_FALLOFF.powi(level)).powi(2) + noise.powi(2);

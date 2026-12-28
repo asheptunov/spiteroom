@@ -339,7 +339,8 @@ impl AiDenoise {
     pub fn detailed_input(self) -> bool {
         match self.input_version {
             V2Minor::V2_0 => false,
-            V2Minor::V2_1 => true,
+            // V2.2 still uses the input of V2.1.
+            V2Minor::V2_1 | V2Minor::V2_2 => true,
         }
     }
 
