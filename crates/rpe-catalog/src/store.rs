@@ -109,8 +109,9 @@ pub struct ImportInfo {
 pub const SCHEMA_VERSION: i32 = 8;
 
 /// Format 9 has the same tables as 8 but can contain V2 edits that readers
-/// predating process versioning would silently interpret as V1.
-pub const MAX_READABLE_SCHEMA: i32 = 9;
+/// predating process versioning would silently interpret as V1. Format 10 can
+/// also contain V2.2 edits, which older readers of V2 fail to load.
+pub const MAX_READABLE_SCHEMA: i32 = 10;
 
 /// A catalog database.
 pub struct Catalog {
@@ -147,7 +148,7 @@ pub(crate) fn insert_asset_in(
     let develop_json = a.develop.to_json()?;
     let imported_at = chrono::Local::now().to_rfc3339();
     let created_at = utc_timestamp();
-    crate::compatibility::require_process(tx, catalog.path(), a.develop.process_version)?;
+    crate::compatibility::require_process(tx, catalog.path(), &a.develop)?;
     tx.execute(
         r#"INSERT INTO assets
            (path, frame_index, filename, content_hash, file_size, imported_at,
@@ -951,7 +952,7 @@ impl Catalog {
             return Ok(None);
         }
 
-        crate::compatibility::require_process(&tx, self.path(), settings.process_version)?;
+        crate::compatibility::require_process(&tx, self.path(), settings)?;
         let (action_key, label) = action.describe(&previous, settings);
         let created_at = utc_timestamp();
         tx.execute(
@@ -989,7 +990,7 @@ impl Catalog {
         if !settings.upgrade_process() {
             return Ok(None);
         }
-        crate::compatibility::require_process(&tx, self.path(), settings.process_version)?;
+        crate::compatibility::require_process(&tx, self.path(), &settings)?;
         let entry = append_history_and_commit(
             &tx,
             version_id,
