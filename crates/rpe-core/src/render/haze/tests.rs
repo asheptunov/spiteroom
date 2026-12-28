@@ -2,6 +2,13 @@ use super::super::tests::{synth_raw, XTRANS};
 use super::*;
 use crate::{LocalAdjustments, MaskComponent, MaskGeometry, Sharpen};
 
+fn parts(model: &Model) -> (&Arc<Field>, Option<Mist>) {
+    let Model::Display { field, mist } = model else {
+        panic!("a 2.1 edit must not use the Dehaze of 2.2")
+    };
+    (field, *mist)
+}
+
 const Y: [f32; 3] = color::WorkingSpace::LinearSrgb.to_xyz_matrix()[1];
 
 fn scene() -> Field {
@@ -248,10 +255,11 @@ fn reactivating_adaptive_dehaze_selects_both_current_responses() {
     }
 }
 
+/// These tests cover the Dehaze of 2.0 and 2.1. `version_tests.rs` has 2.2.
 fn edits() -> DevelopSettings {
     DevelopSettings {
         process_version: ProcessVersion::V2,
-        v2_minor: crate::V2Minor::LATEST,
+        v2_minor: V2Minor::V2_1,
         spatial_dehaze: true,
         color_nr: 0.,
         sharpen: Sharpen {
@@ -323,17 +331,17 @@ fn drag_reuses_the_field_until_the_scene_inputs_change() {
     mask.adjustments.dehaze = 80.;
     s.masks.push(mask);
     let positive = prepare(&s).unwrap();
-    assert!(Arc::ptr_eq(&first.field, &positive.field));
-    assert!(positive.mist.unwrap().removal.is_some());
+    assert!(Arc::ptr_eq(parts(&first.model).0, parts(&positive.model).0));
+    assert!(parts(&positive.model).1.unwrap().removal.is_some());
     s.dehaze = -35.;
     s.scene_dehaze = false;
     let saved = prepare(&s).unwrap();
-    assert!(Arc::ptr_eq(&first.field, &saved.field));
-    assert!(saved.mist.unwrap().removal.is_none());
+    assert!(Arc::ptr_eq(parts(&first.model).0, parts(&saved.model).0));
+    assert!(parts(&saved.model).1.unwrap().removal.is_none());
 
-    let mut previous = saved.field;
+    let mut previous = Arc::clone(parts(&saved.model).0);
     let mut changed = |edit: &DevelopSettings| {
-        let current = prepare(edit).unwrap().field;
+        let current = Arc::clone(parts(&prepare(edit).unwrap().model).0);
         assert!(!Arc::ptr_eq(&previous, &current));
         previous = current;
     };
@@ -364,24 +372,28 @@ fn cancellation_during_analysis_does_not_evict_the_last_complete_result() {
     let p = DisplayPipeline::new(&raw, &s, &cpu).unwrap();
     let cache = Cache::default();
     let stop = AtomicBool::new(false);
-    let (original, _) = cache
-        .resolve(&p, s.profile, false, None, || Some((scene(), None)))
+    let kind = Kind::Display { scene: false };
+    let model = || Model::Display {
+        field: Arc::new(scene()),
+        mist: None,
+    };
+    let original = cache
+        .resolve(&p, s.profile, kind, None, || Some(model()))
         .unwrap();
     let mut next = DisplayPipeline::new(&raw, &s, &cpu).unwrap();
     next.exposure_gain *= 2.;
-    let cancelled = cache.resolve(&next, s.profile, false, Some(&stop), || {
-        let field = scene();
+    let cancelled = cache.resolve(&next, s.profile, kind, Some(&stop), || {
         stop.store(true, Ordering::Relaxed);
-        Some((field, None))
+        Some(model())
     });
     assert!(cancelled.is_none());
     assert!(cache
-        .resolve(&p, s.profile, false, Some(&stop), || unreachable!())
+        .resolve(&p, s.profile, kind, Some(&stop), || unreachable!())
         .is_none());
-    let (after, _) = cache
-        .resolve(&p, s.profile, false, None, || unreachable!())
+    let after = cache
+        .resolve(&p, s.profile, kind, None, || unreachable!())
         .unwrap();
-    assert!(Arc::ptr_eq(&original, &after));
+    assert!(Arc::ptr_eq(parts(&original).0, parts(&after).0));
 }
 
 #[test]
@@ -443,15 +455,15 @@ fn check_anchors(scene_haze: bool) {
                 .unwrap()
         };
         let pass = analysis(&head, &s);
-        let field = &pass.field;
+        let (field, mist) = parts(&pass.model);
         for other in [&crop, &coarse] {
             let other = analysis(other, &s);
-            assert_eq!(other.mist.is_some(), scene_haze);
+            let (other, other_mist) = parts(&other.model);
+            assert_eq!(other_mist.is_some(), scene_haze);
             assert_eq!(
-                display_response([0.4, 0.55, 0.25], 0.75, pass.mist),
-                display_response([0.4, 0.55, 0.25], 0.75, other.mist)
+                display_response([0.4, 0.55, 0.25], 0.75, mist),
+                display_response([0.4, 0.55, 0.25], 0.75, other_mist)
             );
-            let other = other.field;
             assert_eq!(field.dimensions(), other.dimensions());
             assert_eq!(field.airlight(), other.airlight());
             assert_eq!(
@@ -475,7 +487,8 @@ fn check_anchors(scene_haze: bool) {
             exposure: -0.6,
             ..s.clone()
         };
-        assert_ne!(analysis(&crop, &darker).field.airlight(), field.airlight());
+        let darker = analysis(&crop, &darker);
+        assert_ne!(parts(&darker.model).0.airlight(), field.airlight());
     }
 }
 
