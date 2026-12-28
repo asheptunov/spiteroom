@@ -149,4 +149,6 @@ else
 	fi
 	ci_record_timing step test "coverage (skipped: $skip_coverage_tag)" 0 PASS
 fi
-ci_wait_shell_tests
+if [[ "${partition%/*}" == 1 ]]; then
+	ci_wait_shell_tests
+fi
