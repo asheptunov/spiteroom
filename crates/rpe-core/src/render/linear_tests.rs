@@ -193,7 +193,8 @@ fn full_mask_matches_global_tone_color_dehaze_and_grade() {
         global.blacks = a.blacks;
         global.saturation = a.saturation;
         global.vibrance = a.vibrance;
-        global.dehaze = a.dehaze;
+        // Dehaze of V2.2 is 1.2 times as strong in a mask.
+        global.dehaze = a.dehaze * if adaptive { 1.2 } else { 1. };
         global.color_grade = a.color_grade;
         local.masks.push(full(a));
         let reference = image(&cpu, &raw, &global);
@@ -529,7 +530,7 @@ fn a_full_mask_looks_like_the_whole_photo_in_a_new_v2_edit() {
     global.highlights = a.highlights;
     global.shadows = a.shadows;
     global.vibrance = a.vibrance;
-    global.dehaze = a.dehaze;
+    global.dehaze = a.dehaze * 1.2;
     local.masks.push(full(a));
     let peak = |local: &DevelopSettings| {
         let (whole, masked) = (image(&cpu, &raw, &global), image(&cpu, &raw, local));
