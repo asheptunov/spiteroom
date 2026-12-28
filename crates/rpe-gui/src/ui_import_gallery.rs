@@ -42,6 +42,9 @@ pub(super) fn burst(ui: &mut Ui, ov: &mut ImportOverlay) {
         .selected_text(label)
         .show_ui(ui, |ui| {
             for (policy, extract, title, help) in choices {
+                if ov.organization.managed && extract {
+                    continue;
+                }
                 ui.selectable_value(&mut choice, (policy, extract), title)
                     .on_hover_text(help);
             }
@@ -174,7 +177,12 @@ fn panel(
                     ui.label("Choose a library folder in Folders.");
                 } else {
                     ui.label(format!(
-                        "Copy to {}",
+                        "{} to {}",
+                        if ov.move_files {
+                            "Move originals and XMP files on this drive"
+                        } else {
+                            "Copy"
+                        },
                         ov.organization.destination().display()
                     ));
                 }
@@ -190,7 +198,14 @@ fn panel(
             let checked = plan::warning(ui, ov);
             let ready = checked && count > 0 && wait.is_none() && !ov.needs_destination();
             a.import = ui
-                .add_enabled(ready, egui::Button::new("Import checked photos"))
+                .add_enabled(
+                    ready,
+                    if ov.move_files {
+                        v2::destructive_button(ui, "Import and move originals")
+                    } else {
+                        egui::Button::new("Import checked photos")
+                    },
+                )
                 .clicked();
             if let Some(reason) = wait {
                 ui.small(reason);

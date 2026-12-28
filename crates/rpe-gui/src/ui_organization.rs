@@ -4,21 +4,41 @@ use egui::Ui;
 pub(super) fn show(ui: &mut Ui, ov: &mut ImportOverlay, catalog: &Catalog) -> bool {
     let settings = &mut ov.organization;
     if v2::toggle(ui, &mut settings.group, "Group into shoots")
-        .on_hover_text("Group photos by capture date in Library collections.")
+        .on_hover_text("Start a shoot after a gap in capture times. Photos without a time zone group separately by camera time.")
         .changed()
     {
         ov.settings_message = None;
     }
+    if settings.group {
+        ui.horizontal(|ui| {
+            ui.label("New shoot after");
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                v2::dropdown("shoot gap")
+                    .selected_text(format!("{} min", ov.gap))
+                    .show_ui(ui, |ui| {
+                        for m in [15, 30, 45, 60, 90, 120, 180, 240] {
+                            ui.selectable_value(&mut ov.gap, m, format!("{m} min"));
+                        }
+                    });
+            });
+        });
+        ui.weak("Applies to this import only.");
+    }
     if v2::toggle(ui, &mut settings.managed, "Manage folders")
-        .on_hover_text("Copy new photos into dated folders under one library folder.")
+        .on_hover_text("Organize new photos in dated folders under one library folder.")
         .changed()
     {
         ov.settings_message = None;
+        ov.move_files = false;
         if settings.managed {
             ov.extract_frames = false;
         }
     }
     if settings.managed {
+        v2::toggle(ui,&mut ov.move_files,"Move originals this time").on_hover_text("Move newly imported photos and their XMP files on this drive. The next import defaults to copying.");
+        if ov.move_files {
+            ui.label("Moves remove originals from their current folders. Other catalogs may lose track of them. Check your backup first.");
+        }
         ui.horizontal(|ui| {
             ui.label("Library folder");
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -31,10 +51,11 @@ pub(super) fn show(ui: &mut Ui, ov: &mut ImportOverlay, catalog: &Catalog) -> bo
             });
         });
         if settings.root.as_os_str().is_empty() {
-            ui.weak("Choose where to copy new photos.");
+            ui.weak("Choose a library folder for new photos.");
         } else {
             ui.label(format!(
-                "Copy into dated folders under {}",
+                "{} into dated folders under {}",
+                if ov.move_files { "Move" } else { "Copy" },
                 settings.destination().display()
             ));
         }
@@ -52,7 +73,7 @@ pub(super) fn show(ui: &mut Ui, ov: &mut ImportOverlay, catalog: &Catalog) -> bo
                     !settings.managed || !settings.root.as_os_str().is_empty(),
                     egui::Button::new("Save"),
                 )
-                .on_hover_text("Save both switches for this catalog without importing photos.")
+                .on_hover_text("Save grouping and folder preferences. Choose moves separately for each import.")
                 .clicked()
             {
                 ov.settings_message = Some(match settings.save(catalog) {
@@ -68,7 +89,7 @@ pub(super) fn show(ui: &mut Ui, ov: &mut ImportOverlay, catalog: &Catalog) -> bo
     let managed = settings.managed;
     if settings.group && ov.rows.iter().any(|(_, checked)| *checked) {
         let summary = super::gallery::plan::selected(ui, ov);
-        ui.label("Shoots by capture date")
+        ui.label(format!("Suggested shoots ({})", summary.shoots.len()))
             .on_hover_text("Preview checked files. Import skips identical copies.");
         for super::gallery::plan::Shoot {
             date,
@@ -99,7 +120,7 @@ pub(super) fn show(ui: &mut Ui, ov: &mut ImportOverlay, catalog: &Catalog) -> bo
         }
         if summary.undated > 0 {
             ui.weak(format!(
-                "{} without a capture date will import ungrouped.",
+                "{} without a capture time will import ungrouped.",
                 summary.undated
             ));
         }
@@ -136,7 +157,12 @@ fn import_switches_are_independent_in_both_interfaces() {
         assert!(h.state().needs_destination());
         assert!(h.state().organization.group);
         assert!(!h.state().extract_frames);
+        h.get_by_label("Move originals this time").click();
+        h.run_steps(6);
+        assert!(h.state().move_files);
         h.get_by_label("Manage folders").click();
+        h.run_steps(6);
+        assert!(!h.state().move_files);
         h.run_steps(6);
         assert!(!h.state().needs_destination());
         assert!(h.state().organization.group);

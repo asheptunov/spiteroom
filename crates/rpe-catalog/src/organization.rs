@@ -16,7 +16,7 @@ pub struct Organization {
 
 #[derive(Clone, Debug)]
 pub(crate) struct Destination {
-    home: PathBuf,
+    pub(crate) home: PathBuf,
     pub base: PathBuf,
     pub key: String,
 }
@@ -39,7 +39,7 @@ pub fn needs_upgrade(c: &Catalog) -> Result<bool> {
 /// snapshot before the first write and commit schema and settings together.
 pub(crate) fn install(db: &Connection, path: Option<&Path>) -> Result<()> {
     if enabled(db)? {
-        return Ok(());
+        return crate::shoots::install(db);
     }
     if let Some(path) = path {
         crate::backup::perform_backup(db, path, crate::BackupReason::PreMigration)?;
@@ -68,7 +68,7 @@ pub(crate) fn install(db: &Connection, path: Option<&Path>) -> Result<()> {
     CREATE INDEX IF NOT EXISTS ranges_by_shoot ON shoot_ranges(collection_id);
     PRAGMA user_version=10;
     UPDATE catalog_compatibility SET schema_version=10,minimum_version=NULL WHERE id=1 AND format=1;")?;
-    Ok(())
+    crate::shoots::install(db)
 }
 fn invalid(s: &str) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidInput, s)
@@ -158,9 +158,11 @@ impl Organization {
                 )
             })?;
             use std::io::Write;
-            let mut f = fs::File::create_new(marker)?;
+            let mut f = fs::File::create_new(&marker)?;
             f.write_all(k.as_bytes())?;
             f.sync_all()?;
+            crate::file_ops::sync_parent(&marker);
+            crate::file_ops::sync_parent(&home);
             db.execute(
                 "INSERT INTO library_roots VALUES(?1,?2)",
                 params![k, binding],
@@ -174,6 +176,18 @@ impl Organization {
         };
         dest.verify()?;
         Ok(dest)
+    }
+    /// Record source paths first. Move only committed, newly imported assets.
+    pub fn plan_move(&self, c: &Catalog, mut options: ImportOptions) -> Result<ProbePlan> {
+        if !self.managed || c.path().is_none() {
+            return Err(invalid("Choose a saved catalog and library folder.").into());
+        }
+        options.handling = FileHandling::Add;
+        options.extract_frames = false;
+        self.save(c)?;
+        let mut plan = ProbePlan::new(c, options)?;
+        plan.group = self.group.then_some(crate::shoots::DEFAULT_GAP_MINUTES);
+        Ok(plan)
     }
     pub fn plan(
         &self,
@@ -198,7 +212,7 @@ impl Organization {
         }
         let mut plan = ProbePlan::new(c, options)?;
         plan.destination = self.configure(c)?;
-        plan.group = self.group;
+        plan.group = self.group.then_some(crate::shoots::DEFAULT_GAP_MINUTES);
         Ok(plan)
     }
 }
@@ -242,7 +256,7 @@ pub fn resolve_at(c: &Catalog, id: crate::AssetId, root: &Path) -> Result<Option
     Ok(Some(file))
 }
 
-fn directory(path: &Path) -> io::Result<()> {
+pub(crate) fn directory(path: &Path) -> io::Result<()> {
     let meta = fs::symlink_metadata(path)?;
     #[cfg(windows)]
     {
@@ -263,7 +277,7 @@ impl Destination {
         }
         Ok(())
     }
-    fn verify(&self) -> io::Result<()> {
+    pub(crate) fn verify(&self) -> io::Result<()> {
         let home = self.base.parent().unwrap();
         directory(home)?;
         let marker = home.join(".library-id");
@@ -286,7 +300,8 @@ impl Destination {
             path.push(name);
             match fs::create_dir(&path) {
                 Err(e) if e.kind() != io::ErrorKind::AlreadyExists => return Err(e),
-                _ => directory(&path)?,
+                Ok(()) => crate::file_ops::sync_parent(&path),
+                Err(_) => directory(&path)?,
             }
         }
         Ok(())

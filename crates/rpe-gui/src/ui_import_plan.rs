@@ -5,7 +5,8 @@ use std::{
     path::PathBuf,
     sync::{Arc, Mutex},
 };
-type Probe = (PathBuf, Option<(PathBuf, usize, Option<String>)>);
+type Capture = (i64, String);
+type Probe = (PathBuf, Option<(PathBuf, usize, Option<Capture>)>);
 #[derive(Clone)]
 struct Plan {
     key: egui::Id,
@@ -68,10 +69,9 @@ pub(crate) fn selected(ui: &egui::Ui, ov: &ImportOverlay) -> Summary {
                         Some((
                             rpe_catalog::import::dated_subdir(meta.captured_at.as_deref(), &path),
                             n,
-                            meta.captured_at
-                                .as_deref()
-                                .and_then(rpe_catalog::shoots::stamp)
-                                .map(str::to_owned),
+                            meta.captured_at.as_deref().and_then(|s| {
+                                rpe_catalog::shoots::instant(s).map(|t| (t, s.to_owned()))
+                            }),
                         ))
                     })
                     .ok()
@@ -93,7 +93,7 @@ pub(crate) fn selected(ui: &egui::Ui, ov: &ImportOverlay) -> Summary {
         });
     let mut summary = Summary::default();
     let rows = plan.rows.lock().unwrap();
-    let mut groups = std::collections::BTreeMap::new();
+    let mut times = Vec::new();
     for (i, (c, checked)) in ov.rows.iter().enumerate() {
         if !checked {
             continue;
@@ -107,13 +107,8 @@ pub(crate) fn selected(ui: &egui::Ui, ov: &ImportOverlay) -> Summary {
                     }
                 }
                 if ov.organization.group {
-                    if let Some(ts) = day {
-                        let key = (&ts[..10], ov.shoots.existing(ts));
-                        let time = &ts[11..16];
-                        let (first, last, count) = groups.entry(key).or_insert((time, time, 0));
-                        *first = (*first).min(time);
-                        *last = (*last).max(time);
-                        *count += 1;
+                    if let Some((t, ts)) = day {
+                        times.push((*t, ts.as_str()));
                     } else {
                         summary.undated += 1;
                     }
@@ -126,16 +121,34 @@ pub(crate) fn selected(ui: &egui::Ui, ov: &ImportOverlay) -> Summary {
             None => summary.pending += 1,
         }
     }
-    summary.shoots = groups
-        .into_iter()
-        .map(|((date, existing), (start, end, count))| Shoot {
-            date: date.to_owned(),
-            existing: existing.map(str::to_owned),
-            start: start.to_owned(),
-            end: end.to_owned(),
-            count,
-        })
-        .collect();
+    times.sort_unstable();
+    let mut last = None;
+    for (t, ts) in times {
+        let existing = ov.shoots.at(t, ov.gap);
+        if let Some(prev) = summary.shoots.last_mut().filter(|s| {
+            last.is_some_and(|a| !rpe_catalog::shoots::separated(a, t, ov.gap))
+                && (existing.is_none() || s.existing.is_none() || s.existing.as_deref() == existing)
+        }) {
+            prev.count += 1;
+            if prev.existing.is_none() {
+                prev.existing = existing.map(str::to_owned);
+            }
+            prev.end = if ts[..10] == prev.date {
+                ts[11..16].to_owned()
+            } else {
+                ts[..16].replace('T', " ")
+            };
+        } else {
+            summary.shoots.push(Shoot {
+                date: ts[..10].to_owned(),
+                existing: existing.map(str::to_owned),
+                start: ts[11..16].into(),
+                end: ts[11..16].into(),
+                count: 1,
+            });
+        }
+        last = Some(t);
+    }
     summary
 }
 

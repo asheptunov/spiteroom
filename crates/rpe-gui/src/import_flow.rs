@@ -12,6 +12,8 @@ use crate::import::Importer;
 /// State of the Import… dialog (Lightroom-style): a scanned source folder
 /// shown as a checkable thumbnail grid, plus the options applied on import.
 pub struct ImportOverlay {
+    pub move_files: bool,
+    pub gap: u16,
     pub shoots: rpe_catalog::shoots::Preview,
     pub organization: rpe_catalog::organization::Organization,
     pub settings_message: Option<String>,
@@ -45,6 +47,10 @@ pub struct ImportOverlay {
 /// remembered between imports.
 #[derive(Default)]
 pub struct ImportFlow {
+    pub move_after: Option<(
+        std::path::PathBuf,
+        std::collections::HashSet<std::path::PathBuf>,
+    )>,
     /// Open import dialog (File → Import…), if any.
     pub overlay: Option<ImportOverlay>,
     /// Background import of the dialog's checked files (probes on a worker
@@ -94,6 +100,8 @@ impl ImportFlow {
             }
         };
         self.overlay = Some(ImportOverlay {
+            gap: rpe_catalog::shoots::DEFAULT_GAP_MINUTES,
+            move_files: false,
             shoots: Default::default(),
             organization: Default::default(),
             settings_message: None,

@@ -1,8 +1,8 @@
-//! A shoot is a collection with a persistent set of local capture-time ranges.
-//! Ranges terminate at midnight or at the next explicit split, whichever comes first.
+//! Cluster consecutive captures on one of two timelines. Never guess a zone.
 use crate::{AssetId, Catalog, Result};
 use rusqlite::{params, Connection, OptionalExtension};
-
+use std::collections::BTreeMap;
+pub const DEFAULT_GAP_MINUTES: u16 = 120;
 pub fn day(ts: &str) -> Option<&str> {
     let date = ts.get(..10)?;
     chrono::NaiveDate::parse_from_str(date, "%Y-%m-%d").ok()?;
@@ -19,37 +19,111 @@ pub fn stamp(ts: &str) -> Option<&str> {
     let s = ts.get(..19)?;
     day(s)?;
     chrono::NaiveDateTime::parse_from_str(s, "%Y-%m-%dT%H:%M:%S").ok()?;
-    Some(s)
+
+    instant(ts)?;
+    Some(ts)
 }
-/// Snapshot existing ranges for preview. Loaded once when Import opens.
+// Keep floating camera times separate from absolute instants even at the limits
+// of the EXIF year field. UTC differences handle overnight travel and DST.
+pub fn instant(ts: &str) -> Option<i64> {
+    day(ts)?;
+    if ts.len() == 19 {
+        Some(
+            chrono::NaiveDateTime::parse_from_str(ts, "%Y-%m-%dT%H:%M:%S")
+                .ok()?
+                .and_utc()
+                .timestamp(),
+        )
+    } else {
+        Some(chrono::DateTime::parse_from_rfc3339(ts).ok()?.timestamp() + 1_000_000_000_000)
+    }
+}
+pub fn separated(a: i64, b: i64, minutes: u16) -> bool {
+    a.abs_diff(b) > u64::from(minutes) * 60
+}
+
+// The first 0.7 prototype only stored day ranges. Preserve its assignments
+// and custom names, and index the actual member times once on first write.
+pub(crate) fn install(db: &Connection) -> Result<()> {
+    db.execute_batch("CREATE TABLE IF NOT EXISTS shoot_cuts(t INTEGER PRIMARY KEY, collection_id INTEGER NOT NULL REFERENCES collections(id) ON DELETE CASCADE)")?;
+    if db.table_exists(None, "shoot_clock")? {
+        return Ok(());
+    }
+    db.execute_batch("
+ CREATE TABLE shoot_clock(asset_id INTEGER PRIMARY KEY, collection_id INTEGER NOT NULL, t INTEGER NOT NULL,
+ FOREIGN KEY(collection_id,asset_id) REFERENCES collection_assets(collection_id,asset_id) ON UPDATE CASCADE ON DELETE CASCADE);
+ CREATE INDEX clock_order ON shoot_clock(t);
+ CREATE INDEX clock_group ON shoot_clock(collection_id,t);
+ CREATE TABLE fixed_shoot(id INTEGER PRIMARY KEY REFERENCES collections(id) ON DELETE CASCADE);
+ INSERT OR IGNORE INTO fixed_shoot SELECT collection_id FROM shoot_ranges;
+ CREATE TRIGGER protect_named AFTER UPDATE OF name ON collections WHEN EXISTS(SELECT 1 FROM shoot_ranges WHERE collection_id=NEW.id)
+ BEGIN INSERT OR IGNORE INTO fixed_shoot VALUES(NEW.id); END;")?;
+    let mut q=db.prepare("SELECT asset_id,collection_id,captured_at FROM collection_assets JOIN assets ON id=asset_id WHERE collection_id IN (SELECT collection_id FROM shoot_ranges)")?;
+    let mut rows = q.query([])?;
+    while let Some(row) = rows.next()? {
+        if let Some(t) = row
+            .get::<_, Option<String>>(2)?
+            .as_deref()
+            .and_then(instant)
+        {
+            db.execute(
+                "INSERT OR IGNORE INTO shoot_clock VALUES(?,?,?)",
+                params![row.get::<_, i64>(0)?, row.get::<_, i64>(1)?, t],
+            )?;
+        }
+    }
+    Ok(())
+}
+
 #[derive(Default)]
-pub struct Preview(std::collections::BTreeMap<String, String>);
+pub struct Preview(BTreeMap<i64, String>, std::collections::BTreeSet<i64>);
 impl Preview {
     pub fn load(c: &Catalog) -> Result<Self> {
         if !crate::organization::enabled(&c.conn)? {
             return Ok(Self::default());
         }
-        let mut stmt = c.conn.prepare(
-            "SELECT boundary,name FROM shoot_ranges JOIN collections ON id=collection_id",
-        )?;
-        let ranges = stmt
-            .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
-            .collect::<rusqlite::Result<_>>()?;
-        Ok(Self(ranges))
+        let mut q=c.conn.prepare("SELECT captured_at,name FROM collection_assets JOIN assets a ON a.id=asset_id JOIN collections c ON collection_id=c.id WHERE collection_id IN (SELECT collection_id FROM shoot_ranges)")?;
+        let mut rows = q.query([])?;
+        let mut result = Self::default();
+        while let Some(r) = rows.next()? {
+            if let Some(t) = r.get::<_, Option<String>>(0)?.as_deref().and_then(instant) {
+                result.0.insert(t, r.get(1)?);
+            }
+        }
+        if c.conn.table_exists(None, "shoot_cuts")? {
+            result.1 = c
+                .conn
+                .prepare("SELECT t FROM shoot_cuts")?
+                .query_map([], |r| r.get(0))?
+                .collect::<rusqlite::Result<_>>()?;
+        }
+        Ok(result)
     }
-    /// The same local day and inclusive boundary rule as assignment.
     pub fn existing(&self, ts: &str) -> Option<&str> {
-        let date = ts.get(..10)?;
-        self.0
-            .range::<str, _>((
-                std::ops::Bound::Included(date),
-                std::ops::Bound::Included(ts),
-            ))
-            .next_back()
-            .map(|(_, name)| name.as_str())
+        self.nearest(ts, DEFAULT_GAP_MINUTES)
+    }
+    pub fn nearest(&self, ts: &str, minutes: u16) -> Option<&str> {
+        self.at(instant(ts)?, minutes)
+    }
+    pub fn at(&self, t: i64, minutes: u16) -> Option<&str> {
+        let left = self.0.range(..=t).next_back();
+        let right = self.0.range(t..).next();
+        if let (Some((l, name)), Some((r, _))) = (left, right) {
+            if !separated(*l, t, minutes)
+                && self.1.range(t + 1..).next().is_some_and(|cut| cut <= r)
+            {
+                return Some(name);
+            }
+        }
+        [left, right]
+            .into_iter()
+            .flatten()
+            .filter(|(k, _)| !separated(**k, t, minutes))
+            .min_by_key(|(k, _)| k.abs_diff(t))
+            .map(|(_, v)| v.as_str())
     }
 }
-fn new_range(db: &Connection, start: &str, label: &str) -> Result<i64> {
+fn new_range(db: &Connection, label: &str) -> Result<i64> {
     let mut name = format!("Shoot · {label}");
     let mut n = 1;
     while db.execute(
@@ -61,22 +135,86 @@ fn new_range(db: &Connection, start: &str, label: &str) -> Result<i64> {
         name = format!("Shoot · {label} ({n})");
     }
     let id = db.last_insert_rowid();
-    db.execute("INSERT INTO shoot_ranges VALUES(?1,?2)", params![start, id])?;
+    db.execute(
+        "INSERT INTO shoot_ranges VALUES(lower(hex(randomblob(16))),?)",
+        [id],
+    )?;
     Ok(id)
 }
-pub(crate) fn assign(db: &Connection, id: AssetId, time: Option<&str>) -> Result<bool> {
+
+fn neighbor(db: &Connection, t: i64, left: bool, minutes: u16) -> Result<Option<(i64, i64)>> {
+    let sql = if left {
+        "SELECT t,collection_id FROM shoot_clock WHERE t<=? ORDER BY t DESC LIMIT 1"
+    } else {
+        "SELECT t,collection_id FROM shoot_clock WHERE t>=? ORDER BY t LIMIT 1"
+    };
+    Ok(db
+        .query_row(sql, [t], |r| Ok((r.get(0)?, r.get(1)?)))
+        .optional()?
+        .filter(|(k, _)| !separated(*k, t, minutes)))
+}
+pub(crate) fn assign(
+    db: &Connection,
+    id: AssetId,
+    time: Option<&str>,
+    minutes: u16,
+) -> Result<bool> {
     let Some(ts) = time.and_then(stamp) else {
         return Ok(false);
     };
-    let date = &ts[..10];
-    let found=db.query_row("SELECT collection_id FROM shoot_ranges WHERE boundary>=?1 AND boundary<=?2 ORDER BY boundary DESC LIMIT 1",[date,ts],|r|r.get(0)).optional()?;
-    let group = match found {
-        Some(i) => i,
-        None => new_range(db, &format!("{date}T00:00:00"), date)?,
+    let t = instant(ts).unwrap();
+    let group = match (
+        neighbor(db, t, true, minutes)?,
+        neighbor(db, t, false, minutes)?,
+    ) {
+        (None, None) => new_range(db, &ts[..16].replace('T', " "))?,
+        (Some((_, a)), None) => a,
+        (None, Some((_, a))) => {
+            // Parallel probes can deliver the end of the shoot first.
+            db.execute("UPDATE OR IGNORE collections SET name=? WHERE id=? AND NOT EXISTS(SELECT 1 FROM fixed_shoot WHERE id=collections.id) AND NOT EXISTS(SELECT 1 FROM shoot_clock WHERE collection_id=collections.id AND t<=?)",params![format!("Shoot · {}",ts[..16].replace('T'," ")),a,t])?;
+            db.execute("DELETE FROM fixed_shoot WHERE id=? AND changes()=1", [a])?;
+            a
+        }
+        (Some((l, a)), Some((r, b))) => {
+            if a == b {
+                a
+            } else {
+                let fixed = |id: i64| {
+                    db.query_row(
+                        "SELECT EXISTS(SELECT 1 FROM fixed_shoot WHERE id=?)",
+                        [id],
+                        |r| r.get::<_, bool>(0),
+                    )
+                };
+                match (fixed(a)?, fixed(b)?) {
+                    (true, true) => {
+                        // A manual split starts at the chosen frame. A later
+                        // card just before the cut belongs on its left.
+                        if t - l <= r - t || db.query_row("SELECT EXISTS(SELECT 1 FROM shoot_cuts WHERE t>? AND t<=? AND collection_id=?)",params![t,r,b],|r|r.get::<_,bool>(0))? {
+                            a
+                        } else {
+                            b
+                        }
+                    }
+                    (false, true) => {
+                        combine(db, a, b)?;
+                        b
+                    }
+                    _ => {
+                        combine(db, b, a)?;
+                        a
+                    }
+                }
+            }
+        }
     };
     db.execute(
-        "INSERT OR IGNORE INTO collection_assets VALUES(?1,?2)",
+        "INSERT OR IGNORE INTO collection_assets VALUES(?,?)",
         params![group, id],
+    )?;
+    db.execute(
+        "INSERT INTO shoot_clock VALUES(?,?,?)",
+        params![id, group, t],
     )?;
     Ok(true)
 }
@@ -88,35 +226,47 @@ pub fn group(c: &Catalog, ids: &[AssetId]) -> Result<usize> {
     for id in ids {
         let ts:Option<String>=tx.query_row("SELECT captured_at FROM assets WHERE id=?1 AND NOT EXISTS(
             SELECT 1 FROM collection_assets JOIN shoot_ranges USING(collection_id) WHERE asset_id=?1)",[id],|r|r.get(0)).optional()?.flatten();
-        added += usize::from(assign(&tx, *id, ts.as_deref())?);
+        added += usize::from(assign(&tx, *id, ts.as_deref(), DEFAULT_GAP_MINUTES)?);
     }
     if added > 0 {
         tx.commit()?;
     }
     Ok(added)
 }
+
 pub fn split(c: &Catalog, source: i64, first: AssetId) -> Result<i64> {
     let tx = c.conn.unchecked_transaction()?;
-    let time:String=tx.query_row("SELECT captured_at FROM assets JOIN collection_assets ON id=asset_id WHERE collection_id=?1 AND id=?2",params![source,first],|r|r.get(0))?;
-    let ts =
-        stamp(&time).ok_or_else(|| std::io::Error::other("Choose a photo with a capture time."))?;
-    let start:String=tx.query_row("SELECT boundary FROM shoot_ranges WHERE boundary<=?1 AND boundary>=?2 AND collection_id=?3 ORDER BY boundary DESC LIMIT 1",params![ts,&ts[..10],source],|r|r.get(0))?;
-    let end: Option<String> = tx.query_row(
-        "SELECT min(boundary) FROM shoot_ranges WHERE boundary>?1",
-        [&start],
-        |r| r.get(0),
-    )?;
-    let before:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM assets JOIN collection_assets ON id=asset_id WHERE collection_id=?1 AND captured_at>=?2 AND captured_at<?3)",params![source,start,ts],|r|r.get(0))?;
-    if !before {
+    install(&tx)?;
+    let (t,time):(i64,String)=tx.query_row("SELECT t,captured_at FROM shoot_clock JOIN assets ON id=asset_id WHERE collection_id=? AND asset_id=?",params![source,first],|r|Ok((r.get(0)?,r.get(1)?)))?;
+    if !tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM shoot_clock WHERE collection_id=? AND t<?)",
+        params![source, t],
+        |r| r.get::<_, bool>(0),
+    )? {
         return Err(
             std::io::Error::other("Choose a later capture time to split this shoot.").into(),
         );
     }
-    let dest = new_range(&tx, ts, &ts[..16].replace('T', " "))?;
-    tx.execute("UPDATE collection_assets SET collection_id=?1 WHERE collection_id=?2 AND asset_id IN
-        (SELECT id FROM assets WHERE captured_at>=?3 AND (?4 IS NULL OR captured_at<?4) AND substr(captured_at,1,10)=?5)",params![dest,source,ts,end,&ts[..10]])?;
+    let dest = new_range(&tx, &time[..16].replace('T', " "))?;
+    tx.execute(
+        "INSERT OR REPLACE INTO shoot_cuts VALUES(?,?)",
+        params![t, dest],
+    )?;
+    tx.execute("UPDATE collection_assets SET collection_id=?1 WHERE collection_id=?2 AND asset_id IN (SELECT asset_id FROM shoot_clock WHERE collection_id=?2 AND t>=?3)",params![dest,source,t])?;
+    tx.execute(
+        "INSERT OR IGNORE INTO fixed_shoot VALUES(?),(?)",
+        params![source, dest],
+    )?;
     tx.commit()?;
     Ok(dest)
+}
+fn combine(db: &Connection, source: i64, target: i64) -> Result<()> {
+    db.execute(
+        "UPDATE OR IGNORE collection_assets SET collection_id=? WHERE collection_id=?",
+        params![target, source],
+    )?;
+    db.execute("DELETE FROM collections WHERE id=?", [source])?;
+    Ok(())
 }
 pub fn merge(c: &Catalog, source: i64, target: i64) -> Result<()> {
     let tx = c.conn.unchecked_transaction()?;
@@ -128,26 +278,10 @@ pub fn merge(c: &Catalog, source: i64, target: i64) -> Result<()> {
     if count != 2 {
         return Err(rusqlite::Error::QueryReturnedNoRows.into());
     }
-    tx.execute("INSERT OR IGNORE INTO collection_assets SELECT ?1,asset_id FROM collection_assets WHERE collection_id=?2",params![target,source])?;
-    tx.execute(
-        "UPDATE shoot_ranges SET collection_id=?1 WHERE collection_id=?2",
-        params![target, source],
-    )?;
-    // Coalesce neighboring ranges. Otherwise splitting again at the old
-    // boundary fails, or a new split ends at an invisible boundary.
-    tx.execute(
-        "DELETE FROM shoot_ranges WHERE boundary IN (
-           SELECT boundary FROM (
-             SELECT boundary, collection_id,
-                    lag(collection_id) OVER (
-                        PARTITION BY substr(boundary,1,10) ORDER BY boundary
-                    ) AS previous
-             FROM shoot_ranges
-           ) WHERE collection_id=?1 AND previous=?1
-         )",
-        [target],
-    )?;
-    tx.execute("DELETE FROM collections WHERE id=?", [source])?;
+
+    install(&tx)?;
+    combine(&tx, source, target)?;
+    tx.execute("INSERT OR IGNORE INTO fixed_shoot VALUES(?)", [target])?;
     tx.commit()?;
     Ok(())
 }

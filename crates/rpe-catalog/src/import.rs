@@ -307,7 +307,7 @@ pub fn split_new_paths(catalog: &Catalog, paths: Vec<PathBuf>) -> Result<(Vec<Pa
 /// pipeline hands to the serial insert stage ([`insert_probed`]). Opaque
 /// beyond the source path: callers shuttle it, they don't interpret it.
 pub struct ProbedFile {
-    group: bool,
+    group: Option<u16>,
     destination: Option<crate::organization::Destination>,
     /// The file this probe came from.
     pub path: PathBuf,
@@ -337,7 +337,7 @@ pub struct ProbedFile {
 /// where the catalog lives; the plan itself needs no catalog, so it can move
 /// to a worker thread.
 pub struct ProbePlan {
-    pub(crate) group: bool,
+    pub(crate) group: Option<u16>,
     pub(crate) destination: Option<crate::organization::Destination>,
     options: ImportOptions,
     known: Mutex<HashMap<String, Known>>,
@@ -348,6 +348,12 @@ pub struct ProbePlan {
 }
 
 impl ProbePlan {
+    /// An override applies only to this import, including subsequent probes.
+    pub fn set_shoot_gap(&mut self, minutes: u16) {
+        if self.group.is_some() {
+            self.group = Some(minutes.clamp(1, 1440));
+        }
+    }
     /// Plan a run with `options`, snapshotting the catalog's hash index when
     /// Copy mode needs it.
     pub fn new(catalog: &Catalog, options: ImportOptions) -> Result<ProbePlan> {
@@ -368,7 +374,7 @@ impl ProbePlan {
             HashSet::new()
         };
         Ok(ProbePlan {
-            group: false,
+            group: None,
             destination: None,
             options,
             known: Mutex::new(known),
@@ -381,7 +387,7 @@ impl ProbePlan {
     /// Plan an Add-mode run — needs nothing from the catalog.
     pub fn add(rolls: RollPolicy) -> ProbePlan {
         ProbePlan {
-            group: false,
+            group: None,
             destination: None,
             options: rolls.into(),
             known: Mutex::new(HashMap::new()),

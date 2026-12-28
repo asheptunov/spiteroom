@@ -153,6 +153,8 @@ fn open_import_is_idempotent_while_overlay_is_open() {
     let cat = Catalog::open_in_memory().unwrap();
     let mut app = RpeApp::new(cat);
     app.import_flow.overlay = Some(ImportOverlay {
+        gap: rpe_catalog::shoots::DEFAULT_GAP_MINUTES,
+        move_files: false,
         shoots: Default::default(),
         organization: Default::default(),
         settings_message: None,
@@ -511,4 +513,55 @@ fn a_second_launch_reads_the_cache_instead_of_decoding_again() {
         2,
         "the second launch must answer from the cache: no further misses, so \n         neither the embedded-JPEG decode nor the render_preview fallback re-ran"
     );
+}
+
+#[test]
+fn import_moves_only_new_files_and_resets_consent() {
+    let Some(fixtures) = rpe_core::test_support::fixtures_or_skip(&["DSC00121.ARW"]) else {
+        return;
+    };
+    let tmp = tempfile::tempdir().unwrap();
+    let card = tmp.path().join("Card");
+    std::fs::create_dir(&card).unwrap();
+    for name in ["a.ARW", "b.ARW"] {
+        std::fs::copy(&fixtures[0], card.join(name)).unwrap();
+    }
+    let mut app = RpeApp::new(Catalog::open(tmp.path().join("test.rpedb")).unwrap());
+    let mut ov = scanned_overlay(&mut app, &card);
+    ov.organization = rpe_catalog::organization::Organization {
+        managed: true,
+        group: true,
+        root: tmp.path().into(),
+    };
+    ov.move_files = true;
+    app.import_checked(&egui::Context::default(), &ov);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(90);
+    while app.import_flow.importer.is_busy() || app.overlays.rename.is_busy() {
+        app.pump_import();
+        crate::rename_flow::pump(&mut app);
+        assert!(std::time::Instant::now() < deadline);
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    let assets = app.session.catalog.all_assets().unwrap();
+    assert_eq!(assets.len(), 1, "{}", app.status);
+    assert!(
+        assets[0].path.starts_with(ov.organization.destination()),
+        "{}",
+        app.status
+    );
+    assert!(assets[0].path.is_file());
+    assert_eq!(std::fs::read_dir(card).unwrap().count(), 1);
+    app.open_import_overlay();
+    assert!(!app.import_flow.overlay.as_ref().unwrap().move_files);
+}
+
+#[test]
+fn import_folder_launch_previews_without_consent() {
+    let card = import_source();
+    let mut app = RpeApp::new(Catalog::open_in_memory().unwrap());
+    crate::app_import::preview_folder(&mut app, card.path().display().to_string());
+    let overlay = app.import_flow.overlay.as_ref().unwrap();
+    assert!(overlay.scanned && !overlay.rows.is_empty());
+    assert!(!overlay.move_files && !app.import_flow.importer.is_busy());
+    assert!(app.session.catalog.all_assets().unwrap().is_empty());
 }

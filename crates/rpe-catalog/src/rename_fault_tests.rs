@@ -829,3 +829,108 @@ fn a_drive_that_ignores_a_change_of_case_still_gets_the_new_spelling() {
     world.assert_rows_resolve("renamed back");
     assert_eq!(world.records(), 0);
 }
+
+fn configure_moves(w: &World) -> PathBuf {
+    let root = w.dir.path().to_owned();
+    crate::organization::Organization {
+        managed: true,
+        group: true,
+        root: root.clone(),
+    }
+    .save(w.catalog())
+    .unwrap();
+    root
+}
+#[test]
+fn adoption_recovers_raw_and_sidecar_at_every_step() {
+    for stop in 0..10 {
+        let mut w = World::new(&["A.arw", "A.xmp"]);
+        let root = configure_moves(&w);
+        let id = w.assets[0].0;
+        let old = w.photo("A.arw");
+        let image = root.join("image");
+        let mut seen = 0;
+        let result = organize::run(
+            w.catalog(),
+            &root,
+            &[(id, old.clone())],
+            &mut |_| true,
+            &mut |_| {
+                seen += 1;
+                if seen == stop + 1 {
+                    copy_catalog(&w.catalog_path(), &image);
+                    return Err(Fault::Stop);
+                }
+                Ok(())
+            },
+        );
+        assert!(result.is_err(), "{stop}: {result:?}");
+        w.restore_image(&image);
+        let report = w.reopen();
+        assert!(
+            report.pending.is_empty() && report.lost.is_empty(),
+            "{stop}: {report:?}"
+        );
+        let a = w.catalog().get(id).unwrap().unwrap();
+        assert_eq!(fs::read_to_string(&a.path).unwrap(), "A.arw");
+        assert_eq!(
+            fs::read_to_string(a.path.with_extension("xmp")).unwrap(),
+            "xmp A.xmp"
+        );
+        assert_eq!(old.exists(), stop == 0);
+        assert_eq!(old.with_extension("xmp").exists(), old.exists());
+        let managed = crate::organization::resolve_at(w.catalog(), id, &root).unwrap();
+        assert_eq!(managed, (stop != 0).then_some(a.path));
+        assert!(w.reopen().is_empty());
+    }
+}
+#[test]
+fn adoption_skips_changed_shared_cancelled_and_occupied_names() {
+    let w = World::new(&["A.arw", "A.xmp", "B.arw", "C.arw", "D.arw"]);
+    let root = configure_moves(&w);
+    let input: Vec<_> = w.assets.iter().map(|(id, n)| (*id, w.photo(n))).collect();
+    fs::write(w.photo("A.jpg"), "jpg").unwrap();
+    fs::write(w.photo("B.arw"), "changed").unwrap();
+    let date = crate::import::dated_subdir(None, &w.photo("C.arw"));
+    let dir = root.join("Spiteroom/Originals").join(date);
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(dir.join("C.arw"), "other").unwrap();
+    let out = organize::move_into(w.catalog(), &root, &input, &mut |p| p.done < 3).unwrap();
+    assert_eq!(out.failed.len(), 2, "{out:?}");
+    assert_eq!(out.cancelled.len(), 1);
+    assert_eq!(out.renamed.len(), 1);
+    assert_eq!(fs::read_to_string(dir.join("C.arw")).unwrap(), "other");
+    assert_eq!(fs::read_to_string(&out.renamed[0].to).unwrap(), "C.arw");
+    assert!(w.photo("A.arw").exists() && w.photo("A.xmp").exists() && w.photo("D.arw").exists());
+    assert_eq!(fs::read_to_string(w.photo("B.arw")).unwrap(), "changed");
+}
+
+#[test]
+fn adoption_recovery_stops_if_moved_raw_is_replaced() {
+    let mut w = World::new(&["A.arw", "A.xmp"]);
+    let root = configure_moves(&w);
+    let old = w.photo("A.arw");
+    let to = root
+        .join("Spiteroom/Originals")
+        .join(crate::import::dated_subdir(None, &old))
+        .join("A.arw");
+    assert!(organize::run(
+        w.catalog(),
+        &root,
+        &[(w.assets[0].0, old)],
+        &mut |_| true,
+        &mut |s| {
+            if s == Step::AfterMove {
+                return Err(Fault::Stop);
+            }
+            Ok(())
+        }
+    )
+    .is_err());
+    fs::rename(&to, root.join("saved")).unwrap();
+    fs::write(&to, "another RAW").unwrap();
+    assert_eq!(w.reopen().pending.len(), 1);
+    assert_eq!(fs::read_to_string(&to).unwrap(), "another RAW");
+    assert!(w.photo("A.xmp").exists());
+    assert!(!to.with_extension("xmp").exists());
+}

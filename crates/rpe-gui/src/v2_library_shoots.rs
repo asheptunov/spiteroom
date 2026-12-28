@@ -47,14 +47,14 @@ fn finish(app: &mut RpeApp, ui: &mut Ui, result: rpe_catalog::Result<String>) {
 
 pub(crate) fn photos(app: &mut RpeApp, ui: &mut Ui, targets: &[AssetId]) {
     let group = if rpe_catalog::organization::needs_upgrade(&app.session.catalog).unwrap_or(true) {
-        ui.menu_button("Group into shoots by date",|ui|{
+        ui.menu_button("Group into shoots by capture time",|ui|{
             ui.set_max_width(260.);
             ui.label("Spiteroom will back up this catalog and upgrade it. Spiteroom 0.6 can only open the backup.");
             ui.button("Upgrade and group photos").clicked()
         }).inner.unwrap_or_default()
     } else {
-        ui.button("Group into shoots by date")
-            .on_hover_text("Group selected photos with a capture date in Library collections.")
+        ui.button("Group into shoots by capture time")
+            .on_hover_text("Start a new shoot after a gap longer than two hours.")
             .clicked()
     };
     if group {
@@ -62,6 +62,20 @@ pub(crate) fn photos(app: &mut RpeApp, ui: &mut Ui, targets: &[AssetId]) {
             format!("Grouped {n} photos. Skipped photos already grouped or missing a capture time.")
         });
         finish(app, ui, result);
+    }
+    if let Ok(settings) = rpe_catalog::organization::Organization::load(&app.session.catalog) {
+        if settings.managed {
+            ui.menu_button("Move into managed folders…",|ui|{
+                ui.set_max_width(300.);
+                ui.label(format!("Move {} selected photos and matching XMP files to dated folders under {} on this drive. Other catalogs may lose track of them.",targets.len(),settings.destination().display()));
+                if ui.add(crate::v2::destructive_button(ui,"Move originals")).clicked(){
+                    let files=targets.iter().filter_map(|&id|Some((id,app.asset(id)?.path.clone()))).collect();
+                    ui.close();
+                    app.status.clear();
+                    crate::rename_flow::organize(app,settings.root,files);
+                }
+            });
+        }
     }
     let [first] = targets else { return };
     let groups = &app.catalog_flow.albums;
@@ -74,7 +88,7 @@ pub(crate) fn photos(app: &mut RpeApp, ui: &mut Ui, targets: &[AssetId]) {
     };
     if ui
         .button("Split shoot here")
-        .on_hover_text("Start a new shoot at this capture time within the same day.")
+        .on_hover_text("Start a new shoot with this photo and later captures.")
         .clicked()
     {
         let result =

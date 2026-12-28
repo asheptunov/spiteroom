@@ -112,8 +112,8 @@ fn insert_frames(
                 let mut new = new.clone();
                 new.import_id = import_id;
                 let id = insert_asset_in(&tx, catalog, &new)?;
-                if file.group {
-                    crate::shoots::assign(&tx, id, new.captured_at.as_deref())?;
+                if let Some(minutes)=file.group {
+                    crate::shoots::assign(&tx, id, new.captured_at.as_deref(),minutes)?;
                 }
                 if let Some(dest) = &file.destination {
                     dest.record(&tx, id, &new.path)?;

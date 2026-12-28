@@ -69,7 +69,7 @@ fn day_ranges_survive_renames_reopen_and_later_cards() {
     let db = tmp.path().join("catalog.rpedb");
     let c = Catalog::open(&db).unwrap();
     let a = photo(&c, 1, "2026-10-07T09:00:00");
-    let b = photo(&c, 2, "2026-10-07T17:00:00");
+    let b = photo(&c, 2, "2026-10-07T10:00:00");
     let bad = photo(&c, 3, "2026-02-31T10:00:00");
     let other = collections::create(&c, "Shoot · 2026-10-07", &[]).unwrap();
     assert_eq!(shoots::group(&c, &[b, b, bad, a]).unwrap(), 2);
@@ -80,8 +80,8 @@ fn day_ranges_survive_renames_reopen_and_later_cards() {
     collections::rename(&c, evening, "Reception").unwrap();
     drop(c);
     let c = Catalog::open(&db).unwrap();
-    let d = photo(&c, 4, "2026-10-07T17:00:01");
-    let e = photo(&c, 5, "2026-10-07T11:00:00");
+    let d = photo(&c, 4, "2026-10-07T10:00:01");
+    let e = photo(&c, 5, "2026-10-07T09:20:00");
     let f = photo(&c, 6, "2026-10-08T00:00:01");
     assert_eq!(shoots::group(&c, &[a, b, d, e, f]).unwrap(), 3);
     let list = collections::list(&c).unwrap();
@@ -90,7 +90,7 @@ fn day_ranges_survive_renames_reopen_and_later_cards() {
     assert_eq!(list.shoots.len(), 3);
     assert!(shoots::merge(&c, other, evening).is_err());
     let preview = shoots::Preview::load(&c).unwrap();
-    assert_eq!(preview.existing("2026-10-07T17:00:00"), Some("Reception"));
+    assert_eq!(preview.existing("2026-10-07T10:00:00"), Some("Reception"));
     assert_eq!(preview.existing("2026-10-09T17:00:00"), None);
     shoots::merge(&c, morning, evening).unwrap();
     let resplit = shoots::split(&c, evening, b).unwrap();
@@ -99,7 +99,7 @@ fn day_ranges_survive_renames_reopen_and_later_cards() {
         [b, d].into()
     );
     shoots::merge(&c, resplit, evening).unwrap();
-    let g = photo(&c, 7, "2026-10-07T10:00:00");
+    let g = photo(&c, 7, "2026-10-07T09:40:00");
     shoots::group(&c, &[g]).unwrap();
     assert_eq!(
         collections::list(&c).unwrap().groups[&evening].1,
@@ -233,4 +233,57 @@ fn verified_copy_deduplicates_cards_and_preserves_source() {
             assert!(resolved.exists());
         }
     }
+}
+
+#[test]
+fn gap_clustering_handles_unordered_cards_midnight_and_offsets() {
+    let c = Catalog::open_in_memory().unwrap();
+    let a = photo(&c, 1, "2026-07-11T23:40:00-07:00");
+    let b = photo(&c, 2, "2026-07-12T05:00:00-04:00");
+    let bridge = photo(&c, 3, "2026-07-12T00:40:00-07:00");
+    let d = photo(&c, 4, "2026-07-12T12:00:00-04:00");
+    let e = photo(&c, 5, "2026-07-12T12:30:00+03:00");
+    shoots::group(&c, &[b, d, a, e]).unwrap();
+    assert_eq!(collections::list(&c).unwrap().shoots.len(), 3);
+    shoots::group(&c, &[bridge]).unwrap();
+    let sets = collections::list(&c).unwrap();
+    assert_eq!(sets.shoots.len(), 2);
+    assert!(sets
+        .groups
+        .values()
+        .any(|(_, s)| *s == [a, b, bridge, e].into()));
+    let x = photo(&c, 6, "2026-11-01T23:55:00");
+    let y = photo(&c, 7, "2026-11-02T00:02:00");
+    shoots::group(&c, &[y, x]).unwrap();
+    let shoot = collections::list(&c)
+        .unwrap()
+        .groups
+        .into_iter()
+        .find(|(_, (_, s))| s.contains(&x))
+        .unwrap();
+    assert!(shoot.1 .1.contains(&y));
+    shoots::split(&c, shoot.0, y).unwrap();
+}
+
+#[test]
+fn preview_gap_override_and_late_frames_respect_explicit_split() {
+    let c = Catalog::open_in_memory().unwrap();
+    let a = photo(&c, 1, "2026-05-01T12:00:00");
+    let b = photo(&c, 2, "2026-05-01T13:00:00");
+    shoots::group(&c, &[a]).unwrap();
+    let preview = shoots::Preview::load(&c).unwrap();
+    assert!(preview.nearest("2026-05-01T13:00:00", 45).is_none());
+    assert!(preview.nearest("2026-05-01T13:00:00", 60).is_some());
+    shoots::group(&c, &[b]).unwrap();
+    let id = *collections::list(&c).unwrap().shoots.first().unwrap();
+    shoots::split(&c, id, b).unwrap();
+    let before = "2026-05-01T12:59:59";
+    let x = photo(&c, 3, before);
+    let sets = collections::list(&c).unwrap();
+    assert_eq!(
+        shoots::Preview::load(&c).unwrap().existing(before),
+        Some(sets.groups[&id].0.as_str())
+    );
+    shoots::group(&c, &[x]).unwrap();
+    assert!(collections::list(&c).unwrap().groups[&id].1.contains(&x));
 }

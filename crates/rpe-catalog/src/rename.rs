@@ -13,6 +13,7 @@ mod group;
 mod journal;
 mod locate;
 mod order;
+pub mod organize;
 mod plan;
 mod problem;
 mod rows;

@@ -69,7 +69,11 @@ pub(super) fn settle(
             Settled::Gone
         });
     }
+    super::organize::validate(&tx, files, true)?;
     let mut found = Found::locate(files)?;
+    if !found.lost.is_empty() && files.iter().any(|f| f.from.parent() != f.to.parent()) {
+        return Err(Problem::ChangedMeanwhile(name(&found.lost[0])));
+    }
     if files
         .iter()
         .all(|f| !f.from.exists() && !f.to.exists() && !f.aside.exists())
@@ -214,7 +218,7 @@ pub(super) fn write_rows(
     at: &[Option<PathBuf>],
 ) -> Result<(), Problem> {
     tx.execute_batch("SAVEPOINT rename_rows")?;
-    let result = update_rows(tx, files, at);
+    let result = update_rows(tx, files, at).and_then(|()| super::organize::record(tx, files, at));
     if result.is_err() {
         tx.execute_batch("ROLLBACK TO rename_rows")?;
     }

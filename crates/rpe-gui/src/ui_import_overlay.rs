@@ -162,7 +162,11 @@ impl RpeApp {
                     if ui
                         .add_enabled(
                             selected > 0 && !import_busy && !renaming && !needs_dest,
-                            egui::Button::new("Import"),
+                            if ov.move_files {
+                                crate::v2::destructive_button(ui, "Import and move originals")
+                            } else {
+                                egui::Button::new("Import")
+                            },
                         )
                         .on_hover_text(if import_busy {
                             "An import is already running"

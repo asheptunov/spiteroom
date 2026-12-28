@@ -54,6 +54,8 @@ impl RpeApp {
             .filter(|(_, checked)| *checked)
             .map(|(c, _)| c.path.clone())
             .collect();
+        self.import_flow.move_after = None;
+        let moving = ov.move_files && ov.organization.managed;
         let options = self.import_flow.remember(ov);
         let scanned_dir = PathBuf::from(ov.dir.trim());
         let kickoff = rpe_catalog::split_new_paths(&self.session.catalog, picked).and_then(
@@ -62,9 +64,13 @@ impl RpeApp {
                 if !scanned_dir.as_os_str().is_empty() {
                     sources.push(scanned_dir.clone())
                 }
-                let plan = ov
-                    .organization
-                    .plan(&self.session.catalog, options, &sources)?;
+                let mut plan = if moving {
+                    ov.organization.plan_move(&self.session.catalog, options)?
+                } else {
+                    ov.organization
+                        .plan(&self.session.catalog, options, &sources)?
+                };
+                plan.set_shoot_gap(ov.gap);
                 let import_id = self.session.catalog.begin_import(
                     (!scanned_dir.as_os_str().is_empty()).then_some(scanned_dir.as_path()),
                 )?;
@@ -73,6 +79,12 @@ impl RpeApp {
         );
         match kickoff {
             Ok((to_probe, already_catalogued, plan, import_id)) => {
+                if moving {
+                    self.import_flow.move_after = Some((
+                        ov.organization.root.clone(),
+                        to_probe.iter().cloned().collect(),
+                    ));
+                }
                 self.status = format!("importing {} file(s)…", to_probe.len());
                 self.import_flow.importer.start(
                     ctx,
@@ -115,13 +127,57 @@ impl RpeApp {
                 // stale textures) and refreshes counts one final time.
                 self.reload_assets();
                 self.status = import_status(&report, cancelled);
+                if let Some((root, allowed)) =
+                    self.import_flow.move_after.take().filter(|_| !cancelled)
+                {
+                    let files = report
+                        .imported
+                        .iter()
+                        .filter_map(|&id| {
+                            let path = self.asset(id)?.path.clone();
+                            allowed.contains(&path).then_some((id, path))
+                        })
+                        .collect::<Vec<_>>();
+                    if !files.is_empty() {
+                        rename_flow::organize(self, root, files);
+                    }
+                }
             }
             Some(ImportOutcome::Failed { error, report }) => {
                 self.reload_assets();
+                self.import_flow.move_after = None;
                 let done = import_status(&report, false);
                 self.status = format!("import failed: {error} ({done})");
             }
             None => {}
         }
+    }
+}
+
+/// Open directly on a source, without authorizing a transfer.
+pub(crate) fn preview_folder(app: &mut RpeApp, dir: String) {
+    if dir.is_empty() || app.overlays.rename.is_open() {
+        return;
+    }
+    app.open_import_overlay();
+    if let Some(overlay) = &mut app.import_flow.overlay {
+        overlay.dir = dir;
+        app.import_flow.rescan(&app.session.catalog);
+    }
+}
+
+const SOURCE: &str = "--import-folder=";
+pub(crate) fn startup_catalog() -> Option<PathBuf> {
+    std::env::args()
+        .skip(1)
+        .find(|a| a != "--v2" && !a.starts_with(SOURCE))
+        .map(PathBuf::from)
+}
+pub(crate) fn startup_preview(app: &mut RpeApp) {
+    if let Some(dir) = std::env::args()
+        .skip(1)
+        .find_map(|s| s.strip_prefix(SOURCE).map(str::to_owned))
+    {
+        preview_folder(app, dir);
     }
 }
