@@ -66,12 +66,6 @@ you change such a helper, copy the old one into the 2.0 module.
 Small differences are a branch on `uses_v2_0` instead. See
 `render/preview_nr.rs`, `render/float_sharpen.rs` and `uses_scene_camera_tone`.
 
-## How 2.2 differs from 2.1
-
-2.2 changes one step of Color noise reduction: how different two areas may be in
-color and still mix. `Limit` in `denoise/color_levels/areas.rs` holds both rules
-and is part of the cache key. Never change what `Limit::V2_1` computes.
-
 AI Denoise is the exception. Its newer brightness blend applies to any edit that
 has `ai_denoise.prior_manual`, including V1 edits. A 2.0 edit never gets that
 value, so it keeps the blend of 0.6.0.
@@ -117,11 +111,17 @@ Say in the release notes that older apps can't open the catalog afterwards.
 2.2 raised it to 10. 2.1 did not raise the number. 0.6.0 opens catalogs with 2.1 edits and shows them
 as 2.0, as described at the end of this page.
 
+## How 2.2 differs from 2.1
+
+2.2 changes one step of Color noise reduction: how different two areas may be in
+color and still mix. `Limit` in `denoise/color_levels/areas.rs` holds both rules
+and is part of the cache key. Never change what `Limit::V2_1` computes.
+
 ## Reference renders
 
 `crates/rpe-core/tests/v2_reference/2.0/` holds renders made with the real 0.6.0
-code, and `2.1/` holds renders of 2.1 edits made with the code for 0.6.1. This
-test compares both with the current code:
+code, and `2.1/` holds renders of 2.1 edits made with the code for 0.6.1. `2.2/`
+is not released yet. This test compares all of them with the current code:
 
 ```sh
 cargo test -p rpe-core --test v2_reference
@@ -139,9 +139,9 @@ add the second system's hash to `other_systems` of that case in
 `manifest.json`. Never use it to accept a changed look.
 
 Until a version is released, its look may still change. If you change it on
-purpose, commit the change, run `scripts/render-references.sh HEAD 2.1` and add
+purpose, commit the change, run `scripts/render-references.sh HEAD 2.2` and add
 the new references to the same pull request. Without them the test fails. Once
-0.6.1 is released, never replace the 2.1 references. Add version 2.2 instead.
+2.2 is released, never replace its references. Add version 2.3 instead.
 
 To make references, name the version and the release tag, or a commit if it
 is not released yet:
