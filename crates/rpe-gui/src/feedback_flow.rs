@@ -20,7 +20,7 @@ mod window;
 #[path = "feedback_worker.rs"]
 mod worker;
 
-pub(crate) use window::{classic_menu_items, menu_item, settings_row};
+pub(crate) use window::{classic_menu_items, menu_item, settings_row, step_aside};
 
 use images::Images;
 use report::Draft;
@@ -65,6 +65,8 @@ pub(crate) struct FeedbackFlow {
     refused: Vec<(SubmissionId, String, Option<Box<Returned>>)>,
     waiting: HashSet<SubmissionId>,
     images: Images,
+    /// Settings, while it is out of the way of a screenshot.
+    aside: Option<crate::SettingsOverlay>,
 }
 
 impl FeedbackFlow {

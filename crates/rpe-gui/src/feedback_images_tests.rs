@@ -72,7 +72,7 @@ fn reply(user_data: UserData) -> Event {
 
 /// Step until the screenshot is asked for. The window is not in that frame.
 fn request<S>(h: &mut Harness<'_, S>) -> UserData {
-    for _ in 0..8 {
+    for _ in 0..40 {
         h.step();
         if let Some(data) = asked_for(h) {
             assert!(h.query_by_label("Send Feedback").is_none(), "still drawn");
@@ -84,7 +84,7 @@ fn request<S>(h: &mut Harness<'_, S>) -> UserData {
 }
 
 fn add_screenshot(h: &mut Window) {
-    h.get_by_label("Add screenshot").click();
+    h.get_by_label("Take screenshot").click();
     let data = request(h);
     h.event(reply(data));
     h.step();
@@ -147,7 +147,7 @@ fn a_server_without_images_leaves_the_window_unchanged() {
     offline.run_steps(5);
     for h in [&h, &offline] {
         assert!(h.query_by_label("Images").is_none());
-        assert!(h.query_by_label("Add screenshot").is_none());
+        assert!(h.query_by_label("Take screenshot").is_none());
         assert!(h.query_by_label("Choose images…").is_none());
         assert!(h.query_by_label_contains("your images").is_none());
     }
@@ -191,7 +191,10 @@ fn images_are_attached_previewed_removed_and_limited() {
     choose(&mut h, vec![file(dir.path(), "a.png")]);
     assert!(h.query_by_label_contains("isn't a JPEG").is_none());
     h.get_by_label("Image 1");
-    h.get_by_label_contains("your images");
+    assert!(h.query_by_label_contains("your images").is_none());
+    press(&mut h, "What gets shared");
+    h.get_by_label_contains("what you enter above, your images, the time");
+    press(&mut h, "What gets shared");
     assert_eq!(
         h.state().images.pictures[0].image.role,
         ImageRole::SupportingImage
@@ -213,7 +216,7 @@ fn images_are_attached_previewed_removed_and_limited() {
     assert_eq!(h.state().images.pictures.len(), 2);
     h.get_by_label("You can send up to 2 images. Some weren't added.");
     h.get_by_label("You can send up to 2 images.");
-    assert!(disabled(&h, "Add screenshot") && disabled(&h, "Choose images…"));
+    assert!(disabled(&h, "Take screenshot") && disabled(&h, "Choose images…"));
     press(&mut h, "Remove Image 2");
     add_screenshot(&mut h);
     assert!(
@@ -228,7 +231,7 @@ fn images_are_attached_previewed_removed_and_limited() {
     assert_eq!(h.state().images.pictures.len(), 1);
     h.get_by_label("Screenshot 1");
     assert!(h.query_by_label("Screenshot 2").is_none(), "renumbered");
-    assert!(focused(&h, "Add screenshot"));
+    assert!(focused(&h, "Take screenshot"));
 
     // Closing keeps them.
     press(&mut h, "Close feedback");
@@ -242,7 +245,7 @@ fn a_screenshot_leaves_the_feedback_window_out() {
     let (dir, server) = (tempfile::tempdir().unwrap(), Server::start());
     let mut h = ready(dir.path(), &server);
     fill(&mut h, "My title", "My words");
-    h.get_by_label("Add screenshot").focus();
+    h.get_by_label("Take screenshot").focus();
     h.run_steps(2);
     h.key_press(Key::Enter);
     let data = request(&mut h);
@@ -258,7 +261,7 @@ fn a_screenshot_leaves_the_feedback_window_out() {
     h.get_by_label("Screenshot 1");
     assert_eq!(h.state().draft.title, "My title");
     assert_eq!(h.state().draft.description, "My words");
-    assert!(focused(&h, "Add screenshot"), "keyboard kept");
+    assert!(focused(&h, "Take screenshot"), "keyboard kept");
     let shot = &h.state().images.pictures[0].image;
     assert_eq!(shot.role, ImageRole::Screenshot);
     assert_eq!((shot.width, shot.height), (640, 400));
@@ -273,7 +276,7 @@ fn a_screenshot_that_never_arrives_says_so() {
     let (dir, server) = (tempfile::tempdir().unwrap(), Server::start());
     let mut h = ready(dir.path(), &server);
     fill(&mut h, "T", "D");
-    h.get_by_label("Add screenshot").click();
+    h.get_by_label("Take screenshot").click();
     let late = request(&mut h);
     h.run_steps(12);
     h.get_by_label("Couldn't take a screenshot. Try again.");
@@ -309,7 +312,7 @@ fn a_report_and_all_its_images_are_sent() {
 
     press(&mut h, "Write More Feedback");
     assert!(h.state().draft.is_empty() && h.state().images.pictures.is_empty());
-    h.get_by_label("Add screenshot");
+    h.get_by_label("Take screenshot");
 }
 
 #[test]
@@ -411,7 +414,7 @@ fn a_refusal_after_a_restart_gives_back_images_to_an_empty_form() {
     assert_eq!(h.state().draft.title, "Old title");
     h.get_by_label("Screenshot 1");
     h.get_by_label("Remove Screenshot 1");
-    assert!(h.query_by_label("Add screenshot").is_none());
+    assert!(h.query_by_label("Take screenshot").is_none());
     assert_eq!(saved(dir.path()), 0);
 }
 
@@ -434,11 +437,12 @@ fn app_ready(preview: bool, dir: &Path, server: &Server) -> App {
     app_harness::press(&mut h, Key::Enter);
     assert!(is_open(&h));
     let end = std::time::Instant::now() + Duration::from_secs(20);
-    while h.query_by_label("Add screenshot").is_none() {
+    while h.query_by_label("Take screenshot").is_none() {
         assert!(std::time::Instant::now() < end, "never offered");
         std::thread::sleep(Duration::from_millis(10));
         h.step();
     }
+    app_harness::settle(&mut h);
     h
 }
 
@@ -462,7 +466,7 @@ fn images_work_with_the_keyboard_alone_in_both_interfaces() {
         app_harness::press(&mut h, Key::Tab);
         type_text(&mut h, "No pointer");
         for count in 1..=2 {
-            tab_to(&mut h, "Add screenshot");
+            tab_to(&mut h, "Take screenshot");
             for pressed in [true, false] {
                 h.event(Event::Key {
                     key: Key::Enter,
@@ -475,7 +479,7 @@ fn images_work_with_the_keyboard_alone_in_both_interfaces() {
             let data = request(&mut h);
             h.event(reply(data));
             app_until(&mut h, &format!("Screenshot {count}"));
-            assert!(focused(&h, "Add screenshot"), "{why}: keyboard kept");
+            assert!(focused(&h, "Take screenshot"), "{why}: keyboard kept");
         }
 
         tab_to(&mut h, "Screenshot 1");
@@ -506,7 +510,7 @@ fn a_small_window_scrolls_and_keeps_send_and_close_in_view() {
     add_screenshot(&mut h);
     add_screenshot(&mut h);
     let view = egui::Rect::from_min_size(egui::Pos2::ZERO, vec2(420., 420.));
-    for label in ["Send", "Close", "Add screenshot"] {
+    for label in ["Send", "Close", "Take screenshot"] {
         let rect = h.get_by_label(label).rect();
         assert!(view.contains_rect(rect), "{label} at {rect:?}");
     }
@@ -516,4 +520,108 @@ fn a_small_window_scrolls_and_keeps_send_and_close_in_view() {
     assert!(view.contains_rect(rect), "scrolled into view: {rect:?}");
     let send = h.get_by_label("Send").rect();
     assert!(view.contains_rect(send) && !send.intersects(rect));
+}
+
+/// All text in the last frame, whether or not a control says it.
+fn painted(h: &App) -> String {
+    fn collect(shape: &egui::Shape, all: &mut String) {
+        match shape {
+            egui::Shape::Vec(shapes) => shapes.iter().for_each(|s| collect(s, all)),
+            egui::Shape::Text(text) => *all += &format!("{}\n", text.galley.text()),
+            _ => {}
+        }
+    }
+    let mut all = String::new();
+    for shape in &h.output().shapes {
+        collect(&shape.shape, &mut all);
+    }
+    all
+}
+
+#[test]
+fn a_screenshot_shows_the_app_without_settings_or_the_feedback_window() {
+    for preview in UIS {
+        let why = app_harness::name(preview);
+        let (dir, server) = (tempfile::tempdir().unwrap(), Server::start());
+        let (app, _) = crate::smoke_helpers::app_with_photos(1);
+        // A real frame rate, or closing windows fade out between two frames.
+        let mut h = app_harness::launch_at(app, preview, 1. / 60.);
+        h.state_mut().session.enter_module(crate::Module::Library);
+        h.state_mut().support_flow.feedback = flow(dir.path(), &server.endpoint);
+        h.state_mut().open_settings_overlay();
+        let settings = h.state_mut().overlays.settings.as_mut().unwrap();
+        settings.tab = crate::SettingsTab::Support;
+        settings.clip_overlay_flash ^= true;
+        h.run_steps(60);
+        app_harness::click(&mut h, "Send Feedback…");
+        type_text(&mut h, "Kept");
+        app_until(&mut h, "Take screenshot");
+        let before = painted(&h);
+        for text in ["Send Feedback\n", "Settings\n", "Diagnostic bundle\n"] {
+            assert!(before.contains(text), "{why}: {text} in {before}");
+        }
+
+        h.get_by_label("Take screenshot").click();
+        let data = request(&mut h);
+        // The picture is of the frame after the one that asks for it.
+        for frame in 0..2 {
+            let text = painted(&h);
+            assert!(
+                text.contains("0.arw"),
+                "{why}, {frame}: the photo in {text}"
+            );
+            for gone in ["Feedback", "Settings\n", "Diagnostic", "Take screenshot"] {
+                assert!(!text.contains(gone), "{why}, {frame}: {gone} in {text}");
+            }
+            h.step();
+        }
+        h.event(reply(data));
+        app_until(&mut h, "Screenshot 1");
+        h.run_steps(60);
+        assert!(is_open(&h), "{why}");
+        assert_eq!(h.state().support_flow.feedback.draft.title, "Kept");
+        let settings = h.state().overlays.settings.as_ref().expect("Settings");
+        assert!(settings.tab == crate::SettingsTab::Support, "{why}");
+        assert!(settings.is_dirty(), "{why}: unsaved changes kept");
+        assert!(painted(&h).contains("Diagnostic bundle\n"), "{why}");
+    }
+}
+
+#[test]
+fn images_stay_inside_the_window_with_their_remove_buttons() {
+    for preview in UIS {
+        let why = app_harness::name(preview);
+        let (dir, server) = (tempfile::tempdir().unwrap(), Server::start());
+        let mut h = app_ready(preview, dir.path(), &server);
+        // Short enough to scroll, which takes some of the width.
+        h.set_size(vec2(1440., 850.));
+        app_harness::settle(&mut h);
+        let sizes = [(1920, 1128), (1920, 1128), (1600, 12), (8, 8)];
+        let files = sizes.iter().enumerate().map(|(at, &(width, height))| {
+            let path = dir.path().join(format!("{at}.png"));
+            image::RgbImage::new(width, height).save(&path).unwrap();
+            path
+        });
+        h.state_mut().support_flow.feedback.images.picked = files.collect();
+        app_harness::click(&mut h, "Choose images…");
+        app_until(&mut h, "Image 4");
+        let title = h.get_by_role_and_label(egui::accesskit::Role::TextInput, "Title");
+        let (left, right) = (title.rect().left(), title.rect().right());
+        for at in 1..=4 {
+            let image = h.get_by_label(&format!("Image {at}")).rect();
+            let button = h.get_by_label(&format!("Remove Image {at}")).rect();
+            assert!(image.contains_rect(button), "{why}: {image:?} {button:?}");
+            assert!(left <= image.left() && image.right() <= right, "{why} {at}");
+        }
+        let top = |at: usize| h.get_by_label(&format!("Image {at}")).rect().top();
+        assert_eq!(top(1), top(2), "{why}: side by side");
+        // Wider than the rest, the switch would run under the edge.
+        let contact = h.get_by_label("Allow contacting me about this").rect();
+        assert!(contact.right() <= right + 1., "{why}: {contact:?} {right}");
+
+        // The button removes. It does not open the image under it.
+        app_harness::click(&mut h, "Remove Image 1");
+        assert!(h.query_by_label("Close picture").is_none(), "{why}");
+        assert!(h.query_by_label("Image 4").is_none(), "{why}");
+    }
 }

@@ -22,8 +22,8 @@ stop at the last whole character that fits. The largest possible request is
 under the hosted limit of 256 KiB. The service deletes report content after 30
 days; its backups expire later.
 
-The window always says in one line what goes to the developer. The closed section
-**What gets shared** has the details and the exact text of the app log.
+The section **What gets shared**, closed at first, says what goes to the
+developer and shows the exact text of the app log.
 
 ### Email address
 
@@ -53,19 +53,21 @@ person chose in quotes when you log it.
 
 The window asks the server once each time it opens whether it takes images
 (`GET /v2/capabilities`). Until it says yes, the window says nothing about them.
-The hosted service does not take images yet.
+The hosted service takes images. Its operator can turn them off without a new
+version of the app.
 
 A problem or a suggestion can then carry up to four, within the limits the
 server gives:
 
-- **Add screenshot** takes a picture of the Spiteroom window. The feedback
-  window is left out for a couple of frames first, and comes back with the draft
-  as it was. It gives up after two seconds.
+- **Take screenshot** takes a picture of the Spiteroom window. The feedback
+  window and Settings are left out for about a third of a second first, until
+  their fades have ended. Both come back as they were, with the draft and any
+  unsaved settings. It gives up two seconds after asking for the picture.
 - **Choose images…** opens the system file dialog for JPEG and PNG files.
 
 Nothing is attached without pressing one of them. Each image is shown as it will
-be sent, can be shown larger, and can be removed. A draft keeps its images until
-it is sent or the app closes.
+be sent, can be shown larger, and can be removed with the button in its corner. A
+draft keeps its images until it is sent or the app closes.
 
 Before sending, every image is turned upright, converted to sRGB, shrunk to fit
 and written again from its pixels alone, so camera details and location do not go
