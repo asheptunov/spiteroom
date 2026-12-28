@@ -6,10 +6,13 @@ SemVer with `vX.Y.Z` Git tags.
 
 ## Unreleased
 
+No user-facing changes yet.
+
+## 0.6.1 - 2026-12-27
+
 ### Added
 
-- Compatibility: Report a problem or make a suggestion from the File menu, and choose whether to include the app log or your email address.
-- Compatibility: Attach screenshots or images to your feedback, and look them over or remove them before sending.
+- Compatibility: Report a problem or make a suggestion from the File menu, and add screenshots, images, the app log or your email address if you choose.
 - Develop: Keep AI Denoise results after closing Spiteroom and choose how much disk space unused results can take.
 - Develop: On photos not yet switched to V2, Develop invites you to try V2 image processing and asks you to confirm before anything changes.
 - Library: Select multiple photos in Library and start AI Denoise for the entire selection in one step.
@@ -18,13 +21,14 @@ SemVer with `vX.Y.Z` Git tags.
 ### Changed
 
 - Compatibility: Photos you edited with V2 in 0.6.0 keep their exact look, and only photos you switch to V2 from now on get the newer processing.
-- Develop: In V2, turning on Camera tone for a local profile now gives smoother highlights, deeper blacks in hazy photos, and white clouds where clipping turned them pink.
-- Develop: In new V2 edits, Precision sharpening shows crisper fine detail and Luminance noise reduction leaves fewer stray bright and dark dots.
-- Develop: In new V2 edits, Color noise reduction leaves fewer color blotches in high-ISO photos, and zoomed-out previews match exports more closely.
-- Develop: New AI Denoise edits reduce color speckles at low amounts and let you adjust manual noise reduction and save a preferred starting amount.
+- Develop: In photos newly switched to V2, Camera tone with an imported DCP profile gives smoother highlights, deeper blacks in hazy photos, and no pink clouds.
+- Develop: In photos newly switched to V2, Precision sharpening shows crisper fine detail and Luminance noise reduction leaves fewer stray bright and dark dots.
+- Develop: In photos newly switched to V2, Color noise reduction leaves fewer color blotches at high ISO, and zoomed-out previews match exports more closely.
+- Develop: In photos where you newly turn on AI Denoise, low amounts leave fewer color speckles, and you can adjust manual noise reduction and save a starting amount.
 - Develop: AI Denoise continues when you open another photo and processes additional photos in order.
 - Develop: AI Denoise shows which acceleration it used for the last photo.
 - Develop: Use AI Denoise offline immediately after installing Spiteroom.
+- Develop: Turning on AI Denoise in Develop now recovers fine detail automatically in Bayer and X-Trans RAW photos.
 - Develop: Move freely around a zoomed photo with two fingers or a mouse wheel, and hold Alt (Option on Mac) while scrolling to change photos.
 - Develop: Switching a photo to V2 now turns on its tone, color, detail and sharpening improvements together, with no extra switches to find.
 
@@ -32,19 +36,25 @@ SemVer with `vX.Y.Z` Git tags.
 
 - Compatibility: Crash reports and diagnostic files no longer reveal parts of your file paths or photo names that contain spaces.
 - Compatibility: Restoring a catalog from the command line no longer replaces one saved by a newer version unless you add `--force`.
-- Develop: In V2, Recover fine detail leaves fewer stray dots, short lines and jagged edges in Bayer RAW photos.
-- Develop: In V2, Recover fine detail no longer draws a false grid over feathers and other very fine lines in many Bayer RAW photos.
+- Develop: In photos newly switched to V2, Recover fine detail leaves fewer stray dots, jagged edges and false grids over feathers and other fine lines in Bayer files.
 - Develop: On Windows with NVIDIA acceleration, AI Denoise can be ready sooner for the next photo after a pause in processing.
 - Develop: AI Denoise stays visible in Develop while you adjust Amount.
-- Develop: In V2, Color noise reduction keeps the natural color of thin lines and outlines, with less blue-green tint and fewer gray pixels along edges.
-- Develop: In new V2 edits, bright oranges and yellows keep their natural color with Camera tone and a creative look, instead of turning greenish or cream.
-- Develop: Turning on AI Denoise in Develop now recovers fine detail automatically in Bayer and X-Trans RAW photos.
+- Develop: In photos newly switched to V2, Color noise reduction keeps the natural color of thin lines and edges, with less blue-green tint and fewer gray pixels.
+- Develop: In photos newly switched to V2, bright oranges and yellows keep their natural color with Camera tone and a creative look, instead of turning greenish or cream.
 - Develop: Switching photos in Develop no longer starts AI Denoise on a photo with Denoise turned off.
-- Develop: In new V2 edits, hard edges between light and dark areas show fewer stray green, purple or blue pixels in exports and close-up views.
+- Develop: In photos newly switched to V2, hard edges between light and dark areas show fewer stray green, purple or blue pixels in exports and close-up views.
 - Export: Export reuses finished AI Denoise results still available in Develop, even after you adjust Amount.
 - Export: Export shows which photo AI Denoise is processing, updates progress as it works and lets you cancel the remaining exports.
 - Library: In the Classic UI, arrow keys move through the grid, and rating, flag and color label keys apply to every selected photo.
-- Library: `rpe rescan` restores a missing photo only when the file's contents match, so another shot with the same name no longer takes over its edits.
+- Library: Rescanning from the command line restores a missing photo only if its contents match, so another shot with the same name can’t take over its edits.
+
+### Known limitations
+
+- Compatibility: macOS builds support Apple Silicon only.
+- Compatibility: On macOS, this version has had only automated testing, so you may run into problems that haven’t been found yet.
+- Compatibility: If you go back to 0.6.0, photos you switched to V2 in this version show the older V2 look there.
+- Installation: If macOS blocks the first launch, you can allow the app to open in System Settings under Privacy & Security.
+- Installation: Windows may show an unknown-publisher warning during installation.
 
 ## 0.6.0 - 2026-12-25
 
