@@ -36,9 +36,11 @@ fn copy_onnx_runtime() {
         ] {
             let target = dir.join(source.file_name().expect("DLL file name"));
             println!("cargo:rerun-if-changed={}", target.display());
-            // A running program keeps its DLL locked. Its copy still works.
+            // A running program keeps its DLL locked. Warn, and let the next build
+            // retry: cargo always runs the script again if a listed file is missing.
             if let Err(e) = copy_if_changed(&source, &target) {
                 println!("cargo:warning=Cannot update {}: {e}", target.display());
+                println!("cargo:rerun-if-changed={}", out.join("retry").display());
             }
         }
     }
