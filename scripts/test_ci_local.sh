@@ -284,6 +284,21 @@ check "gui-only parallel=0 falls back to cargo test" 0 run_ci_command "$r" 'GH_T
 check_contains "gui-only parallel=0 runs plain cargo test" "$r/test-calls.log" "cargo test --workspace --no-fail-fast"
 check_not_contains "gui-only parallel=0 skips run_cov_tests" "$r/test-calls.log" "run_cov_tests"
 
+# RPE_TEST_PARTITION runs one part of the tests; only the first part runs the shell suites.
+rm -f "$r/test-calls.log"
+check "partition 2/2 passes" 0 run_ci_command "$r" 'GH_TOKEN=fake RPE_TEST_PARTITION=2/2 CARGO_LLVM_COV_MISSING=1 bash scripts/ci-local.sh --base main test'
+check_contains "partition 2/2 runs the parallel runner" "$r/test-calls.log" "run_cov_tests --no-coverage"
+check_not_contains "partition 2/2 skips shell suites" "$tmp/out" "shell: test_reap_lanes.sh"
+check "partition 1/2 passes" 0 run_ci_command "$r" 'GH_TOKEN=fake RPE_TEST_PARTITION=1/2 CARGO_LLVM_COV_MISSING=1 bash scripts/ci-local.sh --base main test'
+check_contains "partition 1/2 runs shell suites" "$tmp/out" "shell: test_reap_lanes.sh"
+rm -f "$r/test-calls.log"
+check "malformed partition fails" 2 run_ci_command "$r" 'GH_TOKEN=fake RPE_TEST_PARTITION=2 CARGO_LLVM_COV_MISSING=1 bash scripts/ci-local.sh --base main test'
+check "partition with coverage fails" 2 run_ci_command "$r" 'GH_TOKEN=fake RPE_TEST_PARTITION=1/2 bash scripts/ci-local.sh --coverage --base main test'
+check "partition with plain cargo test fails" 2 run_ci_command "$r" 'GH_TOKEN=fake RPE_TEST_PARTITION=1/2 RPE_COV_PARALLEL=0 CARGO_LLVM_COV_MISSING=1 bash scripts/ci-local.sh --base main test'
+if [[ -e "$r/test-calls.log" ]]; then
+	failures+=("a rejected partition still ran tests")
+fi
+
 # --coverage forces LLVM coverage + diff-cover even on a GUI-only branch.
 rm -f "$r/test-calls.log"
 check "force coverage flag overrides skip" 0 run_ci_command "$r" 'GH_TOKEN=fake bash scripts/ci-local.sh --coverage --base main test'

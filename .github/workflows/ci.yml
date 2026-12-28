@@ -88,9 +88,16 @@ jobs:
       - name: Test the local CI script
         run: bash scripts/test_ci_local.sh
 
-  test:
-    name: test
+  # The slowest job, so its tests are spread over two machines. Each builds every
+  # test program and runs its own part. To use more machines, extend the list and
+  # change the count in the two places that say 2.
+  test-part:
+    name: test part ${{ matrix.part }}/2
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false # show every failing test, not just the first part's
+      matrix:
+        part: [1, 2]
     steps:
       - uses: actions/checkout@v7
         with:
@@ -120,8 +127,25 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           RPE_REQUIRE_SAMPLES: 1
           RPE_FIXTURES_READY: 1
+          RPE_TEST_PARTITION: ${{ matrix.part }}/2
+          RUST_TEST_THREADS: 4 # test programs at once; the runner has 4 CPUs
           BASE: ${{ github.event_name == 'pull_request' && github.base_ref || inputs.base || 'main' }}
         run: bash scripts/ci/jobs/test.sh --base "origin/$BASE"
+
+  # `main` requires a check named "test". GitHub counts a skipped check as passed,
+  # so this must always run and fail unless every part succeeded.
+  test:
+    name: test
+    needs: test-part
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require every test part to pass
+        env:
+          RESULT: ${{ needs.test-part.result }}
+        run: |
+          echo "test parts: $RESULT"
+          [[ "$RESULT" == success ]]
 
   parity:
     name: parity vs Lightroom reference

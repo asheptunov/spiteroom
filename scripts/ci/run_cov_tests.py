@@ -334,6 +334,28 @@ def build_shards(
     return shards
 
 
+def parse_partition(value: str) -> tuple[int, int]:
+    """Parse `INDEX/COUNT` (1-based), e.g. `1/2` for the first of two machines."""
+    m = re.fullmatch(r"([1-9]\d*)/([1-9]\d*)", value)
+    if not m or int(m.group(1)) > int(m.group(2)):
+        raise argparse.ArgumentTypeError(f"expected INDEX/COUNT with 1 <= INDEX <= COUNT, got {value!r}")
+    return int(m.group(1)), int(m.group(2))
+
+
+def select_partition(shards: list[TestShard], index: int, count: int) -> list[TestShard]:
+    """Pick this machine's shards, keeping the heaviest-first order.
+
+    Every machine builds the full list and takes every COUNT-th entry, so the
+    order must not depend on the order Cargo reported the binaries in. Shards of
+    one binary are neighbors, which spreads each large suite over the machines.
+    """
+    ordered = sorted(
+        shards,
+        key=lambda s: (-s.priority, s.binary.package, s.binary.target_name, s.shard_index),
+    )
+    return ordered[index - 1 :: count]
+
+
 def run_shard(
     shard: TestShard,
     base_env: dict[str, str],
@@ -398,7 +420,16 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--ignore-filename-regex", default="")
     parser.add_argument("--timing-file", default="")
     parser.add_argument("--jobs", type=int, default=0)
+    parser.add_argument(
+        "--partition",
+        type=parse_partition,
+        default=(1, 1),
+        metavar="INDEX/COUNT",
+        help="run only this machine's part of the tests; the parts together cover all of them",
+    )
     args = parser.parse_args(argv)
+    if args.partition[1] > 1 and not args.no_coverage:
+        parser.error("--partition needs --no-coverage: one part alone cannot report full coverage")
     if not args.no_coverage and (not args.cobertura_out or not args.ignore_filename_regex):
         parser.error("--cobertura-out and --ignore-filename-regex are required unless --no-coverage is set")
     return args
@@ -413,6 +444,7 @@ def main(argv: list[str] | None = None) -> int:
     if jobs <= 0:
         jobs = int(os.environ.get("RUST_TEST_THREADS") or os.environ.get("CARGO_BUILD_JOBS") or "2")
     jobs = max(1, jobs)
+    part_index, part_count = args.partition
 
     base_env = dict(os.environ)
     if args.no_coverage:
@@ -472,10 +504,14 @@ def main(argv: list[str] | None = None) -> int:
         shards = build_shards(
             binaries,
             run_env,
-            max_workers=jobs,
+            max_workers=jobs * part_count,
             tmp_dir=list_tmp,
             set_llvm_profile=not args.no_coverage,
         )
+    if part_count > 1:
+        total = len(shards)
+        shards = select_partition(shards, part_index, part_count)
+        print(f"[{runner_tag}] part {part_index} of {part_count}: {len(shards)} of {total} shards", flush=True)
 
     t_run = time.monotonic()
     results: list[ShardResult] = []
