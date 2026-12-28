@@ -61,6 +61,9 @@ mod camera_white;
 mod chroma;
 pub use chroma::render_chroma_working;
 mod blend_cache;
+mod blur;
+mod display_histogram;
+use blur::gaussian_blur;
 mod color_adjust;
 pub mod demosaic;
 mod float_sharpen;
@@ -230,24 +233,7 @@ impl RenderedImage {
     /// sees, it reflects every develop edit — unlike [`Histogram`], which is over
     /// the raw mosaic. Alpha is ignored.
     pub fn histogram(&self, bins: usize) -> RgbHistogram {
-        let bins = bins.max(1);
-        let mut h = RgbHistogram {
-            r: vec![0; bins],
-            g: vec![0; bins],
-            b: vec![0; bins],
-            luma: vec![0; bins],
-        };
-        let idx = |v: u8| (v as usize * bins / 256).min(bins - 1);
-        for px in self.rgba.chunks_exact(4) {
-            h.r[idx(px[0])] += 1;
-            h.g[idx(px[1])] += 1;
-            h.b[idx(px[2])] += 1;
-            // Rec.709 luma on display values (matches how editors draw the luma
-            // curve — over gamma-encoded output, not linear light).
-            let y = 0.2126 * px[0] as f32 + 0.7152 * px[1] as f32 + 0.0722 * px[2] as f32;
-            h.luma[idx(y.round().clamp(0.0, 255.0) as u8)] += 1;
-        }
-        h
+        display_histogram::displayed(&self.rgba, bins)
     }
 
     /// Which channels clip to the extreme (byte 0 or byte 255) *anywhere* in the
@@ -2102,61 +2088,6 @@ fn sharpen_sigma(sh: &crate::develop::Sharpen, downsample: usize) -> Option<f32>
 /// two must stay in lockstep.
 fn gaussian_half_width(sigma: f32) -> usize {
     (3.0 * sigma).ceil().max(1.0) as usize
-}
-
-/// Separable Gaussian blur of a single plane (clamped edges). Returns `None`
-/// if cancelled.
-fn gaussian_blur(
-    src: &[f32],
-    w: usize,
-    h: usize,
-    sigma: f32,
-    cancel: Option<&AtomicBool>,
-) -> Option<Vec<f32>> {
-    let half = gaussian_half_width(sigma) as i64;
-    let kernel: Vec<f32> = (-half..=half)
-        .map(|k| (-((k * k) as f32) / (2.0 * sigma * sigma)).exp())
-        .collect();
-    let norm: f32 = kernel.iter().sum();
-    let kernel: Vec<f32> = kernel.into_iter().map(|v| v / norm).collect();
-
-    // Horizontal pass…
-    let mut tmp = vec![0.0f32; w * h];
-    tmp.par_chunks_mut(w).enumerate().for_each(|(y, row)| {
-        if is_cancelled(cancel) {
-            return;
-        }
-        for (x, out) in row.iter_mut().enumerate() {
-            let mut acc = 0.0;
-            for (k, wt) in kernel.iter().enumerate() {
-                let xx = (x as i64 + k as i64 - half).clamp(0, w as i64 - 1) as usize;
-                acc += src[y * w + xx] * wt;
-            }
-            *out = acc;
-        }
-    });
-    if is_cancelled(cancel) {
-        return None;
-    }
-    // …then vertical.
-    let mut out = vec![0.0f32; w * h];
-    out.par_chunks_mut(w).enumerate().for_each(|(y, row)| {
-        if is_cancelled(cancel) {
-            return;
-        }
-        for (x, o) in row.iter_mut().enumerate() {
-            let mut acc = 0.0;
-            for (k, wt) in kernel.iter().enumerate() {
-                let yy = (y as i64 + k as i64 - half).clamp(0, h as i64 - 1) as usize;
-                acc += tmp[yy * w + x] * wt;
-            }
-            *o = acc;
-        }
-    });
-    if is_cancelled(cancel) {
-        return None;
-    }
-    Some(out)
 }
 
 /// The profile-derived base look: every per-profile constant the pixel
