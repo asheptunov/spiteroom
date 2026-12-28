@@ -301,7 +301,8 @@ Use the release workflow's manual dispatch before the first real tag release:
 2. Run it with a SemVer version such as `0.1.0`; manual runs build artifacts
    without publishing a GitHub Release (the `publish` job is skipped).
 3. Confirm both the `spiteroom-windows-msi` and
-   `spiteroom-macos-dmg` artifacts are produced.
+   `spiteroom-macos-dmg` artifacts are produced, and that both
+   `Installer check` jobs pass (see [Installer check](#installer-check)).
 4. Windows: download the MSI, install it on a clean Windows machine or VM,
    confirm Spiteroom starts from the Start Menu and appears in Windows
    Installed apps, then uninstall it and confirm the app is removed.
@@ -309,6 +310,32 @@ Use the release workflow's manual dispatch before the first real tag release:
    `Applications`, launch it (right-click → Open on first launch), and confirm
    it runs on Apple Silicon; uninstall by moving it to the Trash. (Intel macOS
    is no longer supported — see "Local DMG testing" above.)
+
+## Installer check
+
+Every run of the `Release` workflow, by tag or by hand, tests the two installers
+it just built, on `windows-2025` and on `macos-15` (Apple Silicon). `publish`
+waits for both jobs, so if one fails there is no draft. Each job:
+
+1. Finds the highest published version below the new one, downloads its installer
+   and checks it against that release's `SHA256SUMS`. Drafts and prereleases
+   don't count.
+2. Installs and opens that version, then saves a collection in its catalog.
+3. Installs the new version over it and opens that.
+4. Fails if a window doesn't open or closes by itself, if the new version's log
+   lacks its version and commit or contains `ERROR` or `panic`, or if the
+   collection is gone. On Windows it also checks that only the new version is
+   listed as installed and that the settings folder is still there.
+
+The job log shows the app log of both versions and the SHA-256 of each installer.
+
+The check does not cover the Windows and macOS warnings about unsigned apps, real
+graphics drivers (both machines draw in software), the Start Menu shortcut,
+uninstalling, or the in-app update.
+
+If a job failed because a download or a machine did, use **Re-run failed jobs**.
+It keeps the installers that were already built. If the app failed, fix `main`
+and release a new patch version.
 
 ## Tag release checklist
 
@@ -347,8 +374,13 @@ Use the release workflow's manual dispatch before the first real tag release:
 8. Watch the `Release` workflow.
 9. Confirm the draft GitHub Release contains both the Windows MSI and the macOS DMG
    plus the changelog notes.
-10. Smoke-test the draft's MSI on Windows and the DMG on macOS.
-11. Download all draft assets into an empty directory and verify both installer digests against `SHA256SUMS`. After both native installers pass first launch, publish the reviewed draft with `gh release edit vX.Y.Z --draft=false --latest`.
+10. Confirm that both `Installer check` jobs of that run passed, and read the app
+    logs they print for warnings. They replace the first launch by hand on both
+    systems; [Installer check](#installer-check) lists what they don't cover. Open
+    the draft's installer yourself if the release changes one of those things. If
+    the installers were not built by the `Release` workflow, nothing has tested
+    them: install and open both by hand.
+11. Download all draft assets into an empty directory and verify both installer digests against `SHA256SUMS`. Then publish the reviewed draft with `gh release edit vX.Y.Z --draft=false --latest`.
 12. Check the anonymous GitHub latest-release endpoint, both website download links, and the app update check.
 
 ## Rollback
