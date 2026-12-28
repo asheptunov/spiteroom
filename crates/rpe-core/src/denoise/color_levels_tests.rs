@@ -422,6 +422,40 @@ fn a_small_colored_area_does_not_fade_into_an_equally_bright_background() {
     }
 }
 
+/// Orange turns blue over 80 px, in patches of 12 px like feathers.
+fn feathers(x: usize, y: usize) -> Rgb {
+    let (orange, blue) = ([0.17, 0.04, 0.01], [0.02, 0.05, 0.14]);
+    let patch = noise(x / 12, y / 12, 7).clamp(-1.5, 1.5);
+    let share = ((x as f32 - 56.) / 80. + 0.2 * patch).clamp(0., 1.);
+    std::array::from_fn(|c| orange[c] + share * (blue[c] - orange[c]))
+}
+
+#[test]
+fn soft_transitions_do_not_break_into_patches_at_high_iso() {
+    let left = |iso: u32| {
+        let photo = |x: usize, y: usize| noisy(feathers(x, y), iso, x, y);
+        let p = planes(192, iso, photo);
+        let pass = pass(&p, 25., &edit(), 192);
+        let spread = |color: &dyn Fn(usize, usize) -> [f32; 2]| {
+            let mut sum = 0.;
+            for x in 72..120 {
+                let column: Vec<_> = (48..144).map(|y| color(x, y)).collect();
+                let mean = [0, 1].map(|c| column.iter().map(|v| v[c]).sum::<f32>() / 96.);
+                sum += column
+                    .iter()
+                    .map(|&v| distance(v, mean).powi(2))
+                    .sum::<f32>();
+            }
+            sum.sqrt()
+        };
+        spread(&|x, y| chroma(pass.apply(x, y, feathers(x, y))))
+            / spread(&|x, y| chroma(feathers(x, y)))
+    };
+    // The simulated sensor at ISO 6400 is as noisy as a real one at about 20000.
+    assert!(left(640) > 0.6, "{}", left(640));
+    assert!(left(6400) < 0.35, "{}", left(6400));
+}
+
 #[test]
 fn fine_patterns_do_not_let_a_background_in() {
     // Fine lines allow false color. The green area beside them isn't any.

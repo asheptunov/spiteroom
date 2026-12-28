@@ -309,7 +309,9 @@ ISO 100 to 20,000.
 - The average color of the area around both blocks must be similar too
   (`denoise/color_levels/areas.rs`). Noise and false color change from block to
   block, so this check can be much stricter (#773). Without it, a colored beak or
-  branch fades into a background that is equally bright.
+  branch fades into a background that is equally bright. The limit loosens above
+  about ISO 10,000, or soft transitions between strong colors would break
+  into patches.
 - The tolerances grow with the square root of the measured noise, so small
   colored details survive in clean photos.
 - A block partway across a brightness edge has an unreliable color: a mix of both

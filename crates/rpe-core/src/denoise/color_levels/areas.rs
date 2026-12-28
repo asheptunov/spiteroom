@@ -9,6 +9,11 @@ use rayon::prelude::*;
 /// How much the color of areas may differ at the first level, relative to the
 /// brightness noise of a pixel.
 const TOLERANCE: f32 = 6.;
+/// Brightness noise at which twice that is accepted, that of recent full-frame
+/// cameras at ISO 16000 to 20000. Up to ISO 5000 the limit hardly changes. Above,
+/// noise hides most small colored areas anyway, and a strict limit would break
+/// soft transitions between strong colors into patches.
+const HIGH_NOISE: f32 = 0.0217;
 /// Edges and thin lines have colored fringes, which are part of the average.
 /// Accept this share of the step in brightness.
 const FRINGE: f32 = 0.3;
@@ -23,12 +28,18 @@ pub(super) fn steps(first: i32) -> impl Iterator<Item = usize> {
     (first..LEVELS).map(move |level| 1 << (level - first))
 }
 
+/// How much the color of areas may differ at the first level.
+pub(super) fn limit(noise: f32) -> f32 {
+    let high = (noise / HIGH_NOISE) * (noise / HIGH_NOISE);
+    TOLERANCE * noise * (1. + high * high * high)
+}
+
 /// Half the inverse of a cell's squared tolerance. `mixed` is the result of
 /// [`between`](super::between), relative to an edge. `pattern` is the variance of
 /// false color.
 #[inline]
-pub(super) fn tolerance(noise: f32, level: i32, mixed: f32, pattern: f32) -> f32 {
-    let color = TOLERANCE * noise * COLOR_FALLOFF.powi(level);
+pub(super) fn tolerance(limit: f32, level: i32, mixed: f32, pattern: f32) -> f32 {
+    let color = limit * COLOR_FALLOFF.powi(level);
     0.5 / (color.powi(2) + (FRINGE * EDGE * mixed).powi(2) + PATTERN * pattern)
 }
 

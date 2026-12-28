@@ -182,7 +182,7 @@ where
         // Red and blue get a quarter of the samples each, and are amplified by
         // the white balance.
         let block_noise = 0.265 * roots.noise * (self.gains[0] + self.gains[1]).sqrt();
-        let area_noise = reach.tolerance * roots.noise;
+        let area_limit = reach.tolerance * areas::limit(roots.noise);
         for (level, step) in reach.steps(self.first) {
             let noise = 3. * reach.tolerance * block_noise * NOISE[(level + 1) as usize];
             let limit = (root * COLOR * COLOR_FALLOFF.powi(level)).powi(2) + noise.powi(2);
@@ -208,7 +208,7 @@ where
                         // a difference as the pattern can cause.
                         let pattern = 6. * (self.pattern)(k) / (y[k] * y[k]).max(roots.offset);
                         *by_color = 0.5 * trust[k] / (limit + pattern);
-                        *by_area = areas::tolerance(area_noise, level, mixed[k], pattern);
+                        *by_area = areas::tolerance(area_limit, level, mixed[k], pattern);
                     }
                     pass.run(j, amount, row, out);
                     Some(())
