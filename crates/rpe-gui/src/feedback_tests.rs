@@ -556,7 +556,6 @@ fn a_problem_carries_the_log_exactly_as_shown() {
     write_log(dir.path(), "Develop edit saved.");
     let mut h = opened(flow(dir.path(), &server));
     fill(&mut h, "T", "D");
-    h.get_by_label_contains("receive this report, the app log and");
     assert!(h.query_by_label("App log").is_none(), "closed at first");
     press(&mut h, "What gets shared");
     let shown = h.get_by_role_and_label(Role::MultilineTextInput, "App log");

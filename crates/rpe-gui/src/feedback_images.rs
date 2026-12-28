@@ -17,8 +17,10 @@ use super::{images_window, worker};
 const PREVIEW_EDGE: u32 = 2048;
 /// How long to wait for a screenshot before the window comes back.
 const SCREENSHOT_SECONDS: f64 = 2.0;
-/// The window is left out for this many frames before the picture is asked
-/// for, so that nothing of it is still on screen.
+/// How long the window is left out before the picture is asked for. The New UI
+/// fades closed windows out for 0.11 seconds and Settings for 0.2.
+const HIDDEN_SECONDS: f64 = 0.35;
+/// The fades only start with a frame that leaves the window out.
 const HIDDEN_FRAMES: u32 = 2;
 /// Far more than any photo or screenshot. Larger files are not read.
 const LARGEST_FILE: u64 = 128 * 1024 * 1024;
@@ -73,7 +75,7 @@ pub(super) enum Request {
 /// Where the keyboard goes back to.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Target {
-    AddScreenshot,
+    TakeScreenshot,
     Picture(u64),
     ClosePicture,
 }
@@ -84,8 +86,11 @@ struct ShotTag(u64);
 
 struct Capture {
     tag: u64,
+    /// Frames drawn without the window.
     hidden: u32,
     since: f64,
+    /// When the picture was asked for.
+    asked: Option<f64>,
 }
 
 type Prepared = Vec<Result<Picture, String>>;
@@ -209,7 +214,7 @@ impl Images {
     pub(super) fn remove(&mut self, id: u64) {
         self.pictures.retain(|p| p.id != id);
         self.errors.clear();
-        self.focus = Some((Target::AddScreenshot, 3));
+        self.focus = Some((Target::TakeScreenshot, 3));
     }
 
     /// What goes with the report.
@@ -230,6 +235,7 @@ impl Images {
                     tag: self.next,
                     hidden: 0,
                     since: ctx.input(|i| i.time),
+                    asked: None,
                 });
             }
             Request::Files => {
@@ -292,6 +298,11 @@ impl Images {
         self.adding.push((count, receiver));
     }
 
+    /// A picture is being taken, so nothing in front of the app is drawn.
+    pub(super) fn hiding(&self) -> bool {
+        self.capture.is_some()
+    }
+
     /// Carry a screenshot along. True while the window must not be drawn.
     pub(super) fn capturing(&mut self, ctx: &Context) -> bool {
         let Some(capture) = &mut self.capture else {
@@ -308,17 +319,20 @@ impl Images {
                 _ => None,
             })
         });
-        let late = ctx.input(|i| i.time) - capture.since > SCREENSHOT_SECONDS;
+        let now = ctx.input(|i| i.time);
+        let late = capture.asked.is_some_and(|t| now - t > SCREENSHOT_SECONDS);
         if shot.is_none() && !late {
             capture.hidden += 1;
-            if capture.hidden == HIDDEN_FRAMES {
+            let gone = capture.hidden >= HIDDEN_FRAMES && now - capture.since >= HIDDEN_SECONDS;
+            if gone && capture.asked.is_none() {
+                capture.asked = Some(now);
                 ctx.send_viewport_cmd(ViewportCommand::Screenshot(UserData::new(ours)));
             }
             ctx.request_repaint();
             return true;
         }
         self.capture = None;
-        self.focus = Some((Target::AddScreenshot, 3));
+        self.focus = Some((Target::TakeScreenshot, 3));
         match (shot, self.limits) {
             (Some(shot), Some(limits)) => {
                 self.prepare(1, ctx, move || vec![screenshot(&shot, &limits)]);

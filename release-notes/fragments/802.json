@@ -1,0 +1,9 @@
+{
+  "schema_version": 1,
+  "id": "802",
+  "section": "Added",
+  "area": "Compatibility",
+  "surface": "app",
+  "platforms": ["all"],
+  "summary": "Attach screenshots or images to your feedback, and look them over or remove them before sending."
+}

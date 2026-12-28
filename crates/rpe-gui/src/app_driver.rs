@@ -19,6 +19,7 @@ impl RpeApp {
             crate::ui_develop_sliders::denoise::settle(self, &ctx);
             crate::ui_import_overlay::drop_files(self, &ctx);
         }
+        crate::diagnostics::feedback::step_aside(self);
         let screen =
             gallery && (self.overlays.settings.is_some() || self.import_flow.overlay.is_some());
         let modal = self.catalog_flow.upgrade.is_some()

@@ -27,10 +27,18 @@ fn isolate(app: &mut RpeApp) {
     app.catalog_flow.preferences_path = None;
 }
 
-pub(crate) fn launch(mut app: RpeApp, preview: bool) -> App {
+pub(crate) fn launch(app: RpeApp, preview: bool) -> App {
+    launch_at(app, preview, 0.25)
+}
+
+/// With this many seconds from one frame to the next. The usual quarter of a
+/// second skips over every fade.
+pub(crate) fn launch_at(mut app: RpeApp, preview: bool, step: f32) -> App {
     isolate(&mut app);
     let mut frame = eframe::Frame::_new_kittest();
-    let mut h = Harness::new_ui_state(move |ui, app: &mut RpeApp| app.ui(ui, &mut frame), app);
+    let mut h = Harness::builder()
+        .with_step_dt(step)
+        .build_ui_state(move |ui, app: &mut RpeApp| app.ui(ui, &mut frame), app);
     crate::configure_egui(&h.ctx);
     crate::v2::enable(&h.ctx, preview);
     h.set_size(vec2(1600., 1400.));

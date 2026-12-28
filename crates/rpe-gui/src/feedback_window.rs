@@ -47,6 +47,17 @@ pub(crate) fn settings_row(flow: &mut FeedbackFlow, ui: &mut Ui) {
     });
 }
 
+/// Settings leaves with the window while a screenshot is taken, and comes back
+/// as it was. In the New UI it covers everything the picture is meant to show.
+pub(crate) fn step_aside(app: &mut RpeApp) {
+    let flow = &mut app.support_flow.feedback;
+    if flow.images.hiding() {
+        flow.aside = flow.aside.take().or_else(|| app.overlays.settings.take());
+    } else if flow.aside.is_some() {
+        app.overlays.settings = flow.aside.take();
+    }
+}
+
 /// Stands in for the window while a screenshot is taken. It draws nothing, and
 /// keeps the app behind it from taking clicks and keys.
 pub(super) fn hidden(ctx: &Context) {
@@ -215,26 +226,22 @@ fn room(ui: &mut Ui, field: &str, text: &str, max: usize, left_out: bool) {
     }
 }
 
-/// One line that is always there, and the details for whoever wants them.
 fn disclosure(flow: &FeedbackFlow, ui: &mut Ui) {
     let log = flow.log.as_deref().filter(|_| flow.draft.sends_log());
-    let images = !flow.images.pictures.is_empty();
     ui.add_space(8.);
-    ui.label(format!(
-        "Spiteroom's developer will receive this report{} and some app details.",
-        match (images, log.is_some()) {
-            (true, true) => ", your images, the app log",
-            (true, false) => ", your images",
-            (false, true) => ", the app log",
-            (false, false) => "",
-        }
-    ));
     v2::section(ui, "What gets shared", false, |ui| shared(flow, log, ui));
 }
 
 fn shared(flow: &FeedbackFlow, log: Option<&str>, ui: &mut Ui) {
     let build = flow.config.as_ref().map_or("", |c| c.build_sha.as_str());
-    ui.label("What you enter above, the time, a random report number and these details:");
+    let images = match flow.images.pictures.len() {
+        0 => "",
+        _ => " your images,",
+    };
+    ui.label(format!(
+        "Spiteroom's developer receives what you enter above,{images} the time, a random \
+         report number and these details:"
+    ));
     egui::Grid::new("feedback details")
         .num_columns(2)
         .spacing([16., 4.])

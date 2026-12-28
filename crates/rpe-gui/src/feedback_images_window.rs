@@ -1,12 +1,20 @@
 //! The images section of the Send Feedback window, and the large view.
 
-use egui::{vec2, Button, Context, Image, Response, RichText, Ui, Vec2, WidgetInfo, WidgetType};
+use egui::{
+    vec2, Align, Button, Color32, Context, CursorIcon, Image, Layout, Rect, Response, RichText,
+    Sense, Stroke, StrokeKind, Ui, Vec2, WidgetInfo, WidgetType,
+};
 use rpe_intake::ImageRole;
 
 use super::images::{Images, Picture, Request, Target};
 use crate::v2;
 
 const THUMBNAIL: Vec2 = Vec2::new(220., 140.);
+const SMALLEST: Vec2 = Vec2::splat(REMOVE + 8.);
+/// How wide the round button on each image is.
+const REMOVE: f32 = 24.;
+/// Follows the inside of the New UI's outline for the keyboard.
+const ROUNDING: u8 = 7;
 
 fn name(picture: &Picture, index: usize) -> String {
     let kind = match picture.image.role {
@@ -53,12 +61,12 @@ pub(super) fn section(images: &mut Images, ui: &mut Ui) {
         let room = images.room() > 0;
         ui.horizontal_wrapped(|ui| {
             let shot = ui
-                .add_enabled(room, Button::new("Add screenshot"))
+                .add_enabled(room, Button::new("Take screenshot"))
                 .on_hover_text(
-                    "Takes a picture of Spiteroom without the feedback window. \
-                     It can show photos and names.",
+                    "Takes a picture of Spiteroom without this window or Settings. \
+                     The picture can show photos and names.",
                 );
-            keyboard(images, Target::AddScreenshot, &shot);
+            keyboard(images, Target::TakeScreenshot, &shot);
             if shot.clicked() {
                 images.request = Some(Request::Screenshot);
             }
@@ -74,7 +82,7 @@ pub(super) fn section(images: &mut Images, ui: &mut Ui) {
         });
         if !room && !images.busy() {
             // The button that had the keyboard is off: go to the newest image.
-            if let (Some((Target::AddScreenshot, frames)), Some(last)) =
+            if let (Some((Target::TakeScreenshot, frames)), Some(last)) =
                 (images.focus, images.pictures.last())
             {
                 images.focus = Some((Target::Picture(last.id), frames));
@@ -104,39 +112,85 @@ pub(super) fn section(images: &mut Images, ui: &mut Ui) {
 fn previews(images: &mut Images, ui: &mut Ui) {
     let mut pictures = std::mem::take(&mut images.pictures);
     let mut remove = None;
-    let width = THUMBNAIL.x.min(ui.available_width() - 8.);
-    ui.horizontal_wrapped(|ui| {
+    let room = vec2(ui.available_width(), THUMBNAIL.y);
+    let rows = Layout::left_to_right(Align::Min).with_main_wrap(true);
+    ui.allocate_ui_with_layout(room, rows, |ui| {
+        ui.spacing_mut().item_spacing = Vec2::splat(8.);
         for (index, picture) in pictures.iter_mut().enumerate() {
             let name = name(picture, index);
-            ui.allocate_ui(vec2(width, THUMBNAIL.y + 32.), |ui| {
-                ui.vertical(|ui| {
-                    let texture = picture.texture(ui.ctx());
-                    let image = Image::new(texture).max_size(vec2(width, THUMBNAIL.y));
-                    let show = ui
-                        .add(Button::image(image))
-                        .on_hover_text(format!("{name}. Show larger."));
-                    named(&show, &name);
-                    keyboard(images, Target::Picture(picture.id), &show);
-                    if show.clicked() {
-                        images.enlarged = Some(picture.id);
-                        images.focus = Some((Target::ClosePicture, 3));
-                    }
-                    let button = ui.button("Remove");
-                    named(&button, &format!("Remove {name}"));
-                    if button.gained_focus() {
-                        button.scroll_to_me(None);
-                    }
-                    if button.clicked() {
-                        remove = Some(picture.id);
-                    }
-                });
-            });
+            if thumbnail(images, ui, picture, &name, THUMBNAIL.min(room)) {
+                remove = Some(picture.id);
+            }
         }
     });
     images.pictures = pictures;
     if let Some(id) = remove {
         images.remove(id);
     }
+}
+
+/// The image alone, with a button to remove it in its corner. Returns whether
+/// that was pressed.
+fn thumbnail(
+    images: &mut Images,
+    ui: &mut Ui,
+    picture: &mut Picture,
+    name: &str,
+    room: Vec2,
+) -> bool {
+    let texture = picture.texture(ui.ctx());
+    let size = texture.size_vec2();
+    let size = size * (room.x / size.x).min(room.y / size.y).min(1.);
+    // A very small or narrow image still has to hold the button.
+    let (tile, show) = ui.allocate_exact_size(size.max(SMALLEST), Sense::click());
+    Image::new(texture)
+        .corner_radius(ROUNDING)
+        .paint_at(ui, Rect::from_center_size(tile.center(), size));
+    named(&show, name);
+    let show = show
+        .on_hover_text(format!("{name}. Show larger."))
+        .on_hover_cursor(CursorIcon::PointingHand);
+    keyboard(images, Target::Picture(picture.id), &show);
+    if show.clicked() {
+        images.enlarged = Some(picture.id);
+        images.focus = Some((Target::ClosePicture, 3));
+    }
+
+    let corner = tile.right_top() + vec2(-4. - REMOVE, 4.);
+    let corner = Rect::from_min_size(corner, Vec2::splat(REMOVE));
+    let button = ui.interact(corner, show.id.with("remove"), Sense::click());
+    let label = format!("Remove {name}");
+    named(&button, &label);
+    if button.gained_focus() {
+        button.scroll_to_me(None);
+    }
+    // It sits on a picture of any color, so it brings its own contrast.
+    let lit = button.hovered() || button.has_focus();
+    let p = ui.painter();
+    let (center, arm) = (corner.center(), vec2(3.5, 3.5));
+    p.circle(
+        center,
+        REMOVE / 2. - 1.,
+        Color32::from_black_alpha(if lit { 255 } else { 190 }),
+        Stroke::new(1., Color32::from_white_alpha(if lit { 255 } else { 150 })),
+    );
+    for arm in [arm, arm.rot90()] {
+        p.line_segment(
+            [center - arm, center + arm],
+            Stroke::new(1.5, Color32::WHITE),
+        );
+    }
+    // The New UI outlines whatever has the keyboard itself.
+    if !v2::enabled(ui.ctx()) {
+        let line = Stroke::new(2., ui.visuals().selection.bg_fill);
+        if show.has_focus() {
+            p.rect_stroke(tile.expand(2.), ROUNDING + 2, line, StrokeKind::Middle);
+        }
+        if button.has_focus() {
+            p.circle_stroke(center, REMOVE / 2. + 1., line);
+        }
+    }
+    button.on_hover_text(label).clicked()
 }
 
 /// The chosen picture over the window, as large as fits.
