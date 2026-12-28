@@ -136,7 +136,7 @@ See [`docs/TESTING.md`](docs/TESTING.md) for the full strategy. In short:
 ```bash
 cargo test --workspace          # unit + integration + E2E
 cargo fmt --all                 # format
-cargo clippy --workspace --all-targets
+cargo clippy --workspace --all-targets  # slow; hosted CI runs it on every PR
 
 # Decode/render E2E need the RAW fixture (private release asset):
 scripts/fetch-sample.sh         # requires an authenticated `gh`
@@ -183,7 +183,7 @@ runs only on Linux, plus `clippy` on macOS before a release) — run
 scripts/ci/bootstrap-tools.sh                         # install pinned local CI tools
 scripts/ci-local.sh --pr-body-file .git/pr-body.md    # full CI parity (ends with a timing table)
 scripts/ci-local.sh --fast --pr-body-file .git/pr-body.md
-scripts/ci-local.sh lint gate --pr-body-file .git/pr-body.md
+scripts/ci-local.sh gate arch fmt --pr-body-file .git/pr-body.md
 scripts/ci-local.sh --list
 ```
 

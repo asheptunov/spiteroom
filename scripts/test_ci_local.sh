@@ -398,6 +398,14 @@ check_contains "lint denies warnings" "$r/test-calls.log" "cargo clippy --worksp
 printf 'body\n' >"$r/body.md"
 check "gate alone passes" 0 run_ci_command "$r" 'bash scripts/ci-local.sh --base main --pr-body-file body.md gate'
 check_not_contains "gate alone takes no claim" "$tmp/err" "[cpu]"
+check "fmt passes" 0 run_ci_command "$r" 'rm -f test-calls.log; bash scripts/ci-local.sh fmt'
+check_contains "fmt checks formatting" "$tmp/out" "cargo fmt"
+check_not_contains "fmt takes no claim" "$tmp/err" "[cpu]"
+if grep -q clippy "$r/test-calls.log" 2>/dev/null; then
+	failures+=("fmt ran clippy")
+fi
+check "fmt fails on bad formatting" 1 run_ci_command "$r" 'CARGO_FMT_STATUS=1 bash scripts/ci-local.sh fmt'
+check_contains "fmt failure summary" "$tmp/err" "FAILED jobs: fmt"
 check "gate with lint passes" 0 run_ci_command "$r" 'bash scripts/ci-local.sh --base main --pr-body-file body.md gate lint'
 check_contains "gate with lint claims" "$tmp/err" "[cpu]"
 

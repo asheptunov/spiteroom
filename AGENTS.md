@@ -183,18 +183,22 @@ run the heavy full suite when `docs/ci-status.md` is **ENABLED**:
   touching.
   ```bash
   cargo test -p <crate>
-  cargo clippy --workspace --all-targets
   cargo fmt --all --check
   ```
 - **Before opening or updating a PR (when hosted CI is ENABLED — current state):**
   run the fast local pre-push check instead of a full local CI pass:
   ```bash
-  scripts/ci-local.sh gate arch lint --base origin/main --pr-body-file .git/pr-body.md
+  scripts/ci-local.sh gate arch fmt --base origin/main --pr-body-file .git/pr-body.md
   ```
-  Plus `scripts/ci-local.sh parity` if you changed render/color code. **Do not
+  Plus `scripts/ci-local.sh parity` if you changed render/color code. Leave
+  clippy to hosted CI: it takes minutes here and rarely finds anything. The
+  exception is code that only compiles on Windows or macOS, such as
+  `#[cfg(windows)]`. Hosted lint runs on Linux and never sees it, so run
+  `scripts/ci-local.sh lint` on that platform. **Do not
   run a full `scripts/ci-local.sh` locally by default** when hosted CI is
-  ENABLED — pushing and letting GitHub Actions run `test`, `parity`, `bench`,
-  `transcripts`, and `deny` in parallel avoids saturating local CPU and disk.
+  ENABLED — pushing and letting GitHub Actions run `lint`, `test`, `parity`,
+  `bench`, `transcripts`, and `deny` in parallel avoids saturating local CPU and
+  disk.
 - **Full local CI (when hosted CI is TAG-ONLY/DISABLED, or for Windows/macOS debugging):**
   `scripts/ci/bootstrap-tools.sh` once, then
   `scripts/ci-local.sh --base origin/main --pr-body-file .git/pr-body.md`.
@@ -236,7 +240,7 @@ run that will never exist is the exact waste this rule prevents.
 - **ENABLED** (the current state): both hosted workflows (`CI` and `PR gate`)
   run automatically on every PR and must be green before merging — watch them
   with `gh pr checks <N> --watch`. Run the fast local pre-push check
-  (`gate arch lint` + targeted `cargo test -p <crate>`) before pushing instead
+  (`gate arch fmt` + targeted `cargo test -p <crate>`) before pushing instead
   of a full local `ci-local.sh`.
 - **TAG-ONLY or DISABLED:** no PR gets hosted runs, so the merge gate falls back
   to a green **full** `scripts/ci-local.sh --base origin/main --pr-body-file
