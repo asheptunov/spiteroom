@@ -26,15 +26,11 @@ store but have independent working trees, indexes, and branches.
   invocations in the lane, which no cross-lane coordination can reach. Runs
   through `scripts/ci-local.sh` instead get a slice from the global CPU
   semaphore (below), which overrides this via `CARGO_BUILD_JOBS`.
-- **The template repeats `rustc-wrapper = "sccache"`.** A lane's own
-  `.cargo/config.toml` shadows the repo-root one *entirely* — cargo does not
-  merge `[build]` tables across config files; the nearest file in the walk-up
-  wins outright. So a lane that only sets `target-dir` silently drops the root's
-  sccache wrapper and cold-builds every dependency from scratch. The template
-  must restate the wrapper in each lane so lanes get cache hits too. (This
-  matters only if you use sccache; see CONTRIBUTING.md's **Build cache**
-  section. If sccache isn't installed, drop the line — a missing wrapper binary
-  fails the build.)
+- **sccache is set once, in the main checkout.** Cargo merges config files from
+  parent folders key by key, so a lane under `.claude/worktrees/` inherits
+  `rustc-wrapper` and the `SCCACHE_*` settings that `scripts/setup-sccache.sh`
+  writes there. A worktree somewhere else does not. See CONTRIBUTING.md's
+  **Build cache** section.
 
 ## Create a lane
 
@@ -67,7 +63,7 @@ $target = "$($HOME -replace '\\','/')/.cache/rpe-target-$lane"
 git worktree add ".claude/worktrees/$lane" -b "feat/$lane"
 New-Item -ItemType Directory -Force ".claude/worktrees/$lane/.cargo"
 Set-Content ".claude/worktrees/$lane/.cargo/config.toml" `
-  "[build]`nrustc-wrapper = `"sccache`"`ntarget-dir = `"$target`"`njobs = 6"
+  "[build]`ntarget-dir = `"$target`"`njobs = 6"
 ```
 
 ```bash
@@ -77,7 +73,6 @@ git worktree add ".claude/worktrees/$lane" -b "feat/$lane"
 mkdir -p ".claude/worktrees/$lane/.cargo"
 cat > ".claude/worktrees/$lane/.cargo/config.toml" <<EOF
 [build]
-rustc-wrapper = "sccache"
 target-dir = "$HOME/.cache/rpe-target-$lane"
 jobs = 6
 EOF
