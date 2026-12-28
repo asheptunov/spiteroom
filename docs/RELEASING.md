@@ -338,7 +338,8 @@ graphics drivers (both machines draw in software), the Start Menu shortcut,
 uninstalling, or the in-app update.
 
 If a job failed because a download or a machine did, use **Re-run failed jobs**.
-It keeps the installers that were already built. If the app failed, fix `main`
+Do the same if a macOS job was cancelled after 15 minutes without starting:
+GitHub had no Mac free. A re-run keeps the installers that were already built. If the app failed, fix `main`
 and release a new patch version.
 
 ## Tag release checklist
