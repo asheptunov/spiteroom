@@ -5,7 +5,7 @@ description: Build, verify, and publish native Spiteroom installers to GitHub Re
 
 # Release Spiteroom
 
-Follow `docs/RELEASING.md`. Hosted tag builds produce a draft. When hosted builds are unavailable, create or join the draft from a detached worktree at the reviewed tag. Preserve published tags and assets. Verify both native installers before publishing.
+Follow `docs/RELEASING.md`. Hosted tag builds test both installers on Windows and macOS, then produce a draft. When hosted builds are unavailable, create or join the draft from a detached worktree at the reviewed tag, and smoke-test each installer by hand, because nothing else has. Preserve published tags and assets. Never publish an installer that neither the workflow nor a person has opened.
 
 ## macOS is arm64-only (read before building macOS)
 
@@ -159,7 +159,7 @@ gh release upload "v$version" --repo asheptunov/spiteroom \
 
 ## Mode: finalize
 
-Follow the tag release checklist in `docs/RELEASING.md` to verify checksums, smoke-test the Windows MSI and Apple Silicon DMG, publish the GitHub draft, and confirm public delivery.
+Follow the tag release checklist in `docs/RELEASING.md` from step 9: confirm the draft's assets and that both `Installer check` jobs passed, verify checksums, publish the GitHub draft, and confirm public delivery. The jobs replace the smoke test by hand only for installers the `Release` workflow built. For a draft made with `create` and `join`, smoke-test the Windows MSI and the Apple Silicon DMG as described under each build below.
 
 ## Build: Windows (MSI)
 

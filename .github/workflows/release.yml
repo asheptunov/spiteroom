@@ -63,6 +63,8 @@ jobs:
     name: Windows MSI
     runs-on: windows-2025
     needs: verify
+    outputs:
+      version: ${{ steps.version.outputs.version }}
     steps:
       - uses: actions/checkout@v7
       - name: Resolve release version
@@ -209,10 +211,198 @@ jobs:
           path: target/macos/*.dmg
           if-no-files-found: error
 
+  # Opens both installers the way a user upgrading would, because nobody here has
+  # a Mac to try the draft on. The draft is only created if this passes.
+  installer-check:
+    name: Installer check (${{ matrix.os }})
+    needs: [windows-msi, macos-dmg]
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-2025
+            artifact: spiteroom-windows-msi
+            suffix: x64.msi
+          - os: macos-15
+            artifact: spiteroom-macos-dmg
+            suffix: arm64.dmg
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    env:
+      NEW: ${{ needs.windows-msi.outputs.version }}
+      SUFFIX: ${{ matrix.suffix }}
+    steps:
+      # The highest published version below the new one, so that a manual run for
+      # a version that is already out also tests an upgrade.
+      - name: Download the previous published version
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          old="$(gh release list --repo "$GITHUB_REPOSITORY" --limit 1000 --exclude-drafts --exclude-pre-releases --json tagName --jq '
+            def parts: split(".") | map(tonumber);
+            [.[].tagName | select(test("^v[0-9]+\\.[0-9]+\\.[0-9]+$")) | ltrimstr("v") | select(parts < (env.NEW | parts))]
+            | max_by(parts) // empty')"
+          if [ -z "$old" ]; then echo "No published version below $NEW" >&2; exit 1; fi
+          echo "Upgrading from $old to $NEW"
+          echo "OLD=$old" >> "$GITHUB_ENV"
+          file="Spiteroom-$old-$SUFFIX"
+          gh release download "v$old" --repo "$GITHUB_REPOSITORY" --dir "$old" --pattern "$file" --pattern SHA256SUMS
+          cd "$old"
+          tr -d '\r' < SHA256SUMS | awk -v file="$file" '$2 == file {print; n++} END {exit n != 1}' > expected.sha256
+          if command -v sha256sum >/dev/null; then sha256sum -c expected.sha256; else shasum -a 256 -c expected.sha256; fi
+      # v8 fails if the download does not match the digest stored at upload.
+      - name: Download the new version from this run
+        uses: actions/download-artifact@v8
+        with:
+          name: ${{ matrix.artifact }}
+          path: ${{ needs.windows-msi.outputs.version }}
+          digest-mismatch: error
+      - name: Write the catalog probe
+        shell: bash
+        run: |
+          cat > catalog_probe.py <<'PY'
+          """Add a collection to a catalog, or check that it is still there."""
+          import sqlite3
+          import sys
+
+          action, path = sys.argv[1:]
+          db = sqlite3.connect(f"file:{path}?mode=rw", uri=True)
+          if action == "add":
+              db.execute("INSERT INTO collections(name) VALUES ('Installer check')")
+              db.commit()
+          count = db.execute("SELECT count(*) FROM collections WHERE name = 'Installer check'").fetchone()[0]
+          db.close()
+          if count != 1:
+              sys.exit(f"The catalog holds {count} copies of the collection saved before the upgrade")
+          PY
+      - name: Install and open both Windows versions in order
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          # The runner has no graphics driver, so the app needs software OpenGL.
+          & C:/msys64/usr/bin/bash.exe -lc 'pacman -Sy --noconfirm --needed mingw-w64-ucrt-x86_64-mesa'
+          if ($LASTEXITCODE -ne 0) { throw "Software OpenGL setup failed" }
+          $env:PATH = "C:/msys64/ucrt64/bin;" + $env:PATH
+          $env:GALLIUM_DRIVER = 'llvmpipe'
+          $python = (Get-Command python).Source
+          $catalog = "$env:LOCALAPPDATA/Spiteroom/catalog.rpedb"
+          $log = "$env:LOCALAPPDATA/Spiteroom/logs/app.log"
+          $settings = "$env:APPDATA/Spiteroom/kept.txt"
+          foreach ($version in $env:OLD, $env:NEW) {
+            $msi = (Resolve-Path "$version/Spiteroom-$version-$env:SUFFIX").Path
+            Get-FileHash $msi | Format-List
+            $setup = Start-Process msiexec -ArgumentList @('/i', ('"' + $msi + '"'), '/qn', '/norestart') -Wait -PassThru
+            if ($setup.ExitCode -ne 0) { throw "Installer returned $($setup.ExitCode)" }
+            $products = @(Get-ItemProperty 'HKLM:/Software/Microsoft/Windows/CurrentVersion/Uninstall/*' | Where-Object DisplayName -eq 'Spiteroom')
+            if ($products.Count -ne 1 -or $products[0].DisplayVersion -ne $version) { throw "Expected only $version to be installed, found: $($products.DisplayVersion)" }
+            Copy-Item C:/msys64/ucrt64/bin/opengl32.dll "$env:ProgramFiles/Spiteroom/opengl32.dll" -Force
+
+            $app = Start-Process "$env:ProgramFiles/Spiteroom/rpe-gui.exe" -PassThru
+            $deadline = (Get-Date).AddSeconds(60)
+            do {
+              Start-Sleep 1
+              $app.Refresh()
+              if ($app.HasExited) { throw "$version exited on launch with code $($app.ExitCode)" }
+            } until (($app.MainWindowTitle -like '*Spiteroom' -and $app.Responding) -or (Get-Date) -gt $deadline)
+            Start-Sleep 5 # catch a crash right after the window opens
+            $app.Refresh()
+            if ($app.HasExited) { throw "$version exited after opening with code $($app.ExitCode)" }
+            if ($app.MainWindowTitle -notlike '*Spiteroom' -or !$app.Responding) { throw "$version has no responding window: $($app.MainWindowTitle)" }
+            Write-Host "$version opens a responding window: $($app.MainWindowTitle)"
+            [void]$app.CloseMainWindow()
+            if (!$app.WaitForExit(15000)) { throw "$version does not close" }
+
+            Write-Host "Log of ${version}:"
+            Get-Content $log
+            if ($version -eq $env:OLD) {
+              & $python catalog_probe.py add $catalog
+              if ($LASTEXITCODE -ne 0) { throw "Cannot save a collection in the catalog of $version" }
+              New-Item -ItemType Directory -Force (Split-Path $settings) | Out-Null
+              Set-Content $settings 'user data'
+              Move-Item $log "$log.$version" # so that only the new version is judged
+            }
+          }
+          $lines = Get-Content $log
+          if (!(($lines -join "`n").Contains("version $env:NEW ($env:GITHUB_SHA)"))) { throw "The log does not name $env:NEW and $env:GITHUB_SHA" }
+          if ($lines -match 'ERROR|panic') { throw "The log reports an error" }
+          & $python catalog_probe.py check $catalog
+          if ($LASTEXITCODE -ne 0) { throw "The catalog did not survive the upgrade" }
+          if (!(Test-Path $settings)) { throw "The settings folder did not survive the upgrade" }
+      - name: Install and open both macOS versions in order
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = arm64
+          app=/Applications/Spiteroom.app
+          data="$HOME/Library/Application Support/Spiteroom"
+          log="$data/logs/app.log"
+          mount="$(mktemp -d)"
+          cat > open_and_close.swift <<'SWIFT'
+          import AppKit
+          import CoreGraphics
+          import Foundation
+
+          let path = "/Applications/Spiteroom.app"
+          func fail(_ message: String) -> Never {
+              print(message)
+              exit(1)
+          }
+          func wait(_ seconds: Double, until done: () -> Bool) {
+              let deadline = Date().addingTimeInterval(seconds)
+              while !done() && Date() < deadline { RunLoop.current.run(until: Date().addingTimeInterval(0.25)) }
+          }
+          func running() -> NSRunningApplication? {
+              NSWorkspace.shared.runningApplications.first { $0.bundleURL?.path == path && $0.isFinishedLaunching }
+          }
+          func windowIsVisible() -> Bool {
+              guard let app = running(),
+                    let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] else { return false }
+              return windows.contains { ($0[kCGWindowOwnerPID as String] as? Int32) == app.processIdentifier && ($0[kCGWindowLayer as String] as? Int) == 0 }
+          }
+          wait(60, until: windowIsVisible)
+          guard windowIsVisible() else { fail("No window opened") }
+          wait(5) { false } // catch a crash right after the window opens
+          guard windowIsVisible(), let app = running() else { fail("The window closed by itself") }
+          guard app.terminate() else { fail("The app refused to quit") }
+          wait(15) { app.isTerminated }
+          guard app.isTerminated else { fail("The app does not quit") }
+          SWIFT
+          for version in "$OLD" "$NEW"; do
+            dmg="$version/Spiteroom-$version-$SUFFIX"
+            shasum -a 256 "$dmg"
+            hdiutil verify -quiet "$dmg"
+            hdiutil attach "$dmg" -readonly -nobrowse -mountpoint "$mount"
+            test -L "$mount/Applications"
+            if [ -d "$app" ]; then mv "$app" "$RUNNER_TEMP/previous-Spiteroom.app"; fi
+            ditto "$mount/Spiteroom.app" "$app"
+            hdiutil detach "$mount"
+            codesign --verify --strict "$app"
+            test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app/Contents/Info.plist")" = "$version"
+
+            open "$app"
+            swift open_and_close.swift
+            echo "$version opens a window"
+
+            echo "Log of $version:"
+            cat "$log"
+            if [ "$version" = "$OLD" ]; then
+              python3 catalog_probe.py add "$data/catalog.rpedb"
+              mv "$log" "$log.$version" # so that only the new version is judged
+            fi
+          done
+          if ! grep -qF "version $NEW ($GITHUB_SHA)" "$log"; then echo "The log does not name $NEW and $GITHUB_SHA" >&2; exit 1; fi
+          if grep -E 'ERROR|panic' "$log"; then echo "The log reports an error" >&2; exit 1; fi
+          python3 catalog_probe.py check "$data/catalog.rpedb"
+
   publish:
     name: Publish GitHub Release
     runs-on: ubuntu-latest
-    needs: [windows-msi, macos-dmg]
+    needs: [windows-msi, macos-dmg, installer-check]
     if: github.event_name == 'push'
     steps:
       - uses: actions/checkout@v7
