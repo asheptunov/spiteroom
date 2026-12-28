@@ -70,16 +70,18 @@ has its own compatibility rule. An absent `process_version` means V1.
 If an explicit value is unsupported, loading the edit fails and the catalog
 rejects attempts to replace it through commit, history or snapshot restore.
 The table schema remains at 8. A catalog containing V2 edits requires
-reader format 9 (`MAX_READABLE_SCHEMA`) because older format 8 builds
-could silently drop an unfamiliar field when rewriting an edit.
+reader format 9 because older format 8 builds could silently drop an
+unfamiliar field when rewriting an edit. V2.2 edits require format 10
+(`MAX_READABLE_SCHEMA`), because 0.6.0 and 0.6.1 can't load them. Catalogs
+with only V2.0 and V2.1 edits stay at 9, so those versions can still open them.
 
-The first V2 save takes a pre-migration backup of the on-disk catalog,
+The first save that needs a higher format takes a pre-migration backup of the on-disk catalog,
 then advances `user_version` and the reader requirement in the same
 transaction as the new edit. Failure leaves both the old version and
-the old settings intact. Reverting an edit keeps format 9 because history,
+the old settings intact. Reverting an edit keeps the format because history,
 copies or snapshots may still contain V2. Opening a V1 catalog alone
-does not advance it to 9. In-memory catalogs skip the file backup.
-Both formats need their first public reader recorded in `compatibility.rs`
+does not advance it. In-memory catalogs skip the file backup.
+All formats need their first public reader recorded in `compatibility.rs`
 before a tagged build. Close older applications before opting in, since
 the version check runs when a catalog opens.
 
@@ -213,8 +215,9 @@ In 0.5.0 and 0.6.0, avoid `catalog restore` without a new `--catalog` path: it
 replaces a catalog that the older version can't read, setting the newer one
 aside under a `.corrupt-` name. Later versions refuse and require `--force`.
 
-The first V2 edit moves a catalog to format 9 and takes another
-`premigration` backup. That backup needs a version that reads format 8.
+The first V2 edit moves a catalog to format 9, or to 10 for V2.2, and takes
+another `premigration` backup. That backup needs a version that reads the format
+the catalog had before.
 
 `scripts/upgrade-rehearsal/` rehearses this against a 0.5.0 catalog.
 

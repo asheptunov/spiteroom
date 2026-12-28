@@ -6,8 +6,8 @@ mod light_ranges;
 mod light_step;
 
 use super::{
-    is_cancelled, radius, stronger::Pair, AtomicBool, Calibration, ColorFilter, DenoiseApply,
-    DenoisePlanes, SCALE,
+    color_levels, is_cancelled, radius, stronger::Pair, AtomicBool, Calibration, ColorFilter,
+    DenoiseApply, DenoisePlanes, SCALE,
 };
 use crate::{DevelopSettings, ProcessVersion};
 use rayon::prelude::*;
@@ -25,6 +25,7 @@ pub(crate) struct Tuning {
     pub detail: f32,
     pub smoothness: f32,
     pub filter: ColorFilter,
+    pub areas: color_levels::Limit,
     limit_edge_tint: bool,
     smooth_edge_support: bool,
     protect_fringes: bool,
@@ -46,6 +47,7 @@ impl Tuning {
             variance: (-2. * normalize(settings.color_detail)).exp2(),
             detail: normalize(settings.color_detail),
             smoothness: normalize(settings.color_smoothness),
+            areas: color_levels::Limit::new(settings),
             limit_edge_tint: settings.limit_edge_tint,
             smooth_edge_support: settings.smooth_edge_support,
             filter: ColorFilter {

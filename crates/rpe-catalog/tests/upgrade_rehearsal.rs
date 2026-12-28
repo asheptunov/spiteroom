@@ -1,5 +1,5 @@
 //! Upgrade, rollback and refusal rehearsal (#525): a 0.5.0 catalog (schema 7)
-//! moves to the current format, then to format 9 on the first V2 save.
+//! moves to the current format, then to format 9 or 10 on the first V2 save.
 //! Interruptions inside the upgrade are covered by the crate's
 //! `migration_tests`, which can stop it between steps.
 
@@ -9,10 +9,10 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use rpe_catalog::{
-    collections, list_backups, management, restore_backup, BackupReason, Catalog, CatalogError,
-    MAX_READABLE_SCHEMA, SCHEMA_VERSION,
+    collections, compatibility, list_backups, management, restore_backup, BackupReason, Catalog,
+    CatalogError, MAX_READABLE_SCHEMA, SCHEMA_VERSION,
 };
-use rpe_core::ProcessVersion;
+use rpe_core::{ProcessVersion, V2Minor};
 use rusqlite::{types::Value, Connection, OpenFlags};
 
 type Dump = BTreeMap<String, Vec<Vec<Value>>>;
@@ -226,7 +226,7 @@ fn the_first_v2_save_needs_a_backup_and_moves_to_format_9_once() {
     };
     let upgrade_backup = premigration().remove(0);
     v2_edit(&catalog).unwrap();
-    assert_eq!(version(&path), MAX_READABLE_SCHEMA);
+    assert_eq!(version(&path), 9);
     let backups = premigration();
     assert_eq!(backups.len(), 2);
     assert_eq!(backups[1], upgrade_backup, "the 0.5.0 backup stays");
@@ -242,6 +242,56 @@ fn the_first_v2_save_needs_a_backup_and_moves_to_format_9_once() {
         catalog.get(1).unwrap().unwrap().develop.process_version,
         ProcessVersion::V2
     );
+}
+
+/// 0.6.1 keeps opening a catalog until an edit needs a newer version.
+#[test]
+fn only_a_v2_2_save_moves_format_9_to_10() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("catalog.rpedb");
+    build_v7(&path);
+    let mut catalog = Catalog::open(&path).unwrap();
+    v2_edit(&catalog).unwrap();
+    let requirement = || {
+        Connection::open(&path)
+            .unwrap()
+            .query_row(
+                "SELECT schema_version,minimum_version FROM catalog_compatibility",
+                [],
+                |r| Ok((r.get::<_, i32>(0)?, r.get::<_, Option<String>>(1)?)),
+            )
+            .unwrap()
+    };
+    let format_9 = (9, Some("0.6.0".to_string()));
+    for minor in [V2Minor::V2_1, V2Minor::V2_0] {
+        let mut edit = catalog.get(1).unwrap().unwrap().develop;
+        edit.v2_minor = minor;
+        catalog.update_develop(1, &edit).unwrap();
+        drop(catalog);
+        catalog = Catalog::open(&path).unwrap();
+        assert_eq!((version(&path), requirement()), (9, format_9.clone()));
+    }
+    // Switching another photo to V2 would raise it, but this one is not new to V2.
+    assert!(compatibility::needs_process_upgrade(&catalog).unwrap());
+    assert!(compatibility::has_stored_v2(&catalog).unwrap());
+
+    let before = dump(&path);
+    let mut edit = catalog.get(1).unwrap().unwrap().develop;
+    edit.v2_minor = V2Minor::V2_2;
+    catalog.update_develop(1, &edit).unwrap();
+    assert_eq!(version(&path), MAX_READABLE_SCHEMA);
+    assert!(!compatibility::needs_process_upgrade(&catalog).unwrap());
+    let backup = list_backups(&path).unwrap().remove(0);
+    assert_eq!(backup.reason, BackupReason::PreMigration);
+    assert_eq!(version(&backup.path), 9);
+    assert_eq!(dump(&backup.path), before);
+
+    // An older edit afterwards, or opening the catalog again, never lowers it.
+    v2_edit(&catalog).unwrap();
+    drop(catalog);
+    drop(Catalog::open(&path).unwrap());
+    assert_eq!(version(&path), MAX_READABLE_SCHEMA);
+    assert_eq!(requirement().0, MAX_READABLE_SCHEMA);
 }
 
 fn files(dir: &Path) -> BTreeMap<PathBuf, Vec<u8>> {

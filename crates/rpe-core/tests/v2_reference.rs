@@ -26,7 +26,7 @@ fn released_edits_keep_their_pixels() {
         .filter(|path| path.is_dir())
         .collect();
     versions.sort();
-    for version in ["2.0", "2.1"] {
+    for version in ["2.0", "2.1", "2.2"] {
         assert!(
             versions.iter().any(|dir| dir.ends_with(version)),
             "the V2 {version} references are missing"
