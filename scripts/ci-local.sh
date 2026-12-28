@@ -11,6 +11,7 @@
 #   --solo        raise per-run CPU cap (RPE_CPU_MAX_SLICE=8) for faster runs on an idle PC
 #   --coverage    collect LLVM coverage + diff-cover (>= 80%) in the test job (off by default)
 #   --keep-going  continue running remaining jobs after a job fails (fail-fast is the default)
+#                 (before a push, "gate arch fmt" is enough while hosted CI is on)
 #   --list        print all selectable job names and exit
 #   --base REF    compare branch/ref for changed files and diff coverage [default: main]
 #   JOB ...       run only the named jobs, in the given order
@@ -45,7 +46,7 @@ cd "$repo_root"
 source "$repo_root/scripts/ci/lib.sh"
 orig_args=("$@")
 
-ALL_JOBS=(gate arch lint deny quick-test test parity bench transcripts)
+ALL_JOBS=(gate arch fmt lint deny quick-test test parity bench transcripts)
 FULL_JOBS=(gate arch lint deny test parity bench transcripts)
 FAST_JOBS=(gate arch lint deny quick-test transcripts)
 base_ref="$(default_base_ref)"
@@ -74,7 +75,7 @@ while [[ $# -gt 0 ]]; do
 	--pr-body-file) [[ $# -ge 2 && -n "$2" ]] || { echo "--pr-body-file requires a path" >&2; exit 2; }; pr_body_file="$2"; shift 2 ;;
 	--pr-title) [[ $# -ge 2 && -n "$2" ]] || { echo "--pr-title requires a title" >&2; exit 2; }; pr_title="$2"; shift 2 ;;
 	-h | --help) usage; exit 0 ;;
-	lint | arch | quick-test | test | parity | bench | transcripts | deny | gate) jobs+=("$1"); shift ;;
+	fmt | lint | arch | quick-test | test | parity | bench | transcripts | deny | gate) jobs+=("$1"); shift ;;
 	*) echo "unknown argument: $1" >&2; echo "run '$0 --list' for job names, '$0 --help' for usage" >&2; exit 2 ;;
 	esac
 done
@@ -85,11 +86,13 @@ done
 # fast and side-effect-free. Pass the original argv (before the parsing loop
 # above shifted it away) so a Darwin/Linux re-exec replays the same invocation.
 #
-# A gate-only run, which the pre-push hook starts on every push, compiles
-# nothing. It skips this, the disk check and the CPU claim: on a busy machine
-# the small programs those start took minutes.
-builds=1
-[[ "${jobs[*]}" != gate ]] || builds=0
+# The gate, which the pre-push hook runs on every push, and fmt compile nothing.
+# A run of only those skips this, the disk check and the CPU claim: on a busy
+# machine the small programs those start took minutes.
+builds=0
+for job in "${jobs[@]}"; do
+	case "$job" in gate | fmt) ;; *) builds=1 ;; esac
+done
 ((builds == 0)) || rpe_throttle ${orig_args[@]+"${orig_args[@]}"}
 
 # Collect per-job and per-step wall-clock durations across child job scripts.
