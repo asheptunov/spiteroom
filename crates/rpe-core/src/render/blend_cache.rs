@@ -1,19 +1,32 @@
-//! Reuse the strongest local filter while only the blend fraction changes.
+//! Reuse filtered camera samples while the downstream edit or mask blend changes.
 //! This belongs to one immutable working head. No cross-crop reuse.
 use super::{
-    demosaic, is_cancelled, AtomicBool, Calibration, DecodedRaw, DevelopSettings, ManualNr,
-    WorkingImage,
+    demosaic, denoise, is_cancelled, noise_model, preview_nr, smooth_low_bit_edges, AtomicBool,
+    Calibration, DecodedRaw, DevelopSettings, Frame, ManualNr, ProcessVersion, WorkingImage,
 };
 use rayon::prelude::*;
 use std::mem::size_of;
 use std::sync::{Arc, Mutex};
 
 type Pixels = Arc<Vec<[f32; 3]>>;
-#[derive(Default)]
-pub(super) struct Cache(Mutex<Option<(Key, Pixels)>>);
 
-// Local 100 has fixed Detail, Contrast and Smoothness. Global amounts,
-// masks, tone and color edits are applied separately from these samples.
+struct Entry {
+    key: Key,
+    pixels: Pixels,
+}
+
+#[derive(Default)]
+pub(super) struct Cache(Mutex<Option<Box<Entry>>>);
+
+// Local 100 has fixed Detail, Contrast and Smoothness. A global pass also
+// needs the exact slider values and the sensor measurements read at render time.
+#[derive(PartialEq)]
+struct Global {
+    sliders: [u32; 6],
+    edge_step: Option<u32>,
+    noise: Option<denoise::NoiseModel>,
+}
+
 #[derive(PartialEq)]
 struct Key {
     cfa: (usize, usize),
@@ -23,6 +36,7 @@ struct Key {
     calibration: [u32; 3],
     minor: crate::V2Minor,
     flags: [bool; 12],
+    global: Option<Global>,
 }
 impl Key {
     fn new(raw: &DecodedRaw, s: &DevelopSettings, calib: &Calibration) -> Self {
@@ -38,6 +52,7 @@ impl Key {
             ]
             .map(f32::to_bits),
             minor: s.v2_minor,
+            global: None,
             flags: [
                 s.signed_luminance,
                 s.smooth_mottling,
@@ -54,6 +69,80 @@ impl Key {
             ],
         }
     }
+}
+
+// One RGB result up to 48 MiB, large enough for 2160×1440 Fit or a
+// 1920×1080 viewport with overscan and filter padding. Smaller Fit heads
+// already retain the pyramid. Never copy a whole native frame for export.
+const MAX_PIXELS: usize = 48 * 1024 * 1024 / size_of::<[f32; 3]>();
+
+fn fits(pixels: usize, downsample: usize, whole: bool) -> bool {
+    if downsample == 1 {
+        !whole && pixels <= MAX_PIXELS
+    } else {
+        pixels > preview_nr::Cache::MAX_PYRAMID_PIXELS && pixels <= MAX_PIXELS
+    }
+}
+
+pub(super) fn global<'a>(
+    head: &'a WorkingImage,
+    raw: &DecodedRaw,
+    s: &DevelopSettings,
+    calib: &Calibration,
+    cancel: Option<&AtomicBool>,
+) -> Option<Option<ManualNr<'a>>> {
+    if s.process_version != ProcessVersion::V2
+        || crate::develop::uses_v2_0(s)
+        || s.ai_denoise.requested()
+        || !fits(
+            head.cam.len(),
+            head.downsample,
+            (head.width, head.height) == head.full_dims,
+        )
+        || (denoise::effective_color_amount(s.color_nr) == 0.
+            && denoise::effective_luma_amount(s.luma_nr) == 0.)
+    {
+        return ManualNr::prepare(head, raw, s, calib, None, cancel);
+    }
+    if is_cancelled(cancel) {
+        return None;
+    }
+    cache_global(head, raw, s, calib, cancel)
+}
+
+fn cache_global<'a>(
+    head: &'a WorkingImage,
+    raw: &DecodedRaw,
+    s: &DevelopSettings,
+    calib: &Calibration,
+    cancel: Option<&AtomicBool>,
+) -> Option<Option<ManualNr<'a>>> {
+    let mut key = Key::new(raw, s, calib);
+    key.global = Some(Global {
+        sliders: [
+            s.color_nr,
+            s.color_detail,
+            s.color_smoothness,
+            s.luma_nr,
+            s.luma_detail,
+            s.luma_contrast,
+        ]
+        .map(f32::to_bits),
+        edge_step: (head.downsample == 1 && smooth_low_bit_edges(s, raw)).then(|| {
+            Frame::new(raw)
+                .inv_range
+                .into_iter()
+                .fold(0., f32::max)
+                .to_bits()
+        }),
+        // Native noise measurements live in the immutable head itself.
+        noise: (head.downsample > 1).then(|| noise_model(raw, &Frame::new(raw))),
+    });
+    head.preview_filter
+        .filtered
+        .get_or_build(head, key, cancel, || {
+            ManualNr::prepare(head, raw, s, calib, None, cancel)
+        })
 }
 
 impl Cache {
@@ -78,11 +167,23 @@ impl Cache {
         if is_cancelled(cancel) {
             return None;
         }
-        let key = Key::new(raw, settings, calib);
+        self.get_or_build(head, Key::new(raw, settings, calib), cancel, run)
+    }
+
+    fn get_or_build<'a>(
+        &self,
+        head: &'a WorkingImage,
+        key: Key,
+        cancel: Option<&AtomicBool>,
+        run: impl FnOnce() -> Option<Option<ManualNr<'a>>>,
+    ) -> Option<Option<ManualNr<'a>>> {
         {
             let slot = self.0.lock().unwrap_or_else(|e| e.into_inner());
-            if let Some((_, pixels)) = slot.as_ref().filter(|(k, _)| *k == key) {
-                return Some(Some(ManualNr::Blend(Arc::clone(pixels))));
+            if is_cancelled(cancel) {
+                return None;
+            }
+            if let Some(hit) = slot.as_deref().filter(|e| e.key == key) {
+                return Some(Some(ManualNr::Blend(Arc::clone(&hit.pixels))));
             }
         }
         let Some(pass) = run()? else {
@@ -101,11 +202,18 @@ impl Cache {
                 }
                 Some(())
             })?;
+        let mut slot = self.0.lock().unwrap_or_else(|e| e.into_inner());
         if is_cancelled(cancel) {
             return None;
         }
+        if let Some(hit) = slot.as_deref().filter(|e| e.key == key) {
+            return Some(Some(ManualNr::Blend(Arc::clone(&hit.pixels))));
+        }
         let pixels = Arc::new(values);
-        *self.0.lock().unwrap_or_else(|e| e.into_inner()) = Some((key, Arc::clone(&pixels)));
+        *slot = Some(Box::new(Entry {
+            key,
+            pixels: Arc::clone(&pixels),
+        }));
         Some(Some(ManualNr::Blend(pixels)))
     }
 }
@@ -151,6 +259,10 @@ impl<'a> Source<'a> {
         Some(self.full.clone())
     }
 }
+
+#[cfg(test)]
+#[path = "blend_cache_global_tests.rs"]
+mod global_tests;
 
 #[cfg(test)]
 mod tests {
