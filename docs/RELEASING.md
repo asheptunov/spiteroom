@@ -295,10 +295,13 @@ of accumulating duplicate Installed apps entries.
 
 ## Dry-run packaging
 
-Use the release workflow's manual dispatch before the first real tag release:
+Use the release workflow's manual dispatch to build and test installers without
+releasing them:
 
 1. Open the `Release` workflow in GitHub Actions.
-2. Run it with a SemVer version such as `0.1.0`; manual runs build artifacts
+2. Run it with the workspace version in `Cargo.toml`, such as `0.6.1`; any other
+   version is rejected. A version that is already published works too, and is
+   tested as an upgrade from the one before it. Manual runs build artifacts
    without publishing a GitHub Release (the `publish` job is skipped).
 3. Confirm both the `spiteroom-windows-msi` and
    `spiteroom-macos-dmg` artifacts are produced, and that both
@@ -319,7 +322,8 @@ waits for both jobs, so if one fails there is no draft. Each job:
 
 1. Finds the highest published version below the new one, downloads its installer
    and checks it against that release's `SHA256SUMS`. Drafts and prereleases
-   don't count.
+   don't count. The job fails if no lower version is published, which only
+   applies to 0.1.0, the first release.
 2. Installs and opens that version, then saves a collection in its catalog.
 3. Installs the new version over it and opens that.
 4. Fails if a window doesn't open or closes by itself, if the new version's log
@@ -374,13 +378,16 @@ and release a new patch version.
 8. Watch the `Release` workflow.
 9. Confirm the draft GitHub Release contains both the Windows MSI and the macOS DMG
    plus the changelog notes.
-10. Confirm that both `Installer check` jobs of that run passed, and read the app
-    logs they print for warnings. They replace the first launch by hand on both
-    systems; [Installer check](#installer-check) lists what they don't cover. Open
-    the draft's installer yourself if the release changes one of those things. If
-    the installers were not built by the `Release` workflow, nothing has tested
-    them: install and open both by hand.
-11. Download all draft assets into an empty directory and verify both installer digests against `SHA256SUMS`. Then publish the reviewed draft with `gh release edit vX.Y.Z --draft=false --latest`.
+10. Confirm that both `Installer check` jobs of that run passed, and look for `WARN`
+    lines in the app logs they print. A `WARN` doesn't fail the job. Don't publish
+    until you know what caused it, unless the previous version logs it too. The
+    jobs replace installing, opening and upgrading
+    by hand on both systems. If the release changes signing, graphics startup, the
+    Start Menu shortcut, uninstalling or the in-app update, try that part of the
+    draft by hand, because [the jobs don't cover it](#installer-check). If the
+    installers were not built by the `Release` workflow, nothing has tested them:
+    install and open both by hand.
+11. Download all draft assets, which include `SHA256SUMS`, into an empty directory and run `sha256sum -c SHA256SUMS` there (`shasum -a 256 -c SHA256SUMS` on macOS). Both installers must say `OK`. Then publish the reviewed draft with `gh release edit vX.Y.Z --draft=false --latest`.
 12. Check the anonymous GitHub latest-release endpoint, both website download links, and the app update check.
 
 ## Rollback
