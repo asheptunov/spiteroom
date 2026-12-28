@@ -286,6 +286,15 @@ impl Pass {
         }))
     }
 
+    /// Strength of a mask's Dehaze relative to the global slider.
+    #[inline]
+    fn local_gain(&self) -> f32 {
+        match self.model {
+            Model::Display { .. } => 1.,
+            Model::Scatter(_) => 1.2,
+        }
+    }
+
     #[inline]
     pub(super) fn sample(&self, x: usize, y: usize, delta: f32) -> Sample<'_> {
         Sample {
@@ -294,7 +303,7 @@ impl Pass {
                 (self.origin.0 + x as f32 + 0.5) * self.scale[0],
                 (self.origin.1 + y as f32 + 0.5) * self.scale[1],
             ],
-            amount: (self.global + delta).clamp(-100., 100.),
+            amount: (self.global + delta * self.local_gain()).clamp(-100., 100.),
         }
     }
 }

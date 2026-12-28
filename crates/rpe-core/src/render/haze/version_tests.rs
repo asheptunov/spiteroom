@@ -72,7 +72,7 @@ fn only_a_2_2_edit_uses_the_new_dehaze() {
 }
 
 #[test]
-fn a_mask_matches_the_global_slider_and_leaves_the_rest_untouched() {
+fn a_mask_is_a_fifth_stronger_than_the_slider_and_leaves_the_rest_untouched() {
     let cpu = CpuRenderer::default();
     let raw = photo();
     let head = cpu
@@ -80,18 +80,19 @@ fn a_mask_matches_the_global_slider_and_leaves_the_rest_untouched() {
         .unwrap();
     let render = |edit: &DevelopSettings| cpu.render_working(&head, &raw, edit, None).unwrap();
     let before = render(&edits(0.));
-    for amount in [-60., 60.] {
+    // A local 50 equals a global 60, and a local 90 already reaches the limit.
+    for (amount, mask) in [(-60., -50.), (60., 50.), (-100., -90.)] {
         let global = render(&edits(amount));
         assert_ne!(global, before);
         let mut local = edits(0.);
-        local.masks.push(right_half(amount));
+        local.masks.push(right_half(mask));
         let scoped = render(&local);
         for (i, pixel) in scoped.rgba.chunks_exact(4).enumerate() {
             let expected = if i % 264 < 132 { &before } else { &global };
             assert_eq!(pixel, &expected.rgba[i * 4..i * 4 + 4]);
         }
         // Opposite global and local amounts cancel inside the mask.
-        local.dehaze = -amount;
+        local.dehaze = mask * -1.2;
         let cancelled = render(&local);
         for y in 0..180 {
             let row = 4 * (264 * y + 132)..4 * (264 * y + 264);

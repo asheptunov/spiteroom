@@ -9,7 +9,7 @@ pub(super) type Rgb = [f32; 3];
 /// would otherwise make the haze much brighter than any real one.
 const WHITE: f32 = 1.4;
 /// Haze depth at -100 where the darkest channel is as bright as the haze.
-const DEPTH: f32 = 4.8;
+const DEPTH: f32 = 4.9;
 /// Photos with a wide range of brightness get deeper haze.
 const RANGE_GAIN: f32 = 0.19;
 /// Depth that +100 clears, for the same map value, and its limit.
@@ -32,6 +32,14 @@ fn decay(t: f32) -> f32 {
         v *= v;
     }
     v
+}
+
+/// Share of the full haze depth at a negative slider amount from 0 to 1. It
+/// grows as `exp(2 * amount)`, so -50 adds about a quarter of the depth.
+#[inline]
+fn share(strength: f32) -> f32 {
+    const FULL: f32 = 6.389_056; // exp(2) - 1
+    (1. / decay(2. * strength) - 1.) * (1. / FULL)
 }
 
 /// The darkest value among each cell and its neighbors. This removes thin
@@ -182,9 +190,7 @@ impl Scatter {
         let map = (slope * light.sqrt() + offset).clamp(0., 1.5);
         let map = map * map;
         if amount < 0. {
-            // The slider's power of 1.75, without `powf`.
-            let root = strength.sqrt();
-            let haze = 1. - decay(self.depth * map * strength * root * root.sqrt());
+            let haze = 1. - decay(self.depth * map * share(strength));
             return std::array::from_fn(|i| rgb[i] + haze * (self.color[i] - rgb[i]));
         }
         let gain = 1. / decay(strength * (CLEAR * map).min(MAX_CLEAR)) - 1.;

@@ -96,8 +96,9 @@ Both happen in linear light before the tone curve, and nothing follows after
 it. Near-black areas therefore stay dark. The Exposure slider scales the haze
 like the rest of the photo and does not change its strength.
 
-A mask adds its amount to the global slider at each pixel. Both use the same
-haze color and map, measured on the whole photo.
+A mask adds 1.2 times its amount to the global slider at each pixel, up to a
+total of 100. A mask at -50 therefore matches the global slider at -60. Both
+use the same haze color and map, measured on the whole photo.
 
 The constants were fitted on 19 photos to renders of Lightroom's engine. The
 11 holdout photos of the local corpus were not used for the final fit.
