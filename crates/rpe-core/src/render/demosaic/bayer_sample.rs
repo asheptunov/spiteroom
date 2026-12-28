@@ -43,16 +43,22 @@ pub(super) struct Pixel {
 /// The outer `REACH` pixels of `pixels` only serve as neighbors.
 pub(super) fn restore(pixels: &mut [Pixel], width: usize, gains: [f32; 3]) {
     let height = pixels.len() / width;
-    let mut terms = vec![Terms::default(); pixels.len()];
+    // Only seven consecutive rows contribute. Read gap and noise ahead of
+    // the correction, which writes only color. Re-sum in sensor order to
+    // keep crops and full frames bit-identical across ring wraps.
+    const ROWS: usize = 2 * REACH - 1;
+    let mut terms = vec![Terms::default(); ROWS * width];
+    let mut columns = vec![Terms::default(); width];
     for y in 1..height - 1 {
-        for x in 1..width - 1 {
+        let line = &mut terms[y % ROWS * width..][..width];
+        for (x, term) in line.iter_mut().enumerate().take(width - 1).skip(1) {
             let i = y * width + x;
             let p = &pixels[i];
             if p.own != 1 {
                 let pair = |a: usize, b: usize| 0.5 * (pixels[a].gap + pixels[b].gap);
                 let falling = pair(i - width - 1, i + width + 1);
                 let rising = pair(i - width + 1, i + width - 1);
-                terms[i] = [
+                *term = [
                     p.gap * p.gap,
                     p.noise,
                     p.gap * falling,
@@ -61,19 +67,23 @@ pub(super) fn restore(pixels: &mut [Pixel], width: usize, gains: [f32; 3]) {
                     rising * rising,
                     falling * rising,
                 ];
+            } else {
+                *term = Terms::default();
             }
         }
-    }
-    let mut columns = vec![Terms::default(); width];
-    for y in REACH..height - REACH {
+        if y < ROWS {
+            continue;
+        }
         columns.fill(Terms::default());
-        for line in terms[(y + 1 - REACH) * width..(y + REACH) * width].chunks(width) {
+        for row in y + 1 - ROWS..=y {
+            let line = &terms[row % ROWS * width..][..width];
             for (sum, t) in columns.iter_mut().zip(line) {
                 for (s, v) in sum.iter_mut().zip(t) {
                     *s += v;
                 }
             }
         }
+        let y = y + 1 - REACH;
         for x in REACH..width - REACH {
             let p = &mut pixels[y * width + x];
             if p.own == 1 {
