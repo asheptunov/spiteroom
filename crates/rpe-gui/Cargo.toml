@@ -61,6 +61,8 @@ rpe-touchpad.workspace = true
 rustix = { version = "1", features = ["fs"] }
 
 [dev-dependencies]
+# Headless wgpu exposure probe, using the same executor as eframe.
+pollster = "0.4"
 moxcms.workspace = true
 # Headless egui UI testing: drives real pointer/keyboard input through the actual
 # widgets so interaction regressions (e.g. Shift fine-adjust) are caught in CI.

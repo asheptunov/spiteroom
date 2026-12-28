@@ -74,6 +74,7 @@ fn smooth_low_bit_edges(settings: &DevelopSettings, raw: &DecodedRaw) -> bool {
         && (1..=4096).contains(&raw.metadata.white_level)
 }
 
+pub mod exposure_preview;
 mod haze;
 pub mod highlight_recovery;
 mod linear;
