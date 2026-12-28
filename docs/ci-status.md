@@ -17,7 +17,7 @@ on every pull request (and `ci.yml` on pushes to `main`), in addition to
 All hosted checks must be green before merging (`gh pr checks <N> --watch`).
 **Do not run a full `scripts/ci-local.sh` locally before pushing** unless you
 are debugging a Windows/macOS-specific issue or hosted CI is unavailable — run
-the fast local pre-push check (`scripts/ci-local.sh gate arch lint --base
+the fast local pre-push check (`scripts/ci-local.sh gate arch fmt --base
 origin/main --pr-body-file .git/pr-body.md` plus targeted `cargo test -p
 <crate>`), then push and let hosted CI run the full suite in parallel off your
 machine.
@@ -29,14 +29,15 @@ While status is **ENABLED**, hosted GitHub Actions is the merge gate:
 
 ```bash
 cargo test -p <crate>                                                  # inner loop
-scripts/ci-local.sh gate arch lint --base origin/main --pr-body-file .git/pr-body.md
+scripts/ci-local.sh gate arch fmt --base origin/main --pr-body-file .git/pr-body.md
 ```
 
 Then push, open/update the PR, and watch hosted checks (`gh pr checks <N>
 --watch`). Run `scripts/ci-local.sh parity` locally before pushing if you
-changed render/color code. Full local `scripts/ci-local.sh` remains available
-for offline work, Windows/macOS-specific verification, or if hosted CI goes
-down.
+changed render/color code, and `scripts/ci-local.sh lint` if you changed code
+that only compiles on Windows or macOS, which hosted lint never sees. Full local
+`scripts/ci-local.sh` remains available for offline work, Windows/macOS-specific
+verification, or if hosted CI goes down.
 
 While status is **TAG-ONLY** or **DISABLED**, the merge gate falls back to a
 green **full** local CI run:
