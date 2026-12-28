@@ -4,10 +4,13 @@
 Reads lr-tracker.toml from the private reference folder. Each ask names a
 measure, a target range and crops. Prints one row per ask and crop and exits
 with 1 while any target is missed. Output is safe to post: it has no filenames
-or positions. Needs Python 3.11+, numpy, Pillow and scipy.
+or positions. Needs Python 3.11+, numpy, Pillow and scipy, and rawpy for the
+`sensor-color` measure.
 
 Renders are read as OURS/<photo>_<case>.png and references as
 SET/Exports/<case>/<photo>.jpg. Both must have the same size and alignment.
+`sensor-color` compares with the photo itself, SET/RAW*/<photo>.*, instead. It
+also needs OURS/<photo>_<case>_plain.png, the render with Color at 0.
 """
 import argparse
 from concurrent.futures import ProcessPoolExecutor
@@ -18,6 +21,8 @@ import tomllib
 import numpy as np
 from PIL import Image
 from scipy import ndimage as nd
+
+import sensor_color
 
 PAD = 16
 Image.MAX_IMAGE_PIXELS = None
@@ -260,13 +265,19 @@ def crop(path, box):
 
 
 def score_photo(job):
-    ours, ref, checks = job
+    ours, ref, raw, checks = job
     rows = []
+    samples = None
     for ask, name, box, measure, target in checks:
-        (a, size), (b, expected) = crop(ours, box), crop(ref, box)
-        if size != expected:
-            raise ValueError(f"{ask}: render and reference sizes differ")
-        value = MEASURES[measure](a, b)
+        if measure == "sensor-color":
+            samples = samples or sensor_color.load_raw(raw)
+            with Image.open(ours) as image, Image.open(ours.with_stem(f"{ours.stem}_plain")) as plain:
+                value = float(np.hypot(*sensor_color.color_shifts(samples, box, plain, [image])[0]))
+        else:
+            (a, size), (b, expected) = crop(ours, box), crop(ref, box)
+            if size != expected:
+                raise ValueError(f"{ask}: render and reference sizes differ")
+            value = MEASURES[measure](a, b)
         rows.append((ask, name, measure, value, target, target[0] <= value <= target[1]))
     return rows
 
@@ -280,7 +291,8 @@ def jobs(tracker, root, ours):
             key = (check["photo"], check["case"])
             grouped.setdefault(key, []).append(
                 (ask, check["name"], check["crop"], check["measure"], check["target"]))
-    return [(ours / f"{p}_{c}.png", root / "Exports" / c / f"{p}.jpg", checks)
+    return [(ours / f"{p}_{c}.png", root / "Exports" / c / f"{p}.jpg",
+             next(root.glob(f"RAW*/{p}.*"), None), checks)
             for (p, c), checks in grouped.items()]
 
 

@@ -216,6 +216,12 @@ Three more watch real color. `color-lost` is the share of clearly colored pixels
 their surroundings, `patch-color` compares the color of a small patch, and `color-edge` tells whether
 color runs across edges.
 
+`sensor-color` doesn't use Lightroom at all, because Lightroom lets color run across faint edges too. It
+averages the RAW samples around a spot and tells how far the render's color is from them, in CIELAB
+a\*/b\* units. It needs `rawpy` and a second render with Color noise reduction at 0, saved as
+`RENDERS/<photo>_<case>_plain.png`. To check any spot directly, run
+`python scripts/sensor_color.py RAW X0,Y0,X1,Y1 PLAIN RENDER...`.
+
 The script exits with 1 while any target is missed. The table has no filenames or positions, so it can be posted.
 To turn a review screenshot into a crop, run `scripts/locate_screenshot.py`. It also finds spots drawn
 in a marker color. See `--help` for options. Keep its output private, because it lists filenames.
