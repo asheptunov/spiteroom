@@ -1,6 +1,9 @@
 //! Measure how dark the darkest part of a photo is, for Camera tone (#715).
 use super::{roi, DecodedRaw, Frame};
-use crate::{color::WorkingSpace, dcp::CameraTransform};
+use crate::calibration::MonotoneSpline;
+use crate::color::WorkingSpace;
+use crate::dcp::{CameraTone, CameraTransform, CreativeLook, NaturalSpline, ToneFit};
+use crate::develop::{DevelopSettings, V2Minor};
 use rayon::prelude::*;
 
 /// Blocks average out noise, so grain does not read as deep shadow.
@@ -8,9 +11,40 @@ const BLOCK: usize = 12;
 const ACROSS: usize = 128;
 const DOWN: usize = 86;
 
+/// Camera tone for this photo, at a profile gain of `exposure`.
+pub(super) fn camera_tone(
+    raw: &DecodedRaw,
+    transform: &CameraTransform<'_>,
+    look: Option<&CreativeLook>,
+    edit: &DevelopSettings,
+    exposure: f32,
+) -> CameraTone {
+    let dark = darkest(raw, transform, exposure);
+    let iso = raw.metadata.iso;
+    let points = look.map(|l| l.tone_curve.iter().map(|p| (p[0], p[1])).unzip());
+    let points: Option<(Vec<f32>, Vec<f32>)> = points;
+    match edit.v2_minor {
+        V2Minor::V2_0 | V2Minor::V2_1 => {
+            let finish = points.map(|(xs, ys)| MonotoneSpline::new(&xs, &ys));
+            let black = crate::dcp::black(dark, iso).map(|v| v / exposure);
+            CameraTone::new(ToneFit::V2_1, black, |v| {
+                finish.as_ref().map_or(v, |curve| curve.eval(v))
+            })
+        }
+        V2Minor::V2_2 => {
+            let finish = points.map(|(xs, ys)| NaturalSpline::new(&xs, &ys));
+            let black =
+                crate::dcp::sensor_black(dark, iso, transform, exposure).map(|v| v / exposure);
+            CameraTone::new(ToneFit::V2_2, black, |v| {
+                finish.as_ref().map_or(v, |curve| curve.eval(v))
+            })
+        }
+    }
+}
+
 /// Scene luminance at the darkest 1% of the whole photo at gain `exposure`.
 /// Reads the sensor directly, so every crop and zoom level gets one answer.
-pub(super) fn darkest(raw: &DecodedRaw, transform: &CameraTransform<'_>, exposure: f32) -> f32 {
+fn darkest(raw: &DecodedRaw, transform: &CameraTransform<'_>, exposure: f32) -> f32 {
     let (left, top, width, height) = roi(raw);
     let block = BLOCK.min(width).min(height);
     if block == 0 || raw.samples.len() < raw.width * raw.height {

@@ -7,15 +7,17 @@ mod creative;
 mod directory;
 mod look_binding;
 mod mapping;
+mod natural_spline;
 mod tone;
 mod transform;
 
 pub(crate) use binding::NormalizedWhite;
 pub use binding::{ProfileId, ResolvedProfile};
-pub(crate) use camera_tone::{black, CameraTone};
+pub(crate) use camera_tone::{black, sensor_black, CameraTone, ToneFit};
 pub use creative::CreativeLook;
 pub use look_binding::{LookId, ResolvedLook};
 pub use mapping::PreparedProfile;
+pub(crate) use natural_spline::NaturalSpline;
 pub(crate) use transform::short_neutral;
 pub use transform::{CameraInput, CameraTransform, CameraWhite};
 

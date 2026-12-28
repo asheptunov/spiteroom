@@ -12,7 +12,7 @@ fn adjust(sat: f32, vib: f32, smooth: bool) -> ColorAdjust {
         [1.; 4],
         ProcessVersion::V2,
         smooth,
-        false,
+        None,
         &Calibration::default(),
     )
     .unwrap()
@@ -26,7 +26,7 @@ fn adjust_linear(sat: f32, vib: f32, smooth: bool) -> ColorAdjust {
         [1.; 4],
         ProcessVersion::V2,
         smooth,
-        true,
+        Some(color_adjust::Rule::V2_1),
         &Calibration::default(),
     )
     .unwrap()

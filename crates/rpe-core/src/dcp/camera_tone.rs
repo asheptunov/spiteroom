@@ -19,6 +19,50 @@ const OUTPUT: [f32; 14] = [
     -0.01858, 0.00178, 0.02052, 0.07037, 0.13446, 0.24073, 0.38786, 0.53176, 0.67482, 0.80659,
     0.90868, 0.96845, 0.98102, 1.02730,
 ];
+/// The same for V2.2, with [`super::NaturalSpline`] for the look's curve and black
+/// from [`sensor_black`]. The earlier fit left most dark tones about one unit of
+/// lightness too bright. Fitted to 20 photos, and each was also predicted from the
+/// others. Three files whose exposure differs from Lightroom's were left out.
+const OUTPUT_V2_2: [f32; 14] = [
+    -0.01858, 0.00982, 0.02793, 0.07233, 0.13280, 0.23357, 0.37647, 0.53381, 0.67937, 0.80599,
+    0.90990, 0.96654, 1.00351, 1.02730,
+];
+
+/// Which fitted curve an edit uses. A saved edit keeps that of its version.
+#[derive(Clone, Copy)]
+pub(crate) enum ToneFit {
+    V2_1,
+    V2_2,
+}
+
+impl ToneFit {
+    fn output(self) -> &'static [f32; 14] {
+        match self {
+            Self::V2_1 => &OUTPUT,
+            Self::V2_2 => &OUTPUT_V2_2,
+        }
+    }
+
+    /// How far below scene brightness `light` the camera profile's look table and
+    /// the creative look's table are read.
+    ///
+    /// Until V2.1 the profile's table was read at scene brightness, which made
+    /// middle tones too colorful. Both were fitted together to 12 photos and
+    /// checked on photos left out of the fit.
+    fn table_scales(self, light: f32) -> [f32; 2] {
+        match self {
+            Self::V2_1 => [1., look_scale(light)],
+            Self::V2_2 => {
+                let stops = light.max(1e-5).log2();
+                let ease = |dark: f32, bright: f32, middle: f32| {
+                    dark + (bright - dark) / (1. + ((middle - stops) / 0.35).exp())
+                };
+                [ease(0.604, 0.995, -0.848), ease(0.823, 0.479, -0.679)]
+            }
+        }
+    }
+}
+
 /// How the channel between the lightest and darkest is placed: 0 keeps its
 /// position in linear light, 1 in encoded light. By encoded brightness.
 const LEVELS: [f32; 7] = [0., 0.15, 0.3, 0.5, 0.7, 0.85, 1.];
@@ -51,6 +95,28 @@ pub(crate) fn black(dark: f32, iso: Option<u32>) -> [f32; 3] {
     [level + tint, level, level + tint]
 }
 
+/// Black level per channel since V2.2, in the scene units of `dark`, which was
+/// measured at a gain of `exposure`.
+///
+/// At high ISO the sensor reads slightly above its stated black, by the same
+/// amount in every channel. White balance and the file's own exposure turn that
+/// into a color, so it differs between photos taken at the same ISO.
+pub(crate) fn sensor_black(
+    dark: f32,
+    iso: Option<u32>,
+    transform: &super::CameraTransform<'_>,
+    exposure: f32,
+) -> [f32; 3] {
+    let level = (0.2755 * dark + 0.000_207).min(0.006_782);
+    // Three steps of a 14-bit sensor at ISO 12800.
+    let offset = 1.3635e-8 * iso.unwrap_or(0).min(25_600) as f32;
+    // The light it adds to a dark gray.
+    let gray = transform.neutral.map(|v| v * 0.003);
+    let base = transform.exposed(gray, exposure);
+    let lifted = transform.exposed(gray.map(|v| v + offset), exposure);
+    std::array::from_fn(|i| level + (lifted[i] - base[i]))
+}
+
 /// Bring clipped channels back to the selected white, as Lightroom always does.
 /// Without it a clipped green leaves clouds pink. One clipped channel next to
 /// dark ones is a real color and stays.
@@ -64,8 +130,8 @@ pub(crate) struct CameraTone {
     black: [f32; 3],
     /// Encoded and linear output for each entry.
     curve: Vec<[f32; 2]>,
-    /// [`look_scale`] for each entry of the curve.
-    look_scale: Vec<f32>,
+    /// [`ToneFit::table_scales`] for each entry of the curve.
+    table_scales: Vec<[f32; 2]>,
     encoded: [f32; 256],
 }
 
@@ -80,8 +146,8 @@ fn position(light: f32) -> (usize, f32) {
 impl CameraTone {
     /// `black` is the level at an exposure gain of 1.
     /// `finish` is the creative look's own curve, applied to encoded output.
-    pub(crate) fn new(black: [f32; 3], finish: impl Fn(f32) -> f32) -> Self {
-        let base = MonotoneSpline::new(&STOPS, &OUTPUT);
+    pub(crate) fn new(fit: ToneFit, black: [f32; 3], finish: impl Fn(f32) -> f32) -> Self {
+        let base = MonotoneSpline::new(&STOPS, fit.output());
         let share = MonotoneSpline::new(&LEVELS, &ENCODED);
         let light = |i: usize| (TOP * i as f32 / (SIZE - 1) as f32).powi(4);
         let curve = (0..SIZE).map(|i| {
@@ -92,7 +158,7 @@ impl CameraTone {
         Self {
             black,
             curve: curve.collect(),
-            look_scale: (0..SIZE).map(|i| look_scale(light(i))).collect(),
+            table_scales: (0..SIZE).map(|i| fit.table_scales(light(i))).collect(),
             encoded: std::array::from_fn(|i| share.eval(i as f32 / 255.).clamp(0., 1.)),
         }
     }
@@ -112,15 +178,25 @@ impl CameraTone {
         exposed: [f32; 3],
         exposure: f32,
     ) -> [f32; 3] {
-        let look = profile.extended_look(self.subtract_black(exposed, exposure));
+        let rgb = self.subtract_black(exposed, exposure);
+        // Exact for a scale of 1, so earlier versions keep every bit.
+        let scale = self.table_scale(rgb)[0];
+        let look = profile
+            .extended_look(rgb.map(|v| v * scale))
+            .map(|v| v / scale);
         creative.map_or(look, |table| {
-            let (i, t) = position(look.into_iter().fold(0., f32::max));
-            let (a, b) = (self.look_scale[i], self.look_scale[i + 1]);
-            let scale = a + t * (b - a);
+            let scale = self.table_scale(look)[1];
             table
                 .apply_extended(look.map(|v| v * scale))
                 .map(|v| v / scale)
         })
+    }
+
+    #[inline]
+    fn table_scale(&self, rgb: [f32; 3]) -> [f32; 2] {
+        let (i, t) = position(rgb.into_iter().fold(0., f32::max));
+        let (a, b) = (self.table_scales[i], self.table_scales[i + 1]);
+        std::array::from_fn(|k| a[k] + t * (b[k] - a[k]))
     }
 
     #[inline]
@@ -176,9 +252,48 @@ mod tests {
         assert_eq!(black(0.01, Some(25_600)), black(0.01, Some(409_600)));
     }
 
+    /// The same sensor offset is a different color in every photo.
+    #[test]
+    fn sensor_black_follows_white_balance_and_the_exposure_of_the_file() {
+        use super::super::*;
+        let profile = CameraProfile {
+            unique_camera_model: "Test".into(),
+            name: "Test".into(),
+            copyright: None,
+            calibration_signature: None,
+            embed_policy: None,
+            primary: Calibration {
+                illuminant: 17,
+                color_matrix: crate::metadata::IDENTITY_COLOR_MATRIX,
+                forward_matrix: Some(WorkingSpace::LinearProPhoto.to_xyz_matrix()),
+                hue_sat_map: None,
+            },
+            secondary: None,
+            baseline_exposure_offset: None,
+            look_table: None,
+            tone_curve: None,
+        };
+        let at = |iso, ev, exposure| {
+            let mut input = CameraInput::new("Test".into(), CameraWhite::Neutral([0.5, 1., 0.25]));
+            input.baseline_exposure = Some(ev);
+            sensor_black(0.01, iso, &profile.transform(&input).unwrap(), exposure)
+        };
+        let [r, g, b] = at(None, 0., 1.);
+        assert!(r == g && g == b);
+        // Blue is amplified four times here, red twice.
+        let high = at(Some(12_800), 0., 1.);
+        let add = high.map(|v| v - g);
+        assert!((add[0] / add[1] - 2.).abs() < 0.01 && (add[2] / add[1] - 4.).abs() < 0.01);
+        // Two stops of file exposure amplify the offset, not the measured level.
+        let bright = at(Some(12_800), 2., 1.).map(|v| v - g);
+        assert!((bright[2] / add[2] - 4.).abs() < 0.01);
+        assert_eq!(bright[2], at(Some(12_800), 0., 4.)[2] - g);
+        assert_eq!(at(Some(25_600), 0., 1.), at(Some(409_600), 0., 1.));
+    }
+
     #[test]
     fn darkening_a_photo_scales_black_with_the_light() {
-        let tone = CameraTone::new([0.004; 3], |v| v);
+        let tone = CameraTone::new(ToneFit::V2_2, [0.004; 3], |v| v);
         let whole = tone.subtract_black([0.01, 0.02, 0.003], 1.);
         let half = tone.subtract_black([0.005, 0.01, 0.0015], 0.5);
         for (a, b) in whole.iter().zip(half) {
@@ -189,7 +304,12 @@ mod tests {
 
     #[test]
     fn the_curve_is_ordered_smooth_and_keeps_the_channel_order() {
-        let tone = CameraTone::new([0.; 3], |v| v);
+        for fit in [ToneFit::V2_1, ToneFit::V2_2] {
+            check_curve(CameraTone::new(fit, [0.; 3], |v| v));
+        }
+    }
+
+    fn check_curve(tone: CameraTone) {
         assert_eq!(tone.encode([0.; 3]), [0.; 3]);
         assert_eq!(tone.encode([f32::NAN, 1., 1.]), [0.; 3]);
         assert!(tone.encode([100.; 3]).iter().all(|v| *v > 0.999));
@@ -211,20 +331,28 @@ mod tests {
         // One factor in shadows, a lower one in highlights.
         assert!((look_scale(0.01) - look_scale(0.1)).abs() < 0.001);
         assert!(look_scale(1.) < 0.7 * look_scale(0.1));
+        let [dark, bright] = [0.01, 2.].map(|light| ToneFit::V2_2.table_scales(light));
+        assert!(dark[0] < 0.61 && bright[0] > 0.98);
+        assert!(dark[1] > 0.81 && bright[1] < 0.49);
         // Brighter light must never read a darker entry.
-        let mut last = 0.;
-        for i in 1..4000 {
-            let light = (i as f32 / 1000.).powi(4) / 40.;
-            let seen = light * look_scale(light);
-            assert!(seen > last, "{light}: {last} -> {seen}");
-            last = seen;
+        for fit in [ToneFit::V2_1, ToneFit::V2_2] {
+            let mut last = [0.; 2];
+            for i in 1..4000 {
+                let light = (i as f32 / 1000.).powi(4) / 40.;
+                let seen = fit.table_scales(light).map(|scale| light * scale);
+                assert!(
+                    seen[0] > last[0] && seen[1] > last[1],
+                    "{light}: {last:?} -> {seen:?}"
+                );
+                last = seen;
+            }
         }
     }
 
     #[test]
     fn the_look_curve_applies_after_the_base_curve() {
-        let plain = CameraTone::new([0.; 3], |v| v).encode([0.2; 3]);
-        let half = CameraTone::new([0.; 3], |v| v * 0.5).encode([0.2; 3]);
+        let plain = CameraTone::new(ToneFit::V2_2, [0.; 3], |v| v).encode([0.2; 3]);
+        let half = CameraTone::new(ToneFit::V2_2, [0.; 3], |v| v * 0.5).encode([0.2; 3]);
         assert!((half[1] - plain[1] * 0.5).abs() < 0.002);
     }
 }

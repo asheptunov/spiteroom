@@ -16,7 +16,8 @@ pub enum V2Minor {
     /// New noise model, noise reduction, sharpening, Recover fine detail,
     /// Camera tone and AI Denoise blend.
     V2_1,
-    /// Color noise reduction lets less color run across faint edges.
+    /// Color noise reduction lets less color run across faint edges. New Vibrance,
+    /// and a new fit of Camera tone.
     V2_2,
 }
 
