@@ -1,0 +1,206 @@
+//! Dehaze of V2.2. One haze color and one small map describe the whole photo.
+//! Adding haze mixes that color into the scene before the tone curve. Clearing
+//! undoes a part of the same mix. `docs/spatial-haze.md` explains the model.
+use super::{denoise, is_cancelled, AtomicBool};
+
+pub(super) type Rgb = [f32; 3];
+
+/// Brightest scene value that can set the haze color. Clipped highlights
+/// would otherwise make the haze much brighter than any real one.
+const WHITE: f32 = 1.4;
+/// Haze depth at -100 where the darkest channel is as bright as the haze.
+const DEPTH: f32 = 4.9;
+/// Photos with a wide range of brightness get deeper haze.
+const RANGE_GAIN: f32 = 0.19;
+/// Depth that +100 clears, for the same map value, and its limit.
+const CLEAR: f32 = 0.86;
+const MAX_CLEAR: f32 = 1.3;
+/// Smoothness of the map. Higher values follow fewer edges.
+const EDGE: f32 = 0.03;
+
+fn luminance(rgb: Rgb, weights: Rgb) -> f32 {
+    weights[0] * rgb[0] + weights[1] * rgb[1] + weights[2] * rgb[2]
+}
+
+/// `exp(-t)` for `t >= 0` from basic arithmetic only. The library function
+/// rounds differently on Windows and Linux, which would change saved edits.
+#[inline]
+fn decay(t: f32) -> f32 {
+    let x = t * (1. / 64.);
+    let mut v = 1. / (1. + x * (1. + x * (0.5 + x * (1. / 6.))));
+    for _ in 0..6 {
+        v *= v;
+    }
+    v
+}
+
+/// Share of the full haze depth at a negative slider amount from 0 to 1. It
+/// grows as `exp(2 * amount)`, so -50 adds about a quarter of the depth.
+#[inline]
+fn share(strength: f32) -> f32 {
+    const FULL: f32 = 6.389_056; // exp(2) - 1
+    (1. / decay(2. * strength) - 1.) * (1. / FULL)
+}
+
+/// The darkest value among each cell and its neighbors. This removes thin
+/// bright twigs and glints, which are never haze.
+fn erode(src: &[f32], width: usize, height: usize) -> Vec<f32> {
+    let around = |i: usize, n: usize| i.saturating_sub(1)..=(i + 1).min(n - 1);
+    (0..width * height)
+        .map(|i| {
+            around(i / width, height)
+                .flat_map(|y| around(i % width, width).map(move |x| src[y * width + x]))
+                .fold(f32::INFINITY, f32::min)
+        })
+        .collect()
+}
+
+/// Mean color of the cells around the 99th percentile of the darkest channel.
+fn haze_color(cells: &[Rgb], width: usize, height: usize) -> Rgb {
+    let darkest: Vec<_> = cells.iter().map(|c| c[0].min(c[1]).min(c[2])).collect();
+    let darkest = erode(&darkest, width, height);
+    let mut order: Vec<_> = (0..cells.len()).collect();
+    order.sort_by(|&a, &b| darkest[a].total_cmp(&darkest[b]));
+    let first = cells.len() * 985 / 1000;
+    let last = (cells.len() * 995 / 1000).max(first);
+    let band = &order[first..=last.min(cells.len() - 1)];
+    std::array::from_fn(|c| {
+        let mean = band.iter().map(|&i| cells[i][c]).sum::<f32>() / band.len() as f32;
+        mean.clamp(0.02, WHITE)
+    })
+}
+
+#[derive(Debug)]
+pub(super) struct Scatter {
+    width: usize,
+    height: usize,
+    /// Haze color, in the units of the pixels passed to `apply`.
+    color: Rgb,
+    weights: Rgb,
+    inverse_luma: f32,
+    /// The map is `slope * guide + offset`, where the guide is the square
+    /// root of a pixel's luminance relative to the haze color.
+    map: Vec<[f32; 2]>,
+    depth: f32,
+}
+
+impl Scatter {
+    /// `cells` are row-major means over the complete source. `unit` converts
+    /// their values to the exposure at which the constants above were fitted.
+    pub(super) fn fit(
+        width: usize,
+        height: usize,
+        weights: Rgb,
+        cells: &[Rgb],
+        unit: f32,
+        cancel: Option<&AtomicBool>,
+    ) -> Option<Self> {
+        let valid = unit.is_normal() && unit > 0. && !cells.is_empty();
+        if !valid || cells.len() != width * height || is_cancelled(cancel) {
+            return None;
+        }
+        if !cells.iter().flatten().all(|v| v.is_finite()) {
+            return None;
+        }
+        let cells: Vec<Rgb> = cells
+            .iter()
+            .map(|c| c.map(|v| (v * unit).clamp(0., WHITE)))
+            .collect();
+        let color = haze_color(&cells, width, height);
+        let luma = luminance(color, weights);
+
+        let light: Vec<_> = cells
+            .iter()
+            .map(|&c| luminance(c, weights).max(0.).sqrt())
+            .collect();
+        let n = light.len() as f32;
+        let mean = light.iter().sum::<f32>() / n;
+        let spread = (light.iter().map(|v| (v - mean).powi(2)).sum::<f32>() / n).sqrt();
+        let range = ((spread - 0.2) / 0.12).clamp(-2., 2.) * RANGE_GAIN;
+        // Both branches use `decay`, which takes no negative input.
+        let gain = if range < 0. {
+            decay(-range)
+        } else {
+            1. / decay(range)
+        };
+
+        let guide: Vec<_> = light
+            .iter()
+            .map(|v| (v / luma.sqrt()).min(1.5f32.sqrt()))
+            .collect();
+        let ratio: Vec<_> = cells
+            .iter()
+            .map(|c| (c[0] / color[0]).min(c[1] / color[1]).min(c[2] / color[2]))
+            .collect();
+        let ratio: Vec<_> = erode(&ratio, width, height)
+            .into_iter()
+            .map(|v| v.min(1.5).sqrt())
+            .collect();
+        let radius = (width.max(height) / 20).max(1);
+        let blur = |v: Vec<f32>| denoise::box_blur(&v, width, height, radius, cancel);
+        let mean_guide = blur(guide.clone())?;
+        let mean_ratio = blur(ratio.clone())?;
+        let square = blur(guide.iter().map(|v| v * v).collect())?;
+        let product = blur(guide.iter().zip(&ratio).map(|(a, b)| a * b).collect())?;
+        let map = (0..cells.len())
+            .map(|i| {
+                let (g, r) = (mean_guide[i], mean_ratio[i]);
+                let slope = (product[i] - g * r) / ((square[i] - g * g).max(0.) + EDGE);
+                [slope, r - slope * g]
+            })
+            .collect();
+        Some(Self {
+            width,
+            height,
+            color: color.map(|v| v / unit),
+            weights,
+            inverse_luma: unit / luma,
+            map,
+            depth: DEPTH * gain,
+        })
+    }
+
+    #[inline]
+    fn at(&self, [u, v]: [f32; 2]) -> [f32; 2] {
+        let axis = |s: f32, n: usize| {
+            let t = (s * n as f32 - 0.5).clamp(0., (n - 1) as f32);
+            let i = t as usize;
+            (i, (i + 1).min(n - 1), t - i as f32)
+        };
+        let (x0, x1, tx) = axis(u, self.width);
+        let (y0, y1, ty) = axis(v, self.height);
+        let mix = |a: [f32; 2], b: [f32; 2], t: f32| [0, 1].map(|i| a[i] + (b[i] - a[i]) * t);
+        let row = |y: usize| {
+            let row = &self.map[y * self.width..][..self.width];
+            mix(row[x0], row[x1], tx)
+        };
+        mix(row(y0), row(y1), ty)
+    }
+
+    /// Apply the signed slider amount to one linear pixel. `uv` is its
+    /// position in the complete source, from 0 to 1.
+    #[inline]
+    pub(super) fn apply(&self, uv: [f32; 2], rgb: Rgb, amount: f32) -> Rgb {
+        if amount == 0. || !amount.is_finite() {
+            return rgb;
+        }
+        let strength = (amount.abs() * 0.01).min(1.);
+        let [slope, offset] = self.at(uv);
+        let light = (luminance(rgb, self.weights) * self.inverse_luma).clamp(0., 1.5);
+        let map = (slope * light.sqrt() + offset).clamp(0., 1.5);
+        let map = map * map;
+        // Haze only adds light, so channels brighter than its color stay as
+        // they are in both directions.
+        let missing: Rgb = std::array::from_fn(|i| (self.color[i] - rgb[i]).max(0.));
+        if amount < 0. {
+            let haze = 1. - decay(self.depth * map * share(strength));
+            return std::array::from_fn(|i| rgb[i] + haze * missing[i]);
+        }
+        let gain = 1. / decay(strength * (CLEAR * map).min(MAX_CLEAR)) - 1.;
+        std::array::from_fn(|i| (rgb[i] - gain * missing[i]).max(rgb[i].min(0.)))
+    }
+}
+
+#[cfg(test)]
+#[path = "scatter_tests.rs"]
+mod tests;

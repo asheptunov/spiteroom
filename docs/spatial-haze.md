@@ -74,7 +74,42 @@ samples. The following additional measurements help locate artifacts.
 Missing estimates are shown as `n/a`. Check both signs on clear scenes,
 haze at several depths and bright skies behind branches.
 
-## Model and limits
+## Model of V2.2
+
+`render/haze/scatter.rs` holds the model that edits of V2.2 use. It treats
+haze as one color that covers distant parts of the scene more than near ones.
+
+1. **Cells.** The active sensor area is averaged into at most 256 × 256 cells.
+   This depends on the RAW alone, so it is measured once per photo.
+2. **Haze color.** Take the darkest channel of each cell, then the darkest
+   value among each cell and its neighbors. The haze color is the mean color of
+   the cells around the 99th percentile. The second step removes thin bright
+   twigs and glints. Values above 1.4 are clipped first.
+3. **Map.** The darkest channel relative to the haze color shows how much haze
+   could be there. A guided filter smooths it but follows the edges of the
+   photo. The result is two numbers per cell. With the brightness of a pixel
+   they give the haze depth at full resolution.
+4. **Negative amounts** mix the haze color into the linear pixel. **Positive
+   amounts** remove a part of the same mix, about a sixth of the depth.
+
+Haze only adds light. Channels brighter than the haze color, such as white
+clouds and windows, keep their value in both directions.
+
+Both happen in linear light before the tone curve, and nothing follows after
+it. Near-black areas therefore stay dark. The Exposure slider scales the haze
+like the rest of the photo and does not change its strength.
+
+A mask adds 1.2 times its amount to the global slider at each pixel, up to a
+total of 100. A mask at -50 therefore matches the global slider at -60. Both
+use the same haze color and map, measured on the whole photo.
+
+The constants were fitted on 19 photos to renders of Lightroom's engine. The
+11 holdout photos of the local corpus were not used for the final fit.
+
+The result uses basic arithmetic and square roots instead of `exp` and `powf`,
+because those can round differently on Windows and Linux.
+
+## Model of V2.0 and V2.1, and limits
 
 Each render builds one field shared by global and masked adjustments.
 Coverage and opacity scale local contributions in slider units. Opposing
