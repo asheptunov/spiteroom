@@ -119,6 +119,7 @@ jobs:
           RPE_REQUIRE_SAMPLES: 1
           RPE_FIXTURES_READY: 1
           RPE_TEST_PARTITION: ${{ matrix.part }}/2
+          RUST_TEST_THREADS: 4 # test programs at once; the runner has 4 CPUs
           BASE: ${{ github.event_name == 'pull_request' && github.base_ref || inputs.base || 'main' }}
         run: bash scripts/ci/jobs/test.sh --base "origin/$BASE"
 
