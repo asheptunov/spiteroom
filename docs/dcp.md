@@ -124,6 +124,18 @@ The curve and black level were fitted to Lightroom's rendering of 12 photos
 from two cameras and checked on 10 others. `dcp_preserve_hue` and
 `Calibration.base_curve` have no effect in V2.1.
 
+V2.2 keeps these steps, with step 2 and the curve in step 4 fitted again to 20
+photos from three cameras:
+
+- The black level includes what the sensor reads above its stated black at high
+  ISO. That is the same in every camera channel, so white balance and the file's
+  own exposure decide its color.
+- Dark and middle tones are up to about 1.5 units of lightness darker.
+- The profile's look table is read at 0.60 of scene brightness in shadows and
+  midtones, rising to 1 in highlights, which keeps middle tones from getting too
+  colorful. The creative table is read at 0.82, falling to 0.48.
+- The points of a creative look's curve are joined with a natural cubic spline.
+
 For edits with the earlier version, use `--preserve-profile-hue true` with `develop set` to enable both Camera
 tone and Preserve hue. Use `--preserve-profile-hue false` to return to the
 per-channel curve. Existing recipes omit `dcp_preserve_hue` and use the

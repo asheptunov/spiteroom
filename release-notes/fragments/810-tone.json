@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "id": "810-tone",
+  "section": "Changed",
+  "area": "Develop",
+  "surface": "app",
+  "platforms": [
+    "all"
+  ],
+  "summary": "On photos switched to V2 in this version, Camera tone with an imported DCP profile gives slightly darker shadows and midtones, and less exaggerated midtone colors."
+}

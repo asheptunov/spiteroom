@@ -262,6 +262,11 @@ fn measure(before: &[Rgb], after: &[Rgb]) -> [Response; 6] {
     result
 }
 
+fn is_blue(rgb: Rgb) -> bool {
+    let [_, a, b] = color::srgb8_to_lab(rgb);
+    (200.0..310.0).contains(&b.atan2(a).to_degrees().rem_euclid(360.))
+}
+
 const LABELS: [&str; 6] = [
     "all",
     "neutral",
@@ -391,7 +396,8 @@ fn real_mosaic_previews_respond_in_both_directions() {
         let mut previous = f64::NEG_INFINITY;
         for vibrance in [-100., -50., -25., 25., 50., 100.] {
             println!("{} vibrance {vibrance}", raw.metadata.model);
-            let stats = measure(&before, &render(vibrance));
+            let after = render(vibrance);
+            let stats = measure(&before, &after);
             for (s, name) in stats.iter().zip(LABELS) {
                 s.report(name);
             }
@@ -405,7 +411,19 @@ fn real_mosaic_previews_respond_in_both_directions() {
             // Real profiles may clip some channels. Reject a large increase
             // in clipping or lightness drift in either direction.
             if vibrance > 0. {
-                assert!(all.rms() < 5. && all.new_endpoints < all.n);
+                // Since V2.2, strong blues get darker, as in Lightroom.
+                // All other colors keep their lightness.
+                let (blue, other): (Vec<_>, Vec<_>) =
+                    before.iter().zip(&after).partition(|(&p, _)| is_blue(p));
+                let drift = |pairs: Vec<(&Rgb, &Rgb)>| {
+                    let (p, q): (Vec<Rgb>, Vec<Rgb>) = pairs.into_iter().unzip();
+                    let all = &measure(&p, &q)[0];
+                    (all.rms(), all.lightness)
+                };
+                let ((blue, change), (other, _)) = (drift(blue), drift(other));
+                println!("RMS dL* of blues {blue:.2}, of other colors {other:.2}");
+                assert!(other < 5. && blue < 14. && all.new_endpoints < all.n);
+                assert!(blue < 5. || change < 0.);
             } else {
                 assert!(all.rms() < 10. && all.new_endpoints < all.n / 100);
             }

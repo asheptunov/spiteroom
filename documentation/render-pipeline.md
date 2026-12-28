@@ -700,6 +700,15 @@ Photos edited in 0.6.0 store a choice for the photo and for each mask, off by
 default. In newer V2 edits it is on, and masks follow the photo.
 Use `develop set ID --smooth-vibrance true` for the photo in the CLI.
 
+Since V2.2, `render/vibrance_table.rs` applies Vibrance instead, for the photo and
+in masks, except in Linear edits that work in ProPhoto. It converts to linear ProPhoto RGB, keeps
+the hue, and scales HSV saturation and value by factors that depend on hue,
+saturation and value. Blues gain most, reds and dark tones least, and strong blues
+get darker or lighter with their color. Colors that leave sRGB are clipped per
+channel. The factors were fitted to Lightroom exports at -100, -50, 50 and 100.
+Other slider values lie on a parabola through 0 and the two fitted values.
+Saturation comes first and still scales linear color around luminance.
+
 **Color Grading** runs next, still in display-referred space. Smoothstep
 weights divide each pixel's luma among shadows, midtones, and highlights;
 Balance shifts the two crossovers and Blending controls their width. Each

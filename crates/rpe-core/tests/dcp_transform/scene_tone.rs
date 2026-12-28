@@ -122,16 +122,25 @@ fn clipped_clouds_are_white_at_any_white_balance_and_a_red_light_stays_red() {
     let raw = patches(&[[0.1, 0.2, 0.12], cloud, [1., 0.1, 0.05]], [2., 1., 1.67]);
     let (cpu, mut edit) = setup(&raw, white);
     edit.exposure = 0.;
-    for balance in [
-        WhiteBalance::AsShot,
-        WhiteBalance::Custom {
-            temperature: 4500.,
-            tint: 10.,
-        },
+    // The cloud is not exactly neutral at the second white balance, so it keeps
+    // a faint tint. It must never turn pink.
+    for (balance, limit) in [
+        (WhiteBalance::AsShot, 3),
+        (
+            WhiteBalance::Custom {
+                temperature: 4500.,
+                tint: 10.,
+            },
+            10,
+        ),
     ] {
         edit.white_balance = balance;
         let out = colors(&cpu, &raw, &edit);
-        assert!(spread(out[1]) <= 3, "{balance:?}: {out:?}");
+        assert!(spread(out[1]) <= limit, "{balance:?}: {out:?}");
+        assert!(
+            out[1][1].saturating_add(3) >= out[1][0].max(out[1][2]),
+            "{balance:?}: {out:?}"
+        );
         assert!(out[1][1] >= 230, "{balance:?}: {out:?}");
         assert!(out[2][0] > out[2][1] + 60, "{balance:?}: {out:?}");
     }
@@ -141,7 +150,7 @@ fn clipped_clouds_are_white_at_any_white_balance_and_a_red_light_stays_red() {
 fn black_is_measured_from_the_whole_photo_at_every_crop_and_size() {
     // Haze over the whole frame, with the darkest patch outside the crop.
     let raw = patches(
-        &[[0.012; 3], [0.02; 3], [0.05; 3], [0.1, 0.06, 0.04]],
+        &[[0.006; 3], [0.01; 3], [0.05; 3], [0.1, 0.06, 0.04]],
         [1.; 3],
     );
     let (cpu, edit) = setup(&raw, [1.; 3]);
@@ -171,7 +180,7 @@ fn black_is_measured_from_the_whole_photo_at_every_crop_and_size() {
         assert_eq!(at(&preview, BLOCK / 4), at(&full, BLOCK));
     }
     // Without the dark patch black sits higher, so the same haze is darker.
-    let mut other = patches(&[[0.02; 3], [0.02; 3], [0.05; 3], [0.1; 3]], [1.; 3]);
+    let mut other = patches(&[[0.01; 3], [0.01; 3], [0.05; 3], [0.1; 3]], [1.; 3]);
     other.metadata = raw.metadata.clone();
     assert!(colors(&cpu, &other, &edit)[1][1] < colors(&cpu, &raw, &edit)[1][1]);
 }

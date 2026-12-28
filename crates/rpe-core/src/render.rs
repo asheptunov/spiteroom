@@ -88,6 +88,7 @@ mod output;
 mod profile_tone;
 mod scene_black;
 mod v2_0;
+mod vibrance_table;
 pub use output::OutputTransform;
 pub use viewport::render_preview_pair;
 pub mod preview_nr;
@@ -1295,7 +1296,7 @@ impl ColorAdjust {
             chroma_by_luma,
             s.process_version,
             s.smooth_vibrance && crate::develop::supports_smooth_vibrance(s),
-            s.process_version == ProcessVersion::V2 && s.linear_color_adjust,
+            color_adjust::Rule::new(s),
             calib,
         )
     }
@@ -1313,7 +1314,7 @@ impl ColorAdjust {
         chroma_by_luma: [f32; 4],
         version: ProcessVersion,
         smooth: bool,
-        linear_adjust: bool,
+        linear: Option<color_adjust::Rule>,
         calib: &Calibration,
     ) -> Option<ColorAdjust> {
         (saturation != 0.0 || vibrance != 0.0 || chroma_gain != 1.0 || chroma_by_luma != [1.0; 4])
@@ -1339,9 +1340,9 @@ impl ColorAdjust {
                         * sat
                             .abs()
                             .powf(Calibration::signed(calib.saturation_gamma, sat));
-                let linear = linear_adjust
-                    .then(|| color_adjust::LinearColor::new(saturation, vibrance, smooth))
-                    .flatten();
+                let linear = linear.and_then(|rule| {
+                    color_adjust::LinearColor::new(rule, saturation, vibrance, smooth)
+                });
                 // Both fitted factors can go negative near their lower stops.
                 // In V2 a fully desaturated pixel must stay gray even where
                 // negative Vibrance would make the product positive again.
@@ -1715,7 +1716,7 @@ impl<'a> LocalPass<'a> {
             [1.0; 4],
             settings.process_version,
             crate::develop::smooths_mask_vibrance(settings, a.smooth_vibrance),
-            settings.process_version == ProcessVersion::V2 && settings.linear_color_adjust,
+            color_adjust::Rule::new(settings),
             calib,
         );
         let sharpen = if settings.uses_float_sharpen() {
@@ -2711,12 +2712,10 @@ impl<'a> DisplayPipeline<'a> {
         };
         if let Some(transform) = dcp.as_mut().filter(|_| scene_tone) {
             let gain = raw.display_gain(settings.profile, look_ev);
-            let dark = scene_black::darkest(raw, transform, gain);
-            let black = crate::dcp::black(dark, raw.metadata.iso).map(|v| v / gain);
-            let finish = creative_curve.take();
-            transform.tone = Some(crate::dcp::CameraTone::new(black, |v| {
-                finish.as_ref().map_or(v, |curve| curve.eval(v))
-            }));
+            transform.tone = Some(scene_black::camera_tone(
+                raw, transform, creative, settings, gain,
+            ));
+            creative_curve = None;
         }
         let exposure_gain = match settings.process_version {
             ProcessVersion::V1 => 2.0f32.powf(look_ev + settings.exposure),

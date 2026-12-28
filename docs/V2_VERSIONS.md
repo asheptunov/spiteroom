@@ -113,9 +113,17 @@ as 2.0, as described at the end of this page.
 
 ## How 2.2 differs from 2.1
 
-2.2 changes one step of Color noise reduction: how different two areas may be in
-color and still mix. `Limit` in `denoise/color_levels/areas.rs` holds both rules
-and is part of the cache key. Never change what `Limit::V2_1` computes.
+2.2 changes three things. Never change what the 2.1 side of each computes.
+
+- Color noise reduction: how different two areas may be in color and still mix.
+  `Limit` in `denoise/color_levels/areas.rs` holds both rules and is part of the
+  cache key.
+- Vibrance: `Rule` in `render/color_adjust.rs` selects `render/vibrance_table.rs`
+  for 2.2. Earlier versions raise color at the same luminance.
+- Camera tone: `camera_tone` in `render/scene_black.rs` selects the fitted curve
+  and the brightness for reading the look tables (`ToneFit`), the black
+  level (`black` or `sensor_black`), and how the points of a creative look are
+  joined (`MonotoneSpline` or `NaturalSpline`).
 
 ## Reference renders
 
