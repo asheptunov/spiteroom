@@ -16,6 +16,7 @@ pub(super) struct Caches {
     pub(super) native: native::Cache,
     pub(super) decoded: Option<(AssetId, PathBuf, Arc<DecodedRaw>)>,
     pub(super) heads: Vec<(AssetId, usize, WorkingImage)>,
+    pub(super) drag_scale: Option<usize>,
     /// Sensor size that gets quick pictures first, when a test sets its own.
     pub(super) quick_from: Option<usize>,
     pub(super) ai: DenoiseCache,
@@ -114,33 +115,10 @@ pub(super) fn worker_loop_cached(
             caches.ai.status = DenoiseStatus::Off;
         }
 
-        // One verified snapshot feeds proxy, full resolution and both overlays.
-        // Re-check the store on the next edit, even with a cached RAW head.
-        let prepared = caches.select(&req).and_then(|_| {
-            rpe_catalog::dcp::renderer_for(
-                req.catalog.as_deref(),
-                caches.decoded(),
-                &req.path,
-                &req.settings,
-            )
-            .map_err(|e| e.to_string())
-        });
-        let renderer = match prepared {
-            Ok(renderer) => renderer,
-            Err(e) => {
-                latest = None;
-                let _ = tx.send(Response {
-                    generation: req.generation,
-                    short_white: None,
-                    result: Err(e),
-                    render_ms: 0.0,
-                    finished: true,
-                    denoise: DenoiseStatus::Off,
-                    status_only: false,
-                });
-                ctx.request_repaint();
-                continue;
-            }
+        let Some(renderer) = recovery::prepare(&mut caches, &req, &tx) else {
+            latest = None;
+            ctx.request_repaint();
+            continue;
         };
 
         // Keep the validated anchor with each preview so an upgrade can
@@ -150,9 +128,10 @@ pub(super) fn worker_loop_cached(
             None => caches.decoded().short_neutral_gains(),
         };
         let short_white = gains.map(|gains| (req.settings.profile, gains));
+        let generation = req.generation;
         let send = |result, started: Instant, finished, denoise| {
             tx.send(Response {
-                generation: req.generation,
+                generation,
                 short_white,
                 result,
                 render_ms: started.elapsed().as_secs_f32() * 1000.0,
@@ -198,6 +177,21 @@ pub(super) fn worker_loop_cached(
             full_ds.max(RenderParams::for_max_dim(caches.decoded(), PROXY_MAX_DIM).downsample);
 
         let size = rpe_core::render::viewport::full_size(caches.decoded(), &req.settings);
+        if req.motion == motion::Phase::Drag {
+            let started = Instant::now();
+            if let Some(frame) = motion::render(&renderer, &mut caches, &mut req, full_ds, proxy_ds)
+            {
+                let result = frame.map(|output| native::Frame::Whole(output, size));
+                if !send(result, started, true, DenoiseStatus::Off) {
+                    return;
+                }
+                ctx.request_repaint();
+            }
+            continue;
+        }
+        if let Some(scale) = caches.drag_scale.take() {
+            caches.heads.retain(|(_, ds, _)| *ds != scale);
+        }
         let target = native::target(&req, caches.decoded(), full_ds, proxy_ds);
         // Limit demosaic storage to the proxy and one refinement. The UI
         // proves recipe identity, the worker confirms the source didn't change.

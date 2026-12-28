@@ -10,6 +10,7 @@ use super::*;
 
 fn request(generation: u64, id: AssetId, path: &Path, settings: DevelopSettings) -> Request {
     Request {
+        motion: motion::Phase::Still,
         ticket: None,
         window: None,
         reuse_base: None,

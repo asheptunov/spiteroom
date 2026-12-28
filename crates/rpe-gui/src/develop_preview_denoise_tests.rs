@@ -13,6 +13,7 @@ fn settings(amount: f32) -> DevelopSettings {
 
 pub(super) fn request(s: DevelopSettings) -> Request {
     Request {
+        motion: motion::Phase::Still,
         ticket: None,
         window: None,
         reuse_base: None,
