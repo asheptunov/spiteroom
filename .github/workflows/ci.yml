@@ -38,7 +38,12 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y libxkbcommon-dev libwayland-dev libxcb1-dev \
             libxrandr-dev libxi-dev libgl1-mesa-dev libegl1-mesa-dev
+      # rust-cache leaves the root Cargo.toml out of its key, so a change to the
+      # build profiles there kept restoring files built with the old ones, and
+      # every run recompiled all external packages. Same for each job below.
       - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ hashFiles('Cargo.toml') }}
       - name: Run lint job
         run: bash scripts/ci/jobs/lint.sh
 
@@ -55,6 +60,8 @@ jobs:
       - name: Install Rust
         run: rustup toolchain install --profile minimal # honors rust-toolchain.toml (pinned; see #440)
       - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ hashFiles('Cargo.toml') }}
       - name: Run clippy
         run: cargo clippy --workspace --all-targets
 
@@ -96,6 +103,8 @@ jobs:
           sudo apt-get install -y libxkbcommon-dev libwayland-dev libxcb1-dev \
             libxrandr-dev libxi-dev libgl1-mesa-dev libegl1-mesa-dev
       - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ hashFiles('Cargo.toml') }}
       - name: Cache test fixtures
         uses: actions/cache@v6
         with:
@@ -122,6 +131,8 @@ jobs:
       - name: Install Rust
         run: rustup toolchain install --profile minimal # honors rust-toolchain.toml (pinned; see #440)
       - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ hashFiles('Cargo.toml') }}
       - name: Cache test fixtures
         uses: actions/cache@v6
         with:
@@ -146,6 +157,8 @@ jobs:
       - name: Install Rust
         run: rustup toolchain install --profile minimal # honors rust-toolchain.toml (pinned; see #440)
       - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ hashFiles('Cargo.toml') }}
       - name: Cache test fixtures
         uses: actions/cache@v6
         with:
@@ -188,6 +201,8 @@ jobs:
       - name: Install Rust
         run: rustup toolchain install --profile minimal # honors rust-toolchain.toml (pinned; see #440)
       - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ hashFiles('Cargo.toml') }}
       - name: Validate committed transcripts
         run: bash scripts/ci/jobs/transcripts.sh
 
