@@ -138,7 +138,7 @@ fn main() -> Result<()> {
     let stage = Pipeline::new(&device)?;
     println!("device_and_pipeline_ms={:.3}", ms(start));
     let start = Instant::now();
-    let mut sweep = Sweep::new(&device, &stage, &data)?;
+    let mut sweep = Sweep::new(&device, &queue, &stage, &data)?;
     let exposure = data.into_gain();
     sweep.render(&device, &queue, &stage, exposure.gain(&raw, 0.))?;
     println!("upload_and_first_readback_ms={:.3}", ms(start));

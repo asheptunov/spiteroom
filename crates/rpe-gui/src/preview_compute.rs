@@ -1,6 +1,6 @@
 //! Exposure preview on the display device. The worker holds one Sweep per
 //! prepared image. Drop it on any error and render the request on the CPU.
-use eframe::wgpu::{self, util::DeviceExt, BufferUsages as Usage, ErrorFilter};
+use eframe::wgpu::{self, BufferUsages as Usage, ErrorFilter};
 use rpe_core::render::exposure_preview::{ExposurePreview, SHADER};
 use std::{
     future::Future,
@@ -118,7 +118,12 @@ pub struct Sweep {
 }
 
 impl Sweep {
-    pub fn new(device: &wgpu::Device, pipeline: &Pipeline, data: &ExposurePreview) -> Result<Self> {
+    pub fn new(
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        pipeline: &Pipeline,
+        data: &ExposurePreview,
+    ) -> Result<Self> {
         let count = (data.source.len() / 12) as u64;
         let limits = device.limits();
         // Pixel in the shader is two groups of four floats. Even the large
@@ -137,14 +142,9 @@ impl Sweep {
         {
             return Err("Preview exceeds device limits".into());
         }
-        checked(device, || {
-            let upload = |contents: &[u8]| {
-                device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                    label: None,
-                    contents,
-                    usage: Usage::STORAGE,
-                })
-            };
+        // Check allocations before staging any writes. A mapped-at-creation
+        // upload could access an invalid buffer if the device ran out of memory.
+        let (sweep, source, look) = checked(device, || {
             let buffer = |size, usage| {
                 device.create_buffer(&wgpu::BufferDescriptor {
                     label: None,
@@ -153,8 +153,9 @@ impl Sweep {
                     mapped_at_creation: false,
                 })
             };
-            let source = upload(&data.source);
-            let look = upload(&data.look);
+            let input = Usage::STORAGE | Usage::COPY_DST;
+            let source = buffer(data.source.len() as u64, input);
+            let look = buffer(data.look.len() as u64, input);
             let gain = buffer(4, Usage::UNIFORM | Usage::COPY_DST);
             let bytes = count * 4;
             let work = buffer(scratch, Usage::STORAGE);
@@ -185,15 +186,21 @@ impl Sweep {
                 });
             // Prefix the packed image with two timestamps to keep one map per edit.
             let readback = buffer(bytes + 16, Usage::MAP_READ | Usage::COPY_DST);
-            Self {
+            let sweep = Self {
                 bindings,
                 sharpen: data.sharpening(),
                 gain,
                 pixels,
                 readback,
                 timer,
-            }
-        })
+            };
+            (sweep, source, look)
+        })?;
+        checked(device, || {
+            queue.write_buffer(&source, 0, &data.source);
+            queue.write_buffer(&look, 0, &data.look);
+        })?;
+        Ok(sweep)
     }
 
     /// Return un-oriented RGBA8, with total compute time in ms if the
@@ -295,7 +302,7 @@ mod tests {
         for amount in [0., 40.] {
             edit.sharpen.amount = amount;
             let data = ExposurePreview::prepare(&cpu, &head, &raw, &edit, None).unwrap();
-            let mut sweep = Sweep::new(&device, &pipeline, &data).unwrap();
+            let mut sweep = Sweep::new(&device, &queue, &pipeline, &data).unwrap();
             let gain = data.into_gain();
             assert!(sweep.render(&device, &queue, &pipeline, f32::NAN).is_err());
             for ev in [-1., 1.] {
@@ -305,6 +312,23 @@ mod tests {
                 assert_eq!(rgba.len(), head.width * head.height * 4);
             }
         }
+    }
+
+    #[test]
+    fn upload_failure_pops_all_worker_scopes_before_returning_to_the_caller() {
+        let (device, queue) = wgpu::Device::noop(&Default::default());
+        let output = device.create_buffer(&wgpu::BufferDescriptor {
+            label: None,
+            size: 4,
+            usage: Usage::COPY_DST,
+            mapped_at_creation: false,
+        });
+        // An enclosing check also verifies the stack on the error path.
+        checked(&device, || {
+            assert!(checked(&device, || queue.write_buffer(&output, 0, &[0; 8])).is_err());
+            checked(&device, || queue.write_buffer(&output, 0, &[0; 4])).unwrap();
+        })
+        .unwrap();
     }
 
     #[test]
