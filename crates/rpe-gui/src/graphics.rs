@@ -16,6 +16,20 @@ pub(crate) use previews::{preview_enabled, report_preview, PreviewStatus, Startu
 
 use eframe::wgpu::{Backend, DeviceType, PowerPreference};
 
+pub(crate) fn window(startup: &Startup, gallery: bool) -> eframe::NativeOptions {
+    eframe::NativeOptions {
+        // See `platform::renderer` for the cross-platform backend rationale.
+        renderer: crate::platform::renderer(gallery),
+        wgpu_options: startup.options(),
+        viewport: egui::ViewportBuilder::default()
+            .with_inner_size([1280.0, 820.0])
+            .with_min_inner_size(crate::MIN_WINDOW)
+            .with_title(crate::branding::APP_NAME)
+            .with_icon(crate::branding::window_icon()),
+        ..Default::default()
+    }
+}
+
 /// Lowest wins. The kind of GPU matters more than the API, so a software
 /// Direct3D 12 adapter never beats a real GPU that only has Vulkan.
 fn rank(device: DeviceType, backend: Backend, power: PowerPreference) -> (u8, u8) {

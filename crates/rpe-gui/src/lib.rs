@@ -257,18 +257,7 @@ pub fn run() -> eframe::Result<()> {
             RpeAppState::Recovery(_) => ui_preview_choice::startup(&settings::Settings::load()),
         };
     let graphics = graphics::Startup::new();
-    let options = eframe::NativeOptions {
-        // See `platform::renderer` for the cross-platform backend rationale.
-        renderer: platform::renderer(gallery),
-        wgpu_options: graphics.options(),
-        viewport: egui::ViewportBuilder::default()
-            .with_inner_size([1280.0, 820.0])
-            .with_min_inner_size(MIN_WINDOW)
-            .with_title(branding::APP_NAME)
-            .with_icon(branding::window_icon()),
-        ..Default::default()
-    };
-
+    let options = graphics::window(&graphics, gallery);
     graphics::loss::run(options, move |cc| {
         configure_egui(&cc.egui_ctx);
         v2::enable(&cc.egui_ctx, gallery);
