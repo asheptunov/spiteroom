@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "id": "870",
+  "section": "Changed",
+  "area": "Performance",
+  "surface": "app",
+  "platforms": [
+    "all"
+  ],
+  "summary": "After you shrink the window or move it to a smaller display, the first slider release in Develop shows the finished photo sooner."
+}
