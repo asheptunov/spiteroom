@@ -1195,6 +1195,7 @@ impl ToneCurve {
     fn from_settings(
         s: &DevelopSettings,
         calib: &Calibration,
+        scene_tone: bool,
         position: impl FnOnce() -> Option<f32>,
     ) -> Option<ToneCurve> {
         let (highlights, shadows) = if s.uses_adaptive_tone() {
@@ -1202,8 +1203,20 @@ impl ToneCurve {
         } else {
             (s.highlights, s.shadows)
         };
-        let mut curve =
-            ToneCurve::from_sliders([s.contrast, highlights, shadows, s.whites, s.blacks], calib)?;
+        // Positive levels already ran in scene light. Keep negative levels
+        // and profiles without scene Camera tone on the display curve.
+        let levels = scene_tone && s.v2_minor == crate::V2Minor::V2_2;
+        let display = |v: f32| if levels { v.min(0.) } else { v };
+        let mut curve = ToneCurve::from_sliders(
+            [
+                s.contrast,
+                highlights,
+                shadows,
+                display(s.whites),
+                display(s.blacks),
+            ],
+            calib,
+        )?;
         if s.process_version == ProcessVersion::V2
             && s.v2_minor == crate::V2Minor::V2_2
             && s.contrast != 0.
@@ -2686,7 +2699,7 @@ impl<'a> DisplayPipeline<'a> {
         if let Some(weights) = look.mono {
             cam2rgb = color::mat3_mul(&[weights, weights, weights], &cam2rgb);
         }
-        let slider_tone = ToneCurve::from_settings(settings, calib, || {
+        let slider_tone = ToneCurve::from_settings(settings, calib, scene_tone, || {
             // Only the scene Camera tone path has calibrated display values.
             blocks.as_deref().map(|samples| {
                 scene_balance::contrast::position(raw, normalized.map(|w| w.gains), samples)
