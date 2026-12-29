@@ -295,7 +295,9 @@ fn zoom_during_a_fit_edit_cancels_the_coarse_pass_despite_an_older_fine_texture(
     preview.update(&ctx, 1, 1, path, &settings, view(5));
     assert!(!preview.is_rendering());
     assert_eq!(preview.rgba_for(1, 1, path).unwrap().2[0], 30);
-    assert!(rx.try_recv().is_err(), "settled finer image covers Fit");
+    // The settled finer image covers Fit, so only prepare for the next edit.
+    assert_eq!(rx.try_recv().unwrap().motion, motion::Phase::Prepare);
+    assert!(rx.try_recv().is_err());
 }
 
 #[test]

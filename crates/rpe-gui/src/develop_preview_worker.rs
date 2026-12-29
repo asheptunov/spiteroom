@@ -102,9 +102,7 @@ pub(super) fn worker_loop_cached(
             None => match rx.recv_timeout(std::time::Duration::from_millis(100)) {
                 Ok(r) => r,
                 Err(mpsc::RecvTimeoutError::Timeout) => {
-                    if let Some(req) = &latest {
-                        caches.gpu.idle(&ctx, req, &caches.decoded);
-                    }
+                    ready::idle(&ctx, &mut caches, &mut latest);
                     if latest.as_ref().is_some_and(|r| r.ticket.is_none()) && caches.ai.needs_head()
                     {
                         pending = latest.clone();
@@ -115,6 +113,10 @@ pub(super) fn worker_loop_cached(
             },
         };
         req = newest(req, &rx);
+        if req.motion == motion::Phase::Prepare {
+            latest = Some(req);
+            continue;
+        }
         if latest.as_ref().is_some_and(|r| r.ticket.is_some()) {
             // The queue owns retention. Avoid a second Recent cache here.
             caches.ai.plate = None;

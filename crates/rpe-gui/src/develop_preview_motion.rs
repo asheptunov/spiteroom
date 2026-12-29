@@ -7,6 +7,8 @@ pub(super) enum Phase {
     Still,
     Drag,
     Release,
+    /// Nothing to show. The view got smaller, so get ready for its next edit.
+    Prepare,
 }
 
 const DRAG_MAX_DIM: usize = 480;
