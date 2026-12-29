@@ -99,7 +99,7 @@ fn positive_highlights_and_exposure_stay_continuous_across_white() {
             let h = jump(&base, &global);
             let mask = jump(&base, &local);
             let exposure = jump(&base, &step);
-            let parity = jump(&render(&masked(&s, 25.)), &apply(&s, 25.));
+            let parity = jump(&render(&masked(&s, 25.)), &apply(&s, 30.));
             println!("ds={downsample} legacy={legacy} EV={ev} H={h} local={mask} exposure={exposure} parity={parity}");
             assert!(h <= 1 && mask <= 1 && exposure <= 3 && parity <= 1);
         }

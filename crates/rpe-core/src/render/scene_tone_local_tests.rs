@@ -12,7 +12,8 @@ use crate::{
 fn settings() -> DevelopSettings {
     DevelopSettings {
         process_version: ProcessVersion::V2,
-        v2_minor: crate::V2Minor::LATEST,
+        // V2.2 has its own model in `scene_balance.rs`.
+        v2_minor: crate::V2Minor::V2_1,
         color_nr: 0.,
         shadows: 100.,
         sharpen: Sharpen {

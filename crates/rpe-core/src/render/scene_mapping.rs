@@ -1,12 +1,13 @@
 //! Linear scene gain applied after manual or AI noise reduction and before
 //! user white balance. Every pass uses the coordinates of its own head.
 use super::recovery_grid::Grid;
+use super::scene_balance::{Balance, Model};
 use super::scene_tone::local::{Field, Guide};
 use super::{
     highlight_recovery::Plan, is_cancelled, scene_tone::Curve, smoothstep, AtomicBool, DecodedRaw,
     DevelopSettings, WorkingImage,
 };
-use crate::AdaptiveToneVersion as Revision;
+use crate::{AdaptiveToneVersion as Revision, V2Minor};
 use std::sync::{Arc, OnceLock};
 
 /// A completed sensor analysis belongs to a particular input and crop.
@@ -31,6 +32,7 @@ pub(super) struct Analysis {
     distributed: OnceLock<super::scene_tone::Anchors>,
     field: OnceLock<Arc<Field>>,
     median_field: OnceLock<Arc<Field>>,
+    balance: OnceLock<Arc<Model>>,
 }
 
 impl PartialEq for Cache {
@@ -67,6 +69,20 @@ impl Analysis {
             cancel,
         )?;
         Some(*cache.get_or_init(|| value))
+    }
+
+    fn balance(
+        &self,
+        head: &WorkingImage,
+        raw: &DecodedRaw,
+        cancel: Option<&AtomicBool>,
+    ) -> Option<&Model> {
+        if let Some(model) = self.balance.get() {
+            return Some(model);
+        }
+        let wb = super::highlight_recovery::as_shot_wb(raw, self.gains);
+        let model = Model::measure(head, raw, wb, cancel)?;
+        Some(self.balance.get_or_init(|| Arc::new(model)))
     }
 
     fn grid(
@@ -136,6 +152,8 @@ pub(super) struct Mapping<'a> {
     // per-mask copies, even with AI denoise or a cropped working head.
     source: Option<&'a WorkingImage>,
     curve: Curve,
+    /// Since V2.2 this replaces the curve and its local guide.
+    balance: Option<Balance<'a>>,
     guide: Option<Guide<'a>>,
     reconstruction: Option<&'a Arc<Plan>>,
     grid: Option<(&'a Grid, &'a WorkingImage)>,
@@ -246,23 +264,32 @@ impl<'a> Mapping<'a> {
                 reconstruction = Some(plan);
             }
         }
+        let balance = match s.v2_minor {
+            V2Minor::V2_0 | V2Minor::V2_1 => None,
+            V2Minor::V2_2 => {
+                let model = analysis.balance(head, raw, cancel)?;
+                Some(Balance::new(model, head, raw).with_amounts(h, b))
+            }
+        };
         // The guide also stabilizes clipping evidence. Keep that
         // evidence the same on either side of the Highlights zero point.
-        let guide = if s.uses_local_tone() && (h < 0. || b > 0. || wb.is_some()) {
-            let cache = if s.adaptive_tone_version.median_guide() {
-                &analysis.median_field
+        let guide =
+            if s.uses_local_tone() && (wb.is_some() || (balance.is_none() && (h < 0. || b > 0.))) {
+                let cache = if s.adaptive_tone_version.median_guide() {
+                    &analysis.median_field
+                } else {
+                    &analysis.field
+                };
+                Some(Guide::prepare(head, raw, cache, curve, s, cancel)?)
             } else {
-                &analysis.field
+                None
             };
-            Some(Guide::prepare(head, raw, cache, curve, s, cancel)?)
-        } else {
-            None
-        };
         Some(Self {
             source: (wb.is_some() && s.adaptive_tone_version.weighted_donors()).then_some(head),
             wb,
             guide,
             curve,
+            balance,
             reconstruction,
             grid: grid.map(|g| (g, head)),
             fixed,
@@ -323,6 +350,9 @@ impl<'a> Mapping<'a> {
         } else {
             camera
         };
+        if let Some(balance) = &self.balance {
+            return balance.apply(x, y, rgb);
+        }
         if self.fixed && self.curve.is_identity() {
             return rgb;
         }
@@ -334,6 +364,10 @@ impl<'a> Mapping<'a> {
 
     #[inline]
     pub(super) fn protect(&self, rgb: [f32; 3]) -> [f32; 3] {
+        // Its compression above the pivot already covers the brightest tones.
+        if self.balance.is_some() {
+            return rgb;
+        }
         roll_off(rgb, self.mix)
     }
 }
@@ -367,7 +401,7 @@ mod tests {
     #[test]
     fn measurements_are_lazy_and_cancelled_scans_can_retry() {
         use super::super::{tests::synth_raw, CpuRenderer, DevelopSettings, RenderParams};
-        use super::AtomicBool;
+        use super::{AtomicBool, V2Minor};
         let raw = synth_raw(96, 72, 4096, [1.; 4], None, |_, _| 512);
         let cpu = CpuRenderer::default();
         let head = cpu
@@ -380,6 +414,7 @@ mod tests {
         cpu.render_working(&head, &raw, &edit, None).unwrap();
         assert!(head.highlight_cache.original.anchors.get().is_none());
         plain_v2(&mut edit);
+        edit.v2_minor = V2Minor::V2_1;
         let head = cpu
             .working_image_for_settings(&raw, &RenderParams::full(), &edit, None)
             .unwrap();

@@ -181,7 +181,8 @@ fn masked_recovery_uses_the_same_transition_as_global_rendering() {
     };
     settings.set_adaptive_tone(true);
     settings.exposure = 2.;
-    settings.highlights = -25.;
+    // A mask of V2.2 is 1.2 times as strong as the global slider.
+    settings.highlights = -30.;
     let params = RenderParams::full();
     let full = cpu.render(&raw, &settings, &params).unwrap().image;
     let mut mask = Mask::from_geometry(MaskGeometry::Rect {
@@ -189,7 +190,7 @@ fn masked_recovery_uses_the_same_transition_as_global_rendering() {
         max: [1.; 2],
         feather: 0.,
     });
-    mask.adjustments.highlights = settings.highlights;
+    mask.adjustments.highlights = -25.;
     settings.highlights = 0.;
     settings.masks.push(mask);
     let head = cpu

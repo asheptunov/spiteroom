@@ -17,7 +17,7 @@ pub enum V2Minor {
     /// Camera tone and AI Denoise blend.
     V2_1,
     /// Color noise reduction lets less color run across faint edges. New
-    /// Vibrance and Dehaze, and a new fit of Camera tone.
+    /// Highlights, Shadows, Vibrance and Dehaze, and a new fit of Camera tone.
     V2_2,
 }
 

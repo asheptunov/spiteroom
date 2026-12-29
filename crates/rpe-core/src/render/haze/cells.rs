@@ -3,10 +3,10 @@
 use super::{field::LIMIT, is_cancelled, roi, scatter::Rgb, AtomicBool, DecodedRaw, Frame};
 use rayon::prelude::*;
 
-pub(super) struct Cells {
-    pub(super) width: usize,
-    pub(super) height: usize,
-    pub(super) camera: Vec<Rgb>,
+pub(in crate::render) struct Cells {
+    pub(in crate::render) width: usize,
+    pub(in crate::render) height: usize,
+    pub(in crate::render) camera: Vec<Rgb>,
 }
 
 impl Cells {

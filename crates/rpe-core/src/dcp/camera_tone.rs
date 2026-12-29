@@ -95,6 +95,12 @@ pub(crate) fn black(dark: f32, iso: Option<u32>) -> [f32; 3] {
     [level + tint, level, level + tint]
 }
 
+/// How far above its stated black the sensor reads, as a share of its range.
+/// Three steps of a 14-bit sensor at ISO 12800.
+pub(crate) fn sensor_offset(iso: Option<u32>) -> f32 {
+    1.3635e-8 * iso.unwrap_or(0).min(25_600) as f32
+}
+
 /// Black level per channel since V2.2, in the scene units of `dark`, which was
 /// measured at a gain of `exposure`.
 ///
@@ -108,8 +114,7 @@ pub(crate) fn sensor_black(
     exposure: f32,
 ) -> [f32; 3] {
     let level = (0.2755 * dark + 0.000_207).min(0.006_782);
-    // Three steps of a 14-bit sensor at ISO 12800.
-    let offset = 1.3635e-8 * iso.unwrap_or(0).min(25_600) as f32;
+    let offset = sensor_offset(iso);
     // The light it adds to a dark gray.
     let gray = transform.neutral.map(|v| v * 0.003);
     let base = transform.exposed(gray, exposure);

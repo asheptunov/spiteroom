@@ -13,7 +13,7 @@ mod transform;
 
 pub(crate) use binding::NormalizedWhite;
 pub use binding::{ProfileId, ResolvedProfile};
-pub(crate) use camera_tone::{black, sensor_black, CameraTone, ToneFit};
+pub(crate) use camera_tone::{black, sensor_black, sensor_offset, CameraTone, ToneFit};
 pub use creative::CreativeLook;
 pub use look_binding::{LookId, ResolvedLook};
 pub use mapping::PreparedProfile;

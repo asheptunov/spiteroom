@@ -1,8 +1,10 @@
 //! Current Adaptive tone composes Highlights, Shadows and Exposure in slider units.
 //! Measure mask ranges on the global render, then blend the jointly
 //! covered regions at feathered edges. Older edits add differences in display color.
+use super::super::scene_balance::MASK_GAIN;
 use super::super::LocalPass;
 use super::{smoothstep, AtomicBool, DecodedRaw, DevelopSettings, Mapping, WorkingImage};
+use crate::V2Minor;
 
 pub(in crate::render) fn combine_masks(settings: &DevelopSettings) -> bool {
     settings.uses_adaptive_tone() && settings.adaptive_tone_version.combines_masks()
@@ -11,6 +13,8 @@ pub(in crate::render) fn combine_masks(settings: &DevelopSettings) -> bool {
 pub(in crate::render) struct MaskTone<'a, 'b> {
     template: Option<Mapping<'a>>,
     passes: Vec<&'b LocalPass<'a>>,
+    /// Strength of Highlights and Shadows relative to the global sliders.
+    gain: f64,
 }
 
 impl<'a, 'b> MaskTone<'a, 'b> {
@@ -32,14 +36,18 @@ impl<'a, 'b> MaskTone<'a, 'b> {
         if passes.is_empty() {
             return Some(None);
         }
+        let gain = match settings.v2_minor {
+            V2Minor::V2_0 | V2Minor::V2_1 => 1.,
+            V2Minor::V2_2 => MASK_GAIN,
+        };
         // A negative total may need highlight evidence even if no single
         // mask offsets the global Highlights value on its own. The guide
         // can also supply clipping evidence outside the tone adjustments.
         let mut h = settings.highlights;
         let mut s = settings.shadows;
         for p in &passes {
-            h += p.tone_amounts[0].min(0.);
-            s += p.tone_amounts[1].max(0.);
+            h += gain as f32 * p.tone_amounts[0].min(0.);
+            s += gain as f32 * p.tone_amounts[1].max(0.);
         }
         // Exposure alone needs no scene analysis. Positive Highlights or
         // negative Shadows can need a curve even if both extrema are zero.
@@ -61,7 +69,11 @@ impl<'a, 'b> MaskTone<'a, 'b> {
         } else {
             None
         };
-        Some(Some(Self { template, passes }))
+        Some(Some(Self {
+            template,
+            passes,
+            gain,
+        }))
     }
 
     // Treat each feather as fractional area. With 30% and 80% coverage,
@@ -88,8 +100,8 @@ impl<'a, 'b> MaskTone<'a, 'b> {
                 let coverage = p.coverage[i];
                 if coverage > start {
                     end = end.min(coverage);
-                    h += f64::from(p.opacity) * f64::from(p.tone_amounts[0]);
-                    s += f64::from(p.opacity) * f64::from(p.tone_amounts[1]);
+                    h += self.gain * f64::from(p.opacity) * f64::from(p.tone_amounts[0]);
+                    s += self.gain * f64::from(p.opacity) * f64::from(p.tone_amounts[1]);
                     ev += f64::from(p.opacity) * f64::from(p.tone_amounts[2]);
                 }
             }
@@ -121,6 +133,7 @@ impl<'a, 'b> MaskTone<'a, 'b> {
             return None;
         }
         sample.curve = sample.curve.with_controls(h, s, raw, settings);
+        sample.balance = sample.balance.map(|b| b.with_amounts(h, s));
         sample.mix = smoothstep(0., 1., -h * 0.01);
         if sample.mix == 0. {
             sample.reconstruction = None;
