@@ -49,10 +49,12 @@ impl RpeApp {
             return;
         }
         // The installer is one shared object, so two surfaces rendering it
-        // would show two spinners counting the same bytes. The Settings
-        // Updates tab is the more specific surface — when it is open, it owns
-        // the notice and the toast stands down.
-        if self.settings_overlay_shows_updates() {
+        // would show two indicators counting the same bytes. The Settings
+        // Updates tab owns the notice when open; in New UI, Settings is a
+        // full-window modal page covering the workspace, so the toast stands
+        // down over any Settings tab just like background progress and notices.
+        let gallery = v2::enabled(ctx);
+        if self.settings_overlay_shows_updates() || (gallery && self.overlays.settings.is_some()) {
             return;
         }
         let version = *version;
@@ -62,19 +64,40 @@ impl RpeApp {
         let mut open_release_page = false;
         let mut dismiss = false;
         let mut install = false;
-        egui::Area::new(egui::Id::new("update_toast"))
-            .anchor(egui::Align2::RIGHT_TOP, egui::vec2(-12.0, 12.0))
-            .show(ctx, |ui| {
-                egui::Frame::popup(ui.style()).show(ui, |ui| {
+        let mut area = egui::Area::new(egui::Id::new("update_toast")).anchor(
+            egui::Align2::RIGHT_TOP,
+            if gallery {
+                egui::vec2(-20.0, 74.0)
+            } else {
+                egui::vec2(-12.0, 12.0)
+            },
+        );
+        if gallery {
+            area = area.order(egui::Order::Foreground);
+        }
+        area.show(ctx, |ui| {
+            egui::Frame::popup(ui.style())
+                .inner_margin(if gallery { 14 } else { 8 })
+                .corner_radius(v2::rounding(ctx, 16))
+                .fill(v2::glass_color(ctx, 241))
+                .show(ui, |ui| {
                     // A fixed width, not just a max: the title row right-aligns
                     // the close button against the frame edge, which needs a width that
                     // does not shrink to fit the content.
-                    ui.set_width(if notes.is_some() { 340.0 } else { 300.0 });
+                    let width = if gallery {
+                        (ctx.content_rect().width() - 70.0).clamp(120.0, 360.0)
+                    } else if notes.is_some() {
+                        340.0
+                    } else {
+                        300.0
+                    };
+                    ui.set_width(width);
                     ui.vertical(|ui| {
                         ui.horizontal(|ui| {
                             ui.colored_label(
                                 update_notice::accent(ui.visuals()),
-                                egui::RichText::new("Update available").strong(),
+                                egui::RichText::new(format!("Update available: v{version}"))
+                                    .strong(),
                             );
                             // Right-aligned close, so the title and the
                             // dismiss affordance sit at the frame's two edges
@@ -82,36 +105,26 @@ impl RpeApp {
                             ui.with_layout(
                                 egui::Layout::right_to_left(egui::Align::Center),
                                 |ui| {
-                                    // Plain ASCII "x", not a multiplication-sign
-                                    // glyph: the default egui font has no glyph
-                                    // for those and renders a blank box (same
-                                    // idiom as the tag chips in
-                                    // `ui_update_settings`). Pinned by
-                                    // `update_notice`'s glyph test.
-                                    //
                                     // Disabled mid-install: dismissing cannot
                                     // stop a download that still ends in a
                                     // hand-off to the OS installer, so offering
                                     // it would imply a cancel that does not
                                     // exist.
                                     let close = ui
-                                        .add_enabled(!installing, egui::Button::new("x").small());
-                                    let close = if installing {
+                                        .add_enabled_ui(!installing, |ui| {
+                                            v2::icon(ui, "Dismiss update notice", "close")
+                                        })
+                                        .inner;
+                                    if installing {
                                         close.on_disabled_hover_text(
                                             "Wait for the download to finish. Installation will start automatically.",
-                                        )
-                                    } else {
-                                        close.on_hover_text(
-                                            "Stop notifications for this version",
-                                        )
-                                    };
-                                    if close.clicked() {
+                                        );
+                                    } else if close.clicked() {
                                         dismiss = true;
                                     }
                                 },
                             );
                         });
-                        ui.label(format!("{} v{version}", branding::APP_NAME));
                         if let Some(notes) = &notes {
                             ui.add_space(6.0);
                             // Leave room for the title and buttons.
@@ -119,7 +132,7 @@ impl RpeApp {
                             release_notes::show(ui, notes, "update_toast", height);
                         }
                         ui.add_space(8.0);
-                        ui.horizontal(|ui| {
+                        ui.horizontal_wrapped(|ui| {
                             let (install_clicked, release_clicked) =
                                 update_actions(ui, installing, "update_toast");
                             install |= install_clicked;
@@ -128,7 +141,7 @@ impl RpeApp {
                         self.update_flow.installer.render_status(ui);
                     });
                 });
-            });
+        });
 
         if install {
             self.start_update_install(ctx, release.clone());
@@ -162,22 +175,40 @@ pub(crate) fn update_callout(
         install: false,
         release_page: false,
     };
-    egui::Frame::group(ui.style()).show(ui, |ui| {
+    let gallery = v2::enabled(ui.ctx());
+    let frame = if gallery {
+        egui::Frame::NONE
+            .fill(update_notice::callout_fill(ui.visuals()))
+            .stroke(ui.visuals().widgets.noninteractive.bg_stroke)
+            .corner_radius(v2::rounding(ui.ctx(), 16))
+            .inner_margin(14)
+    } else {
+        egui::Frame::group(ui.style()).inner_margin(10)
+    };
+    frame.show(ui, |ui| {
+        ui.set_width(ui.available_width());
         ui.vertical(|ui| {
-            ui.colored_label(
-                update_notice::accent(ui.visuals()),
-                egui::RichText::new(format!("Update available: v{version}")).strong(),
-            );
-            let current = rpe_update::Version::current();
-            ui.label(egui::RichText::new(format!("You have v{current}.")).weak());
-            ui.add_space(8.0);
-            ui.horizontal(|ui| {
-                (choice.install, choice.release_page) =
-                    update_actions(ui, installer.is_busy(), "settings_updates");
-            });
+            let title = egui::RichText::new(format!("Update available: v{version}")).strong();
+            let wide = ui.available_width() >= if gallery { 520.0 } else { 420.0 };
+            if wide {
+                ui.horizontal(|ui| {
+                    ui.colored_label(update_notice::accent(ui.visuals()), title);
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        (choice.install, choice.release_page) =
+                            update_actions_rtl(ui, installer.is_busy(), "settings_updates");
+                    });
+                });
+            } else {
+                ui.colored_label(update_notice::accent(ui.visuals()), title);
+                ui.add_space(8.0);
+                ui.horizontal_wrapped(|ui| {
+                    (choice.install, choice.release_page) =
+                        update_actions(ui, installer.is_busy(), "settings_updates");
+                });
+            }
             installer.render_status(ui);
             if let Some(notes) = notes {
-                ui.add_space(8.0);
+                ui.add_space(10.0);
                 let height = (ui.ctx().content_rect().height() * 0.3).clamp(48.0, 220.0);
                 release_notes::show(ui, notes, "settings_updates", height);
             }
@@ -193,14 +224,24 @@ pub(crate) fn update_callout(
 /// Returns `(install_clicked, release_page_clicked)`. `id_salt` distinguishes
 /// the two call sites, which can be on screen at the same time.
 pub(crate) fn update_actions(ui: &mut egui::Ui, installing: bool, id_salt: &str) -> (bool, bool) {
+    let install_clicked = install_button(ui, installing, id_salt);
+    let release_clicked = release_page_button(ui, id_salt);
+    (install_clicked, release_clicked)
+}
+
+/// Same pair in a right-to-left row so the visual left-to-right order stays
+/// "Install update", then "View release page".
+fn update_actions_rtl(ui: &mut egui::Ui, installing: bool, id_salt: &str) -> (bool, bool) {
+    let release_clicked = release_page_button(ui, id_salt);
+    let install_clicked = install_button(ui, installing, id_salt);
+    (install_clicked, release_clicked)
+}
+
+fn install_button(ui: &mut egui::Ui, installing: bool, id_salt: &str) -> bool {
     // One-click install is implemented on Windows (#183) and macOS (#184). On
     // other platforms we still offer the manual path via the release page, so
     // the button is present but disabled with a reason.
     let supported = update_install::install_supported();
-    // Salt the whole row, not just one button: the two call sites live in
-    // different `Area`/`Window` namespaces today, so this is defensive rather
-    // than load-bearing — but salting one button and not the other would read
-    // as though the asymmetry meant something.
     let install_btn = ui
         .push_id(id_salt, |ui| {
             ui.add_enabled(
@@ -214,9 +255,11 @@ pub(crate) fn update_actions(ui: &mut egui::Ui, installing: bool, id_salt: &str)
     } else {
         install_btn.on_disabled_hover_text("Install this update from the release page")
     };
-    let release_clicked = ui
-        .push_id(id_salt, |ui| ui.button("View release page"))
+    install_btn.clicked()
+}
+
+fn release_page_button(ui: &mut egui::Ui, id_salt: &str) -> bool {
+    ui.push_id(id_salt, |ui| ui.button("View release page"))
         .inner
-        .clicked();
-    (install_btn.clicked(), release_clicked)
+        .clicked()
 }
