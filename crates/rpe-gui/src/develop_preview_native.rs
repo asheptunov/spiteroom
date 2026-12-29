@@ -345,10 +345,11 @@ impl LivePreview {
                     // The fit worker can finish after this poll but before
                     // the next pan. Never authorize a transient proxy just
                     // because the worker has since refined that generation.
-                    let transient = !resp.finished
-                        && self.requested.as_ref().is_some_and(|key| {
-                            key.window.is_none() && key.settings.uses_edge_demosaic()
-                        });
+                    let transient = self.status.dragging
+                        || !resp.finished
+                            && self.requested.as_ref().is_some_and(|key| {
+                                key.window.is_none() && key.settings.uses_edge_demosaic()
+                            });
                     self.native.base = (!transient).then_some(resp.generation);
                     // One reused texture slot (single active asset); the old
                     // handle drops when replaced, so it's intentionally not

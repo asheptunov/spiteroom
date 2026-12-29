@@ -63,6 +63,8 @@ impl Plan {
 pub(in crate::render) struct Cache {
     pub(super) pyramid: Mutex<Option<Arc<Pyramid>>>,
     pub(in crate::render) blend: crate::render::blend_cache::Cache,
+    // Separate from the local mask endpoint, so a mask edit can use both.
+    pub(in crate::render) filtered: crate::render::blend_cache::Cache,
     // Native windows have no pyramid. Keep their correction with the
     // immutable camera buffer, separate from the guide shared across pans.
     pub(in crate::render) native_luma: crate::render::manual::luma_cache::Cache,
@@ -130,6 +132,8 @@ impl Pyramid {
 }
 
 impl Cache {
+    pub(in crate::render) const MAX_PYRAMID_PIXELS: usize = 2 * 1024 * 1024;
+
     pub(super) fn target(
         &self,
         (working, raw): (&WorkingImage, &DecodedRaw),
@@ -144,7 +148,7 @@ impl Cache {
         // target for an unrelated mask. Concurrent renders own their Arc.
         // 32 MiB at worst, including the optional fine band.
         let pixels = working.cam.len();
-        let store = store && pixels <= 2 * 1024 * 1024;
+        let store = store && pixels <= Self::MAX_PYRAMID_PIXELS;
         let mut changing_radius = false;
         {
             let mut slot = self.pyramid.lock().unwrap_or_else(|e| e.into_inner());

@@ -25,7 +25,7 @@ impl<'a> Prepared<'a> {
         index: Option<usize>,
         cancel: Option<&AtomicBool>,
     ) -> Option<Self> {
-        let denoise = ManualNr::prepare(working, raw, settings, pipeline.calib, None, cancel)?;
+        let denoise = blend_cache::global(working, raw, settings, pipeline.calib, cancel)?;
         let scene = scene_mapping::Mapping::prepare(
             working,
             raw,
@@ -117,7 +117,7 @@ pub(super) fn coverage(
     let input = ai::manual_input(&head, settings, &renderer.calibration, cancel)?;
     let working = input.as_ref();
     let denoise = if mask.coverage_needs_pixels() {
-        ManualNr::prepare(working, raw, settings, &renderer.calibration, None, cancel)?
+        blend_cache::global(working, raw, settings, &renderer.calibration, cancel)?
     } else {
         None
     };

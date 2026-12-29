@@ -392,3 +392,30 @@ fn fine_lines_are_not_crossed_by_false_ones() {
         );
     }
 }
+
+#[test]
+fn fine_detail_matches_across_strip_and_ring_boundaries() {
+    let (w, h) = (97, 2 * BAND + 13);
+    let raw = synth_raw(w, h, 4095, [1.9, 1., 1.2, 1.], None, |x, y| {
+        ((x * 489 + y * 911 + x * y * 29) % 4095) as u16
+    });
+    let frame = Frame::new(&raw);
+    let noise = NoiseModel::from_iso(Some(800));
+    let region = |x, y, width, height| {
+        let mut result = vec![[0.; 3]; width * height];
+        fill(&frame, &raw, (x, y, width), noise, &mut result, None).unwrap();
+        result
+    };
+    let full = region(0, 0, w, h);
+    for (x, y, width, height) in [
+        (5, 33, 81, BAND + 9),
+        (0, BAND - 4, 41, 11),
+        (36, 2 * BAND - 1, w - 36, 14),
+    ] {
+        let crop = region(x, y, width, height);
+        for (row, values) in crop.chunks_exact(width).enumerate() {
+            let start = (row + y) * w + x;
+            assert_eq!(values, &full[start..start + width]);
+        }
+    }
+}

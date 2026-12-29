@@ -41,6 +41,22 @@ pub(super) fn stages(
     let edge = req.settings.uses_edge_demosaic();
     let transient = edge && req.window.is_none();
     let mut stages = Vec::new();
+    // Once the pointer stops, go directly to a cached Fit refinement.
+    // A native patch still needs its newly edited whole-photo background.
+    if req.motion == motion::Phase::Release
+        && !window
+        && full > 1
+        && caches.decoded.as_ref().is_some_and(|(_, _, raw)| {
+            caches.heads.iter().any(|(id, ds, head)| {
+                *id == req.id
+                    && *ds == full
+                    && head.width * head.height <= 4 * 1024 * 1024
+                    && head.matches_demosaic(raw, &req.settings)
+            })
+        })
+    {
+        return stages;
+    }
     if proxy != full {
         // A 1:1 view keeps this picture around its window. Range masks read
         // its pixels, so their overlay waits for the exact ones.

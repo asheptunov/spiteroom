@@ -242,16 +242,29 @@ pub(super) fn fill(
             }
             let dims = (x0.wrapping_sub(LEAD), by0.wrapping_sub(LEAD), wide, tall);
             let pv = fill_orientation(frame, &data, gains, dims);
+            if is_cancelled(cancel) {
+                return None;
+            }
             let green = green::fill_green(frame, &data, &pv, gains, noise, dims);
-            let [data, green] = [data, green].map(|plane| {
-                let mut inner = Vec::with_capacity(bh * pitch);
-                for row in plane[LEAD * wide..].chunks_exact(wide).take(bh) {
-                    inner.extend_from_slice(&row[LEAD..LEAD + pitch]);
+            drop(pv);
+            if is_cancelled(cancel) {
+                return None;
+            }
+            // The orientation margin is no longer needed. Compact toward
+            // the start so the two large planes need no replacement buffers.
+            let [data, green] = [data, green].map(|mut plane| {
+                for row in 0..bh {
+                    let start = (row + LEAD) * wide + LEAD;
+                    plane.copy_within(start..start + pitch, row * pitch);
                 }
-                inner
+                plane.truncate(bh * pitch);
+                plane
             });
             let dims = (x0, by0, pitch, bh);
             let [fc_r, fc_b] = fill_color_diffs(frame, &data, &green, gains, dims);
+            if is_cancelled(cancel) {
+                return None;
+            }
             let band_chroma = chroma::BandChroma::build(&green, [&fc_r, &fc_b], (pitch, bh));
 
             // Finish the pixels around this band too. The last two filters need them.
@@ -326,8 +339,15 @@ pub(super) fn fill(
                     };
                 }
             }
+            drop((data, green, fc_r, fc_b, band_chroma));
+            if is_cancelled(cancel) {
+                return None;
+            }
             sample::restore(&mut finished, full, gains);
 
+            if is_cancelled(cancel) {
+                return None;
+            }
             // The render area within `finished`. It may end inside this band.
             let skip = sample::REACH;
             let inside = |origin: usize, len: usize, start: usize, size: usize| {

@@ -4089,6 +4089,7 @@ dependencies = [
  "image",
  "moxcms",
  "open",
+ "pollster",
  "rfd",
  "rpe-ai",
  "rpe-catalog",

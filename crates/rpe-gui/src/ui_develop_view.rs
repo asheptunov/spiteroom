@@ -177,12 +177,13 @@ impl RpeApp {
         let compare = self.comparison();
         // Compare and clipping need whole-frame buffers. A native mask
         // refinement uses the same visible rectangle as the photo.
-        let visible =
-            if cropping || compare.needs_before() || self.preview_state.clip().any_visible() {
-                None
-            } else {
-                self.preview_state.zoom().visible_window()
-            };
+        let whole = cropping || compare.needs_before() || self.preview_state.clip().any_visible();
+        let visible = if whole {
+            None
+        } else {
+            self.preview_state.zoom().visible_window()
+        };
+        let dragging = !whole && self.mask_edit().is_none() && crate::slider_run::dragging(ctx);
         self.preview_state.preview_mut().update(
             ctx,
             active_id,
@@ -190,6 +191,7 @@ impl RpeApp {
             &path,
             settings,
             PreviewOptions {
+                dragging,
                 visible,
                 catalog: self.session.catalog.path(),
                 frame,

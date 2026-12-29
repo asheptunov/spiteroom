@@ -82,7 +82,12 @@ pub(crate) fn queue_denoise(app: &mut crate::RpeApp, action: DenoiseAction) {
     app.preview_state.preview_mut().status.pending = Some(pending);
 }
 
-pub(super) fn submit(preview: &mut LivePreview, ctx: &Context, desired: RequestKey) {
+pub(super) fn submit(
+    preview: &mut LivePreview,
+    ctx: &Context,
+    desired: RequestKey,
+    motion: motion::Phase,
+) {
     if preview
         .status
         .pending
@@ -93,6 +98,7 @@ pub(super) fn submit(preview: &mut LivePreview, ctx: &Context, desired: RequestK
     }
     let action = preview.status.pending.as_ref().map(|p| p.action);
     if action.is_none()
+        && !preview.status.dragging
         && (preview.requested.as_ref() == Some(&desired) || preview.shown_suffices(&desired))
     {
         return;
@@ -115,6 +121,7 @@ pub(super) fn submit(preview: &mut LivePreview, ctx: &Context, desired: RequestK
         queue.submit(owner, &desired.settings, denoise_gate(preview), None)
     });
     let req = Request {
+        motion,
         ticket,
         window: desired.window,
         reuse_base,
@@ -155,6 +162,7 @@ pub(super) fn submit(preview: &mut LivePreview, ctx: &Context, desired: RequestK
         preview.shown_mask_overlay = None;
     }
     preview.generation = generation;
+    preview.status.dragging = motion == motion::Phase::Drag;
     preview.in_flight = true;
     preview.status.pending = None;
     preview.status.error = None;
@@ -187,6 +195,7 @@ pub(super) fn newest(mut req: Request, rx: &Receiver<Request>) -> Request {
 /// A panic took the worker. Release the render so the app can idle; the next
 /// edit or photo starts a new worker.
 pub(super) fn worker_stopped(preview: &mut LivePreview) {
+    preview.status.dragging = false;
     preview.worker = None;
     preview.in_flight = false;
     preview.cancel = None;
@@ -255,6 +264,39 @@ impl worker::Caches {
             self.ai.enter(source.as_ref());
         }
         Ok(())
+    }
+}
+
+/// One verified snapshot feeds proxy, full resolution and both overlays.
+/// Re-check the store on the next edit, even with a cached RAW head.
+pub(super) fn prepare(
+    caches: &mut worker::Caches,
+    req: &Request,
+    tx: &Sender<Response>,
+) -> Option<CpuRenderer> {
+    let prepared = caches.select(req).and_then(|_| {
+        rpe_catalog::dcp::renderer_for(
+            req.catalog.as_deref(),
+            &caches.decoded.as_ref().expect("decoded ensured").2,
+            &req.path,
+            &req.settings,
+        )
+        .map_err(|e| e.to_string())
+    });
+    match prepared {
+        Ok(renderer) => Some(renderer),
+        Err(e) => {
+            let _ = tx.send(Response {
+                generation: req.generation,
+                short_white: None,
+                result: Err(e),
+                render_ms: 0.0,
+                finished: true,
+                denoise: DenoiseStatus::Off,
+                status_only: false,
+            });
+            None
+        }
     }
 }
 

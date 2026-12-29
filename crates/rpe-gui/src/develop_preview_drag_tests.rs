@@ -108,7 +108,13 @@ impl Probe {
         let mut pending = edit.clone();
         for amount in [5., 22., 44., 78., 95.] {
             set(&mut pending, amount);
-            self.submit(&pending, view);
+            self.submit(
+                &pending,
+                PreviewOptions {
+                    dragging: true,
+                    ..view
+                },
+            );
             thread::sleep(self.interval);
         }
         self.settle(label, edit, view);
@@ -117,6 +123,59 @@ impl Probe {
     fn pixels(&self) -> &[u8] {
         &self.preview.native.patch.as_ref().unwrap().img.rgba
     }
+}
+
+/// Opt in with RPE_PREVIEW_PROBE_RAW on an idle machine. Report actual
+/// accepted textures and the longest gap between them at 60 input steps.
+/// Keep the timing out of test assertions because CI shares its CPU.
+#[test]
+fn exposure_drag_cadence_at_fit() {
+    if std::env::var_os("RPE_PREVIEW_PROBE_RAW").is_none() {
+        return;
+    }
+    let (mut probe, worker) = Probe::start();
+    let mut edit = DevelopSettings::default();
+    edit.upgrade_process();
+    let fit = PreviewOptions {
+        downsample: Some(4),
+        ..Default::default()
+    };
+    probe.settle("exposure_load", &edit, fit);
+    let start = Instant::now();
+    let mut last = Duration::ZERO;
+    let mut gap = Duration::ZERO;
+    let mut shown = 0;
+    for i in 1..=60 {
+        edit.exposure = i as f32 * 0.025;
+        let before = probe.preview.shown_generation();
+        probe.submit(
+            &edit,
+            PreviewOptions {
+                dragging: true,
+                ..fit
+            },
+        );
+        if probe.preview.shown_generation() != before {
+            shown += 1;
+            let now = start.elapsed();
+            gap = gap.max(now - last);
+            last = now;
+        }
+        let _ = probe.ctx.tex_manager().write().take_delta();
+        thread::sleep(Duration::from_millis(i * 16).saturating_sub(start.elapsed()));
+    }
+    let elapsed = start.elapsed();
+    gap = gap.max(elapsed - last);
+    println!(
+        "exposure_drag,shown={shown},max_gap_ms={},duration_ms={}",
+        gap.as_millis(),
+        elapsed.as_millis()
+    );
+    edit.exposure = 0.35;
+    probe.settle("exposure_release", &edit, fit);
+    assert_eq!(probe.preview.shown_downsample, fit.downsample);
+    drop(probe);
+    worker.join().unwrap();
 }
 
 #[test]
@@ -157,6 +216,26 @@ fn slider_drag_settles_on_latest_edit_at_fit_and_native_zoom() {
     assert!(probe.pixels() == reference);
     probe.settle("return_fit", &edit, fit);
     assert!(probe.preview.shown_rgba == fit_reference);
+    if std::env::var_os("RPE_PREVIEW_PROBE_RAW").is_none() {
+        use rpe_core::Renderer;
+        let mut changed = edit.clone();
+        changed.exposure = 0.35;
+        probe.drag("fit_exposure", &changed, fit, |s, v| s.exposure = v / 50.);
+        let raw = caches(6400, true).decoded.unwrap().2;
+        let expected = CpuRenderer::default()
+            .render(
+                &raw,
+                &changed,
+                &RenderParams {
+                    downsample: 4,
+                    region: None,
+                },
+            )
+            .unwrap()
+            .image;
+        assert!(probe.preview.shown_rgba.as_ref().unwrap().2 == expected.rgba);
+        assert!(probe.preview.shown_rgba != fit_reference);
+    }
     drop(probe);
     worker.join().unwrap();
 }

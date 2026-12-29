@@ -63,9 +63,15 @@ headless probe does not simulate gestures or measure native refinements.
   keep as much of the last Color level as fits and recalculate the rest
   on demand if that level leaves luminance unchanged. This reduces work
   during Color drags, but a later Exposure change can cost more on these
-  previews. The limit remains 32 MiB per preview. Older edits keep the
+  previews. This pyramid holds up to 32 MiB per preview. Older edits keep the
   previous policy of caching the complete level or a fixed result. Check the pixel comparison with
   `cargo test -p rpe-core --lib radius_drag_reuses_full_steps`.
+- V2.1 and later can reuse the exact filtered camera RGB on Exposure and
+  other edits that leave noise reduction untouched. Fit heads above 2,097,152
+  pixels use this cache in place of the pyramid. Native windows can use it
+  alongside the Luminance correction. Each eligible head keeps one result,
+  up to 48 MiB (4,194,304 pixels including padding). Larger previews and
+  full-resolution exports compute the filter directly.
 - `ms` is elapsed wall time for the named stage. For completed renders
   `hist_ms` measures the 256-bin histogram separately. Each resolution runs
   independently so a slider sample excludes the other resolution. Real drag
