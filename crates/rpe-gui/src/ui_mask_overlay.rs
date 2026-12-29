@@ -185,7 +185,8 @@ mod tests {
             ..Default::default()
         };
         // First pixel center lies one quarter of the way across the gradient.
-        let sample = |edit| coverage(&mask, egui::vec2(2., 2.), edit, 2.).coverage[0];
+        let sample =
+            |edit: &DevelopSettings| coverage(&mask, egui::vec2(2., 2.), edit, 2.).coverage[0];
         assert_eq!(sample(&edit), 0.125);
         edit.v2_minor = V2Minor::V2_2;
         assert_eq!(sample(&edit), 0.078125);
