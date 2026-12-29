@@ -220,7 +220,7 @@ Processing the visible region first could improve perceived wait time without re
 
 ## Verification and tracking
 
-Follow [TESTING.md](TESTING.md), render parity requirements, and [AGENTS.md](../AGENTS.md). Implementation PRs follow the merge gate in [ci-status.md](ci-status.md). Inject configuration or use child-process environments in tests; never mutate process-global environment variables.
+Follow [TESTING.md](TESTING.md), render parity requirements, and [AGENTS.md](../AGENTS.md). Inject configuration or use child-process environments in tests; never mutate process-global environment variables.
 
 Keep implementation, automated verification, and human acceptance distinct in the status table. Link implementation PRs, model provenance, benchmark records, and human comparison results as they become available. See AI-DENOISE-EVALUATION.md for measured Windows results and the outstanding macOS and human acceptance work.
 

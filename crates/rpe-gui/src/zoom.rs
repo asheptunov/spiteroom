@@ -13,12 +13,21 @@
 use egui::{emath::GuiRounding, Pos2, Rect, Vec2};
 
 /// Zoom limits (device px per image px). 5% leaves generous margin for
-/// print-border visualization; 200% is plenty past 1:1 for pixel peeping.
+/// print-border visualization; 1600% matches Lightroom's ceiling so small or
+/// heavily cropped photos can still zoom well past Fit on HiDPI displays.
 pub const MIN_ZOOM: f32 = 0.05;
-pub const MAX_ZOOM: f32 = 2.0;
+pub const MAX_ZOOM: f32 = 16.0;
 
 /// Multiplicative step for the Ctrl+= / Ctrl+- hotkeys.
 pub const KEY_STEP: f32 = 1.25;
+
+/// Magnification past Fit used by Space / click when 1:1 would barely zoom
+/// (less than one [`KEY_STEP`] above Fit) or would zoom *out*.
+const LOUPE_FALLBACK_RATIO: f32 = 2.0;
+
+/// Tolerance for snapping a `zoom_by` step back to exact 1:1 Loupe mode and
+/// enabling pixel-aligned native rendering.
+const ONE_TO_ONE_EPS: f32 = 1e-4;
 
 /// Breathing room, in UI points, kept between the fit image and the viewport
 /// edge on every side — so a floating hint (e.g. the crop-mode label) always
@@ -30,21 +39,35 @@ pub const FIT_GUTTER: f32 = 32.0;
 /// and image pixels.
 #[derive(Clone, Copy)]
 struct Frame {
-    /// The preview area, in UI points.
+    /// The preview area, in UI points (may expand past `fit_bounds` while
+    /// zoomed in gallery mode).
     viewport: Rect,
+    /// Size of the unexpanded Fit area, in UI points.
+    fit_bounds: Vec2,
     /// Full-resolution image size, in image pixels (post-crop).
     full: Vec2,
     /// Device pixels per UI point.
     ppp: f32,
 }
 
+/// How the viewer's zoom is anchored across photos and viewport resizes.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum ZoomMode {
+    /// Fit the whole photo inside `fit_bounds` (the default).
+    Fit,
+    /// Space / click loupe: crisp 1:1 device pixels whenever 1:1 is at least
+    /// one [`KEY_STEP`] larger than Fit, or [`LOUPE_FALLBACK_RATIO`] × Fit on
+    /// smaller/cropped photos so zooming in never shrinks a photo.
+    Loupe,
+    /// Explicit magnification relative to Fit (`device_scale / fit_device_scale`,
+    /// from pinch or Ctrl+=/−), so stepping across photos of different
+    /// resolutions, crops, or orientations keeps a consistent zoom factor.
+    Relative(f32),
+}
+
 /// Fit-vs-zoom state of the develop preview.
 pub struct PreviewZoom {
-    /// `false`: fit the viewport (the default). `true`: show at `level`.
-    zoomed: bool,
-    /// Zoom while `zoomed` — and what Space returns to from fit (1.0 = 100%,
-    /// Lightroom's default toggle target).
-    level: f32,
+    mode: ZoomMode,
     /// Image point (normalized 0..=1 per axis) pinned to the viewport center.
     center: Vec2,
     frame: Option<Frame>,
@@ -53,8 +76,7 @@ pub struct PreviewZoom {
 impl Default for PreviewZoom {
     fn default() -> Self {
         PreviewZoom {
-            zoomed: false,
-            level: 1.0,
+            mode: ZoomMode::Fit,
             center: Vec2::splat(0.5),
             frame: None,
         }
@@ -64,13 +86,13 @@ impl Default for PreviewZoom {
 impl PreviewZoom {
     /// Whether the preview is in fit-to-viewport mode.
     pub fn is_fit(&self) -> bool {
-        !self.zoomed
+        self.mode == ZoomMode::Fit
     }
 
     /// Whether part of the photo is out of view, so there is somewhere to
     /// move to.
     pub fn overflows(&self) -> bool {
-        self.zoomed
+        !self.is_fit()
             && self.frame.is_some_and(|frame| {
                 let size = self.rect_in(frame).size();
                 size.x > frame.viewport.width() || size.y > frame.viewport.height()
@@ -85,13 +107,28 @@ impl PreviewZoom {
         self.center
     }
 
-    /// Where to paint the image: refreshes the cached geometry, re-clamps the
-    /// pan (the viewport may have been resized since the last frame), and
-    /// returns the image rect in UI points. May exceed `viewport` — the
-    /// caller clips.
+    /// Where to paint the image when the display viewport and the Fit bounds
+    /// are the same rect.
+    #[cfg(test)]
     pub fn image_rect(&mut self, viewport: Rect, full: Vec2, ppp: f32) -> Rect {
+        self.image_rect_in(viewport, viewport.size(), full, ppp)
+    }
+
+    /// Where to paint the image: refreshes the cached geometry, re-clamps the
+    /// pan (the viewport or active photo may have changed since the last
+    /// frame), and returns the image rect in UI points. `fit_bounds` is the
+    /// unexpanded Fit area so gallery expansion over the matte never shifts
+    /// Fit-relative zoom levels. May exceed `viewport` — the caller clips.
+    pub fn image_rect_in(
+        &mut self,
+        viewport: Rect,
+        fit_bounds: Vec2,
+        full: Vec2,
+        ppp: f32,
+    ) -> Rect {
         let frame = Frame {
             viewport,
+            fit_bounds,
             full,
             ppp,
         };
@@ -110,7 +147,7 @@ impl PreviewZoom {
     /// image never leaves a gap at a viewport edge; no-op in fit mode.
     pub fn pan(&mut self, delta: Vec2) {
         let Some(frame) = self.frame else { return };
-        if !self.zoomed {
+        if self.is_fit() {
             return;
         }
         let size = frame.full * self.scale_points(frame);
@@ -120,22 +157,31 @@ impl PreviewZoom {
 
     /// Multiply the current zoom (fit's effective level counts) by `factor`,
     /// keeping the image point at `anchor` stationary (viewport center when
-    /// `None`). Enters zoomed mode.
+    /// `None`). Enters zoomed mode without altering what Space / click toggles
+    /// to from fit.
     pub fn zoom_by(&mut self, factor: f32, anchor: Option<Pos2>) {
-        let Some(scale) = self.device_scale() else {
+        let Some(frame) = self.frame else { return };
+        let scale = self.device_scale_in(frame);
+        let target = (scale * factor).clamp(MIN_ZOOM, MAX_ZOOM);
+        let fit = fit_device_scale(frame);
+        let mode = if (target - 1.0).abs() <= ONE_TO_ONE_EPS && fit * KEY_STEP < 1.0 {
+            ZoomMode::Loupe
+        } else if fit > 0.0 {
+            ZoomMode::Relative(target / fit)
+        } else {
             return;
         };
-        self.set_level(scale * factor, anchor);
+        self.set_mode(mode, anchor);
     }
 
-    /// Space / click: fit ↔ the remembered zoom level, zooming in about
-    /// `anchor` (Lightroom zooms into the clicked point).
+    /// Space / click: fit ↔ loupe, zooming in about `anchor` (Lightroom zooms
+    /// into the clicked point).
     pub fn toggle(&mut self, anchor: Option<Pos2>) {
-        if self.zoomed {
-            self.zoomed = false;
+        if !self.is_fit() {
+            self.mode = ZoomMode::Fit;
             self.center = Vec2::splat(0.5);
         } else {
-            self.set_level(self.level, anchor);
+            self.set_mode(ZoomMode::Loupe, anchor);
         }
     }
 
@@ -151,7 +197,7 @@ impl PreviewZoom {
     /// Visible output pixels at native resolution. Layout is in UI points,
     /// while the image rect already includes zoom and display scaling.
     pub(crate) fn visible_window(&self) -> Option<(rpe_core::render::viewport::Window, Vec2)> {
-        if !self.zoomed || self.render_downsample() != Some(1) {
+        if self.is_fit() || self.render_downsample() != Some(1) {
             return None;
         }
         let frame = self.frame?;
@@ -165,20 +211,45 @@ impl PreviewZoom {
         let end = (visible.max - rect.min) * scale;
         let x = start.x.floor() as usize;
         let y = start.y.floor() as usize;
-        let w = (end.x.ceil().min(frame.full.x) as usize).checked_sub(x)?;
-        let h = (end.y.ceil().min(frame.full.y) as usize).checked_sub(y)?;
+        let w = (end.x.ceil().min(frame.full.x) as usize)
+            .checked_sub(x)
+            .filter(|&n| n > 0)?;
+        let h = (end.y.ceil().min(frame.full.y) as usize)
+            .checked_sub(y)
+            .filter(|&n| n > 0)?;
         Some(((x, y, w, h), frame.full))
     }
 
     /// Device pixels per image pixel of the current view.
     fn device_scale(&self) -> Option<f32> {
-        let frame = self.frame?;
-        Some(self.scale_points(frame) * frame.ppp)
+        Some(self.device_scale_in(self.frame?))
     }
 
-    /// Jump to `level` (clamped), keeping the image point under `anchor`
-    /// stationary on screen.
-    fn set_level(&mut self, level: f32, anchor: Option<Pos2>) {
+    fn device_scale_in(&self, frame: Frame) -> f32 {
+        let fit = fit_device_scale(frame);
+        match self.mode {
+            ZoomMode::Fit => fit,
+            ZoomMode::Loupe => {
+                if fit * KEY_STEP < 1.0 {
+                    1.0
+                } else {
+                    (fit * LOUPE_FALLBACK_RATIO).clamp(MIN_ZOOM, MAX_ZOOM)
+                }
+            }
+            ZoomMode::Relative(ratio) => {
+                let scale = (fit * ratio).clamp(MIN_ZOOM, MAX_ZOOM);
+                if (scale - 1.0).abs() <= ONE_TO_ONE_EPS {
+                    1.0
+                } else {
+                    scale
+                }
+            }
+        }
+    }
+
+    /// Switch to `mode`, keeping the image point under `anchor` stationary on
+    /// screen.
+    fn set_mode(&mut self, mode: ZoomMode, anchor: Option<Pos2>) {
         let Some(frame) = self.frame else { return };
         let old = self.rect_in(frame);
         // A pointer outside the preview (hotkey while over the sliders, say)
@@ -188,8 +259,7 @@ impl PreviewZoom {
             .unwrap_or_else(|| frame.viewport.center());
         // Normalized image point under the anchor, to pin across the change.
         let pinned = (anchor - old.min) / old.size();
-        self.zoomed = true;
-        self.level = level.clamp(MIN_ZOOM, MAX_ZOOM);
+        self.mode = mode;
         let size = frame.full * self.scale_points(frame);
         self.center = pinned + (frame.viewport.center() - anchor) / size;
         self.clamp_center(frame);
@@ -210,7 +280,7 @@ impl PreviewZoom {
         let rect = self.rect_in(frame);
         // A keyboard step out and back through a fractional display scale
         // can return one floating-point step short of 1.0.
-        if self.zoomed && (self.level - 1.0).abs() <= f32::EPSILON {
+        if !self.is_fit() && (self.device_scale_in(frame) - 1.0).abs() <= ONE_TO_ONE_EPS {
             Rect::from_min_size(rect.min.round_to_pixels(frame.ppp), frame.full / frame.ppp)
         } else {
             rect
@@ -219,10 +289,9 @@ impl PreviewZoom {
 
     /// UI points per image pixel of the current view.
     fn scale_points(&self, frame: Frame) -> f32 {
-        if self.zoomed {
-            self.level / frame.ppp
-        } else {
-            fit_scale_gutter(frame.full, frame.viewport.size())
+        match self.mode {
+            ZoomMode::Fit => fit_scale_gutter(frame.full, frame.fit_bounds),
+            _ => self.device_scale_in(frame) / frame.ppp,
         }
     }
 
@@ -230,7 +299,7 @@ impl PreviewZoom {
     /// image is larger than the viewport pin so no gap opens at an edge;
     /// smaller axes center.
     fn clamp_center(&mut self, frame: Frame) {
-        if !self.zoomed {
+        if self.is_fit() {
             return;
         }
         let size = frame.full * self.scale_points(frame);
@@ -244,6 +313,10 @@ impl PreviewZoom {
             };
         }
     }
+}
+
+fn fit_device_scale(frame: Frame) -> f32 {
+    fit_scale_gutter(frame.full, frame.fit_bounds) * frame.ppp
 }
 
 /// Aspect-fit scale: UI points (or any `bounds` unit) per pixel of `src`.

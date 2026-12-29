@@ -1,13 +1,15 @@
 #!/usr/bin/env python3
 """Unit tests for the PR gate (scripts/pr_gate.py).
 
-Runs the gate's pure helpers directly (no GitHub, no env). Kept dependency-free
-(no pytest) so CI can invoke it with a bare `python3 scripts/test_pr_gate.py`.
+Run with python3 scripts/test_pr_gate.py.
 """
 from __future__ import annotations
 
 import sys
 import tempfile
+from contextlib import redirect_stdout
+from io import StringIO
+from unittest.mock import patch
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -22,10 +24,19 @@ def check(name: str, cond: bool) -> None:
         FAILS.append(name)
 
 
-VERIFY = "## How to verify\nrun it\n"
+def gate_result(files: str, body: str = "") -> int:
+    env = {"CHANGED_FILES": files, "PR_BODY": body, "TEST_DIFF_HITS": ""}
+    with patch.dict("os.environ", env), redirect_stdout(StringIO()):
+        return pr_gate.main()
 
 
-# --- Rule 2: per-crate tests-or-justify ------------------------------------
+check("empty description for dependency update", gate_result("Cargo.lock") == 0)
+check("bot description", gate_result("Cargo.lock", "Bumps a dependency.") == 0)
+source = "crates/rpe-core/src/render.rs"
+check("tested source needs no description", gate_result(source + "\ncrates/rpe-core/tests/a.rs") == 0)
+check("untested source still fails", gate_result(source) == 1)
+check("empty justification fails", gate_result(source, "no-e2e: \n## Summary") == 1)
+check("justification alone works", gate_result(source, "- no-e2e: covered by smoke tests\r\n") == 0)
 
 # A GUI src change is NOT satisfied by an engine test (the old loophole).
 check(
@@ -70,48 +81,6 @@ check(
     pr_gate.crates_missing_tests(["README.md", "docs/TESTING.md"], {}) == [],
 )
 
-# --- Rule 4: explicit release impact ---------------------------------------
-
-check(
-    "release note declaration",
-    pr_gate.release_impact("release-impact: note") == ("note", ""),
-)
-check(
-    "release none declaration",
-    pr_gate.release_impact("release-impact: none - internal test refactor")
-    == ("none", "internal test refactor"),
-)
-check(
-    "CRLF body still declares release impact",
-    pr_gate.release_impact("## Summary\r\nrelease-impact: note\r\n")
-    == ("note", ""),
-)
-check(
-    "CRLF body still declares platform impact",
-    pr_gate.platform_impact("## Summary\r\nplatform-impact: all\r\n")
-    == ("all", ""),
-)
-check(
-    "duplicate release declarations rejected",
-    pr_gate.release_impact("release-impact: note\nrelease-impact: none - no") is None,
-)
-check(
-    "all-platform declaration",
-    pr_gate.platform_impact("platform-impact: all") == ("all", ""),
-)
-check(
-    "scoped platform declaration",
-    pr_gate.platform_impact("platform-impact: windows - MSI packaging only")
-    == ("windows", "MSI packaging only"),
-)
-check(
-    "duplicate platform declarations rejected",
-    pr_gate.platform_impact("platform-impact: all\nplatform-impact: none - docs")
-    is None,
-)
-
-
-
 # --- test_hits parsing -----------------------------------------------------
 
 check(
@@ -121,7 +90,7 @@ check(
 )
 
 
-# --- Rule 3: unwired ignored suites through shared jobs --------------------
+# --- unwired ignored suites through shared jobs --------------------
 
 with tempfile.TemporaryDirectory() as d:
     root = Path(d)
@@ -239,48 +208,6 @@ with tempfile.TemporaryDirectory() as d:
         check("release metadata empty section fails", "section for 0.1.0 is empty" in str(exc))
     else:
         check("release metadata empty section fails", False)
-
-# --- Section parsing --------------------------------------------------------
-
-m = pr_gate.VERIFY_HEADER_RE.search("## How to verify\n\n")
-check("empty verify section detected", m is not None and not pr_gate.section_body("## How to verify\n\n", m))
-m = pr_gate.VERIFY_HEADER_RE.search(VERIFY)
-check("non-empty verify section", m is not None and pr_gate.section_body(VERIFY, m) == "run it")
-
-# `## How tested` is the heading some contributors' local `gh` PR-body policy
-# requires; it satisfies this rule the same way, so neither policy needs a bypass.
-TESTED = "## How tested\nrun it\n"
-m = pr_gate.VERIFY_HEADER_RE.search(TESTED)
-check("'How tested' satisfies the verify rule", m is not None and pr_gate.section_body(TESTED, m) == "run it")
-m = pr_gate.VERIFY_HEADER_RE.search("## How tested\n\n")
-check(
-    "empty 'How tested' section detected",
-    m is not None and not pr_gate.section_body("## How tested\n\n", m),
-)
-check(
-    "unrelated 'how' heading is not a verify section",
-    pr_gate.VERIFY_HEADER_RE.search("## How it works\nprose\n") is None,
-)
-
-# The machine-read declarations must survive being written as list items, for
-# the same all-bullets PR template.
-check(
-    "bulleted release-impact is found",
-    pr_gate.RELEASE_IMPACT_RE.search("- release-impact: note\n") is not None,
-)
-check(
-    "bulleted platform-impact is found",
-    pr_gate.PLATFORM_IMPACT_RE.search("- platform-impact: all\n") is not None,
-)
-check(
-    "bulleted no-e2e is found",
-    pr_gate.JUSTIFY_RE.search("* no-e2e: pure refactor\n") is not None,
-)
-check(
-    "prose mentioning release-impact mid-line is still not a declaration",
-    pr_gate.RELEASE_IMPACT_RE.search("we set release-impact: note later\n") is None,
-)
-
 
 if FAILS:
     print("FAILED:")

@@ -1,17 +1,18 @@
 //! The images of a draft: asking whether the server takes them, taking a
 //! screenshot, and getting chosen files ready off the UI thread.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver};
 use std::sync::Arc;
 use std::thread;
 
 use egui::{ColorImage, Context, Event, TextureHandle, TextureOptions, UserData, ViewportCommand};
-use rpe_intake::{
-    prepare_image, ImageLimits, ImageRole, ImageSource, ImageTransport, PrepareError, PreparedImage,
-};
+use rpe_intake::{ImageLimits, ImageTransport, PreparedImage};
 
 use super::{images_window, worker};
+
+#[path = "feedback_image_prep.rs"]
+mod prep;
 
 /// The longest edge of a preview. Every GPU holds a texture this large.
 const PREVIEW_EDGE: u32 = 2048;
@@ -22,9 +23,6 @@ const SCREENSHOT_SECONDS: f64 = 2.0;
 const HIDDEN_SECONDS: f64 = 0.35;
 /// The fades only start with a frame that leaves the window out.
 const HIDDEN_FRAMES: u32 = 2;
-/// Far more than any photo or screenshot. Larger files are not read.
-const LARGEST_FILE: u64 = 128 * 1024 * 1024;
-const NO_SCREENSHOT: &str = "Couldn't take a screenshot. Try again.";
 
 /// One attached image: what will be sent, and its preview.
 pub(super) struct Picture {
@@ -253,34 +251,38 @@ impl Images {
         crate::platform::pick_images()
     }
 
-    fn add_files(&mut self, mut files: Vec<PathBuf>, ctx: &Context) {
-        let room = self.room();
-        if files.len() > room {
-            let max = self.max_count();
-            self.errors.push(format!(
-                "You can send up to {}. Some weren't added.",
-                images_window::count(max)
-            ));
-            files.truncate(room);
-        }
+    pub(super) fn add_files(&mut self, mut files: Vec<PathBuf>, ctx: &Context) {
         let Some(limits) = self.limits else { return };
         if files.is_empty() {
             return;
         }
-        let several = files.len() > 1;
-        self.prepare(files.len(), ctx, move || {
-            files
-                .iter()
-                .map(|path| {
-                    read(path, &limits).map_err(|error| match path.file_name() {
-                        Some(name) if several => {
-                            format!("{}: {error}", name.to_string_lossy())
-                        }
-                        _ => error.to_owned(),
+        self.errors.clear();
+        let room = self.room();
+        if files.len() > room {
+            let max = images_window::count(self.max_count());
+            let tail = if room == 0 {
+                ""
+            } else {
+                " Some weren't added."
+            };
+            self.errors.push(format!("You can send up to {max}.{tail}"));
+            files.truncate(room);
+        }
+        if !files.is_empty() {
+            let several = files.len() > 1;
+            self.prepare(files.len(), ctx, move || {
+                files
+                    .iter()
+                    .map(|path| {
+                        prep::read(path, &limits).map_err(|error| match path.file_name() {
+                            Some(name) if several => format!("{}: {error}", name.to_string_lossy()),
+                            _ => error.to_owned(),
+                        })
                     })
-                })
-                .collect()
-        });
+                    .collect()
+            });
+        }
+        ctx.request_repaint();
     }
 
     fn prepare(
@@ -335,63 +337,11 @@ impl Images {
         self.focus = Some((Target::TakeScreenshot, 3));
         match (shot, self.limits) {
             (Some(shot), Some(limits)) => {
-                self.prepare(1, ctx, move || vec![screenshot(&shot, &limits)]);
+                self.prepare(1, ctx, move || vec![prep::screenshot(&shot, &limits)]);
             }
-            _ => self.errors.push(NO_SCREENSHOT.into()),
+            _ => self.errors.push(prep::NO_SCREENSHOT.into()),
         }
         ctx.request_repaint();
         false
     }
-}
-
-fn explain(error: PrepareError) -> &'static str {
-    match error {
-        PrepareError::Unsupported => "This file isn't a JPEG or PNG image.",
-        PrepareError::TooLarge => "This image is too large to open.",
-        PrepareError::Unreadable(_) => "This image couldn't be read.",
-        PrepareError::CannotShrink => "This image couldn't be made small enough to send.",
-    }
-}
-
-fn read(path: &Path, limits: &ImageLimits) -> Result<Picture, &'static str> {
-    const UNREADABLE: &str = "This file couldn't be opened.";
-    let data = std::fs::metadata(path).map_err(|_| UNREADABLE)?;
-    if data.len() > LARGEST_FILE {
-        return Err(explain(PrepareError::TooLarge));
-    }
-    let bytes = std::fs::read(path).map_err(|_| UNREADABLE)?;
-    let jpeg_or_png = bytes.starts_with(&[0xff, 0xd8, 0xff]) || bytes.starts_with(b"\x89PNG");
-    if !jpeg_or_png {
-        return Err(explain(PrepareError::Unsupported));
-    }
-    finish(
-        ImageSource::File(&bytes),
-        ImageRole::SupportingImage,
-        limits,
-    )
-}
-
-fn screenshot(shot: &ColorImage, limits: &ImageLimits) -> Result<Picture, String> {
-    // What is on screen is opaque, whatever the frame buffer's alpha says.
-    let pixels: Vec<u8> = shot
-        .pixels
-        .iter()
-        .flat_map(|p| [p.r(), p.g(), p.b(), 255])
-        .collect();
-    let source = ImageSource::Rgba {
-        width: shot.width() as u32,
-        height: shot.height() as u32,
-        pixels: &pixels,
-    };
-    finish(source, ImageRole::Screenshot, limits).map_err(|_| NO_SCREENSHOT.to_owned())
-}
-
-fn finish(
-    source: ImageSource<'_>,
-    role: ImageRole,
-    limits: &ImageLimits,
-) -> Result<Picture, &'static str> {
-    let mut image = prepare_image(source, limits).map_err(explain)?;
-    image.role = role;
-    Picture::new(image).ok_or(explain(PrepareError::Unreadable(String::new())))
 }

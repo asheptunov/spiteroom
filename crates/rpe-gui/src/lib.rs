@@ -63,6 +63,7 @@ mod egui_setup;
 mod export;
 mod export_jobs;
 mod export_publish;
+mod file_drop;
 mod filmstrip_view;
 mod focus_guard;
 mod focus_reveal;

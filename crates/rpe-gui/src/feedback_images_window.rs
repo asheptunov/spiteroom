@@ -80,7 +80,9 @@ pub(super) fn section(images: &mut Images, ui: &mut Ui) {
                 images.request = Some(Request::Files);
             }
         });
-        if !room && !images.busy() {
+        if room {
+            ui.weak("Or drop JPEG or PNG files here.");
+        } else if !images.busy() {
             // The button that had the keyboard is off: go to the newest image.
             if let (Some((Target::TakeScreenshot, frames)), Some(last)) =
                 (images.focus, images.pictures.last())
@@ -222,6 +224,32 @@ pub(super) fn enlarged(images: &mut Images, ctx: &Context) {
         images.enlarged = None;
         images.focus = Some((Target::Picture(id), 3));
         ctx.request_repaint();
+    }
+}
+
+/// Accept OS file drops onto the feedback window while editing images.
+pub(super) fn drop_files(images: &mut Images, ctx: &Context, rect: Rect) {
+    let Some(limits) = images.limits else { return };
+    if images.enlarged.is_some() {
+        return;
+    }
+    let drop = crate::file_drop::read(ctx);
+    if drop.hovering {
+        let message = if images.room() > 0 {
+            "Drop images to attach".to_owned()
+        } else {
+            format!("You can send up to {}.", count(limits.max_count))
+        };
+        crate::file_drop::paint_overlay(
+            ctx,
+            egui::Id::new("feedback image drop"),
+            rect,
+            20,
+            &message,
+        );
+    }
+    if !drop.paths.is_empty() {
+        images.add_files(drop.paths, ctx);
     }
 }
 

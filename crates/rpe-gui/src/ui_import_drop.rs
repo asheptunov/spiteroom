@@ -20,41 +20,24 @@ pub(crate) fn drop_files(app: &mut RpeApp, ctx: &Context) {
         || app.export_flow.dialog.is_some()
         || app.overlays.manage_tags.is_some()
         || app.support_flow.diagnostics_dialog.is_some()
+        || app.support_flow.feedback.is_open()
         || app.catalog_flow.request.is_some()
         || app.overlays.integrity.is_some()
         || app.overlays.hide_folder_prompt.is_some()
     {
         return;
     }
-    let (hover, paths) = ctx.input(|i| {
-        (
-            !i.raw.hovered_files.is_empty(),
-            i.raw
-                .dropped_files
-                .iter()
-                .filter_map(|file| file.path.clone())
-                .collect::<Vec<_>>(),
-        )
-    });
-    if hover {
-        let painter = ctx.layer_painter(egui::LayerId::new(egui::Order::Tooltip, key()));
-        let rect = ctx.content_rect().shrink(8.);
-        let radius = v2::rounding(ctx, 16);
-        painter.rect_filled(rect, radius, egui::Color32::from_black_alpha(174));
-        painter.rect_stroke(
-            rect,
-            radius,
-            (2., egui::Color32::WHITE),
-            egui::StrokeKind::Inside,
-        );
-        painter.text(
-            rect.center(),
-            egui::Align2::CENTER_CENTER,
+    let drop = crate::file_drop::read(ctx);
+    if drop.hovering {
+        crate::file_drop::paint_overlay(
+            ctx,
+            key(),
+            ctx.content_rect().shrink(8.),
+            16,
             "Drop to review photos for import",
-            egui::FontId::proportional(19.),
-            egui::Color32::WHITE,
         );
     }
+    let paths = drop.paths;
     if paths.is_empty() {
         return;
     }

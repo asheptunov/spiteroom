@@ -101,6 +101,7 @@ pub(super) fn submit(
         && !preview.status.dragging
         && (preview.requested.as_ref() == Some(&desired) || preview.shown_suffices(&desired))
     {
+        ready::request(preview, ctx, desired);
         return;
     }
     let Some(worker) = &preview.worker else {
