@@ -11,13 +11,13 @@ use rpe_core::{
     render::exposure_preview::{ExposureGain, ExposurePreview},
     Orientation,
 };
-use std::sync::{Once, OnceLock, Weak};
+use std::sync::{OnceLock, Weak};
 
 struct Graphics {
     device: wgpu::Device,
     queue: wgpu::Queue,
     pipeline: OnceLock<Result<Pipeline, String>>,
-    compile: Once,
+
     #[cfg(test)]
     verified: AtomicBool,
     #[cfg(test)]
@@ -39,7 +39,7 @@ fn install(ctx: &Context, device: wgpu::Device, queue: wgpu::Queue) {
         device,
         queue,
         pipeline: OnceLock::new(),
-        compile: Once::new(),
+
         #[cfg(test)]
         verified: AtomicBool::new(false),
         #[cfg(test)]
@@ -187,6 +187,9 @@ fn prepare(
         width: head.width,
         height: head.height,
     };
+    if req.cancel.load(Ordering::Relaxed) {
+        return Ok(None);
+    }
     let actual = resident.draw(graphics, pipeline, raw, req.settings.exposure)?;
     if !agrees(&reference, &actual) {
         return Err("Exposure preview failed the CPU comparison".into());
@@ -197,6 +200,8 @@ fn prepare(
 #[derive(Default)]
 pub(super) struct Preview {
     pending: Option<usize>,
+    pub(super) comparison: bool,
+    building: Option<thread::JoinHandle<Result<Option<Resident>, String>>>,
     resident: Option<Resident>,
 }
 
@@ -211,21 +216,49 @@ impl Preview {
         graphics::report_preview(ctx, PreviewStatus::Failed);
     }
 
+    // Only join a completed task. In particular, never leave a new drag or
+    // release waiting behind shader compilation or a validation readback.
+    fn collect(&mut self, ctx: &Context) {
+        if !self
+            .building
+            .as_ref()
+            .is_some_and(thread::JoinHandle::is_finished)
+        {
+            return;
+        }
+        let job = self.building.take().unwrap();
+        match job.join() {
+            Ok(Ok(result)) => self.resident = result,
+            Ok(Err(error)) => self.failed(ctx, &error),
+            Err(_) => self.failed(ctx, "GPU preparation stopped"),
+        }
+    }
+
     pub(super) fn idle(
         &mut self,
         ctx: &Context,
         req: &Request,
         decoded: &Option<(AssetId, PathBuf, Arc<DecodedRaw>)>,
     ) {
+        self.collect(ctx);
+        if self.comparison || self.building.is_some() {
+            return;
+        }
         let Some(proxy) = self.pending.take() else {
             return;
         };
         let Some((_, _, raw)) = decoded else { return };
-        if req.motion == motion::Phase::Drag
-            || req.cancel.load(Ordering::Relaxed)
-            || !graphics::preview_enabled(ctx)
-            || !eligible(req)
+        if req.motion == motion::Phase::Drag || req.cancel.load(Ordering::Relaxed) || !eligible(req)
         {
+            self.resident = None;
+            return;
+        }
+        let Some(shared) = ctx.data(|d| d.get_temp::<Arc<Graphics>>(slot())) else {
+            return;
+        };
+        if !graphics::preview_enabled(ctx) {
+            // A switch from CPU to Auto can happen without a new photo edit.
+            self.pending = Some(proxy);
             self.resident = None;
             return;
         }
@@ -238,41 +271,34 @@ impl Preview {
             return;
         }
         self.resident = None;
-        let Some(shared) = ctx.data(|d| d.get_temp::<Arc<Graphics>>(slot())) else {
-            return;
-        };
-        // Shader compilation can take longer than an entire gesture. Never
-        // make the worker wait behind it, even when the first drag arrives.
-        shared.compile.call_once(|| {
-            let device = shared.clone();
-            let started = thread::Builder::new()
-                .name("preview shader".into())
-                .spawn(move || {
-                    let _ = device.pipeline.set(Pipeline::new(&device.device));
-                });
-            if let Err(error) = started {
-                let _ = shared.pipeline.set(Err(error.to_string()));
-            }
-        });
-        let Some(pipeline) = shared.pipeline.get() else {
-            self.pending = Some(proxy);
-            return;
-        };
-        let pipeline = match pipeline {
-            Ok(pipeline) => pipeline,
-            Err(error) => return self.failed(ctx, error),
-        };
-        match prepare(&shared, pipeline, raw, scale, req) {
-            Ok(prepared) if !req.cancel.load(Ordering::Relaxed) => {
+        let raw = Arc::clone(raw);
+        let req = req.clone();
+        let task = thread::Builder::new()
+            .name("preview preparation".into())
+            .spawn(move || {
+                let pipeline = shared
+                    .pipeline
+                    .get_or_init(|| Pipeline::new(&shared.device))
+                    .as_ref()
+                    .map_err(Clone::clone)?;
+                if req.cancel.load(Ordering::Relaxed) {
+                    return Ok(None);
+                }
+                let prepared = prepare(&shared, pipeline, &raw, scale, &req);
+                if req.cancel.load(Ordering::Relaxed) {
+                    return Ok(None);
+                }
                 #[cfg(test)]
-                shared.verified.store(prepared.is_some(), Ordering::Release);
-                self.resident = prepared;
-            }
-            Ok(_) => {}
-            Err(error) => self.failed(ctx, &error),
+                shared
+                    .verified
+                    .store(matches!(prepared, Ok(Some(_))), Ordering::Release);
+                prepared
+            });
+        match task {
+            Ok(job) => self.building = Some(job),
+            Err(error) => self.failed(ctx, &error.to_string()),
         }
     }
-
     pub(super) fn drag(
         &mut self,
         ctx: &Context,
@@ -286,6 +312,7 @@ impl Preview {
         {
             return None;
         }
+        self.collect(ctx);
         let Some(resident) = self
             .resident
             .as_mut()

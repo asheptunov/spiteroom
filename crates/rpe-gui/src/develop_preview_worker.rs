@@ -65,9 +65,11 @@ pub(super) fn worker_loop(
     tx: Sender<Response>,
     ctx: Context,
     gate: Arc<crate::denoise_job::DenoiseGate>,
+    comparison: bool,
 ) {
     let mut caches = Caches::default();
     caches.ai.gate = gate;
+    caches.gpu.comparison = comparison;
     worker_loop_cached(rx, tx, ctx, caches);
 }
 

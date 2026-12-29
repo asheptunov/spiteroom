@@ -183,7 +183,16 @@ impl RpeApp {
         } else {
             self.preview_state.zoom().visible_window()
         };
-        let dragging = !whole && self.mask_edit().is_none() && crate::slider_run::dragging(ctx);
+        let moving = crate::slider_run::dragging(ctx);
+        let dragging = moving && !whole && self.mask_edit().is_none();
+        if moving
+            && (!dragging
+                || mask_view
+                || settings.process_version != rpe_core::ProcessVersion::V2
+                || settings.ai_denoise.enabled)
+        {
+            crate::graphics::report_preview(ctx, crate::graphics::PreviewStatus::Cpu);
+        }
         self.preview_state.preview_mut().update(
             ctx,
             active_id,

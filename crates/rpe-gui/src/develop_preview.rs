@@ -471,7 +471,10 @@ impl LivePreview {
         let (resp_tx, resp_rx) = mpsc::channel::<Response>();
         let ctx = ctx.clone();
         let gate = self.status.ai_gate.clone();
-        thread::spawn(move || worker_loop(req_rx, resp_tx, ctx, gate));
+        // Only the active preview owns background jobs. The comparison
+        // worker never renders interactive slider gestures.
+        let comparison = self.status.queue.is_none();
+        thread::spawn(move || worker_loop(req_rx, resp_tx, ctx, gate, comparison));
         self.worker = Some(Worker {
             tx: req_tx,
             rx: resp_rx,

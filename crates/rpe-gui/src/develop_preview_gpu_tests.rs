@@ -151,3 +151,45 @@ impl Probe {
         println!("gpu_draws={draws}");
     }
 }
+
+#[test]
+fn warming_never_blocks_the_first_drag_and_a_comparison_never_warms() {
+    let ctx = Context::default();
+    graphics::enable_for_test(&ctx);
+    let (device, queue) = wgpu::Device::noop(&Default::default());
+    install(&ctx, device, queue);
+    let mut c = caches(1200, true);
+    let mut req = request(recipe());
+    c.gpu.comparison = true;
+    c.gpu.schedule(3);
+    c.gpu.idle(&ctx, &req, &c.decoded);
+    assert!(c.gpu.building.is_none());
+    c.gpu.comparison = false;
+    let (tx, rx) = mpsc::channel();
+    c.gpu.building = Some(thread::spawn(move || {
+        rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        Ok(None)
+    }));
+    req.motion = motion::Phase::Drag;
+    let raw = &c.decoded.as_ref().unwrap().2;
+    assert!(c.gpu.drag(&ctx, &req, raw, 4).is_none());
+    tx.send(()).unwrap();
+    assert!(c
+        .gpu
+        .building
+        .take()
+        .unwrap()
+        .join()
+        .unwrap()
+        .unwrap()
+        .is_none());
+    req.motion = motion::Phase::Release;
+    c.gpu.failed(&ctx, "failed setup");
+    c.gpu.idle(&ctx, &req, &c.decoded);
+    assert_eq!(c.gpu.pending, Some(3));
+    graphics::enable_for_test(&ctx);
+    c.gpu.idle(&ctx, &req, &c.decoded);
+    assert!(c.gpu.building.is_some());
+    req.cancel.store(true, Ordering::Relaxed);
+    let _ = c.gpu.building.take().unwrap().join().unwrap();
+}
