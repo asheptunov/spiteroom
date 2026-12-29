@@ -505,6 +505,7 @@ pub(crate) fn import_source() -> tempfile::TempDir {
 pub(crate) fn scanned_overlay(app: &mut RpeApp, dir: &std::path::Path) -> ImportOverlay {
     let mut ov = ImportOverlay {
         gap: rpe_catalog::shoots::DEFAULT_GAP_MINUTES,
+        gallery: Default::default(),
         move_files: false,
         shoots: Default::default(),
         organization: Default::default(),

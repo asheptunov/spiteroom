@@ -10,16 +10,30 @@ pub(crate) fn size(ctx: &Context, import: bool) -> f32 {
 }
 pub(crate) fn slider(ui: &mut Ui, import: bool) {
     let mut value = size(ui.ctx(), import);
-    ui.label("Thumbnail size");
-    ui.scope(|ui| {
-        ui.spacing_mut().slider_width = ui.available_width();
-        if ui
-            .add(egui::Slider::new(&mut value, 104.0..=440.).show_value(false))
-            .changed()
-        {
-            ui.data_mut(|d| d.insert_temp(key(import), value));
-        }
-    });
+    let slider = egui::Slider::new(&mut value, 104.0..=440.).fixed_decimals(0);
+    if crate::v2_develop::adjustment_row(ui, "Thumbnail size", slider).changed() {
+        ui.data_mut(|d| d.insert_temp(key(import), value));
+    }
+}
+
+/// The two resizable grids can grow beyond the embedded preview resolution.
+pub(crate) fn image_size(tex: egui::Vec2, bounds: egui::Vec2) -> egui::Vec2 {
+    if tex.x <= 0. || tex.y <= 0. {
+        return bounds;
+    }
+    tex * crate::zoom::fit_scale(tex, bounds)
+}
+#[test]
+fn import_size_grows_beyond_the_cached_preview() {
+    let tex = egui::vec2(192., 128.);
+    assert_eq!(
+        image_size(tex, egui::vec2(384., 300.)),
+        egui::vec2(384., 256.)
+    );
+    assert_eq!(
+        image_size(tex, egui::vec2(440., 280.)),
+        egui::vec2(420., 280.)
+    );
 }
 /// The photos on screen, each once, with the row each sits in.
 fn flatten(rows: &[Row<'_>]) -> (Vec<AssetId>, Vec<usize>) {

@@ -79,6 +79,7 @@ impl RpeApp {
         );
         match kickoff {
             Ok((to_probe, already_catalogued, plan, import_id)) => {
+                self.import_flow.titles = ov.gallery.titles(ov);
                 if moving {
                     self.import_flow.move_after = Some((
                         ov.organization.root.clone(),
@@ -108,6 +109,7 @@ impl RpeApp {
         // during a large import (#159). Nothing is removed, so the image cache
         // stays warm (no `images.clear()`). A canonical `reload_assets()` runs
         // once the import settles, below, to reconcile counts and ordering.
+        self.import_flow.titles.track(pump.sources);
         if !pump.newly_imported.is_empty() {
             for id in &pump.newly_imported {
                 if let Ok(Some(asset)) = self.session.catalog.get(*id) {
@@ -125,8 +127,18 @@ impl RpeApp {
                 // Canonical reconcile now that the import has settled: reloads
                 // from the catalog (fixes any incremental-merge drift, drops
                 // stale textures) and refreshes counts one final time.
+                let titles = std::mem::take(&mut self.import_flow.titles);
+                let named = if cancelled {
+                    Ok(())
+                } else {
+                    titles.apply(&self.session.catalog)
+                };
                 self.reload_assets();
                 self.status = import_status(&report, cancelled);
+                if let Err(e) = named {
+                    self.status
+                        .push_str(&format!(" Could not save shoot names. {e}"));
+                }
                 if let Some((root, allowed)) =
                     self.import_flow.move_after.take().filter(|_| !cancelled)
                 {

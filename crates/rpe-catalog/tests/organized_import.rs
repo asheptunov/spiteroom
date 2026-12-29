@@ -287,3 +287,49 @@ fn preview_gap_override_and_late_frames_respect_explicit_split() {
     shoots::group(&c, &[x]).unwrap();
     assert!(collections::list(&c).unwrap().groups[&id].1.contains(&x));
 }
+
+#[test]
+fn imported_titles_require_matching_final_membership() {
+    let c = Catalog::open_in_memory().unwrap();
+    let a = photo(&c, 1, "2026-05-01T12:00:00");
+    let b = photo(&c, 2, "2026-05-01T13:00:00");
+    shoots::group(&c, &[a, b]).unwrap();
+    assert!(shoots::name_imported(&c, &[("Wrong".into(), None, vec![a])]).is_err());
+    shoots::name_imported(&c, &[("Birds".into(), None, vec![a, b])]).unwrap();
+    assert_eq!(
+        shoots::Preview::load(&c)
+            .unwrap()
+            .existing("2026-05-01T12:01:00"),
+        Some("Birds")
+    );
+    let x = photo(&c, 3, "2026-05-01T12:03:00");
+    shoots::group(&c, &[x]).unwrap();
+    assert!(shoots::name_imported(&c, &[("New".into(), Some("Old".into()), vec![x])]).is_err());
+    shoots::name_imported(&c, &[("Birding".into(), Some("Birds".into()), vec![x])]).unwrap();
+    assert_eq!(
+        shoots::Preview::load(&c)
+            .unwrap()
+            .existing("2026-05-01T12:01:00"),
+        Some("Birding")
+    );
+}
+
+#[test]
+fn automatic_titles_only_add_times_for_shared_days() {
+    let c = Catalog::open_in_memory().unwrap();
+    let a = photo(&c, 1, "2026-07-11T19:31:00");
+    let b = photo(&c, 2, "2026-07-11T08:00:00");
+    let d = photo(&c, 3, "2026-07-12T08:00:00");
+    shoots::group(&c, &[a]).unwrap();
+    let groups = collections::list(&c).unwrap();
+    let id = *groups.shoots.first().unwrap();
+    assert_eq!(groups.groups[&id].0, "Jul 11, 2026");
+    shoots::group(&c, &[b, d]).unwrap();
+    let groups = collections::list(&c).unwrap();
+    assert_eq!(groups.groups[&id].0, "Jul 11, 2026 · 7:31 PM");
+    assert!(groups.groups.values().any(|(n, _)| n == "Jul 12, 2026"));
+    collections::rename(&c, id, "Evening walk").unwrap();
+    let e = photo(&c, 4, "2026-07-11T18:50:00");
+    shoots::group(&c, &[e]).unwrap();
+    assert_eq!(collections::list(&c).unwrap().groups[&id].0, "Evening walk");
+}

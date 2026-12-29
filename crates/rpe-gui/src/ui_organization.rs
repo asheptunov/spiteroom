@@ -8,21 +8,32 @@ pub(super) fn show(ui: &mut Ui, ov: &mut ImportOverlay, catalog: &Catalog) -> bo
         .changed()
     {
         ov.settings_message = None;
+        ov.gallery.mode=None;
     }
     if settings.group {
         ui.horizontal(|ui| {
             ui.label("New shoot after");
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                v2::dropdown("shoot gap")
-                    .selected_text(format!("{} min", ov.gap))
+                v2::dropdown("shoot gap presets")
+                    .width(24.)
+                    .selected_text("")
                     .show_ui(ui, |ui| {
                         for m in [15, 30, 45, 60, 90, 120, 180, 240] {
                             ui.selectable_value(&mut ov.gap, m, format!("{m} min"));
                         }
-                    });
+                    })
+                    .response
+                    .on_hover_text("Choose a preset interval");
+                ui.add(
+                    egui::DragValue::new(&mut ov.gap)
+                        .range(1..=1440)
+                        .suffix(" min")
+                        .speed(1),
+                )
+                .on_hover_text("Click to enter 1 to 1440 minutes, or drag to adjust.");
             });
         });
-        ui.weak("Applies to this import only.");
+        ui.weak("Click the number to type minutes or choose a preset.");
     }
     if v2::toggle(ui, &mut settings.managed, "Manage folders")
         .on_hover_text("Organize new photos in dated folders under one library folder.")
@@ -35,9 +46,17 @@ pub(super) fn show(ui: &mut Ui, ov: &mut ImportOverlay, catalog: &Catalog) -> bo
         }
     }
     if settings.managed {
-        v2::toggle(ui,&mut ov.move_files,"Move originals this time").on_hover_text("Move newly imported photos and their XMP files on this drive. The next import defaults to copying.");
+        ui.horizontal(|ui| {
+            ui.label("This import");
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.selectable_value(&mut ov.move_files, true, "Move");
+                ui.selectable_value(&mut ov.move_files, false, "Copy");
+            });
+        });
         if ov.move_files {
-            ui.label("Moves remove originals from their current folders. Other catalogs may lose track of them. Check your backup first.");
+            ui.label("Move originals and XMP files on this drive. Other catalogs may lose track of the files. Check your backup first.");
+        } else {
+            ui.weak("Copy new photos into dated folders and keep the source files.");
         }
         ui.horizontal(|ui| {
             ui.label("Library folder");
@@ -59,6 +78,9 @@ pub(super) fn show(ui: &mut Ui, ov: &mut ImportOverlay, catalog: &Catalog) -> bo
                 settings.destination().display()
             ));
         }
+    }
+    if !settings.managed {
+        ui.weak("Add photos in place or choose a folder for copies below.");
     }
     if (settings.group || settings.managed)
         && rpe_catalog::organization::needs_upgrade(catalog).unwrap_or(true)
@@ -87,11 +109,13 @@ pub(super) fn show(ui: &mut Ui, ov: &mut ImportOverlay, catalog: &Catalog) -> bo
         ui.label(msg);
     }
     let managed = settings.managed;
-    if settings.group && ov.rows.iter().any(|(_, checked)| *checked) {
+    if !v2::enabled(ui.ctx()) && settings.group && ov.rows.iter().any(|(_, checked)| *checked) {
         let summary = super::gallery::plan::selected(ui, ov);
         ui.label(format!("Suggested shoots ({})", summary.shoots.len()))
             .on_hover_text("Preview checked files. Import skips identical copies.");
         for super::gallery::plan::Shoot {
+            hovered_time: _,
+            members: _,
             date,
             existing,
             start,
@@ -157,7 +181,7 @@ fn import_switches_are_independent_in_both_interfaces() {
         assert!(h.state().needs_destination());
         assert!(h.state().organization.group);
         assert!(!h.state().extract_frames);
-        h.get_by_label("Move originals this time").click();
+        h.get_by_label("Move").click();
         h.run_steps(6);
         assert!(h.state().move_files);
         h.get_by_label("Manage folders").click();

@@ -123,24 +123,10 @@ impl Preview {
             .map(|(_, v)| v.as_str())
     }
 }
-fn new_range(db: &Connection, label: &str) -> Result<i64> {
-    let mut name = format!("Shoot · {label}");
-    let mut n = 1;
-    while db.execute(
-        "INSERT INTO collections(name) VALUES(?) ON CONFLICT(name) DO NOTHING",
-        [&name],
-    )? == 0
-    {
-        n += 1;
-        name = format!("Shoot · {label} ({n})");
-    }
-    let id = db.last_insert_rowid();
-    db.execute(
-        "INSERT INTO shoot_ranges VALUES(lower(hex(randomblob(16))),?)",
-        [id],
-    )?;
-    Ok(id)
-}
+#[path = "shoot_names.rs"]
+mod names;
+use names::new_range;
+pub use names::suggested;
 
 fn neighbor(db: &Connection, t: i64, left: bool, minutes: u16) -> Result<Option<(i64, i64)>> {
     let sql = if left {
@@ -163,18 +149,11 @@ pub(crate) fn assign(
         return Ok(false);
     };
     let t = instant(ts).unwrap();
-    let group = match (
-        neighbor(db, t, true, minutes)?,
-        neighbor(db, t, false, minutes)?,
-    ) {
-        (None, None) => new_range(db, &ts[..16].replace('T', " "))?,
-        (Some((_, a)), None) => a,
-        (None, Some((_, a))) => {
-            // Parallel probes can deliver the end of the shoot first.
-            db.execute("UPDATE OR IGNORE collections SET name=? WHERE id=? AND NOT EXISTS(SELECT 1 FROM fixed_shoot WHERE id=collections.id) AND NOT EXISTS(SELECT 1 FROM shoot_clock WHERE collection_id=collections.id AND t<=?)",params![format!("Shoot · {}",ts[..16].replace('T'," ")),a,t])?;
-            db.execute("DELETE FROM fixed_shoot WHERE id=? AND changes()=1", [a])?;
-            a
-        }
+    let left = neighbor(db, t, true, minutes)?;
+    let right = neighbor(db, t, false, minutes)?;
+    let group = match (left, right) {
+        (None, None) => new_range(db, ts)?,
+        (Some((_, a)), None) | (None, Some((_, a))) => a,
         (Some((l, a)), Some((r, b))) => {
             if a == b {
                 a
@@ -216,6 +195,11 @@ pub(crate) fn assign(
         "INSERT INTO shoot_clock VALUES(?,?,?)",
         params![id, group, t],
     )?;
+    // Only a new range, an earlier first frame, or a bridge can change
+    // the date or disambiguation of an automatic title.
+    if left.is_none() || matches!((left,right),(Some((_,a)),Some((_,b))) if a!=b) {
+        names::refresh(db)?;
+    }
     Ok(true)
 }
 /// Explicitly organize an existing selection. Never reassign a manual decision.
@@ -247,12 +231,13 @@ pub fn split(c: &Catalog, source: i64, first: AssetId) -> Result<i64> {
             std::io::Error::other("Choose a later capture time to split this shoot.").into(),
         );
     }
-    let dest = new_range(&tx, &time[..16].replace('T', " "))?;
+    let dest = new_range(&tx, &time)?;
     tx.execute(
         "INSERT OR REPLACE INTO shoot_cuts VALUES(?,?)",
         params![t, dest],
     )?;
     tx.execute("UPDATE collection_assets SET collection_id=?1 WHERE collection_id=?2 AND asset_id IN (SELECT asset_id FROM shoot_clock WHERE collection_id=?2 AND t>=?3)",params![dest,source,t])?;
+    names::refresh(&tx)?;
     tx.execute(
         "INSERT OR IGNORE INTO fixed_shoot VALUES(?),(?)",
         params![source, dest],
@@ -281,7 +266,60 @@ pub fn merge(c: &Catalog, source: i64, target: i64) -> Result<()> {
 
     install(&tx)?;
     combine(&tx, source, target)?;
+    names::refresh(&tx)?;
     tx.execute("INSERT OR IGNORE INTO fixed_shoot VALUES(?)", [target])?;
+    tx.commit()?;
+    Ok(())
+}
+
+/// Apply preview names after the final bridge between neighboring shoots has
+/// been resolved. A collapsed or split proposal must never name another shoot.
+pub fn name_imported(
+    c: &Catalog,
+    requests: &[(String, Option<String>, Vec<AssetId>)],
+) -> Result<()> {
+    if requests.is_empty() {
+        return Ok(());
+    }
+    let tx = c.conn.unchecked_transaction()?;
+    let mut used = std::collections::HashSet::new();
+    let ambiguous =
+        || std::io::Error::other("Shoot membership changed. Review names in Collections.");
+    for (name, existing, ids) in requests {
+        let mut groups = std::collections::HashSet::new();
+        for asset in ids {
+            if let Some(id) = tx
+                .query_row(
+                    "SELECT collection_id FROM shoot_clock WHERE asset_id=?",
+                    [asset],
+                    |r| r.get::<_, i64>(0),
+                )
+                .optional()?
+            {
+                groups.insert(id);
+            }
+        }
+        let Some(&id) = groups.iter().next() else {
+            return Err(ambiguous().into());
+        };
+        if groups.len() != 1 || !used.insert(id) {
+            return Err(ambiguous().into());
+        }
+        let (old,count):(String,i64)=tx.query_row("SELECT name,(SELECT count(*) FROM collection_assets WHERE collection_id=?1) FROM collections WHERE id=?1",[id],|r|Ok((r.get(0)?,r.get(1)?)))?;
+        if existing
+            .as_ref()
+            .map_or(count != ids.len() as i64, |n| *n != old)
+        {
+            return Err(ambiguous().into());
+        }
+        if tx.execute(
+            "UPDATE OR IGNORE collections SET name=? WHERE id=?",
+            params![name.trim(), id],
+        )? != 1
+        {
+            return Err(std::io::Error::other("Choose a unique shoot name in Collections.").into());
+        }
+    }
     tx.commit()?;
     Ok(())
 }

@@ -109,7 +109,11 @@ pub(crate) fn section_action(
         color
     };
     p.text(rect.left_center(), Align2::LEFT_CENTER, title, font, ink);
-    let dy = if state.is_open() { 3. } else { -3. };
+    draw_caret(&p, caret, state.is_open(), ink);
+}
+
+pub(crate) fn draw_caret(p: &egui::Painter, caret: egui::Pos2, open: bool, ink: egui::Color32) {
+    let dy = if open { 3. } else { -3. };
     p.add(Shape::line(
         vec![
             caret + vec2(-5., -dy),

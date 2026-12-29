@@ -78,6 +78,7 @@ pub(super) fn rescan(ctx: &Context, catalog: &Catalog, ov: &mut ImportOverlay) -
     let Some(paths) = ctx.data(|d| d.get_temp::<Vec<PathBuf>>(key())) else {
         return false;
     };
+    ov.gallery.reset_source();
     ov.rows.clear();
     ov.error = None;
     ov.scanned = true;

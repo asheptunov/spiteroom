@@ -12,6 +12,8 @@ mod drop;
 pub(crate) use drop::drop_files;
 #[path = "ui_import_gallery.rs"]
 mod gallery;
+#[path = "ui_import_groups.rs"]
+pub(crate) mod groups;
 #[path = "ui_organization.rs"]
 mod organization;
 #[path = "ui_import_selection.rs"]

@@ -154,6 +154,7 @@ fn open_import_is_idempotent_while_overlay_is_open() {
     let mut app = RpeApp::new(cat);
     app.import_flow.overlay = Some(ImportOverlay {
         gap: rpe_catalog::shoots::DEFAULT_GAP_MINUTES,
+        gallery: Default::default(),
         move_files: false,
         shoots: Default::default(),
         organization: Default::default(),

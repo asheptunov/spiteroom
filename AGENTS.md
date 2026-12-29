@@ -22,6 +22,16 @@ Apply the checks below and complete any required PR through merge.
 - Before editing, create or enter the dedicated worktree/branch for the active
   issue (see **Parallel work lanes** below and `docs/parallel-lanes.md`).
 
+## UI verification
+
+Prefer headless checks for Spiteroom. Exercise controls and keyboard navigation
+with the existing `rpe-gui` egui_kittest harnesses and test layout geometry at
+multiple widths. Use offscreen rendering when available. Provide a clickable
+test build with an isolated catalog for interactive review. Keep the desktop
+free during builds and waits. Use Computer Use only when the user requests it
+or a specific check requires native interaction. Finish that interaction
+promptly and respect any interruption.
+
 ## Project Shape
 
 Rust workspace: `rpe-core` (RAW decode, metadata, develop model, render/color),

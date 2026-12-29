@@ -19,6 +19,8 @@ pub(crate) fn clear(ctx: &egui::Context) {
     ctx.data_mut(|d| d.remove::<Plan>(key()));
 }
 pub(crate) struct Shoot {
+    pub members: Vec<(usize, i64)>,
+    pub hovered_time: Option<String>,
     pub date: String,
     pub existing: Option<String>,
     pub start: String,
@@ -35,7 +37,10 @@ pub(crate) struct Summary {
     pub pending: usize,
 }
 pub(crate) fn selected(ui: &egui::Ui, ov: &ImportOverlay) -> Summary {
-    let dates = ov.organization.group || ov.organization.managed || (ov.copy && ov.dated);
+    let dates = ov.gallery.by_shoot(ov)
+        || ov.organization.group
+        || ov.organization.managed
+        || (ov.copy && ov.dated);
     let id = egui::Id::new((
         dates,
         &ov.dir,
@@ -106,9 +111,9 @@ pub(crate) fn selected(ui: &egui::Ui, ov: &ImportOverlay) -> Summary {
                         continue;
                     }
                 }
-                if ov.organization.group {
+                if ov.organization.group || ov.gallery.by_shoot(ov) {
                     if let Some((t, ts)) = day {
-                        times.push((*t, ts.as_str()));
+                        times.push((*t, ts.as_str(), i));
                     } else {
                         summary.undated += 1;
                     }
@@ -123,12 +128,17 @@ pub(crate) fn selected(ui: &egui::Ui, ov: &ImportOverlay) -> Summary {
     }
     times.sort_unstable();
     let mut last = None;
-    for (t, ts) in times {
+    for (t, ts, i) in times {
+        let hovered_time = (ov.gallery.hovered == Some(i)).then(|| ts[11..19].to_owned());
         let existing = ov.shoots.at(t, ov.gap);
         if let Some(prev) = summary.shoots.last_mut().filter(|s| {
             last.is_some_and(|a| !rpe_catalog::shoots::separated(a, t, ov.gap))
                 && (existing.is_none() || s.existing.is_none() || s.existing.as_deref() == existing)
         }) {
+            if hovered_time.is_some() {
+                prev.hovered_time = hovered_time;
+            }
+            prev.members.push((i, t));
             prev.count += 1;
             if prev.existing.is_none() {
                 prev.existing = existing.map(str::to_owned);
@@ -140,6 +150,8 @@ pub(crate) fn selected(ui: &egui::Ui, ov: &ImportOverlay) -> Summary {
             };
         } else {
             summary.shoots.push(Shoot {
+                hovered_time,
+                members: vec![(i, t)],
                 date: ts[..10].to_owned(),
                 existing: existing.map(str::to_owned),
                 start: ts[11..16].into(),

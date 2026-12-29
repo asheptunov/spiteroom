@@ -12,7 +12,7 @@ pub(crate) use classic::rounding;
 mod controls;
 #[path = "v2_section.rs"]
 mod sections;
-pub(crate) use sections::{help, section, section_action, setting_row, settle_scroll};
+pub(crate) use sections::{draw_caret, help, section, section_action, setting_row, settle_scroll};
 #[path = "v2_field.rs"]
 mod fields;
 pub(crate) use fields::{field, text_area};

@@ -157,8 +157,8 @@ fn panel(
         Side::Left => folders(ui, ov, a, catalog),
         Side::Right => options(ui, ov),
         Side::Top => {
+            groups::controls(ui, ov);
             crate::v2_library::grid_keys::slider(ui, true);
-            summary(ui, ov);
             ui.horizontal_wrapped(|ui| {
                 for (label, value) in [("Check all", true), ("Uncheck all", false)] {
                     if ui.button(label).clicked() {
@@ -168,7 +168,6 @@ fn panel(
                     }
                 }
             });
-            ui.weak("Drag to highlight photos. Click a highlighted checkbox to change the group.");
         }
         Side::Bottom => {
             let count = summary(ui, ov);
@@ -196,7 +195,11 @@ fn panel(
                 ui.label("Add in place");
             }
             let checked = plan::warning(ui, ov);
-            let ready = checked && count > 0 && wait.is_none() && !ov.needs_destination();
+            let ready = !ov.gallery.editing()
+                && checked
+                && count > 0
+                && wait.is_none()
+                && !ov.needs_destination();
             a.import = ui
                 .add_enabled(
                     ready,
@@ -265,7 +268,10 @@ pub(super) fn show(app: &mut RpeApp, ctx: &Context) {
                 })
             });
         } else {
-            let cmd = if pending.is_none() && tiles::owns_keys(ctx) {
+            if let Some(message) = &ov.gallery.notice {
+                grid.label(message);
+            }
+            let cmd = if pending.is_none() && !ov.gallery.editing() && tiles::owns_keys(ctx) {
                 crate::keymap::grid::read(ctx, &app.settings_flow.keymap)
             } else {
                 None
@@ -317,7 +323,7 @@ pub(super) fn show(app: &mut RpeApp, ctx: &Context) {
             }
         });
     } else if back {
-        if esc && tiles::release(ctx) {
+        if esc && (ov.gallery.cancel_edit() || tiles::release(ctx)) {
             ctx.request_repaint();
             return;
         }

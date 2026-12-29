@@ -12,6 +12,7 @@ use crate::import::Importer;
 /// State of the Import… dialog (Lightroom-style): a scanned source folder
 /// shown as a checkable thumbnail grid, plus the options applied on import.
 pub struct ImportOverlay {
+    pub gallery: crate::ui_import_overlay::groups::View,
     pub move_files: bool,
     pub gap: u16,
     pub shoots: rpe_catalog::shoots::Preview,
@@ -47,6 +48,7 @@ pub struct ImportOverlay {
 /// remembered between imports.
 #[derive(Default)]
 pub struct ImportFlow {
+    pub titles: crate::ui_import_overlay::groups::Titles,
     pub move_after: Option<(
         std::path::PathBuf,
         std::collections::HashSet<std::path::PathBuf>,
@@ -101,6 +103,7 @@ impl ImportFlow {
         };
         self.overlay = Some(ImportOverlay {
             gap: rpe_catalog::shoots::DEFAULT_GAP_MINUTES,
+            gallery: Default::default(),
             move_files: false,
             shoots: Default::default(),
             organization: Default::default(),
@@ -155,6 +158,7 @@ impl ImportFlow {
 
 /// Scan `ov.dir` into `ov.rows`, replacing whatever was there.
 pub fn scan_into(catalog: &rpe_catalog::Catalog, ov: &mut ImportOverlay) {
+    ov.gallery.reset_source();
     ov.error = None;
     let dir = std::path::PathBuf::from(ov.dir.trim());
     if dir.as_os_str().is_empty() {
