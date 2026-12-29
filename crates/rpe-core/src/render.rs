@@ -1182,6 +1182,7 @@ fn contrast_blend(v: f32, strength: f32) -> f32 {
 /// each (gamma-encoded) channel; inactive when every slider is zero, so it
 /// composes cleanly atop the base profile curve.
 struct ToneCurve {
+    contrast_position: Option<f32>,
     contrast: f32,
     highlights: f32,
     shadows: f32,
@@ -1191,21 +1192,34 @@ struct ToneCurve {
 }
 
 impl ToneCurve {
-    fn from_settings(s: &DevelopSettings, calib: &Calibration) -> Option<ToneCurve> {
+    fn from_settings(
+        s: &DevelopSettings,
+        calib: &Calibration,
+        position: impl FnOnce() -> Option<f32>,
+    ) -> Option<ToneCurve> {
         let (highlights, shadows) = if s.uses_adaptive_tone() {
             (0., 0.)
         } else {
             (s.highlights, s.shadows)
         };
-        ToneCurve::from_sliders([s.contrast, highlights, shadows, s.whites, s.blacks], calib)
+        let mut curve =
+            ToneCurve::from_sliders([s.contrast, highlights, shadows, s.whites, s.blacks], calib)?;
+        if s.process_version == ProcessVersion::V2
+            && s.v2_minor == crate::V2Minor::V2_2
+            && s.contrast != 0.
+        {
+            curve.contrast_position = position();
+        }
+        Some(curve)
     }
 
     /// The curve for raw slider values `[contrast, highlights, shadows,
     /// whites, blacks]` (each -100..=100) — the one constructor shared by the
-    /// global sliders and per-mask local adjustments, so local tone can never
-    /// fork from the calibrated global math. `None` when every slider is 0.
+    /// global sliders and per-mask local adjustments. Only global Contrast
+    /// in V2.2 gets a scene position. `None` when every slider is 0.
     fn from_sliders(v: [f32; 5], calib: &Calibration) -> Option<ToneCurve> {
         v.iter().any(|&v| v != 0.0).then(|| ToneCurve {
+            contrast_position: None,
             contrast: v[0] / 100.0,
             highlights: v[1] / 100.0,
             shadows: v[2] / 100.0,
@@ -1238,6 +1252,9 @@ impl ToneCurve {
             * Calibration::signed(c.shadows_strength, sh)
             * (1.0 - smoothstep(c.shadows_window[0], c.shadows_window[1], v));
         let v = v.clamp(0.0, 1.0);
+        if let Some(position) = self.contrast_position {
+            return scene_balance::contrast::apply(v, self.contrast, position);
+        }
         // 3. Contrast: the shared S-curve blend, scaled by the fitted
         // per-sign response.
         contrast_blend(
@@ -2643,10 +2660,11 @@ impl<'a> DisplayPipeline<'a> {
         } else {
             look.exposure_ev
         };
-        if let Some(transform) = dcp.as_mut().filter(|_| scene_tone) {
+        let blocks = scene_tone.then(|| scene_black::sample_blocks(raw));
+        if let Some((transform, samples)) = dcp.as_mut().zip(blocks.as_deref()) {
             let gain = raw.display_gain(settings.profile, look_ev);
             transform.tone = Some(scene_black::camera_tone(
-                raw, transform, creative, settings, gain,
+                raw, transform, creative, settings, gain, samples,
             ));
             creative_curve = None;
         }
@@ -2668,7 +2686,12 @@ impl<'a> DisplayPipeline<'a> {
         if let Some(weights) = look.mono {
             cam2rgb = color::mat3_mul(&[weights, weights, weights], &cam2rgb);
         }
-        let slider_tone = ToneCurve::from_settings(settings, calib);
+        let slider_tone = ToneCurve::from_settings(settings, calib, || {
+            // Only the scene Camera tone path has calibrated display values.
+            blocks.as_deref().map(|samples| {
+                scene_balance::contrast::position(raw, normalized.map(|w| w.gains), samples)
+            })
+        });
         let has_sliders = creative_curve.is_some() || slider_tone.is_some() || dehaze_amount != 0.;
         let adjust = |mut value: f32| {
             if let Some(curve) = &creative_curve {

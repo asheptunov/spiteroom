@@ -1,0 +1,9 @@
+{
+  "schema_version": 1,
+  "id": "857",
+  "section": "Changed",
+  "area": "Develop",
+  "surface": "app",
+  "platforms": ["all"],
+  "summary": "With Camera tone enabled in V2, global Contrast adapts to the brightness of each photo."
+}

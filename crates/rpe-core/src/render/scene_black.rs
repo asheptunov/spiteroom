@@ -18,8 +18,9 @@ pub(super) fn camera_tone(
     look: Option<&CreativeLook>,
     edit: &DevelopSettings,
     exposure: f32,
+    blocks: &[[f32; 3]],
 ) -> CameraTone {
-    let dark = darkest(raw, transform, exposure);
+    let dark = darkest(blocks, transform, exposure);
     let iso = raw.metadata.iso;
     let points = look.map(|l| l.tone_curve.iter().map(|p| (p[0], p[1])).unzip());
     let points: Option<(Vec<f32>, Vec<f32>)> = points;
@@ -44,22 +45,12 @@ pub(super) fn camera_tone(
 
 /// Scene luminance at the darkest 1% of the whole photo at gain `exposure`.
 /// Reads the sensor directly, so every crop and zoom level gets one answer.
-fn darkest(raw: &DecodedRaw, transform: &CameraTransform<'_>, exposure: f32) -> f32 {
-    let (left, top, width, height) = roi(raw);
-    let block = BLOCK.min(width).min(height);
-    if block == 0 || raw.samples.len() < raw.width * raw.height {
-        return 0.;
-    }
-    let frame = Frame::new(raw);
-    let (nx, ny) = ((width / block).min(ACROSS), (height / block).min(DOWN));
-    let start = |i: usize, n: usize, size: usize| ((2 * i + 1) * size / (2 * n)) - block / 2;
+fn darkest(blocks: &[[f32; 3]], transform: &CameraTransform<'_>, exposure: f32) -> f32 {
     let weights = WorkingSpace::LinearProPhoto.to_xyz_matrix()[1];
-    let mut light: Vec<f32> = (0..nx * ny)
-        .into_par_iter()
-        .map(|i| {
-            let x = left + start(i % nx, nx, width).min(width - block);
-            let y = top + start(i / nx, ny, height).min(height - block);
-            let scene = transform.exposed(frame.block_mean::<true>(x, y, block, block), exposure);
+    let mut light: Vec<f32> = blocks
+        .par_iter()
+        .map(|&rgb| {
+            let scene = transform.exposed(rgb, exposure);
             weights.iter().zip(scene).map(|(w, v)| w * v).sum::<f32>()
         })
         .filter(|v| v.is_finite())
@@ -69,4 +60,24 @@ fn darkest(raw: &DecodedRaw, transform: &CameraTransform<'_>, exposure: f32) -> 
     }
     let at = light.len() / 100;
     *light.select_nth_unstable_by(at, f32::total_cmp).1
+}
+
+/// Share the same sensor grid between Camera tone and global Contrast.
+pub(super) fn sample_blocks(raw: &DecodedRaw) -> Vec<[f32; 3]> {
+    let (left, top, width, height) = roi(raw);
+    let block = BLOCK.min(width).min(height);
+    if block == 0 || raw.samples.len() < raw.width * raw.height {
+        return Vec::new();
+    }
+    let frame = Frame::new(raw);
+    let (nx, ny) = ((width / block).min(ACROSS), (height / block).min(DOWN));
+    let start = |i: usize, n: usize, size: usize| ((2 * i + 1) * size / (2 * n)) - block / 2;
+    (0..nx * ny)
+        .into_par_iter()
+        .map(|i| {
+            let x = left + start(i % nx, nx, width).min(width - block);
+            let y = top + start(i / nx, ny, height).min(height - block);
+            frame.block_mean::<true>(x, y, block, block)
+        })
+        .collect()
 }

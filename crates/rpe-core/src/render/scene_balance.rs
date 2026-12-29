@@ -6,6 +6,7 @@ use super::{
     color::WorkingSpace, denoise, haze::Cells, is_cancelled, roi, smoothstep, AtomicBool,
     DecodedRaw, WorkingImage,
 };
+pub(super) mod contrast;
 mod stops;
 mod tones;
 use stops::{exp2, log2};
