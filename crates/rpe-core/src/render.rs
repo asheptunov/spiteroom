@@ -1454,6 +1454,7 @@ fn resolve_mask_coverage(
         orientation,
         crop: settings.crop.unwrap_or_default(),
         space: FrameSpace::Working,
+        smooth_gradient: crate::mask::smooth_gradient(settings),
     };
     match pre_local {
         Some(disp) if mask.coverage_needs_pixels() => {
