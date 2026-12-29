@@ -1,18 +1,8 @@
 #!/usr/bin/env bash
 # Local mirror of the CI "PR gate", run on every push.
 #
-# Hosted GitHub Actions is a metered, frequently-disabled resource here (see
-# docs/ci-status.md). While it is off, nothing automated enforces the PR gate,
-# and the merge gate degrades to a local run that the author self-reports in the
-# PR body. That report is only ever true of the commit it ran against: merging
-# main into a lane afterwards silently invalidates it, and the PR can be merged
-# seconds later with no re-check. This hook is the enforcement point that
-# survives that — the push is the last moment we can re-check before the code
-# becomes someone else's problem.
-#
-# If the branch has an open PR, it runs the same scripts/ci/jobs/gate.sh that
-# local and hosted CI run, against the *live* PR body and the real diff, and
-# hard-blocks the push when the gate fails.
+# Check the diff even before a PR exists. The gate can read a no-e2e
+# exception from an open PR or from PR_BODY supplied on the first push.
 #
 # Installed by scripts/ci/bootstrap-tools.sh, which points core.hooksPath here.
 # scripts/ci/check-hooks.sh verifies that wiring — a hooksPath aimed at a
@@ -73,28 +63,19 @@ if [ "$gated_branch" = "main" ] || [ "$gated_branch" = "HEAD" ] || [ -z "$gated_
 	exit 0
 fi
 
-# The gate needs gh to read the live PR body. Without it there is nothing to
-# check against, so skip rather than block — this must never wedge a push.
-if ! command -v gh >/dev/null 2>&1; then
-	echo "pre-push: gh not found — skipping PR gate." >&2
-	exit 0
-fi
-
 # ci-local.sh defaults to the remote-tracking base (see default_base_ref in
 # scripts/ci/lib.sh), which is what the PR will actually merge into.
 "$repo_root/scripts/ci-local.sh" gate
 status=$?
 
-# Exit 3 is BLOCKED, not FAILED — a missing prerequisite or, most commonly, no
-# open PR yet on a first push. Neither is a reason to refuse the push.
 if [ "$status" -eq 3 ]; then
-	echo "pre-push: PR gate blocked (no open PR yet, or a missing prerequisite) — allowing push." >&2
+	echo "pre-push: PR gate blocked (missing prerequisite) — allowing push." >&2
 	exit 0
 fi
 
 if [ "$status" -ne 0 ]; then
 	echo >&2
-	echo "pre-push: PR gate failed — fix the PR body/tests above, then push again." >&2
+	echo "pre-push: PR gate failed — fix the failures above, then push again." >&2
 	echo "          (to bypass in an emergency: git push --no-verify)" >&2
 	exit 1
 fi

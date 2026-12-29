@@ -18,7 +18,7 @@ All hosted checks must be green before merging (`gh pr checks <N> --watch`).
 **Do not run a full `scripts/ci-local.sh` locally before pushing** unless you
 are debugging a Windows/macOS-specific issue or hosted CI is unavailable — run
 the fast local pre-push check (`scripts/ci-local.sh gate arch fmt --base
-origin/main --pr-body-file .git/pr-body.md` plus targeted `cargo test -p
+origin/main` plus targeted `cargo test -p
 <crate>`), then push and let hosted CI run the full suite in parallel off your
 machine.
 <!-- CI-STATUS: END -->
@@ -29,7 +29,7 @@ While status is **ENABLED**, hosted GitHub Actions is the merge gate:
 
 ```bash
 cargo test -p <crate>                                                  # inner loop
-scripts/ci-local.sh gate arch fmt --base origin/main --pr-body-file .git/pr-body.md
+scripts/ci-local.sh gate arch fmt --base origin/main
 ```
 
 Then push, open/update the PR, and watch hosted checks (`gh pr checks <N>
@@ -44,13 +44,7 @@ green **full** local CI run:
 
 ```bash
 scripts/ci/bootstrap-tools.sh          # once per machine/lane
-scripts/ci-local.sh --pr-body-file .git/pr-body.md
-```
-
-State it in the PR body when falling back to local CI:
-
-```
-local-ci: full run green; hosted Actions is tag-only (see docs/ci-status.md)
+scripts/ci-local.sh
 ```
 
 Follow the user's global merge guidance. If a local prerequisite genuinely
