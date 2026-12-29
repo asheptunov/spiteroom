@@ -8,6 +8,7 @@ SemVer with `vX.Y.Z` Git tags.
 
 ### Added
 
+- Compatibility: Drag JPEG or PNG images onto the Send Feedback window to attach them to your report.
 - Performance: In Performance settings, choose Auto or a compatible GPU for faster V2 Exposure drags in Develop, or select CPU only.
 
 ### Changed
@@ -23,10 +24,13 @@ SemVer with `vX.Y.Z` Git tags.
 - Performance: See fine detail sooner when opening a RAW photo at Fit in Develop after switching it to V2.
 - Performance: Fine detail returns sooner as you pan at 100% in Develop or move back to a previous view.
 - Performance: On Mac, Exposure adjustments appear sooner as you drag the slider in Develop with the New UI.
+- Performance: After you shrink the window or move it to a smaller display, the first slider release in Develop shows the finished photo sooner.
 
 ### Fixed
 
 - Develop: Color noise reduction on photos switched to V2 in this version no longer bleeds a background’s color into an equally bright subject’s outline.
+- Develop: Switching from a zoomed-in photo to a smaller or cropped photo in Develop now keeps the view zoomed in instead of zooming out.
+- Updates: In the New UI, update notices, checks, and downloads now match the interface layout and show a progress bar.
 
 ## 0.6.1 - 2026-12-27
 

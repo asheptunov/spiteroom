@@ -272,6 +272,7 @@ pub(super) fn updates(ui: &mut egui::Ui, busy: bool, last: Option<&str>, current
     let age = last
         .and_then(|s| chrono::DateTime::parse_from_rfc3339(s).ok())
         .map(|d| chrono::Utc::now() - d.to_utc());
+    let gallery = v2::enabled(ui.ctx());
     ui.horizontal_wrapped(|ui| {
         ui.label(format!("Version {}", env!("CARGO_PKG_VERSION")));
         ui.weak(crate::catalog_upgrade::build_label());
@@ -279,19 +280,24 @@ pub(super) fn updates(ui: &mut egui::Ui, busy: bool, last: Option<&str>, current
     if rpe_catalog::compatibility::KIND == "development" {
         ui.weak("This development build may create catalogs that older releases can’t open.");
     }
-    ui.horizontal_wrapped(|ui| {
-        if current && age.is_some_and(|d| d.num_hours() < 24) {
-            ui.strong("Up to date");
-        }
-        ui.weak(age.map_or_else(
-            || "No recent check".into(),
-            |d| format!("Last checked {}", crate::ui_catalog::relative(d)),
-        ));
+    ui.horizontal(|ui| {
         if busy {
-            ui.spinner();
+            ui.add(egui::Spinner::new().size(if gallery { 16.0 } else { 14.0 }));
+            ui.weak("Checking for updates…");
+        } else {
+            if current && age.is_some_and(|d| d.num_hours() < 24) {
+                ui.strong("Up to date");
+            }
+            ui.weak(age.map_or_else(
+                || "No recent check".into(),
+                |d| format!("Last checked {}", crate::ui_catalog::relative(d)),
+            ));
         }
-        ui.add_enabled_ui(!busy, |ui| v2::icon(ui, "Check now", "refresh").clicked())
-            .inner
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            ui.add_enabled_ui(!busy, |ui| v2::icon(ui, "Check now", "refresh").clicked())
+                .inner
+        })
+        .inner
     })
     .inner
 }

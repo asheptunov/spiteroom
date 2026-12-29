@@ -113,34 +113,58 @@ impl UpdateInstaller {
         }
     }
 
-    /// Renders a progress line while a download is in flight. No-op when idle;
-    /// the terminal outcome is surfaced by the app via the status bar and a
-    /// re-check, not here.
+    /// Renders download progress while an install is in flight. No-op when
+    /// idle; the terminal outcome is surfaced by the app via the status bar
+    /// and a re-check, not here.
     pub fn render_status(&self, ui: &mut egui::Ui) {
         if !self.is_busy() {
             return;
         }
-        ui.horizontal(|ui| {
-            ui.spinner();
-            let label = match *self.progress.lock().unwrap() {
-                Some(Progress {
-                    downloaded,
-                    total: Some(total),
-                }) if total > 0 => {
-                    let pct = (downloaded as f64 / total as f64 * 100.0).round() as u64;
-                    format!(
-                        "Downloading update… {pct}% ({} / {} MB)",
-                        downloaded / 1_000_000,
-                        total / 1_000_000
-                    )
+        let gallery = crate::v2::enabled(ui.ctx());
+        let spinner_size = if gallery { 16.0 } else { 14.0 };
+        ui.add_space(8.0);
+        match *self.progress.lock().unwrap() {
+            Some(Progress {
+                downloaded,
+                total: Some(total),
+            }) if total > 0 => {
+                let frac = (downloaded as f32 / total as f32).clamp(0.0, 1.0);
+                let pct = (frac * 100.0).round() as u64;
+                let done_mb = downloaded as f64 / 1_000_000.0;
+                let total_mb = total as f64 / 1_000_000.0;
+                ui.horizontal(|ui| {
+                    if downloaded >= total {
+                        ui.add(egui::Spinner::new().size(spinner_size));
+                        ui.label("Verifying update…");
+                    } else {
+                        ui.label("Downloading update…");
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            ui.weak(format!("{done_mb:.1} / {total_mb:.1} MB · {pct}%"));
+                        });
+                    }
+                });
+                ui.add_space(4.0);
+                let mut bar =
+                    egui::ProgressBar::new(frac).desired_height(if gallery { 5.0 } else { 6.0 });
+                if gallery {
+                    bar = bar.fill(crate::update_notice::accent(ui.visuals()));
                 }
-                Some(Progress { downloaded, .. }) => {
-                    format!("Downloading update… ({} MB)", downloaded / 1_000_000)
-                }
-                None => "Preparing update…".to_string(),
-            };
-            ui.label(label);
-        });
+                ui.add(bar);
+            }
+            Some(Progress { downloaded, .. }) => {
+                ui.horizontal(|ui| {
+                    ui.add(egui::Spinner::new().size(spinner_size));
+                    let done_mb = downloaded as f64 / 1_000_000.0;
+                    ui.label(format!("Downloading update… ({done_mb:.1} MB)"));
+                });
+            }
+            None => {
+                ui.horizontal(|ui| {
+                    ui.add(egui::Spinner::new().size(spinner_size));
+                    ui.weak("Preparing update…");
+                });
+            }
+        }
     }
 }
 
@@ -202,10 +226,17 @@ fn install_asset(
 /// [`update_check::hand_driven`]: crate::update_check::hand_driven
 #[cfg(test)]
 pub(crate) fn hand_driven() -> (UpdateInstaller, std::sync::mpsc::Sender<InstallOutcome>) {
+    hand_driven_with_progress(None)
+}
+
+#[cfg(test)]
+pub(crate) fn hand_driven_with_progress(
+    progress: Option<Progress>,
+) -> (UpdateInstaller, std::sync::mpsc::Sender<InstallOutcome>) {
     let (tx, rx) = std::sync::mpsc::channel();
     let installer = UpdateInstaller {
         in_flight: Some(rx),
-        progress: Arc::new(Mutex::new(None)),
+        progress: Arc::new(Mutex::new(progress)),
     };
     (installer, tx)
 }

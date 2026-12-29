@@ -517,6 +517,8 @@ mod motion;
 pub(crate) mod native;
 #[path = "develop_preview_quick.rs"]
 mod quick;
+#[path = "develop_preview_ready.rs"]
+mod ready;
 #[path = "develop_preview_recovery.rs"]
 mod recovery;
 pub(crate) use recovery::{queue_denoise, DenoiseAction};

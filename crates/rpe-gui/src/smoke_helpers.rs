@@ -456,8 +456,10 @@ pub(crate) fn filmstrip_requests_per_call(
             ui.add(crate::v2::field(ui, &mut typed).hint_text("import path"));
             let before = requested_thumbs(app, &owned);
             app.filmstrip(ui);
-            sink.borrow_mut()
-                .push(requested_thumbs(app, &owned) - before);
+            // The strip also drops queued cells that scrolled away, so compare
+            // which photos were asked for rather than the totals.
+            let after = requested_thumbs(app, &owned);
+            sink.borrow_mut().push(after.difference(&before).count());
         },
         app,
     );
@@ -480,15 +482,19 @@ pub(crate) fn filmstrip_requests_per_call(
 /// land in view, with room to observe it stop.
 const FILMSTRIP_MEASURE_FRAMES: usize = 30;
 
-/// How many of `ids` the thumbnail store has been asked about — queued, in
+/// Which of `ids` the thumbnail store has been asked about — queued, in
 /// flight, or already resolved.
-pub(crate) fn requested_thumbs(app: &RpeApp, ids: &[rpe_catalog::AssetId]) -> usize {
+fn requested_thumbs(
+    app: &RpeApp,
+    ids: &[rpe_catalog::AssetId],
+) -> std::collections::HashSet<rpe_catalog::AssetId> {
     ids.iter()
-        .filter(|id| match app.asset(**id) {
+        .copied()
+        .filter(|id| match app.asset(*id) {
             Some(a) => app.thumbs.is_requested(&ThumbKey::asset(a)),
             None => false,
         })
-        .count()
+        .collect()
 }
 
 /// A source folder with two files an import scan recognizes (garbage

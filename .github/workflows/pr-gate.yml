@@ -1,7 +1,5 @@
 name: PR gate
 
-# Runs on every PR (including PR body/title edits) and supports manual
-# workflow_dispatch for testing a branch with an open PR.
 on:
   pull_request:
     branches: [main]
@@ -23,45 +21,20 @@ permissions:
 
 jobs:
   gate:
+    # Required by the main branch ruleset under this exact name.
     name: PR description + tests-or-justify
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
-      # Resolve the PR for a manually dispatched branch explicitly rather than
-      # letting gate.sh infer it: a dispatch checkout is not guaranteed to leave
-      # HEAD on a named branch, and `github.ref_name` always is the dispatched one.
-      - name: Look up the PR for this branch
-        if: github.event_name == 'workflow_dispatch'
-        id: pr
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          BRANCH: ${{ github.ref_name }}
-        run: |
-          set -euo pipefail
-          if ! gh pr view "$BRANCH" --json title,body > pr.json; then
-            echo "::error::no open PR found for branch '$BRANCH'." \
-              "Dispatch this workflow on a branch that has an open PR." >&2
-            exit 1
-          fi
-          # A random delimiter, per GitHub's own guidance: a fixed one lets a PR
-          # body containing that exact line close the heredoc early, truncating
-          # PR_BODY and letting the rest inject further step outputs.
-          delim="RPE_PR_FIELD_$(openssl rand -hex 16)"
-          for field in title body; do
-            {
-              echo "$field<<$delim"
-              jq -r ".$field // \"\"" pr.json
-              echo "$delim"
-            } >> "$GITHUB_OUTPUT"
-          done
-          rm -f pr.json
       - name: Run gate
         env:
-          PR_TITLE: ${{ github.event_name == 'pull_request' && github.event.pull_request.title || steps.pr.outputs.title }}
-          PR_BODY: ${{ github.event_name == 'pull_request' && github.event.pull_request.body || steps.pr.outputs.body }}
-          # Via env, not inline interpolation: PR metadata and dispatch inputs
-          # are untrusted text, and substituting them into shell is unsafe.
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           BASE: ${{ github.event_name == 'pull_request' && github.base_ref || inputs.base || 'main' }}
-        run: bash scripts/ci/jobs/gate.sh --base "origin/$BASE"
+        run: |
+          if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
+            PR_BODY="$(jq -r '.pull_request.body // ""' "$GITHUB_EVENT_PATH")" || exit 1
+            export PR_BODY
+          fi
+          bash scripts/ci/jobs/gate.sh --base "origin/$BASE"

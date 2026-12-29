@@ -117,6 +117,18 @@ fn filmstrip_defers_bulk_requests_until_the_scroll_settles() {
     );
 }
 
+/// On a slow machine, cells that scroll away are still queued and get dropped.
+#[test]
+fn filmstrip_requests_stay_measurable_while_decoding_is_stalled() {
+    let (mut app, ids) = app_with_photos(40);
+    app.session.set_active(ids[35]);
+    let (pool, _requests, _replies) = crate::thumb_pool::Pool::manual();
+    app.thumbs.set_pool_for_test(pool);
+    let per_call = filmstrip_requests_per_call(app, &ids);
+    assert_eq!(per_call.first(), Some(&1), "{per_call:?}");
+    assert!(per_call.iter().all(|n| *n <= FILMSTRIP_VIEWPORT_CELLS));
+}
+
 #[test]
 fn f_toggles_develop_fullscreen_and_esc_exits() {
     let (mut app, ids) = app_with_photos(1);
