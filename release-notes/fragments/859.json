@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "id": "859",
+  "section": "Added",
+  "area": "Compatibility",
+  "surface": "app",
+  "platforms": [
+    "all"
+  ],
+  "summary": "Drag JPEG or PNG images onto the Send Feedback window to attach them to your report."
+}
