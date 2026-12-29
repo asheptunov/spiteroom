@@ -1,7 +1,6 @@
 use std::path::PathBuf;
 use std::time::Instant;
 
-use ort::ep;
 use ort::session::Session;
 use ort::value::Tensor;
 
@@ -29,7 +28,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let load_started = Instant::now();
     let mut builder = Session::builder()?;
     if provider == "coreml" {
-        builder = builder.with_execution_providers([ep::CoreML::default().build()])?;
+        #[cfg(target_os = "macos")]
+        {
+            builder = builder.with_execution_providers([ort::ep::CoreML::default().build()])?;
+        }
+        #[cfg(not(target_os = "macos"))]
+        return Err("Core ML requires macOS".into());
     } else if provider != "cpu" {
         return Err(format!("unknown provider {provider:?}; expected cpu or coreml").into());
     }
