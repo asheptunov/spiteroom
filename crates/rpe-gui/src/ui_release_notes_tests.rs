@@ -96,7 +96,7 @@ fn long_notes_leave_the_actions_on_screen() {
             assert!(area.height() <= 220.5, "{at}: {area:?}");
             assert!(on_screen(&h, "Install update"), "{at}");
             assert!(on_screen(&h, "View release page"), "{at}");
-            assert!(settings || on_screen(&h, "x"), "{at}");
+            assert!(settings || on_screen(&h, "Dismiss update notice"), "{at}");
         }
     }
 }
@@ -155,5 +155,118 @@ fn a_release_without_notes_shows_no_box() {
                 assert!(on_screen(&h, "Install update"), "{}", name(preview));
             }
         }
+    }
+}
+
+#[test]
+fn update_callout_stays_compact_and_single_row_in_settings() {
+    let current = format!("You have v{}.", rpe_update::Version::current());
+    for preview in UIS {
+        let mut h = found("", preview);
+        open_updates(&mut h);
+        let at = name(preview);
+        let install = h
+            .get_by_role_and_label(Role::Button, "Install update")
+            .rect();
+        let release = h
+            .get_by_role_and_label(Role::Button, "View release page")
+            .rect();
+        let headings: Vec<_> = h
+            .get_all_by_label("Update available: v999.0.0")
+            .map(|n| n.rect())
+            .collect();
+        assert!(h.query_by_label(current.as_str()).is_none(), "{at}");
+        assert!(
+            headings
+                .iter()
+                .any(|heading| (heading.center().y - install.center().y).abs() < 12.0),
+            "{at}: expected a heading {headings:?} sharing one row with install {install:?}"
+        );
+        assert!(
+            install.right() < release.left(),
+            "{at}: install {install:?} should sit left of release {release:?}"
+        );
+    }
+}
+
+#[test]
+fn new_ui_update_toast_clears_header_and_stands_down_over_settings() {
+    let mut h = found("", true);
+    let toast = h
+        .ctx
+        .memory(|m| m.area_rect(egui::Id::new("update_toast")))
+        .expect("update_toast area");
+    assert!(
+        toast.top() >= 73.0,
+        "New UI toast should sit below the top header bar: {toast:?}"
+    );
+    assert!(on_screen(&h, "Install update"));
+    assert!(on_screen(&h, "View release page"));
+    assert!(on_screen(&h, "Dismiss update notice"));
+
+    // New UI Settings is full-window modal, so the toast stands down on any tab.
+    h.state_mut().open_settings_overlay();
+    h.state_mut().overlays.settings.as_mut().unwrap().tab = SettingsTab::Interface;
+    settle(&mut h);
+    assert!(h.query_by_label("Update available: v999.0.0").is_none());
+}
+
+#[test]
+fn update_checking_and_download_states_render_cleanly_in_both_interfaces() {
+    for preview in UIS {
+        let mut h = found("", preview);
+        open_updates(&mut h);
+        let at = name(preview);
+
+        // Checking for updates shows an inline status while disabling re-check.
+        let (checker, _check_tx) = crate::update_check::hand_driven();
+        h.state_mut().update_flow.checker = checker;
+        h.run_steps(2);
+        assert!(h.query_by_label("Checking for updates…").is_some(), "{at}");
+        h.state_mut().update_flow.checker = crate::update_check::UpdateChecker::default();
+
+        // Preparing (before Content-Length bytes arrive).
+        let (installer, _tx) = crate::update_install::hand_driven_with_progress(None);
+        h.state_mut().update_flow.installer = installer;
+        h.run_steps(2);
+        assert!(h.query_by_label("Preparing update…").is_some(), "{at}");
+
+        // Determinate download renders formatted MB + percent alongside a progress bar.
+        let (installer, _tx) =
+            crate::update_install::hand_driven_with_progress(Some(rpe_update::Progress {
+                downloaded: 12_400_000,
+                total: Some(28_600_000),
+            }));
+        h.state_mut().update_flow.installer = installer;
+        h.run_steps(2);
+        assert!(h.query_by_label("Downloading update…").is_some(), "{at}");
+        assert!(h.query_by_label("12.4 / 28.6 MB · 43%").is_some(), "{at}");
+        assert!(
+            h.query_by_role(Role::ProgressIndicator).is_some(),
+            "{at}: expected determinate ProgressBar"
+        );
+
+        // Completed bytes waiting on SHA-256 verification.
+        let (installer, _tx) =
+            crate::update_install::hand_driven_with_progress(Some(rpe_update::Progress {
+                downloaded: 28_600_000,
+                total: Some(28_600_000),
+            }));
+        h.state_mut().update_flow.installer = installer;
+        h.run_steps(2);
+        assert!(h.query_by_label("Verifying update…").is_some(), "{at}");
+
+        // Chunked transfer with unknown total size.
+        let (installer, _tx) =
+            crate::update_install::hand_driven_with_progress(Some(rpe_update::Progress {
+                downloaded: 5_200_000,
+                total: None,
+            }));
+        h.state_mut().update_flow.installer = installer;
+        h.run_steps(2);
+        assert!(
+            h.query_by_label("Downloading update… (5.2 MB)").is_some(),
+            "{at}"
+        );
     }
 }
