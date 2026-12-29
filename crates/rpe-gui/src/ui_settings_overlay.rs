@@ -43,6 +43,7 @@ impl RpeApp {
                 ui.horizontal(|ui| {
                     for (tab, label) in [
                         (SettingsTab::Interface, "Interface"),
+                        (SettingsTab::Performance, "Performance"),
                         (SettingsTab::Keybindings, "Keybindings"),
                         (SettingsTab::Updates, "Updates"),
                         (SettingsTab::Support, "Support"),
@@ -68,6 +69,7 @@ impl RpeApp {
                     ui.heading(
                         egui::RichText::new(match section {
                             SettingsTab::Interface => "Interface",
+                            SettingsTab::Performance => "Performance",
                             SettingsTab::Catalog => "Catalog",
                             SettingsTab::Updates => "Updates",
                             SettingsTab::Support => "Support",
@@ -94,6 +96,9 @@ impl RpeApp {
                         scrolling::controls(ui, &mut overlay);
                     }
                     SettingsTab::Catalog => self.catalog_preferences(ui),
+                    SettingsTab::Performance => {
+                        crate::graphics::Edit::show(ui, &mut overlay.performance)
+                    }
                     SettingsTab::Keybindings => full::keyboard(ui, &mut overlay, binding_width),
                     SettingsTab::Updates => {
                         let UpdateFlow {
@@ -287,6 +292,13 @@ impl RpeApp {
         } else if apply || done {
             if self.apply_settings_overlay() {
                 if let Some(overlay) = &mut self.overlays.settings {
+                    if let Some(edit) = &mut overlay.performance {
+                        if let Err(error) = edit.apply(ctx) {
+                            overlay.error =
+                                Some(format!("Could not save performance settings. {error}"));
+                            return;
+                        }
+                    }
                     overlay.mark_saved();
                 }
                 if done {

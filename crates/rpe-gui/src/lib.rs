@@ -83,6 +83,7 @@ mod overlays;
 mod panic_recovery;
 mod panic_worker;
 mod platform;
+pub mod preview_compute;
 mod preview_state;
 mod repaint;
 mod settings;
@@ -255,21 +256,13 @@ pub fn run() -> eframe::Result<()> {
             RpeAppState::Open(app) => ui_preview_choice::preferred(app),
             RpeAppState::Recovery(_) => ui_preview_choice::startup(&settings::Settings::load()),
         };
-    let options = eframe::NativeOptions {
-        // See `platform::renderer` for the cross-platform backend rationale.
-        renderer: platform::renderer(gallery),
-        wgpu_options: graphics::options(),
-        viewport: egui::ViewportBuilder::default()
-            .with_inner_size([1280.0, 820.0])
-            .with_min_inner_size(MIN_WINDOW)
-            .with_title(branding::APP_NAME)
-            .with_icon(branding::window_icon()),
-        ..Default::default()
-    };
-
+    let graphics = graphics::Startup::new();
+    let options = graphics::window(&graphics, gallery);
     graphics::loss::run(options, move |cc| {
         configure_egui(&cc.egui_ctx);
         v2::enable(&cc.egui_ctx, gallery);
+        graphics.install(cc);
+        crate::develop_preview::install_gpu(cc);
         if gallery && matches!(&state, RpeAppState::Recovery(_)) {
             settings::appearance::restore_startup(
                 &cc.egui_ctx,

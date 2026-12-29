@@ -67,10 +67,17 @@ pub(super) fn submit(
     recovery::submit(preview, ctx, desired, motion);
 }
 
+pub(super) fn drag_scale(raw: &DecodedRaw, proxy: usize) -> usize {
+    RenderParams::for_max_dim(raw, DRAG_MAX_DIM)
+        .downsample
+        .max(proxy.saturating_add(1))
+}
+
 /// Borrow the ordinary proxy slot while moving, preserving the exact Fit
 /// head or native background and patch. A distinct scale keeps the temporary
 /// head out of the normal pass even when the whole photo is very small.
 pub(super) fn render(
+    ctx: &Context,
     renderer: &CpuRenderer,
     caches: &mut worker::Caches,
     req: &mut Request,
@@ -83,15 +90,17 @@ pub(super) fn render(
         full
     };
     let raw = &caches.decoded.as_ref().expect("decoded ensured").2;
-    let scale = RenderParams::for_max_dim(raw, DRAG_MAX_DIM)
-        .downsample
-        .max(proxy.saturating_add(1));
+    let scale = drag_scale(raw, proxy);
     caches
         .heads
         .retain(|(_, ds, _)| *ds == keep || *ds == scale);
     caches.drag_scale = Some(scale);
     caches.native.base = None;
     req.settings.edge_demosaic = false;
+    if let Some(image) = caches.gpu.drag(ctx, req, raw, scale) {
+        let hist = image.histogram(HISTOGRAM_BINS);
+        return Some(Ok((image, hist, scale, None, None)));
+    }
     worker::render_pass(renderer, caches, req, scale)
 }
 

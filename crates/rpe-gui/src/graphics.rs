@@ -7,37 +7,27 @@
 
 #[path = "graphics_loss.rs"]
 pub(crate) mod loss;
+#[path = "graphics_previews.rs"]
+mod previews;
+#[cfg(test)]
+pub(crate) use previews::enable_for_test;
+pub(crate) use previews::Edit;
+pub(crate) use previews::{preview_enabled, report_preview, PreviewStatus, Startup};
 
-use eframe::egui_wgpu::{WgpuConfiguration, WgpuSetup};
-use eframe::wgpu::{Adapter, Backend, DeviceType, PowerPreference, Surface};
+use eframe::wgpu::{Backend, DeviceType, PowerPreference};
 
-pub(crate) fn options() -> WgpuConfiguration {
-    let mut options = WgpuConfiguration::default();
-    if cfg!(target_os = "windows") {
-        if let WgpuSetup::CreateNew(setup) = &mut options.wgpu_setup {
-            let power = setup.power_preference;
-            setup.native_adapter_selector = Some(std::sync::Arc::new(move |adapters, surface| {
-                select(adapters, surface, power)
-            }));
-        }
+pub(crate) fn window(startup: &Startup, gallery: bool) -> eframe::NativeOptions {
+    eframe::NativeOptions {
+        // See `platform::renderer` for the cross-platform backend rationale.
+        renderer: crate::platform::renderer(gallery),
+        wgpu_options: startup.options(),
+        viewport: egui::ViewportBuilder::default()
+            .with_inner_size([1280.0, 820.0])
+            .with_min_inner_size(crate::MIN_WINDOW)
+            .with_title(crate::branding::APP_NAME)
+            .with_icon(crate::branding::window_icon()),
+        ..Default::default()
     }
-    options
-}
-
-fn select(
-    adapters: &[Adapter],
-    surface: Option<&Surface<'_>>,
-    power: PowerPreference,
-) -> Result<Adapter, String> {
-    adapters
-        .iter()
-        .filter(|a| surface.is_none_or(|s| a.is_surface_supported(s)))
-        .min_by_key(|a| {
-            let info = a.get_info();
-            rank(info.device_type, info.backend, power)
-        })
-        .cloned()
-        .ok_or_else(|| "no graphics adapter can draw to this window".into())
 }
 
 /// Lowest wins. The kind of GPU matters more than the API, so a software

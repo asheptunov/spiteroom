@@ -140,7 +140,15 @@ fn exposure_drag_cadence_at_fit() {
         downsample: Some(4),
         ..Default::default()
     };
+    let gpu = super::super::gpu::tests::probe(&probe.ctx);
     probe.settle("exposure_load", &edit, fit);
+    if let Some(ref device) = gpu {
+        device.wait_for_ready();
+    }
+    let interval = std::env::var("RPE_PREVIEW_INTERVAL_MS")
+        .ok()
+        .and_then(|s| s.parse::<u64>().ok())
+        .unwrap_or(16);
     let start = Instant::now();
     let mut last = Duration::ZERO;
     let mut gap = Duration::ZERO;
@@ -162,7 +170,7 @@ fn exposure_drag_cadence_at_fit() {
             last = now;
         }
         let _ = probe.ctx.tex_manager().write().take_delta();
-        thread::sleep(Duration::from_millis(i * 16).saturating_sub(start.elapsed()));
+        thread::sleep(Duration::from_millis(i * interval).saturating_sub(start.elapsed()));
     }
     let elapsed = start.elapsed();
     gap = gap.max(elapsed - last);
@@ -173,6 +181,9 @@ fn exposure_drag_cadence_at_fit() {
     );
     edit.exposure = 0.35;
     probe.settle("exposure_release", &edit, fit);
+    if let Some(device) = gpu {
+        device.check_draws();
+    }
     assert_eq!(probe.preview.shown_downsample, fit.downsample);
     drop(probe);
     worker.join().unwrap();

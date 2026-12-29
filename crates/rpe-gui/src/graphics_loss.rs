@@ -42,11 +42,13 @@ pub(crate) fn run(
     options: eframe::NativeOptions,
     create: impl FnOnce(&eframe::CreationContext<'_>) -> RpeAppState,
 ) -> eframe::Result<()> {
+    let mut created = false;
     let result = catch_unwind(AssertUnwindSafe(|| {
         eframe::run_native(
             crate::branding::APP_NAME,
             options,
             Box::new(|cc| {
+                created = true;
                 let name = super::name(cc.wgpu_render_state.as_ref(), cc.gl.as_deref());
                 logging::log_line(format!("graphics: {name}"));
                 Ok(Box::new(Window::new(create(cc), &LOST, &REOPEN)))
@@ -55,10 +57,20 @@ pub(crate) fn run(
     }));
     if lost() {
         let args = REOPEN.lock().unwrap_or_else(PoisonError::into_inner);
-        if !may_reopen(reopened_at(), now()) || !reopen(&args) {
+        if !may_reopen(reopened_at(), now()) || !reopen(&args, false) {
             give_up();
         }
         return Ok(());
+    }
+    // A device can pass the capability checks and still fail to open. Give
+    // the user one software-preview launch to change the saved preference.
+    if !created && reopened_at().is_none() {
+        if let Ok(Err(eframe::Error::Wgpu(error))) = &result {
+            logging::log_line(format!("could not open the graphics device: {error}"));
+            if reopen(&std::env::args_os().skip(1).collect::<Vec<_>>(), true) {
+                return Ok(());
+            }
+        }
     }
     result.unwrap_or_else(|panic| resume_unwind(panic))
 }
@@ -76,7 +88,7 @@ fn now() -> u64 {
         .map_or(0, |time| time.as_secs())
 }
 
-fn reopened_at() -> Option<u64> {
+pub(super) fn reopened_at() -> Option<u64> {
     std::env::var(REOPENED_AT).ok()?.parse().ok()
 }
 
@@ -84,9 +96,13 @@ fn may_reopen(reopened_at: Option<u64>, now: u64) -> bool {
     reopened_at.is_none_or(|at| now.saturating_sub(at) >= SETTLED_SECONDS)
 }
 
-fn reopen(args: &[OsString]) -> bool {
+fn reopen(args: &[OsString], compatibility: bool) -> bool {
     let started = std::env::current_exe().and_then(|exe| {
-        Command::new(exe)
+        let mut command = Command::new(exe);
+        if compatibility {
+            command.env("RPE_GLOW", "1");
+        }
+        command
             .args(args)
             .env(REOPENED_AT, now().to_string())
             .spawn()

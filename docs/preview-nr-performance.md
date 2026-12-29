@@ -133,3 +133,30 @@ complete blocks into a temporary zoom background. This can change rounding
 in the reduced background. The 1:1 window still uses the sensor samples, and
 the temporary image never replaces the original fit image in the cache.
 Larger fit images and unsupported modes use the regular proxy path.
+
+## Compare CPU and GPU Exposure drags
+
+In New UI on Windows or macOS, open Settings > Performance. Auto uses a
+compatible display GPU for supported V2 Camera previews. Choose CPU only to
+compare the same photo. Restart after choosing a different GPU. Open a RAW
+with default V2 adjustments, let Fit settle, then drag Exposure. Check the
+processor for the last drag in Performance. Repeat after adjusting Shadows
+or enabling a display profile to exercise CPU fallback. Release and pause
+always use the exact CPU renderer.
+
+For a repeatable comparison, run one command at a time in a quiet checkout
+with the sample files available. These examples use a POSIX shell.
+
+```sh
+cargo run --profile ci-release -p rpe-gui --example exposure_gpu -- samples/DSC00121.ARW 480 high
+RPE_PREVIEW_PROBE_RAW="$PWD/samples/DSC00121.ARW" cargo test --profile ci-release -p rpe-gui --lib exposure_drag_cadence_at_fit -- --nocapture
+RPE_PREVIEW_PROBE_RAW="$PWD/samples/DSC00121.ARW" RPE_PREVIEW_PROBE_GPU=high cargo test --profile ci-release -p rpe-gui --lib exposure_drag_cadence_at_fit -- --nocapture
+```
+
+Use absolute paths for the test if the runner changes directories. Try
+`low` on a dual-GPU machine and check the adapter name. The first command
+compares sharpened pixels at 21 exposure values. The worker test reports
+idle preparation separately from 60 input steps at 16 ms intervals. Set
+`RPE_PREVIEW_INTERVAL_MS=8` to simulate faster input. Compare the number of
+accepted textures, longest gap and release time. Screen presentation is
+outside the test. The GPU run fails if no GPU preview completes.

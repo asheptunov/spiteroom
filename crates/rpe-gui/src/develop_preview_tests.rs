@@ -494,6 +494,7 @@ fn worker_delivers_proxy_then_full_and_converges_to_newest() {
             resp_tx,
             ctx,
             Arc::new(crate::denoise_job::DenoiseGate::default()),
+            false,
         )
     });
 

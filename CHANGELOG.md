@@ -6,6 +6,10 @@ SemVer with `vX.Y.Z` Git tags.
 
 ## Unreleased
 
+### Added
+
+- Performance: In Performance settings, choose Auto or a compatible GPU for faster V2 Exposure drags in Develop, or select CPU only.
+
 ### Changed
 
 - Compatibility: Once you switch a photo to V2, earlier versions can’t open your catalog, but 0.6.1 can open the backup made just before.

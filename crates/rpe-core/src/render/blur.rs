@@ -3,6 +3,19 @@
 use super::{gaussian_half_width, is_cancelled, AtomicBool};
 use rayon::prelude::*;
 
+pub(super) fn kernel(sigma: f32) -> Vec<f32> {
+    let radius = gaussian_half_width(sigma);
+    let half = radius as i64;
+    let mut kernel: Vec<f32> = (-half..=half)
+        .map(|k| (-((k * k) as f32) / (2.0 * sigma * sigma)).exp())
+        .collect();
+    let norm: f32 = kernel.iter().sum();
+    for wt in &mut kernel {
+        *wt /= norm;
+    }
+    kernel
+}
+
 pub(super) fn gaussian_blur(
     src: &[f32],
     w: usize,
@@ -13,15 +26,8 @@ pub(super) fn gaussian_blur(
     if is_cancelled(cancel) {
         return None;
     }
-    let radius = gaussian_half_width(sigma);
-    let half = radius as i64;
-    let mut kernel: Vec<f32> = (-half..=half)
-        .map(|k| (-((k * k) as f32) / (2.0 * sigma * sigma)).exp())
-        .collect();
-    let norm: f32 = kernel.iter().sum();
-    for wt in &mut kernel {
-        *wt /= norm;
-    }
+    let kernel = kernel(sigma);
+    let radius = kernel.len() / 2;
 
     let mut tmp = vec![0.; w * h];
     tmp.par_chunks_mut(w)
