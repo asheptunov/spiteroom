@@ -126,7 +126,9 @@ fn the_small_proxy_reuses_its_slot_and_keeps_exact_fit_ready_for_release() {
         let mut moving = req.clone();
         moving.settings.exposure = ev;
         moving.motion = Phase::Drag;
-        let (image, _, scale, _, _) = render(&cpu, &mut c, &mut moving, 2, 4).unwrap().unwrap();
+        let (image, _, scale, _, _) = render(&Context::default(), &cpu, &mut c, &mut moving, 2, 4)
+            .unwrap()
+            .unwrap();
         assert!(image.width <= DRAG_MAX_DIM && scale > 4);
         assert_eq!(c.heads.len(), 2);
         assert_eq!(c.heads[0].2.camera_rgb().as_ptr(), exact);

@@ -16,6 +16,7 @@ pub(super) struct Caches {
     pub(super) native: native::Cache,
     pub(super) decoded: Option<(AssetId, PathBuf, Arc<DecodedRaw>)>,
     pub(super) heads: Vec<(AssetId, usize, WorkingImage)>,
+    pub(super) gpu: gpu::Preview,
     pub(super) drag_scale: Option<usize>,
     /// Sensor size that gets quick pictures first, when a test sets its own.
     pub(super) quick_from: Option<usize>,
@@ -99,6 +100,9 @@ pub(super) fn worker_loop_cached(
             None => match rx.recv_timeout(std::time::Duration::from_millis(100)) {
                 Ok(r) => r,
                 Err(mpsc::RecvTimeoutError::Timeout) => {
+                    if let Some(req) = &latest {
+                        caches.gpu.idle(&ctx, req, &caches.decoded);
+                    }
                     if latest.as_ref().is_some_and(|r| r.ticket.is_none()) && caches.ai.needs_head()
                     {
                         pending = latest.clone();
@@ -179,7 +183,8 @@ pub(super) fn worker_loop_cached(
         let size = rpe_core::render::viewport::full_size(caches.decoded(), &req.settings);
         if req.motion == motion::Phase::Drag {
             let started = Instant::now();
-            if let Some(frame) = motion::render(&renderer, &mut caches, &mut req, full_ds, proxy_ds)
+            if let Some(frame) =
+                motion::render(&ctx, &renderer, &mut caches, &mut req, full_ds, proxy_ds)
             {
                 let result = frame.map(|output| native::Frame::Whole(output, size));
                 if !send(result, started, true, DenoiseStatus::Off) {
@@ -192,6 +197,7 @@ pub(super) fn worker_loop_cached(
         if let Some(scale) = caches.drag_scale.take() {
             caches.heads.retain(|(_, ds, _)| *ds != scale);
         }
+        caches.gpu.schedule(proxy_ds);
         let target = native::target(&req, caches.decoded(), full_ds, proxy_ds);
         // Limit demosaic storage to the proxy and one refinement. The UI
         // proves recipe identity, the worker confirms the source didn't change.

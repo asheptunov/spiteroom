@@ -501,6 +501,9 @@ pub(crate) fn set_denoise_gate(
     preview.status.ai_gate = gate;
 }
 
+#[path = "develop_preview_gpu.rs"]
+mod gpu;
+pub(crate) use gpu::install_gpu;
 #[path = "develop_preview_motion.rs"]
 mod motion;
 #[path = "develop_preview_native.rs"]
