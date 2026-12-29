@@ -95,21 +95,8 @@ impl Model {
                 }
             }
         }
-        let accelerated = if cfg!(target_os = "windows") {
-            Some(ep::DirectML::default().build().error_on_failure())
-        } else if cfg!(target_os = "macos") {
-            Some(
-                ep::CoreML::default()
-                    .with_static_input_shapes(true)
-                    .with_model_format(ep::coreml::ModelFormat::MLProgram)
-                    .build()
-                    .error_on_failure(),
-            )
-        } else {
-            None
-        };
         if !cpu_only {
-            if let Some(provider) = accelerated {
+            if let Some(provider) = accelerator() {
                 // Half precision needs about 7 GB of graphics memory instead of 11.
                 let half = if cfg!(windows) {
                     crate::rtx_store::verified_graph()
@@ -151,6 +138,22 @@ impl Model {
         }
     }
 }
+fn accelerator() -> Option<ep::ExecutionProviderDispatch> {
+    #[cfg(windows)]
+    let provider = Some(ep::DirectML::default().build().error_on_failure());
+    #[cfg(target_os = "macos")]
+    let provider = Some(
+        ep::CoreML::default()
+            .with_static_input_shapes(true)
+            .with_model_format(ep::coreml::ModelFormat::MLProgram)
+            .build()
+            .error_on_failure(),
+    );
+    #[cfg(not(any(windows, target_os = "macos")))]
+    let provider = None;
+    provider
+}
+
 fn session(
     path: &Path,
     provider: Option<ep::ExecutionProviderDispatch>,
@@ -212,4 +215,15 @@ impl Backend for Model {
         }
         Ok(values.to_vec())
     }
+}
+
+#[test]
+fn denoise_uses_the_platform_accelerator() {
+    let provider = accelerator();
+    #[cfg(windows)]
+    assert!(provider.unwrap().downcast_ref::<ep::DirectML>().is_some());
+    #[cfg(target_os = "macos")]
+    assert!(provider.unwrap().downcast_ref::<ep::CoreML>().is_some());
+    #[cfg(not(any(windows, target_os = "macos")))]
+    assert!(provider.is_none());
 }
