@@ -79,9 +79,13 @@ the current edit. Match cached heads by asset, resolution, region and
 `WorkingImage::matches_demosaic`. The Develop worker drops stale pixels
 before allocating the replacement. The first transient proxy keeps the
 cheaper block average. Settled fit previews average reconstructed linear
-camera RGB in bands of up to 32 sensor rows before applying preview edits.
-This uses an extra RGB strip per worker without a native-resolution image
-or native denoise planes. Exposure and tone drags reuse the finished head.
+camera RGB before applying preview edits. Each worker needs one RGB tile or
+strip. Bayer Fit previews from V2.1 use tiles of up to 512 × 512 sensor
+pixels, with boundaries aligned to complete downsampling blocks. This reduces
+the work repeated around the edges of each tile. For scales larger than a
+tile or blocks larger than the available sensor area, the worker accumulates
+in strips of up to 96 sensor rows. Exposure and tone drags reuse the finished
+head.
 
 The settled pass takes seconds on a large RAW. For sensors of at least four
 million samples, `develop_preview_quick.rs` therefore shows a fit picture with
@@ -150,12 +154,12 @@ The steps below describe V2.1. V2.0 edits use the code of 0.6.0 in
    leave fewer bright and dark dots. The kernel never depends on whether an area
    looks flat, because an earlier 9×9 average for flat areas erased dark, faint
    textures (#665). Any further noise reduction belongs to manual or AI NR.
-6. Process 32-row bands with six extra pixels on each side, four for the
+6. Process X-Trans in 96-row bands with six extra pixels on each side, four for the
    green estimate and two for color interpolation. Each active band needs
-   two float planes, at most `8 × (width + 12) × 44` bytes, plus small phase
+   two float planes, at most `8 × (width + 12) × 108` bytes, plus small phase
    tables and one extra float per output pixel in an active X-Trans band.
    CFA and black-level lookup use absolute sensor coordinates.
-   Bayer bands read `PAD` extra pixels on each side, which `bayer.rs` adds up
+   Bayer tiles and bands read `PAD + LEAD` extra pixels on each side, computed
    from what each step needs. A region boundary never prevents reading real
    samples from the rest of the render area.
 
