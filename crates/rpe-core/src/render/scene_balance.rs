@@ -197,7 +197,15 @@ impl Model {
             let r = hinge(-distance) / self.ease;
             below /= 1. + r * r * r;
         }
-        let above = t.highlights * hinge(distance);
+        let mut reach = hinge(distance);
+        if highlights < 0. && t.recovery > 0. {
+            // The lower threshold overlaps the lift of Shadows. Blend in
+            // at most 1 - shadows of the new response so their combined
+            // slope stays within MAX_FALL. Ease out as the lift grows.
+            let free = 1. - shadows.max(0.);
+            reach += free * free * (hinge(distance + t.recovery) - reach);
+        }
+        let above = t.highlights * reach;
         (highlights + shadows).clamp(-1., 1.) * t.own(ev) + shadows * below + highlights * above
     }
 }
