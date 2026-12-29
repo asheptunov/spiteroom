@@ -272,11 +272,145 @@ fn pixel_alignment_does_not_quantize_fit_pan_or_other_zoom_levels() {
     for factor in [KEY_STEP, 1. / KEY_STEP, 1. / KEY_STEP] {
         zoom.zoom_by(factor, None);
         let rect = zoom.image_rect(vp, full, 1.);
-        if zoom.level != 1. {
+        if zoom.mode != ZoomMode::Loupe {
             assert!((rect.min - (vp.center() - center * rect.size())).length() < 0.001);
         }
     }
-    assert_eq!(zoom.percent(), Some(80.));
+    assert!((zoom.percent().unwrap() - 80.).abs() < 1e-3);
     zoom.toggle(None);
     assert_eq!(zoom.image_rect(vp, full, 1.), fit);
+}
+
+#[test]
+fn loupe_stays_zoomed_in_when_switching_to_a_lower_resolution_photo() {
+    // #853: zooming in on a high-res photo with Space/click and stepping to a
+    // much lower-res photo on a HiDPI display must stay zoomed in rather than
+    // shrinking below Fit to 1:1.
+    let outer = Rect::from_min_size(Pos2::ZERO, Vec2::new(1512., 982.));
+    let inner = Rect::from_center_size(outer.center(), Vec2::new(1185., 634.));
+    let ppp = 2.0;
+    let high_res = Vec2::new(6000., 4000.);
+    let low_res = Vec2::new(1600., 1067.);
+
+    let mut zoom = PreviewZoom::default();
+    let fit_low = zoom.image_rect_in(inner, inner.size(), low_res, ppp);
+    let fit_high = zoom.image_rect_in(inner, inner.size(), high_res, ppp);
+
+    // Toggle zoom on the high-res photo: crisp 1:1 (100%).
+    zoom.toggle(None);
+    let zoomed_high = zoom.image_rect_in(outer, inner.size(), high_res, ppp);
+    assert!(!zoom.is_fit());
+    assert!((zoom.percent().unwrap() - 100.).abs() < 1e-3);
+    assert!(zoomed_high.width() > fit_high.width());
+
+    // Switch to the lower-res photo: must stay zoomed IN past its Fit size.
+    let zoomed_low = zoom.image_rect_in(outer, inner.size(), low_res, ppp);
+    assert!(!zoom.is_fit());
+    assert!(
+        zoomed_low.width() > fit_low.width() * 1.5,
+        "low-res photo should stay zoomed in past Fit ({} vs fit {})",
+        zoomed_low.width(),
+        fit_low.width()
+    );
+    assert!(zoom.overflows());
+
+    // Switch back to the high-res photo: returns to crisp 1:1.
+    let back_high = zoom.image_rect_in(outer, inner.size(), high_res, ppp);
+    assert!((zoom.percent().unwrap() - 100.).abs() < 1e-3);
+    assert_eq!(back_high.size(), zoomed_high.size());
+
+    // Switch to the low-res photo and click/toggle back to Fit: both return to Fit.
+    zoom.image_rect_in(outer, inner.size(), low_res, ppp);
+    zoom.toggle(None);
+    assert!(zoom.is_fit());
+    assert_eq!(
+        zoom.image_rect_in(inner, inner.size(), low_res, ppp),
+        fit_low
+    );
+    assert_eq!(
+        zoom.image_rect_in(inner, inner.size(), high_res, ppp),
+        fit_high
+    );
+}
+
+#[test]
+fn loupe_on_small_or_heavily_cropped_photo_zooms_in_and_pins_anchor() {
+    let vp = Rect::from_min_size(Pos2::ZERO, Vec2::new(1200., 800.));
+    let ppp = 2.0;
+    // Heavy crop whose Fit scale is already well above 200%.
+    let small = Vec2::new(600., 400.);
+    let mut zoom = PreviewZoom::default();
+    let fit = zoom.image_rect(vp, small, ppp);
+    let fit_pct = zoom.percent().unwrap();
+    assert!(fit_pct > 200.0, "test expects Fit > 200%, got {fit_pct}");
+
+    let anchor = pos2(720., 310.);
+    let before_uv = (anchor - fit.min) / fit.size();
+    zoom.toggle(Some(anchor));
+    let zoomed = zoom.image_rect(vp, small, ppp);
+    assert!(!zoom.is_fit());
+    assert!(
+        zoomed.width() > fit.width() * 1.5,
+        "Space/click must zoom in past Fit even above 200%"
+    );
+    let after_uv = (anchor - zoomed.min) / zoomed.size();
+    assert!((after_uv - before_uv).length() < 1e-3);
+
+    zoom.toggle(None);
+    assert!(zoom.is_fit());
+    assert_eq!(zoom.image_rect(vp, small, ppp), fit);
+}
+
+#[test]
+fn relative_zoom_stays_consistent_across_orientations_and_does_not_poison_toggle() {
+    let outer = Rect::from_min_size(Pos2::ZERO, Vec2::new(1512., 982.));
+    let inner = Rect::from_center_size(outer.center(), Vec2::new(1185., 634.));
+    let ppp = 2.0;
+    let portrait = Vec2::new(4000., 6000.);
+    let landscape = Vec2::new(6000., 4000.);
+    let small = Vec2::new(1600., 1067.);
+
+    let mut zoom = PreviewZoom::default();
+    let fit_portrait = zoom.image_rect_in(inner, inner.size(), portrait, ppp);
+    let fit_portrait_pct = zoom.percent().unwrap();
+
+    // One zoom-in step from Fit on Portrait: gallery viewport expands to `outer`,
+    // yet magnification stays exactly `KEY_STEP × Fit` with no jump.
+    zoom.zoom_by(KEY_STEP, None);
+    let zoomed_portrait = zoom.image_rect_in(outer, inner.size(), portrait, ppp);
+    assert!((zoom.percent().unwrap() / fit_portrait_pct - KEY_STEP).abs() < 1e-3);
+    assert!((zoomed_portrait.height() / fit_portrait.height() - KEY_STEP).abs() < 1e-3);
+
+    // Switching to Landscape or a lower-res photo keeps the same `KEY_STEP × Fit`
+    // zoom-in instead of dropping below Fit.
+    for next in [landscape, small] {
+        let mut ref_fit = PreviewZoom::default();
+        let fit_next = ref_fit.image_rect_in(inner, inner.size(), next, ppp);
+        let zoomed_next = zoom.image_rect_in(outer, inner.size(), next, ppp);
+        assert!(
+            (zoomed_next.width() / fit_next.width() - KEY_STEP).abs() < 1e-3,
+            "expected {KEY_STEP}x Fit on {next:?}, got {}",
+            zoomed_next.width() / fit_next.width()
+        );
+    }
+
+    // Deliberate zoom-out below Fit stays zoomed out across photos, and does
+    // not poison Space/click once returned to Fit.
+    zoom.toggle(None);
+    zoom.image_rect_in(inner, inner.size(), landscape, ppp);
+    zoom.zoom_by(0.5, None);
+    let out_landscape = zoom.image_rect_in(outer, inner.size(), landscape, ppp);
+    let out_small = zoom.image_rect_in(outer, inner.size(), small, ppp);
+    let mut ref_fit = PreviewZoom::default();
+    let fit_landscape = ref_fit.image_rect_in(inner, inner.size(), landscape, ppp);
+    let fit_small = ref_fit.image_rect_in(inner, inner.size(), small, ppp);
+    assert!((out_landscape.width() / fit_landscape.width() - 0.5).abs() < 1e-3);
+    assert!((out_small.width() / fit_small.width() - 0.5).abs() < 1e-3);
+
+    // Toggle back to Fit, then toggle again: Space enters Loupe (1:1), not 0.5x Fit.
+    zoom.toggle(None);
+    zoom.image_rect_in(inner, inner.size(), landscape, ppp);
+    zoom.toggle(None);
+    zoom.image_rect_in(outer, inner.size(), landscape, ppp);
+    assert!((zoom.percent().unwrap() - 100.).abs() < 1e-3);
 }
