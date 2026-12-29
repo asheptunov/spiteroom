@@ -523,7 +523,7 @@ fn a_small_window_scrolls_and_keeps_send_and_close_in_view() {
 }
 
 /// All text in the last frame, whether or not a control says it.
-fn painted(h: &App) -> String {
+fn painted<S>(h: &Harness<'_, S>) -> String {
     fn collect(shape: &egui::Shape, all: &mut String) {
         match shape {
             egui::Shape::Vec(shapes) => shapes.iter().for_each(|s| collect(s, all)),
@@ -623,5 +623,179 @@ fn images_stay_inside_the_window_with_their_remove_buttons() {
         app_harness::click(&mut h, "Remove Image 1");
         assert!(h.query_by_label("Close picture").is_none(), "{why}");
         assert!(h.query_by_label("Image 4").is_none(), "{why}");
+    }
+}
+
+fn hover_files<S>(h: &mut Harness<'_, S>, paths: &[PathBuf]) {
+    h.input_mut().hovered_files = paths
+        .iter()
+        .cloned()
+        .map(|path| egui::HoveredFile {
+            path: Some(path),
+            ..Default::default()
+        })
+        .collect();
+    h.step();
+    h.input_mut().hovered_files.clear();
+}
+
+fn drop_files_raw<S>(h: &mut Harness<'_, S>, paths: Vec<PathBuf>) {
+    h.input_mut().dropped_files = paths
+        .into_iter()
+        .map(|path| egui::DroppedFile {
+            path: Some(path),
+            ..Default::default()
+        })
+        .collect();
+    h.step();
+}
+
+#[test]
+fn dropped_images_are_attached_validated_and_sent() {
+    let (dir, server) = (tempfile::tempdir().unwrap(), Server::start());
+    let mut limits = image_server::capabilities();
+    limits["images"]["max_count"] = 2.into();
+    server.state.lock().unwrap().capabilities = Some((200, limits.to_string()));
+    let mut h = ready(dir.path(), &server);
+
+    h.get_by_label("Or drop JPEG or PNG files here.");
+    let a = file(dir.path(), "a.png");
+    let b = file(dir.path(), "b.jpg");
+    let c = file(dir.path(), "c.png");
+    let notes = dir.path().join("notes.txt");
+    std::fs::write(&notes, "not a picture").unwrap();
+
+    // Hovering paints the feedback drop target scrim.
+    hover_files(&mut h, std::slice::from_ref(&a));
+    assert!(painted(&h).contains("Drop images to attach"));
+    h.step();
+    assert!(!painted(&h).contains("Drop images to attach"));
+
+    // Folders and unsupported files are rejected with clear errors.
+    drop_files_raw(&mut h, vec![dir.path().to_owned()]);
+    until(&mut h, "folder rejected", |f| !f.images.busy());
+    h.get_by_label("Folders can't be attached.");
+    assert!(h.state().images.pictures.is_empty());
+
+    drop_files_raw(&mut h, vec![notes.clone()]);
+    until(&mut h, "text rejected", |f| !f.images.busy());
+    h.get_by_label("This file isn't a JPEG or PNG image.");
+    assert!(h.state().images.pictures.is_empty());
+
+    // A mixed drop attaches valid images and names the rejected file.
+    drop_files_raw(&mut h, vec![a.clone(), notes]);
+    until(&mut h, "mixed drop finished", |f| !f.images.busy());
+    h.get_by_label("Image 1");
+    h.get_by_label("notes.txt: This file isn't a JPEG or PNG image.");
+    assert_eq!(h.state().images.pictures.len(), 1);
+    assert_eq!(
+        h.state().images.pictures[0].image.role,
+        ImageRole::SupportingImage
+    );
+
+    // Dropping while an enlarged preview is open is ignored.
+    press(&mut h, "Image 1");
+    h.get_by_label("Close picture");
+    hover_files(&mut h, std::slice::from_ref(&b));
+    assert!(!painted(&h).contains("Drop images to attach"));
+    drop_files_raw(&mut h, vec![b.clone()]);
+    h.run_steps(3);
+    assert_eq!(h.state().images.pictures.len(), 1);
+    press(&mut h, "Close picture");
+
+    // Exceeding the remaining room attaches up to the limit and notes the overflow.
+    drop_files_raw(&mut h, vec![b, c.clone()]);
+    until(&mut h, "second drop finished", |f| !f.images.busy());
+    assert_eq!(h.state().images.pictures.len(), 2);
+    h.get_by_label("You can send up to 2 images. Some weren't added.");
+    assert!(h
+        .query_by_label("Or drop JPEG or PNG files here.")
+        .is_none());
+
+    // Once full, hovering and dropping explain the limit instead of saying "Some weren't added."
+    hover_files(&mut h, std::slice::from_ref(&c));
+    assert!(painted(&h).contains("You can send up to 2 images."));
+    assert!(!painted(&h).contains("Drop images to attach"));
+    drop_files_raw(&mut h, vec![c.clone()]);
+    h.run_steps(3);
+    assert_eq!(h.state().images.pictures.len(), 2);
+    assert!(h.query_by_label_contains("Some weren't added").is_none());
+
+    // Sending delivers all dropped images and ignores further drops once sent.
+    fill(&mut h, "Dropped", "From file manager");
+    press(&mut h, "Send");
+    until(&mut h, "sent", delivered);
+    h.get_by_label("All 2 images were received.");
+    assert_eq!(uploads(&server), 2);
+    hover_files(&mut h, std::slice::from_ref(&c));
+    assert!(!painted(&h).contains("Drop images to attach"));
+    drop_files_raw(&mut h, vec![c]);
+    h.run_steps(3);
+    assert!(h.state().images.pictures.is_empty());
+}
+
+#[test]
+fn a_server_without_images_ignores_dropped_files() {
+    let (dir, server) = (tempfile::tempdir().unwrap(), Server::start());
+    server.state.lock().unwrap().images_off = true;
+    let mut h = opened(flow(dir.path(), &server.endpoint));
+    let end = std::time::Instant::now() + Duration::from_secs(10);
+    while capability_requests(&server) == 0 {
+        assert!(std::time::Instant::now() < end, "never asked");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    std::thread::sleep(Duration::from_millis(100));
+    h.run_steps(5);
+
+    let a = file(dir.path(), "a.png");
+    hover_files(&mut h, std::slice::from_ref(&a));
+    assert!(!painted(&h).contains("Drop images to attach"));
+    drop_files_raw(&mut h, vec![a]);
+    h.run_steps(5);
+    assert!(h.state().images.pictures.is_empty());
+    assert!(h.state().images.errors.is_empty());
+    assert!(h
+        .query_by_label("Or drop JPEG or PNG files here.")
+        .is_none());
+}
+
+#[test]
+fn dropping_images_in_send_feedback_works_in_both_interfaces_without_triggering_import() {
+    for preview in UIS {
+        let why = app_harness::name(preview);
+        let (dir, server) = (tempfile::tempdir().unwrap(), Server::start());
+        let mut h = app_ready(preview, dir.path(), &server);
+        type_text(&mut h, "Drag and drop");
+        app_harness::press(&mut h, Key::Tab);
+        type_text(&mut h, "Attached by dragging");
+
+        let a = file(dir.path(), "a.png");
+        let b = file(dir.path(), "b.jpg");
+        hover_files(&mut h, std::slice::from_ref(&a));
+        let overlay = painted(&h);
+        assert!(
+            overlay.contains("Drop images to attach"),
+            "{why}: {overlay}"
+        );
+        assert!(
+            !overlay.contains("Drop to review photos for import"),
+            "{why}: import drop stole hover"
+        );
+
+        drop_files_raw(&mut h, vec![a, b]);
+        app_until(&mut h, "Image 2");
+        assert!(
+            h.state().import_flow.overlay.is_none(),
+            "{why}: import overlay opened on feedback drop"
+        );
+        assert_eq!(h.state().support_flow.feedback.draft.title, "Drag and drop");
+        assert_eq!(
+            h.state().support_flow.feedback.draft.description,
+            "Attached by dragging"
+        );
+
+        app_harness::click(&mut h, "Send");
+        app_until(&mut h, "All 2 images were received.");
+        assert_eq!(uploads(&server), 2, "{why}");
     }
 }
