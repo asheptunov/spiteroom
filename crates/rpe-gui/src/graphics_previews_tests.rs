@@ -178,3 +178,16 @@ fn invalid_or_unwritable_preferences_never_displace_an_active_setting() {
     assert!(edit.dirty());
     assert!(preview_enabled(&ctx));
 }
+
+#[test]
+fn only_macos_shortens_the_display_queue_and_keeps_vsync() {
+    let options = Startup::new().options();
+    let defaults = WgpuConfiguration::default();
+    let expected = if cfg!(target_os = "macos") {
+        Some(1)
+    } else {
+        defaults.desired_maximum_frame_latency
+    };
+    assert_eq!(options.desired_maximum_frame_latency, expected);
+    assert_eq!(options.present_mode, defaults.present_mode);
+}

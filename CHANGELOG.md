@@ -19,6 +19,7 @@ SemVer with `vX.Y.Z` Git tags.
 - Performance: In Develop, V2 previews update more often as you drag sliders and show fine detail sooner when you release them.
 - Performance: See fine detail sooner when opening a RAW photo at Fit in Develop after switching it to V2.
 - Performance: Fine detail returns sooner as you pan at 100% in Develop or move back to a previous view.
+- Performance: On Mac, Exposure adjustments appear sooner as you drag the slider in Develop with the New UI.
 
 ### Fixed
 

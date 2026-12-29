@@ -83,7 +83,12 @@ impl Startup {
     }
 
     pub(crate) fn options(&self) -> WgpuConfiguration {
-        let mut options = WgpuConfiguration::default();
+        // Metal adds one drawable to the requested latency. Two drawables
+        // saved a refresh interval on the M5 Pro while keeping vsync.
+        let mut options = WgpuConfiguration {
+            desired_maximum_frame_latency: cfg!(target_os = "macos").then_some(1),
+            ..Default::default()
+        };
         if cfg!(any(target_os = "windows", target_os = "macos")) {
             if let WgpuSetup::CreateNew(setup) = &mut options.wgpu_setup {
                 let power = setup.power_preference;
