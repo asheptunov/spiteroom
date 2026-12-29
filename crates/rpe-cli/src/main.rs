@@ -70,7 +70,8 @@ enum Command {
         action: CatalogAction,
     },
     /// Re-check originals on disk and flag any that are now missing (or have
-    /// reappeared). Never reads pixels or modifies originals.
+    /// reappeared). Reads each reappeared file in full to confirm it is the
+    /// imported one. Never modifies originals.
     Rescan,
     /// Re-point missing originals to moved/renamed copies, matched by content hash.
     Relink(RelinkArgs),
@@ -273,7 +274,7 @@ enum DevelopAction {
         /// Use Camera default brightness and contrast with a V2 local profile that has no tone curve.
         #[arg(long)]
         camera_tone: Option<bool>,
-        /// Preserve the profile’s hues when applying Camera tone. Enabling this also turns on Camera tone.
+        /// Preserve the profile’s hues in edits that use the earlier Camera tone. Enabling this also turns on Camera tone. The current version does not use it.
         #[arg(long)]
         preserve_profile_hue: Option<bool>,
         /// Use V2 for this edit. The first use updates the catalog after a backup.
@@ -362,7 +363,7 @@ enum DevelopAction {
         /// Enable or disable AI denoise.
         #[arg(long)]
         ai_denoise: Option<bool>,
-        /// AI denoise amount, 0-100 (default 50 when enabled).
+        /// AI denoise amount, 1-100 (default 30 when enabled).
         #[arg(long)]
         ai_denoise_amount: Option<f32>,
         /// Custom white-balance temperature in Kelvin.
@@ -580,22 +581,35 @@ fn cmd_catalog_restore(path: &Path, from: Option<PathBuf>, force: bool) -> Resul
                 .path
         }
     };
-    // Only refuse over an *existing* catalog that opens clean — restoring
-    // into a path with no catalog yet (e.g. the original was deleted
-    // outright) is always allowed.
-    if !force && path.exists() {
-        if let Ok(cat) = Catalog::open(path) {
-            drop(cat); // Windows: every Connection must close before the file move below.
-            return Err(anyhow!(
-                "catalog {} currently opens clean; use --force to restore over it",
-                path.display()
-            ));
+    // Restoring where there is no catalog, or over a damaged one, needs no flag.
+    if !force {
+        if let Some(blocker) = rpe_catalog::restore_blocker(path) {
+            return Err(restore_refusal(path, blocker));
         }
     }
     let aside = rpe_catalog::restore_backup(path, &backup_path)?;
     println!("restored {} from {}", path.display(), backup_path.display());
     println!("previous catalog moved to {}", aside.display());
     Ok(())
+}
+
+fn restore_refusal(path: &Path, blocker: rpe_catalog::RestoreBlocker) -> anyhow::Error {
+    use rpe_catalog::RestoreBlocker::{Healthy, Newer, Unavailable};
+    let path = path.display();
+    match blocker {
+        Healthy => {
+            anyhow!("catalog {path} currently opens clean; use --force to restore over it")
+        }
+        Newer { found, supported } => anyhow!(
+            "catalog {path} is from a newer version of Spiteroom (format {found}; this \
+             build reads up to {supported}). Open it with that version, or use --force to \
+             replace it with a backup"
+        ),
+        Unavailable(error) => anyhow!(
+            "couldn't open catalog {path}: {error}. It may not be damaged: close other \
+             programs using it and check its permissions, or use --force to restore over it"
+        ),
+    }
 }
 
 fn print_backups(backups: &[rpe_catalog::BackupInfo]) {
@@ -1001,17 +1015,17 @@ fn cmd_develop(catalog: &Catalog, action: DevelopAction) -> Result<()> {
             if let Some(v) = sharpen_masking {
                 d.sharpen.masking = v;
             }
+            if let Some(v) = ai_denoise {
+                rpe_core::develop::set_ai_denoise(&mut d, v);
+            }
             if let Some(v) = color_nr {
                 d.set_slider("color_nr", v);
             }
             if let Some(v) = luma_nr {
                 d.set_slider("luma_nr", v);
             }
-            if let Some(v) = ai_denoise {
-                d.ai_denoise.enabled = v;
-            }
             if let Some(v) = ai_denoise_amount {
-                d.ai_denoise.amount = v;
+                d.ai_denoise.set_amount(v);
             }
             if wb_asshot {
                 d.white_balance = WhiteBalance::AsShot;
@@ -1065,7 +1079,7 @@ fn cmd_render(
     let plate = effective
         .ai_denoise
         .enabled
-        .then(|| denoise_render::plate(&renderer, &decoded, &params))
+        .then(|| denoise_render::plate(&renderer, &decoded, &params, &effective))
         .transpose()?;
     let out = if let Some(profile) = &profile {
         renderer.render_with_output(
@@ -1208,7 +1222,7 @@ fn print_develop(d: &DevelopSettings) {
         }
         if d.dcp_camera_tone && matches!(d.profile, Profile::Dcp(_)) {
             println!("  camera tone   : on");
-            if d.dcp_preserve_hue {
+            if d.dcp_preserve_hue && !rpe_core::develop::uses_scene_camera_tone(d) {
                 println!("  preserve hue  : on");
             }
         }

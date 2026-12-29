@@ -1,3 +1,4 @@
+use rpe_core::test_support::plain_v2;
 use rpe_core::{
     dcp::{CameraProfile, ProfileId, ResolvedProfile},
     raw::{dcp_input, probe_dcp_input},
@@ -84,6 +85,7 @@ fn loaded(neutral: [u16; 3], denominator: Option<u16>) -> (CpuRenderer, rpe_core
 fn edit(cpu: &CpuRenderer) -> DevelopSettings {
     let mut settings = DevelopSettings {
         process_version: ProcessVersion::V2,
+        v2_minor: rpe_core::V2Minor::LATEST,
         profile: Profile::Dcp(cpu.dcp.as_ref().unwrap().id()),
         highlights: -70.,
         shadows: 80.,
@@ -189,7 +191,7 @@ fn builtin_upgrade_matches_unit_scale_for_as_shot_and_custom() {
         let (temperature, tint) = cpu.calibration.as_shot_wb_label(label.0, label.1);
         for profile in [Profile::Camera, Profile::Linear, Profile::Monochrome] {
             let mut s = DevelopSettings::default();
-            assert!(s.upgrade_process());
+            assert!(plain_v2(&mut s));
             s.set_profile(profile);
             let restored = DevelopSettings::from_json(&s.to_json().unwrap()).unwrap();
             for params in [RenderParams::full(), RenderParams::for_max_dim(&raw, 16)] {
@@ -217,7 +219,7 @@ fn short_neutral_upgrade_and_undo_reuse_a_masked_native_head_without_stale_analy
     let (_, unit) = loaded(neutral, Some(4));
     let (_, original) = loaded(neutral, Some(1));
     let mut current = DevelopSettings::default();
-    current.upgrade_process();
+    plain_v2(&mut current);
     current.set_adaptive_tone(true);
     current.highlights = -70.;
     current.shadows = 80.;
@@ -242,7 +244,7 @@ fn short_neutral_upgrade_and_undo_reuse_a_masked_native_head_without_stale_analy
     let old = saved.to_json().unwrap();
     assert!(!old.contains("normalize_short_neutral"));
     let mut saved = DevelopSettings::from_json(&old).unwrap();
-    assert!(!saved.upgrade_process());
+    assert!(!plain_v2(&mut saved));
     assert_eq!(saved.to_json().unwrap(), old);
     let window = (3, 2, 15, 7);
     let params = viewport::params(&raw, &current, window).unwrap();
@@ -319,7 +321,7 @@ fn calibrated_custom_follows_xy_as_shot_through_small_edits() {
     let (t, u) = raw.as_shot_temp_tint();
     for cpu in profiles {
         let mut s = DevelopSettings::default();
-        s.upgrade_process();
+        plain_v2(&mut s);
         s.set_profile(Profile::Dcp(cpu.dcp.as_ref().unwrap().id()));
         let (temperature, tint) = cpu.calibration.as_shot_wb_label(t, u);
         let render = |balance| {
@@ -377,7 +379,7 @@ fn xy_custom_uses_the_displayed_temperature_limit_for_adjacent_steps() {
         let (temperature, tint) = cpu.calibration.as_shot_wb_label(t, u);
         assert_eq!(temperature, 50_000.);
         let mut s = DevelopSettings::default();
-        s.upgrade_process();
+        plain_v2(&mut s);
         s.set_profile(Profile::Dcp(cpu.dcp.as_ref().unwrap().id()));
         let render = |offset| {
             let edit = DevelopSettings {
@@ -423,7 +425,7 @@ fn xy_profile_switches_and_replay_keep_independent_white_balance_on_one_head() {
     let (temperature, tint) = first.calibration.as_shot_wb_label(t, u);
     let params = RenderParams::full();
     let mut s = DevelopSettings::default();
-    s.upgrade_process();
+    plain_v2(&mut s);
     s.set_adaptive_tone(true);
     s.highlights = -80.;
     s.shadows = 60.;
@@ -443,7 +445,7 @@ fn xy_profile_switches_and_replay_keep_independent_white_balance_on_one_head() {
         let json = old.to_json().unwrap();
         assert!(!json.contains("profile_xy_white"));
         let mut old = DevelopSettings::from_json(&json).unwrap();
-        assert!(!old.upgrade_process());
+        assert!(!plain_v2(&mut old));
         assert_eq!(old.to_json().unwrap(), json);
         let legacy = fresh(&old);
         assert_ne!(reference, legacy);

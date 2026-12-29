@@ -435,10 +435,99 @@ expect_contains "Windows compatibility wrapper delegates to manager" "$wrapper" 
 expect_contains "Windows manager derives repository" "$manager" '$PSScriptRoot'
 expect_contains "Windows manager invokes explicit Git Bash" "$manager" "Git\usr\bin\bash.exe"
 expect_contains "Windows manager owns Task Scheduler action" "$manager" "New-ScheduledTaskAction"
-expect_contains "Windows manager hides scheduled PowerShell" "$manager" "-WindowStyle Hidden"
+expect_contains "Windows manager uses GUI pythonw launcher" "$manager" "reap-lanes-hidden.pyw"
+expect_contains "Windows manager keeps hidden PowerShell fallback" "$manager" "-WindowStyle Hidden"
+hidden_pyw="$(cat "$repo_root/scripts/reap-lanes-hidden.pyw")"
+expect_contains "Windows hidden launcher sets CREATE_NO_WINDOW" "$hidden_pyw" "CREATE_NO_WINDOW"
 expect_contains "Windows manager schedules hourly runs" "$manager" "RepetitionInterval"
 case "$wrapper" in *"/Users/"*|*"/c/Users/andri"*|*"Documents/RawPhotoEditor"*) fail "Windows wrapper contains a machine-specific checkout path" ;; esac
 case "$manager" in *"/Users/"*|*"/c/Users/andri"*|*"Documents/RawPhotoEditor"*) fail "Windows manager contains a machine-specific checkout path" ;; esac
+
+printf 'reaper: origin/main auto-tracking and direct/cherry-pick landings\n'
+new_fixture origin-main-landings
+base_head="$($real_git -C "$T_REPO" rev-parse main)"
+"$real_git" -C "$T_REPO" update-ref refs/remotes/origin/main "$base_head"
+
+# 1. Worktree created from origin/main (auto-tracks refs/remotes/origin/main),
+#    commits work, and pushes directly to origin/main (no PR, local main stale).
+"$real_git" -C "$T_REPO" worktree add -q -b feat/direct-push "$T_ROOT/wt/direct-push" origin/main
+printf 'direct\n' >"$T_ROOT/wt/direct-push/direct.txt"
+"$real_git" -C "$T_ROOT/wt/direct-push" add direct.txt
+"$real_git" -C "$T_ROOT/wt/direct-push" commit -q -m "feat: direct push"
+direct_head="$($real_git -C "$T_ROOT/wt/direct-push" rev-parse HEAD)"
+"$real_git" -C "$T_REPO" update-ref refs/remotes/origin/main "$direct_head"
+
+# 2. Worktree created from origin/main whose commit is cherry-picked onto
+#    origin/main (different commit SHA, same patch-id).
+"$real_git" -C "$T_REPO" worktree add -q -b feat/cherry-landed "$T_ROOT/wt/cherry-landed" "$base_head"
+"$real_git" -C "$T_REPO" branch --set-upstream-to=origin/main feat/cherry-landed >/dev/null
+printf 'cherry\n' >"$T_ROOT/wt/cherry-landed/cherry.txt"
+"$real_git" -C "$T_ROOT/wt/cherry-landed" add cherry.txt
+"$real_git" -C "$T_ROOT/wt/cherry-landed" commit -q -m "feat: cherry landed"
+cherry_head="$($real_git -C "$T_ROOT/wt/cherry-landed" rev-parse HEAD)"
+# Apply the same patch on top of current origin/main in a throwaway detached tree
+"$real_git" -C "$T_REPO" worktree add -q --detach "$T_ROOT/wt/cherry-apply" "$direct_head"
+"$real_git" -C "$T_ROOT/wt/cherry-apply" cherry-pick "$cherry_head" >/dev/null 2>&1
+new_origin_main="$($real_git -C "$T_ROOT/wt/cherry-apply" rev-parse HEAD)"
+"$real_git" -C "$T_REPO" update-ref refs/remotes/origin/main "$new_origin_main"
+"$real_git" -C "$T_REPO" worktree remove --force "$T_ROOT/wt/cherry-apply"
+
+# 3. Brand-new clean worktree branched from origin/main with zero commits (< grace): MUST KEEP.
+"$real_git" -C "$T_REPO" worktree add -q -b feat/fresh-empty "$T_ROOT/wt/fresh-empty" origin/main
+
+# 4. Worktree with unpushed local commit NOT on origin/main: MUST KEEP.
+"$real_git" -C "$T_REPO" worktree add -q -b feat/unpushed "$T_ROOT/wt/unpushed" origin/main
+printf 'wip\n' >"$T_ROOT/wt/unpushed/wip.txt"
+"$real_git" -C "$T_ROOT/wt/unpushed" add wip.txt
+"$real_git" -C "$T_ROOT/wt/unpushed" commit -q -m "wip: unpushed"
+
+# 5. Worktree tracking a different feature branch upstream: MUST KEEP.
+"$real_git" -C "$T_REPO" worktree add -q -b feat/foreign-up "$T_ROOT/wt/foreign-up" origin/main
+"$real_git" -C "$T_REPO" update-ref refs/remotes/origin/feat/other "$new_origin_main"
+"$real_git" -C "$T_REPO" branch --set-upstream-to=origin/feat/other feat/foreign-up >/dev/null
+
+run_reaper
+expect_status "origin/main landings pass" 0
+expect_absent "direct-push worktree removed" "$T_ROOT/wt/direct-push"
+expect_absent "cherry-landed worktree removed" "$T_ROOT/wt/cherry-landed"
+expect_exists "fresh empty worktree kept" "$T_ROOT/wt/fresh-empty"
+expect_exists "unpushed worktree kept" "$T_ROOT/wt/unpushed"
+expect_exists "foreign-upstream worktree kept" "$T_ROOT/wt/foreign-up"
+"$real_git" -C "$T_REPO" show-ref --verify --quiet refs/heads/feat/direct-push && fail "direct-push branch should be deleted even when local main is stale"
+"$real_git" -C "$T_REPO" show-ref --verify --quiet refs/heads/feat/cherry-landed && fail "cherry-landed branch should be deleted"
+"$real_git" -C "$T_REPO" show-ref --verify --quiet refs/heads/feat/unpushed || fail "unpushed branch must remain"
+expect_contains "foreign upstream veto logged" "$LAST_OUTPUT" "upstream does not match the fetched origin branch"
+
+printf 'reaper: detached HEAD ancestor and grace period\n'
+new_fixture detached-rules
+base_head="$($real_git -C "$T_REPO" rev-parse main)"
+"$real_git" -C "$T_REPO" update-ref refs/remotes/origin/main "$base_head"
+
+# 1. Clean detached ancestor older than grace -> REAP
+"$real_git" -C "$T_REPO" worktree add -q --detach "$T_ROOT/wt/det-old" "$base_head"
+touch -d "2 days ago" "$T_ROOT/wt/det-old/.git" 2>/dev/null || touch -t 202001010000 "$T_ROOT/wt/det-old/.git"
+
+# 2. Clean detached ancestor within grace (fresh) -> KEEP
+"$real_git" -C "$T_REPO" worktree add -q --detach "$T_ROOT/wt/det-fresh" "$base_head"
+
+# 3. Dirty detached ancestor older than grace -> KEEP
+"$real_git" -C "$T_REPO" worktree add -q --detach "$T_ROOT/wt/det-dirty" "$base_head"
+printf 'dirty\n' >"$T_ROOT/wt/det-dirty/untracked.txt"
+touch -d "2 days ago" "$T_ROOT/wt/det-dirty/.git" 2>/dev/null || touch -t 202001010000 "$T_ROOT/wt/det-dirty/.git"
+
+# 4. Detached non-ancestor older than grace -> KEEP
+"$real_git" -C "$T_REPO" worktree add -q --detach "$T_ROOT/wt/det-unlanded" "$base_head"
+printf 'local\n' >"$T_ROOT/wt/det-unlanded/local.txt"
+"$real_git" -C "$T_ROOT/wt/det-unlanded" add local.txt
+"$real_git" -C "$T_ROOT/wt/det-unlanded" commit -q -m "detached unlanded"
+touch -d "2 days ago" "$T_ROOT/wt/det-unlanded/.git" 2>/dev/null || touch -t 202001010000 "$T_ROOT/wt/det-unlanded/.git"
+
+run_reaper
+expect_status "detached-rules pass" 0
+expect_absent "old clean detached ancestor reaped" "$T_ROOT/wt/det-old"
+expect_exists "fresh detached ancestor kept" "$T_ROOT/wt/det-fresh"
+expect_exists "dirty detached ancestor kept" "$T_ROOT/wt/det-dirty"
+expect_exists "unlanded detached commit kept" "$T_ROOT/wt/det-unlanded"
 
 if [[ "$failures" -ne 0 ]]; then
   printf '%s reaper test(s) failed\n' "$failures" >&2

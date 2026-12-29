@@ -1,13 +1,56 @@
 //! Whole-frame V2 Dehaze, sampled at the same sensor positions at every zoom.
 use super::*;
+use crate::V2Minor;
 use std::sync::Arc;
 mod cache;
+mod cells;
 mod field;
 mod mist;
 mod removal;
+mod scatter;
 pub(super) use cache::Cache;
+pub(super) use cells::Cells;
 use field::Field;
 use mist::Mist;
+use scatter::Scatter;
+
+/// The Dehaze of one version of V2, measured on one photo.
+#[derive(Clone)]
+enum Model {
+    /// 2.0 and 2.1: a weak veil, then a curve after the tone curve.
+    Display {
+        field: Arc<Field>,
+        mist: Option<Mist>,
+    },
+    /// Since 2.2: haze is mixed in before the tone curve only.
+    Scatter(Arc<Scatter>),
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Kind {
+    Display { scene: bool },
+    Scatter,
+}
+
+impl Kind {
+    fn of(settings: &DevelopSettings, scene: bool) -> Self {
+        match settings.v2_minor {
+            V2Minor::V2_0 | V2Minor::V2_1 => Self::Display { scene },
+            V2Minor::V2_2 => Self::Scatter,
+        }
+    }
+}
+
+impl Model {
+    fn kind(&self) -> Kind {
+        match self {
+            Self::Display { mist, .. } => Kind::Display {
+                scene: mist.is_some(),
+            },
+            Self::Scatter(_) => Kind::Scatter,
+        }
+    }
+}
 
 /// Keep endpoints stable during removal. Adding haze lifts black, with
 /// stronger desaturation in bright areas and at the end of the slider.
@@ -111,12 +154,8 @@ fn measure(
     } else {
         rows.try_for_each(|(y, pixels)| row(y, pixels, &mut []))?;
     }
-    let space = if pipeline.dcp.is_some() {
-        color::WorkingSpace::LinearProPhoto
-    } else {
-        pipeline.working_space
-    };
-    let fit = || Field::fit(nx, ny, space.to_xyz_matrix()[1], &samples, cancel);
+    let weights = linear_space(pipeline).to_xyz_matrix()[1];
+    let fit = || Field::fit(nx, ny, weights, &samples, cancel);
     if scene {
         let estimate = || {
             if !wide {
@@ -146,9 +185,39 @@ fn measure(
     }
 }
 
+/// Primaries of the values that `Sample::linear` receives.
+fn linear_space(pipeline: &DisplayPipeline) -> color::WorkingSpace {
+    if pipeline.dcp.is_some() {
+        color::WorkingSpace::LinearProPhoto
+    } else {
+        pipeline.working_space
+    }
+}
+
+fn scatter(
+    raw: &DecodedRaw,
+    pipeline: &DisplayPipeline,
+    exposure: f32,
+    cache: &Cache,
+    cancel: Option<&AtomicBool>,
+) -> Option<Scatter> {
+    let cells = cache.cells(raw, cancel)?;
+    let linear: Vec<_> = cells
+        .camera
+        .par_iter()
+        .map(|&camera| pipeline.linear_rgb(camera))
+        .collect();
+    // Measure at the photo's own exposure. The Exposure slider then scales
+    // the haze with everything else instead of changing its strength.
+    let wide =
+        pipeline.dcp.is_none() && pipeline.working_space == color::WorkingSpace::LinearProPhoto;
+    let unit = 2f32.powf(-exposure) * if wide { pipeline.exposure_gain } else { 1. };
+    let weights = linear_space(pipeline).to_xyz_matrix()[1];
+    Scatter::fit(cells.width, cells.height, weights, &linear, unit, cancel)
+}
+
 pub(super) struct Pass {
-    field: Arc<Field>,
-    mist: Option<Mist>,
+    model: Model,
     origin: (f32, f32),
     scale: [f32; 2],
     global: f32,
@@ -186,25 +255,44 @@ impl Pass {
                     .iter()
                     .any(|m| m.opacity > 0. && m.adjustments.dehaze > 0.));
         let scene = adding || clearing;
-        let (field, mut mist) =
-            head.haze_cache
-                .resolve(pipeline, settings.profile, scene, cancel, || {
-                    measure(raw, pipeline, scene, head, cancel)
-                })?;
+        let kind = Kind::of(settings, scene);
+        let cache = &head.haze_cache;
+        let mut model = cache.resolve(pipeline, settings.profile, kind, cancel, || match kind {
+            Kind::Display { scene } => {
+                let (field, mist) = measure(raw, pipeline, scene, head, cancel)?;
+                let field = Arc::new(field);
+                Some(Model::Display { field, mist })
+            }
+            Kind::Scatter => {
+                let scatter = scatter(raw, pipeline, settings.exposure, cache, cancel)?;
+                Some(Model::Scatter(Arc::new(scatter)))
+            }
+        })?;
         // A saved negative-only scene response must keep its original
         // positive curve even when global and local amounts disagree.
-        if !clearing {
-            if let Some(mist) = &mut mist {
+        if let Model::Display {
+            mist: Some(mist), ..
+        } = &mut model
+        {
+            if !clearing {
                 mist.removal = None;
             }
         }
         Some(Some(Self {
-            field,
-            mist,
+            model,
             origin: head.origin,
             scale: [w, h].map(|size| head.downsample as f32 / size as f32),
             global: settings.dehaze,
         }))
+    }
+
+    /// Strength of a mask's Dehaze relative to the global slider.
+    #[inline]
+    fn local_gain(&self) -> f32 {
+        match self.model {
+            Model::Display { .. } => 1.,
+            Model::Scatter(_) => 1.2,
+        }
     }
 
     #[inline]
@@ -215,7 +303,7 @@ impl Pass {
                 (self.origin.0 + x as f32 + 0.5) * self.scale[0],
                 (self.origin.1 + y as f32 + 0.5) * self.scale[1],
             ],
-            amount: (self.global + delta).clamp(-100., 100.),
+            amount: (self.global + delta * self.local_gain()).clamp(-100., 100.),
         }
     }
 }
@@ -230,24 +318,35 @@ pub(super) struct Sample<'a> {
 impl Sample<'_> {
     #[inline]
     pub(super) fn linear(self, rgb: [f32; 3]) -> [f32; 3] {
+        let (field, mist) = match &self.pass.model {
+            Model::Display { field, mist } => (field, mist),
+            Model::Scatter(scatter) => return scatter.apply(self.uv, rgb, self.amount),
+        };
         // Inverting the full veil overcorrects silhouettes. Most of the
         // added scattering for negative amounts comes from display_response.
         let optical = self.amount
             * if self.amount > 0. {
                 0.25
-            } else if self.pass.mist.is_some() {
+            } else if mist.is_some() {
                 1. / 64.
             } else {
                 1. / 32.
             };
-        self.pass.field.apply(self.uv, rgb, optical)
+        field.apply(self.uv, rgb, optical)
     }
     #[inline]
     pub(super) fn display(self, rgb: [f32; 3]) -> [f32; 3] {
-        display_response(rgb, self.amount * 0.01, self.pass.mist)
+        match self.pass.model {
+            Model::Display { mist, .. } => display_response(rgb, self.amount * 0.01, mist),
+            Model::Scatter(_) => rgb,
+        }
     }
 }
 
 #[cfg(test)]
 #[path = "haze/tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "haze/version_tests.rs"]
+mod version_tests;

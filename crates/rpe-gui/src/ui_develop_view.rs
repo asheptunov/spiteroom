@@ -4,7 +4,7 @@ use super::*;
 
 impl RpeApp {
     pub(crate) fn develop_view(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
-        let Some(active_id) = self.session.active_id() else {
+        let Some(mut active_id) = self.session.active_id() else {
             self.preview_state.filmstrip_mut().set_fullscreen(false);
             self.session.enter_module(Module::Library);
             return;
@@ -46,6 +46,10 @@ impl RpeApp {
                     .height()
                     .clamp(FILMSTRIP_MIN_HEIGHT, FILMSTRIP_MAX_HEIGHT),
             );
+            // A click in the strip has already opened another photo.
+            active_id = self.session.active_id().unwrap_or(active_id);
+            // A strip click may have changed the photo since the frame began.
+            self.sync_working();
 
             egui::Panel::right("develop_panel")
                 .resizable(true)
@@ -75,7 +79,11 @@ impl RpeApp {
         self.preview_state.clip_mut().resolve(clip_hold);
 
         let image_area = egui::CentralPanel::default()
-            .show_inside(ui, |ui| self.photo_surface(ui, ctx, active_id, false))
+            .show_inside(ui, |ui| {
+                let area = ui.max_rect();
+                self.photo_surface(ui, ctx, active_id, false);
+                crate::ui_process::invite::show(self, ui, area);
+            })
             .response
             .rect;
 
@@ -99,7 +107,14 @@ impl RpeApp {
         active_id: AssetId,
         gallery: bool,
     ) {
+        // Filmstrip and keyboard navigation can happen after sync_working.
+        // Never submit the next file with the previous edit and version.
+        if self.develop.working_id != Some(active_id) {
+            ctx.request_repaint();
+            return;
+        }
         crate::ui_screen::poll(&mut self.preview_state, ctx);
+        crate::ui_preview::scroll_gesture::read(ctx, &self.settings_flow.keymap);
         let managed = self.preview_state.screen.active();
         let Some((path, frame, original_missing)) = self
             .asset(active_id)
@@ -162,12 +177,22 @@ impl RpeApp {
         let compare = self.comparison();
         // Compare and clipping need whole-frame buffers. A native mask
         // refinement uses the same visible rectangle as the photo.
-        let visible =
-            if cropping || compare.needs_before() || self.preview_state.clip().any_visible() {
-                None
-            } else {
-                self.preview_state.zoom().visible_window()
-            };
+        let whole = cropping || compare.needs_before() || self.preview_state.clip().any_visible();
+        let visible = if whole {
+            None
+        } else {
+            self.preview_state.zoom().visible_window()
+        };
+        let moving = crate::slider_run::dragging(ctx);
+        let dragging = moving && !whole && self.mask_edit().is_none();
+        if moving
+            && (!dragging
+                || mask_view
+                || settings.process_version != rpe_core::ProcessVersion::V2
+                || settings.ai_denoise.enabled)
+        {
+            crate::graphics::report_preview(ctx, crate::graphics::PreviewStatus::Cpu);
+        }
         self.preview_state.preview_mut().update(
             ctx,
             active_id,
@@ -175,6 +200,7 @@ impl RpeApp {
             &path,
             settings,
             PreviewOptions {
+                dragging,
                 visible,
                 catalog: self.session.catalog.path(),
                 frame,

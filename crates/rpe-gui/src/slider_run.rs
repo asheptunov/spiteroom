@@ -19,9 +19,34 @@ fn mark() -> Id {
     Id::new("slider changed by key")
 }
 
+fn pointer_mark() -> Id {
+    mark().with("pointer")
+}
+
+/// Both editors report changes here. A pause on the rail should reveal
+/// fine detail even before the button comes up, independently of Undo.
+pub(crate) fn dragging(ctx: &Context) -> bool {
+    let Some(last) = ctx.data(|d| d.get_temp::<f64>(pointer_mark())) else {
+        return false;
+    };
+    let (down, now) = ctx.input(|i| (i.pointer.primary_down(), i.time));
+    let left = 0.100 - (now - last);
+    if down && left > 0. {
+        ctx.request_repaint_after(std::time::Duration::from_secs_f64(left));
+        return true;
+    }
+    false
+}
+
 /// A slider calls this when its value changed. Pointer gestures are left to
 /// the pointer's own rule: one step on release.
 pub(crate) fn changed(ctx: &Context, slider: Id) {
+    if let Some(time) = ctx.input(|i| i.pointer.primary_down().then_some(i.time)) {
+        ctx.data_mut(|d| d.insert_temp(pointer_mark(), time));
+        // The New UI paints the photo before it visits the slider.
+        ctx.request_repaint();
+        return;
+    }
     let keyed = ctx.input(|i| {
         !i.pointer.any_down()
             && !i.pointer.any_released()
@@ -72,6 +97,9 @@ fn interrupts(event: &Event, run: Run, typing: bool) -> bool {
 /// Before this frame's input reaches anything: save the pending value if the
 /// input is about something else, so that no action can overtake or lose it.
 pub(crate) fn begin_frame(app: &mut RpeApp, ctx: &Context) {
+    if ctx.input(|i| i.pointer.primary_pressed() || i.pointer.primary_released()) {
+        ctx.data_mut(|d| d.remove::<f64>(pointer_mark()));
+    }
     if ctx.input(|i| i.viewport().close_requested()) {
         app.commit_edit();
         return;

@@ -2,8 +2,8 @@
 //! The head binds the RAW and its active area. The display transform can
 //! change on every edit, even a render of the same recipe with new calibration.
 use super::{
-    color, is_cancelled, Arc, AtomicBool, ColorAdjust, DisplayPipeline, Field, GradePass, Mist,
-    Profile, TONE_LUT_SIZE,
+    color, is_cancelled, Arc, AtomicBool, Cells, ColorAdjust, DecodedRaw, DisplayPipeline,
+    GradePass, Kind, Model, Profile, TONE_LUT_SIZE,
 };
 use std::sync::Mutex;
 
@@ -67,12 +67,15 @@ impl Inputs {
 
 struct Entry {
     inputs: Inputs,
-    field: Arc<Field>,
-    mist: Option<Mist>,
+    model: Model,
 }
 
 #[derive(Default)]
-pub(in crate::render) struct Cache(Mutex<Option<Box<Entry>>>);
+pub(in crate::render) struct Cache {
+    last: Mutex<Option<Box<Entry>>>,
+    /// The only input that needs a pass over the whole RAW.
+    cells: Mutex<Option<Arc<Cells>>>,
+}
 
 // Derived data neither changes camera-head equality nor follows a clone
 // into a mutable scratch image.
@@ -99,36 +102,48 @@ impl Cache {
         &self,
         pipeline: &DisplayPipeline,
         profile: Profile,
-        scene: bool,
+        kind: Kind,
         cancel: Option<&AtomicBool>,
-        build: impl FnOnce() -> Option<(Field, Option<Mist>)>,
-    ) -> Option<(Arc<Field>, Option<Mist>)> {
+        build: impl FnOnce() -> Option<Model>,
+    ) -> Option<Model> {
         if is_cancelled(cancel) {
             return None;
         }
         let inputs = Inputs::new(pipeline, profile);
-        let lock = || self.0.lock().unwrap_or_else(|e| e.into_inner());
+        let lock = || self.last.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(key) = &inputs {
             if let Some(entry) = lock().as_ref() {
-                if scene == entry.mist.is_some() && *key == entry.inputs {
-                    return Some((Arc::clone(&entry.field), entry.mist));
+                if kind == entry.model.kind() && *key == entry.inputs {
+                    return Some(entry.model.clone());
                 }
             }
         }
         // Never hold a lock across Rayon work. Simultaneous edits can finish
         // in either order, and each renderer keeps its own completed field.
-        let (field, mist) = build()?;
+        let model = build()?;
         if is_cancelled(cancel) {
             return None;
         }
-        let field = Arc::new(field);
         if let Some(inputs) = inputs {
             *lock() = Some(Box::new(Entry {
                 inputs,
-                field: Arc::clone(&field),
-                mist,
+                model: model.clone(),
             }));
         }
-        Some((field, mist))
+        Some(model)
+    }
+
+    pub(in crate::render) fn cells(
+        &self,
+        raw: &DecodedRaw,
+        cancel: Option<&AtomicBool>,
+    ) -> Option<Arc<Cells>> {
+        let lock = || self.cells.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(cells) = lock().as_ref() {
+            return Some(Arc::clone(cells));
+        }
+        let cells = Arc::new(Cells::measure(raw, cancel)?);
+        *lock() = Some(Arc::clone(&cells));
+        Some(cells)
     }
 }

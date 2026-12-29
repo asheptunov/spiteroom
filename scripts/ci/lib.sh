@@ -1,13 +1,28 @@
 #!/usr/bin/env bash
 set -uo pipefail
 
-RPE_CI_LIB_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# Minimal Windows bash shells (e.g. non-login Git Bash / busybox invocations)
+# can omit /usr/bin from PATH, breaking external coreutils like `dirname`.
+if ! command -v dirname >/dev/null 2>&1; then
+	for _rpe_bin in /usr/bin /bin; do
+		[[ -d "$_rpe_bin" ]] && PATH="$PATH:$_rpe_bin"
+	done
+	export PATH
+fi
+
+_rpe_lib_src="${BASH_SOURCE[0]}"
+_rpe_lib_dir="${_rpe_lib_src%/*}"
+[[ "$_rpe_lib_dir" == "$_rpe_lib_src" ]] && _rpe_lib_dir="."
+RPE_CI_LIB_DIR="$(cd "$_rpe_lib_dir" && pwd)"
 RPE_REPO_ROOT="$(cd "$RPE_CI_LIB_DIR/../.." && pwd)"
 source "$RPE_REPO_ROOT/scripts/ci/tool-versions.env"
 source "$RPE_REPO_ROOT/scripts/ci/python.sh"
 
 export CARGO_TERM_COLOR=always
-export RUSTFLAGS="-D warnings"
+# Warnings are errors, but not through RUSTFLAGS: cargo keys every build on it,
+# dependencies included, so a run after a plain `cargo clippy` or `cargo test`
+# rebuilt everything. lint.sh passes -D warnings to clippy instead, which reaches
+# only this workspace's crates. Hosted CI sets RUSTFLAGS in its workflow file.
 
 ci_section() { printf '\n\033[1;34m=== %s ===\033[0m\n' "$1"; }
 ci_fail() { printf '\033[1;31m[%s] FAILED: %s\033[0m\n' "$1" "$2" >&2; exit 1; }
@@ -15,10 +30,11 @@ ci_block() { printf '\033[1;33m[%s] BLOCKED: %s\033[0m\n' "$1" "$2" >&2; exit 3;
 ci_warn_tag() { printf '\033[1;33m[%s] %s\033[0m\n' "$1" "$2" >&2; }
 ci_warn() { ci_warn_tag throttle "$1"; }
 
-# rpe_throttle: drop this process tree to background priority and cap cargo's
-# parallelism, so a local CI/build run doesn't saturate the machine. Call once
-# from ci-local.sh after argument parsing, only on paths that actually run
-# jobs (not --list/--help/bad-arg). No-op under CI=true unless
+# rpe_throttle: drop this process tree to background priority, so a local
+# CI/build run doesn't get in the way of other work. Does nothing on Windows,
+# for the reason given in that branch below. Call once from ci-local.sh after
+# argument parsing, only on paths that actually run jobs (not
+# --list/--help/bad-arg). No-op under CI=true unless
 # RPE_CI_THROTTLE=1 forces it (for a self-hosted runner, once one is wired
 # in via ci-local.sh — no hosted or self-hosted workflow calls ci-local.sh
 # today, so this override is currently unused in practice). Local runs can
@@ -77,27 +93,13 @@ rpe_throttle() {
 		fi
 		;;
 	MINGW* | MSYS* | CYGWIN*)
-		local winpid
-		winpid="$(ps -p $$ 2>/dev/null | awk 'NR==2 {print $4}')"
-		if [[ -n "$winpid" ]] && command -v powershell >/dev/null 2>&1; then
-			# One PowerShell invocation for both: our own priority, and any
-			# already-running sccache server's. sccache runs as a long-lived
-			# server the first client spawns; later clients (including our
-			# throttled cargo) just dispatch to it over IPC, so rustc
-			# invocations it compiles inherit *its* priority, not ours. A
-			# persistent Normal-priority sccache server predating this run is
-			# the main way rustc can still show up at Normal priority despite
-			# the cap above, so best-effort lower it too.
-			if powershell -NoProfile -Command \
-				"(Get-Process -Id $winpid).PriorityClass = 'BelowNormal'; Get-Process sccache -ErrorAction SilentlyContinue | ForEach-Object { \$_.PriorityClass = 'BelowNormal' }" \
-				>/dev/null 2>&1; then
-				export RPE_CI_THROTTLED=1
-			else
-				ci_warn "failed to set Windows process priority; continuing unthrottled"
-			fi
-		else
-			ci_warn "could not resolve Windows PID (via 'ps -p \$\$') or powershell missing; continuing unthrottled"
-		fi
+		# Deliberately left at normal priority. On a CPU with fast and
+		# efficiency cores, Windows queues BelowNormal programs on the
+		# efficiency cores even when those are full and fast ones are idle.
+		# Next to other lanes' builds, a small program that starts in under a
+		# second at normal priority had not started after 8 to 12 seconds, so
+		# cargo's steps stalled one by one. The compile-job cap from
+		# rpe_cpu_claim() is what limits the load here.
 		;;
 	*)
 		ci_warn "unrecognized platform '$uname_s'; continuing unthrottled"
@@ -185,28 +187,29 @@ rpe_require_free_space() {
 # falls through unthrottled rather than blocking a build. RPE_CPU_SEM=0 opts out.
 RPE_CPU_USER_RESERVE="${RPE_CPU_USER_RESERVE:-4}"
 RPE_CPU_MIN_SLICE="${RPE_CPU_MIN_SLICE:-2}"
-# Ceiling for a *single* run, independent of how idle the machine looks.
+# Ceiling for a run that is alone, independent of how idle the machine looks.
+# Runs that overlap split it between them (down to RPE_CPU_MIN_SLICE each), so
+# the total compile load stays near one lone run's instead of multiplying.
 #
 # The reserve alone is not enough. It bounds the total, so a lone run legitimately
 # claims the entire budget — on a 20-thread box that is 16 cores of compilation
 # and 16 test threads, which reads as a pegged machine even though 4 cores are
-# held back and everything runs at BelowNormal. The reserve protects
-# responsiveness; this protects visible headroom.
+# held back. The reserve protects responsiveness; this protects visible headroom.
 #
 # The slice is a count of *processes*, not threads, and that distinction sets the
 # default. Measured on the live workspace: each rustc carries ~7 threads of its
 # own (a fixed internal pool — capping -Ccodegen-units was tried and changed
 # nothing), and cargo runs `slice` of them at once, plus linkers. So the real
-# load is roughly 7x the slice:
+# load is at least 7x the slice:
 #
 #   slice 16 -> ~112 threads on 20 CPUs   (every core pegged; freezes)
 #   slice  8 ->  ~56 threads              (high utilization, still heavy)
-#   slice  2 ->  ~14 threads              (cores genuinely left idle)
 #
-# Hence 2, chosen against observed behavior rather than arithmetic on core count:
-# anything higher saturated this machine. Raise it for faster solo runs on a
-# box you are not sitting in front of.
-RPE_CPU_MAX_SLICE="${RPE_CPU_MAX_SLICE:-2}"
+# Hence 4, chosen from timed runs of `gate arch lint parity` with no other build
+# running (docs/parallel-lanes.md has the table). It halves a cold run compared
+# with 2 and averages 25% CPU; 6 saves only 2 more minutes for more load. Two
+# overlapping runs still get 2 each. Use --solo for a machine you are not using.
+RPE_CPU_MAX_SLICE="${RPE_CPU_MAX_SLICE:-4}"
 RPE_CPU_SEM_DIR="${RPE_CPU_SEM_DIR:-$HOME/.cache/rpe-cpu-sem}"
 # Stale-claim age (seconds). A claim older than this whose PID is gone is
 # reaped. Generous: a legitimate full run can exceed an hour.
@@ -301,10 +304,13 @@ rpe_file_mtime() {
 # `mkdir` is atomic on every filesystem we target and, unlike flock(1), is
 # actually present in this repo's Git Bash — verified: Git for Windows ships
 # no flock. Spins briefly, then breaks a lock whose owner is dead or ancient,
-# so one killed run can't wedge every future one.
+# so one killed run can't wedge every future one. The wait is measured in time,
+# not attempts: on an overloaded machine starting `ps` or `sleep` can take
+# seconds, and 50 attempts meant as 5 seconds once lasted over 5 minutes.
+RPE_CPU_LOCK_WAIT="${RPE_CPU_LOCK_WAIT:-10}"
 rpe_cpu_sem_lock() {
-	local lock="$RPE_CPU_SEM_DIR/lock.d" waited=0
-	while ((waited < 50)); do
+	local lock="$RPE_CPU_SEM_DIR/lock.d" deadline=$((SECONDS + RPE_CPU_LOCK_WAIT))
+	while ((SECONDS < deadline)); do
 		if mkdir "$lock" 2>/dev/null; then
 			printf '%s' "$RPE_SELF_PID" >"$lock/owner" 2>/dev/null
 			return 0
@@ -316,9 +322,8 @@ rpe_cpu_sem_lock() {
 			continue
 		fi
 		sleep 0.1
-		waited=$((waited + 1))
 	done
-	# Held for 5s straight by a live owner, or an owner we can't identify:
+	# Held all that time by a live owner, or an owner we can't identify:
 	# break it rather than stall the build. Worst case is a racy claim count,
 	# which self-corrects on the next re-read.
 	rm -rf "$lock" 2>/dev/null
@@ -327,7 +332,7 @@ rpe_cpu_sem_lock() {
 	return 0
 }
 
-# Release the lock only if we still own it. The 5s breaker above means another
+# Release the lock only if we still own it. The breaker above means another
 # run may have taken the lock from us while we held it; removing it blindly
 # would delete *their* lock and let a third run in alongside them. An owner file
 # we cannot read is treated as not-ours, which only risks leaving a lock the
@@ -366,7 +371,10 @@ rpe_cpu_reap() {
 # it as CARGO_BUILD_JOBS and RUST_TEST_THREADS. Idempotent — call it again at
 # each job boundary to re-divide as other runs come and go.
 #
-# Slice = max(MIN_SLICE, budget / (live claims including ours)). On saturation
+# Slice = max(MIN_SLICE, min(budget, MAX_SLICE) / (live claims including ours)).
+# The ceiling is divided along with the budget: dividing only the budget would
+# let two runs take the full ceiling each, and it is the total that saturates the
+# machine. On saturation
 # we proceed at the floor rather than queueing: a blocked agent run is worse
 # than bounded overshoot, and waiting invites deadlock when a run dies holding
 # a claim.
@@ -437,10 +445,11 @@ rpe_cpu_claim() {
 		others=$((others + 1))
 	done
 
-	local slice=$((budget / (others + 1)))
+	local slice="$budget"
 	# Ceiling before floor: MIN_SLICE must win outright under saturation, so a
 	# MAX below MIN cannot starve a run below the floor.
 	((slice <= RPE_CPU_MAX_SLICE)) || slice="$RPE_CPU_MAX_SLICE"
+	slice=$((slice / (others + 1)))
 	((slice >= RPE_CPU_MIN_SLICE)) || slice="$RPE_CPU_MIN_SLICE"
 
 	printf 'pid=%s slice=%s tag=%s started=%s\n' \
@@ -528,7 +537,7 @@ rpe_cpu_claim() {
 	# would repeat the same line a dozen times in one run.
 	if [[ "${RPE_CPU_ANNOUNCED:-}" != "$slice:$others" ]]; then
 		if ((others > 0)); then
-			ci_warn_tag cpu "sharing $budget CPUs with $others other run(s): $slice each (reserving ${RPE_CPU_USER_RESERVE} for you)"
+			ci_warn_tag cpu "sharing with $others other run(s): claimed $slice of $budget CPUs (reserving ${RPE_CPU_USER_RESERVE} for you)"
 		elif ((slice < budget)); then
 			# Say why the slice is under budget, or "8 of 16" reads as a bug.
 			ci_warn_tag cpu "claimed $slice of $budget CPUs (per-run cap RPE_CPU_MAX_SLICE=$RPE_CPU_MAX_SLICE; raise it for a faster solo run)"
@@ -544,6 +553,39 @@ rpe_cpu_release() {
 	[[ -n "${RPE_CPU_SEM_DIR:-}" ]] || return 0
 	rm -f "$RPE_CPU_SEM_DIR/claims/$RPE_SELF_PID.claim" 2>/dev/null
 	return 0
+}
+
+# rpe_built_toolchain TARGET_DIR: print the toolchain cargo last used in
+# TARGET_DIR, in rustup's own form (1.96.1-x86_64-pc-windows-gnu), or nothing.
+# Cargo caches `rustc -vV` there, as a JSON string with literal \n escapes.
+rpe_built_toolchain() {
+	sed -n 's/.*\\nhost: \([A-Za-z0-9_-]*\)\\nrelease: \([A-Za-z0-9.-]*\)\\n.*/\2-\1/p' \
+		"$1/.rustc_info.json" 2>/dev/null
+}
+
+# rpe_warn_toolchain_mismatch: say so when this run's Rust toolchain is not the
+# one that built the existing target dir. Cargo reuses nothing across
+# toolchains, so the run silently becomes a full rebuild. On Windows the same
+# version comes as both -gnu and -gnullvm, and which one a shell picks depends
+# on its environment. Only a warning: the rebuild is slow, not wrong.
+rpe_warn_toolchain_mismatch() {
+	local target_dir="${CARGO_TARGET_DIR:-}" built current hint=""
+	if [[ -z "$target_dir" ]]; then
+		target_dir="$(cargo metadata --no-deps --offline --format-version 1 2>/dev/null |
+			sed -n 's/.*"target_directory":"\([^"]*\)".*/\1/p')"
+		target_dir="${target_dir//\\\\//}" # JSON-escaped Windows separators
+		target_dir="${target_dir:-$RPE_REPO_ROOT/target}"
+	fi
+	built="$(rpe_built_toolchain "$target_dir")"
+	[[ -n "$built" ]] || return 0
+	current="$(rustc -vV 2>/dev/null | awk '/^host: /{h=$2} /^release: /{r=$2} END{if (h && r) print r "-" h}')"
+	[[ -n "$current" && "$current" != "$built" ]] || return 0
+	# Same version, other host: the earlier toolchain is still the pinned one, so
+	# switching back is safe. After a version bump the rebuild is the point.
+	if [[ "${built%%-*}" == "${current%%-*}" ]]; then
+		hint=" To reuse it, stop and rerun with RUSTUP_TOOLCHAIN=$built."
+	fi
+	ci_warn_tag toolchain "$target_dir was last built with $built, but this run uses $current, so everything will be rebuilt.$hint"
 }
 
 ci_run() {
@@ -869,7 +911,9 @@ fetch_fixtures() {
 		export GH_TOKEN
 	fi
 	[[ -n "${GH_TOKEN:-}" ]] || ci_block "$job" "fixture jobs need GH_TOKEN or an authenticated gh"
-	GITHUB_REPOSITORY="${GITHUB_REPOSITORY:-asheptunov/spiteroom}" \
+	# Every job that fetches fixtures also requires them, so a file that cannot
+	# be fetched must fail here and not after a long release build.
+	RPE_REQUIRE_SAMPLES=1 GITHUB_REPOSITORY="${GITHUB_REPOSITORY:-asheptunov/spiteroom}" \
 		bash "$RPE_REPO_ROOT/scripts/fetch-sample.sh" || ci_fail "$job" "fetch_fixtures"
 }
 

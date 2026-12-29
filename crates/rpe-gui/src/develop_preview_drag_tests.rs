@@ -20,7 +20,10 @@ impl Probe {
             ),
             None => (
                 PathBuf::from("synthetic.arw"),
-                caches(6400, true),
+                Caches {
+                    quick_from: Some(0),
+                    ..caches(6400, true)
+                },
                 Duration::ZERO,
             ),
         };
@@ -105,7 +108,13 @@ impl Probe {
         let mut pending = edit.clone();
         for amount in [5., 22., 44., 78., 95.] {
             set(&mut pending, amount);
-            self.submit(&pending, view);
+            self.submit(
+                &pending,
+                PreviewOptions {
+                    dragging: true,
+                    ..view
+                },
+            );
             thread::sleep(self.interval);
         }
         self.settle(label, edit, view);
@@ -114,6 +123,70 @@ impl Probe {
     fn pixels(&self) -> &[u8] {
         &self.preview.native.patch.as_ref().unwrap().img.rgba
     }
+}
+
+/// Opt in with RPE_PREVIEW_PROBE_RAW on an idle machine. Report actual
+/// accepted textures and the longest gap between them at 60 input steps.
+/// Keep the timing out of test assertions because CI shares its CPU.
+#[test]
+fn exposure_drag_cadence_at_fit() {
+    if std::env::var_os("RPE_PREVIEW_PROBE_RAW").is_none() {
+        return;
+    }
+    let (mut probe, worker) = Probe::start();
+    let mut edit = DevelopSettings::default();
+    edit.upgrade_process();
+    let fit = PreviewOptions {
+        downsample: Some(4),
+        ..Default::default()
+    };
+    let gpu = super::super::gpu::tests::probe(&probe.ctx);
+    probe.settle("exposure_load", &edit, fit);
+    if let Some(ref device) = gpu {
+        device.wait_for_ready();
+    }
+    let interval = std::env::var("RPE_PREVIEW_INTERVAL_MS")
+        .ok()
+        .and_then(|s| s.parse::<u64>().ok())
+        .unwrap_or(16);
+    let start = Instant::now();
+    let mut last = Duration::ZERO;
+    let mut gap = Duration::ZERO;
+    let mut shown = 0;
+    for i in 1..=60 {
+        edit.exposure = i as f32 * 0.025;
+        let before = probe.preview.shown_generation();
+        probe.submit(
+            &edit,
+            PreviewOptions {
+                dragging: true,
+                ..fit
+            },
+        );
+        if probe.preview.shown_generation() != before {
+            shown += 1;
+            let now = start.elapsed();
+            gap = gap.max(now - last);
+            last = now;
+        }
+        let _ = probe.ctx.tex_manager().write().take_delta();
+        thread::sleep(Duration::from_millis(i * interval).saturating_sub(start.elapsed()));
+    }
+    let elapsed = start.elapsed();
+    gap = gap.max(elapsed - last);
+    println!(
+        "exposure_drag,shown={shown},max_gap_ms={},duration_ms={}",
+        gap.as_millis(),
+        elapsed.as_millis()
+    );
+    edit.exposure = 0.35;
+    probe.settle("exposure_release", &edit, fit);
+    if let Some(device) = gpu {
+        device.check_draws();
+    }
+    assert_eq!(probe.preview.shown_downsample, fit.downsample);
+    drop(probe);
+    worker.join().unwrap();
 }
 
 #[test]
@@ -154,6 +227,26 @@ fn slider_drag_settles_on_latest_edit_at_fit_and_native_zoom() {
     assert!(probe.pixels() == reference);
     probe.settle("return_fit", &edit, fit);
     assert!(probe.preview.shown_rgba == fit_reference);
+    if std::env::var_os("RPE_PREVIEW_PROBE_RAW").is_none() {
+        use rpe_core::Renderer;
+        let mut changed = edit.clone();
+        changed.exposure = 0.35;
+        probe.drag("fit_exposure", &changed, fit, |s, v| s.exposure = v / 50.);
+        let raw = caches(6400, true).decoded.unwrap().2;
+        let expected = CpuRenderer::default()
+            .render(
+                &raw,
+                &changed,
+                &RenderParams {
+                    downsample: 4,
+                    region: None,
+                },
+            )
+            .unwrap()
+            .image;
+        assert!(probe.preview.shown_rgba.as_ref().unwrap().2 == expected.rgba);
+        assert!(probe.preview.shown_rgba != fit_reference);
+    }
     drop(probe);
     worker.join().unwrap();
 }
@@ -406,4 +499,86 @@ fn switching_zoom_during_manual_nr_rejects_late_frames_in_both_shells() {
         drop(commands);
         worker.join().unwrap();
     }
+}
+
+#[test]
+fn denoise_navigation_waits_for_the_selected_photos_edit_in_both_shells() {
+    for gallery in [false, true] {
+        let dir = tempfile::tempdir().unwrap();
+        let catalog = rpe_catalog::Catalog::open_in_memory().unwrap();
+        let [first, next] = [0, 1].map(|n| {
+            let mut photo = crate::smoke_helpers::fake_asset_n(n);
+            photo.path = dir.path().join(&photo.filename);
+            std::fs::write(&photo.path, b"raw").unwrap();
+            catalog.insert_asset(&photo).unwrap()
+        });
+        let mut app = crate::RpeApp::new(catalog);
+        app.session.set_active(first);
+        app.sync_working();
+        rpe_core::develop::set_ai_denoise(app.develop.working_mut(), true);
+        let version = app.session.catalog.active_develop_version(next).unwrap().id;
+        let (preview, requests, _deliver) = crate::develop_preview::tests::headless();
+        *app.preview_state.preview_mut() = preview;
+
+        // Navigation after the frame's sync leaves the old edit live until the next frame.
+        app.session.set_active(next);
+        let mut h = egui_kittest::Harness::new_ui_state(
+            move |ui, app: &mut crate::RpeApp| {
+                app.photo_surface(ui, &ui.ctx().clone(), next, gallery);
+            },
+            app,
+        );
+        crate::v2::enable(&h.ctx, gallery);
+        h.step();
+        assert!(
+            requests.try_recv().is_err(),
+            "submitted the previous edit for the new file"
+        );
+
+        h.state_mut().sync_working();
+        h.step();
+        let request = requests.try_recv().unwrap();
+        assert_eq!((request.id, request.version), (next, version));
+        assert!(!request.settings.ai_denoise.enabled);
+        assert!(request.ticket.is_none());
+    }
+}
+
+#[test]
+fn opening_at_native_zoom_shows_the_same_window_as_zooming_in() {
+    let mut edit = DevelopSettings::default();
+    edit.upgrade_process();
+    assert!(edit.uses_edge_demosaic());
+    let window = |full: egui::Vec2| PreviewOptions {
+        visible: Some(((1600, 0, 1920, full.y as usize), full)),
+        downsample: Some(1),
+        ..Default::default()
+    };
+    let fit = PreviewOptions {
+        downsample: Some(4),
+        ..Default::default()
+    };
+    let (mut probe, worker) = Probe::start();
+    probe.settle("fit", &edit, fit);
+    let full = probe.preview.full_size_for(1, 1, &probe.path).unwrap();
+    let fitted = probe.preview.shown_rgba.clone();
+    probe.settle("zoom", &edit, window(full));
+    let zoomed = probe.pixels().to_vec();
+    drop(probe);
+    worker.join().unwrap();
+
+    let (mut probe, worker) = Probe::start();
+    // The first picture tells the view how large the photo is.
+    probe.submit(&edit, window(full));
+    while probe.preview.native.geometry.is_none() {
+        thread::sleep(Duration::from_millis(2));
+        probe.preview.poll(&probe.ctx);
+        assert_eq!(probe.preview.error(), None);
+    }
+    probe.settle("open", &edit, window(full));
+    assert!(probe.pixels() == zoomed);
+    probe.settle("fit", &edit, fit);
+    assert!(probe.preview.shown_rgba == fitted);
+    drop(probe);
+    worker.join().unwrap();
 }

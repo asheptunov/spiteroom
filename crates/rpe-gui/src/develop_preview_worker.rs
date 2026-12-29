@@ -1,7 +1,10 @@
 //! Cached rendering and proxy/full delivery for the Develop worker.
-use super::recovery::newest;
+use super::recovery::{newest, sync_ticket};
 use super::*;
 use crate::denoise_preview::{render_settings, DenoiseCache};
+
+#[path = "develop_preview_ai_proxy.rs"]
+mod ai_proxy;
 
 /// Per-asset worker caches: the decoded RAW (decode is the costly one-time step)
 /// and up to two demosaic heads — the proxy- and full-resolution
@@ -9,9 +12,14 @@ use crate::denoise_preview::{render_settings, DenoiseCache};
 /// cheap tail. Keys include resolution, padded region and demosaic mode.
 #[derive(Default)]
 pub(super) struct Caches {
+    pub(super) reduced: Option<ai_proxy::Reduced>,
     pub(super) native: native::Cache,
     pub(super) decoded: Option<(AssetId, PathBuf, Arc<DecodedRaw>)>,
     pub(super) heads: Vec<(AssetId, usize, WorkingImage)>,
+    pub(super) gpu: gpu::Preview,
+    pub(super) drag_scale: Option<usize>,
+    /// Sensor size that gets quick pictures first, when a test sets its own.
+    pub(super) quick_from: Option<usize>,
     pub(super) ai: DenoiseCache,
     pub(super) source_stamp: Option<(u64, Option<std::time::SystemTime>)>,
     /// Roll frame to decode for the asset being prepared.
@@ -57,9 +65,11 @@ pub(super) fn worker_loop(
     tx: Sender<Response>,
     ctx: Context,
     gate: Arc<crate::denoise_job::DenoiseGate>,
+    comparison: bool,
 ) {
     let mut caches = Caches::default();
     caches.ai.gate = gate;
+    caches.gpu.comparison = comparison;
     worker_loop_cached(rx, tx, ctx, caches);
 }
 
@@ -72,8 +82,12 @@ pub(super) fn worker_loop_cached(
     let mut pending: Option<Request> = None;
     let mut latest: Option<Request> = None;
 
-    loop {
-        if caches.ai.poll() {
+    'requests: loop {
+        let changed = match latest.as_ref().and_then(|r| r.ticket.as_ref()) {
+            Some(ticket) => sync_ticket(&mut caches, ticket),
+            None => caches.ai.poll(),
+        };
+        if changed {
             if let Some(req) = &latest {
                 let _ = tx.send(Response::status(req.generation, caches.ai.status.clone()));
                 ctx.request_repaint();
@@ -88,7 +102,11 @@ pub(super) fn worker_loop_cached(
             None => match rx.recv_timeout(std::time::Duration::from_millis(100)) {
                 Ok(r) => r,
                 Err(mpsc::RecvTimeoutError::Timeout) => {
-                    if caches.ai.needs_head() {
+                    if let Some(req) = &latest {
+                        caches.gpu.idle(&ctx, req, &caches.decoded);
+                    }
+                    if latest.as_ref().is_some_and(|r| r.ticket.is_none()) && caches.ai.needs_head()
+                    {
                         pending = latest.clone();
                     }
                     continue;
@@ -97,34 +115,16 @@ pub(super) fn worker_loop_cached(
             },
         };
         req = newest(req, &rx);
+        if latest.as_ref().is_some_and(|r| r.ticket.is_some()) {
+            // The queue owns retention. Avoid a second Recent cache here.
+            caches.ai.plate = None;
+            caches.ai.status = DenoiseStatus::Off;
+        }
 
-        // One verified snapshot feeds proxy, full resolution and both overlays.
-        // Re-check the store on the next edit, even with a cached RAW head.
-        let prepared = caches.select(&req).and_then(|_| {
-            rpe_catalog::dcp::renderer_for(
-                req.catalog.as_deref(),
-                caches.decoded(),
-                &req.path,
-                &req.settings,
-            )
-            .map_err(|e| e.to_string())
-        });
-        let renderer = match prepared {
-            Ok(renderer) => renderer,
-            Err(e) => {
-                latest = None;
-                let _ = tx.send(Response {
-                    generation: req.generation,
-                    short_white: None,
-                    result: Err(e),
-                    render_ms: 0.0,
-                    finished: true,
-                    denoise: DenoiseStatus::Off,
-                    status_only: false,
-                });
-                ctx.request_repaint();
-                continue;
-            }
+        let Some(renderer) = recovery::prepare(&mut caches, &req, &tx) else {
+            latest = None;
+            ctx.request_repaint();
+            continue;
         };
 
         // Keep the validated anchor with each preview so an upgrade can
@@ -134,9 +134,10 @@ pub(super) fn worker_loop_cached(
             None => caches.decoded().short_neutral_gains(),
         };
         let short_white = gains.map(|gains| (req.settings.profile, gains));
+        let generation = req.generation;
         let send = |result, started: Instant, finished, denoise| {
             tx.send(Response {
-                generation: req.generation,
+                generation,
                 short_white,
                 result,
                 render_ms: started.elapsed().as_secs_f32() * 1000.0,
@@ -146,6 +147,9 @@ pub(super) fn worker_loop_cached(
             })
             .is_ok()
         };
+        if req.ticket.is_some() {
+            req.action = None;
+        }
         match req.action.take() {
             Some(DenoiseAction::Retry(download)) => caches.ai.retry(download),
             Some(DenoiseAction::Cancel) => caches.ai.cancel(),
@@ -157,6 +161,15 @@ pub(super) fn worker_loop_cached(
         // pass) when it asked for one, else the full-quality cap. The proxy is a
         // coarser pass shown first for instant feedback; when the target is
         // already that coarse (small image / zoomed way out) there's no proxy.
+        let lens = caches.decoded().corrects_lens(&req.settings);
+        if denoise_requested(&req.settings) {
+            caches
+                .ai
+                .match_input(lens, req.settings.ai_denoise.detailed_input());
+        }
+        if let Some(ticket) = &req.ticket {
+            sync_ticket(&mut caches, ticket);
+        }
         caches.ai.state_for(denoise_requested(&req.settings));
         let full_ds = if denoise_requested(&req.settings) && caches.ai.plate.is_some() {
             1
@@ -170,6 +183,23 @@ pub(super) fn worker_loop_cached(
             full_ds.max(RenderParams::for_max_dim(caches.decoded(), PROXY_MAX_DIM).downsample);
 
         let size = rpe_core::render::viewport::full_size(caches.decoded(), &req.settings);
+        if req.motion == motion::Phase::Drag {
+            let started = Instant::now();
+            if let Some(frame) =
+                motion::render(&ctx, &renderer, &mut caches, &mut req, full_ds, proxy_ds)
+            {
+                let result = frame.map(|output| native::Frame::Whole(output, size));
+                if !send(result, started, true, DenoiseStatus::Off) {
+                    return;
+                }
+                ctx.request_repaint();
+            }
+            continue;
+        }
+        if let Some(scale) = caches.drag_scale.take() {
+            caches.heads.retain(|(_, ds, _)| *ds != scale);
+        }
+        caches.gpu.schedule(proxy_ds);
         let target = native::target(&req, caches.decoded(), full_ds, proxy_ds);
         // Limit demosaic storage to the proxy and one refinement. The UI
         // proves recipe identity, the worker confirms the source didn't change.
@@ -182,28 +212,31 @@ pub(super) fn worker_loop_cached(
         let reuse =
             target.is_some() && req.reuse_base.is_some() && req.reuse_base == caches.native.base;
 
-        // Proxy pass: a fast, low-res render for instant feedback while dragging.
-        if proxy_ds != full_ds && !reuse {
+        // Unfinished pictures for instant feedback: a fast, low-res proxy while
+        // dragging, then a standard one while fine detail is recovered.
+        let stages = if reuse {
+            Vec::new()
+        } else {
+            quick::stages(&caches, &req, proxy_ds, full_ds, target.is_some())
+        };
+        for stage in stages {
             let started = Instant::now();
-            // Only a transient proxy can skip edge reconstruction. Native
-            // zoom keeps this whole image for pans, scopes and sampling.
             let edge = req.settings.edge_demosaic;
-            let transient = req.window.is_none() && req.settings.uses_edge_demosaic();
-            if transient {
-                req.settings.edge_demosaic = false;
-            }
-            let proxy = native::base_pass(&renderer, &mut caches, &req, proxy_ds);
+            req.settings.edge_demosaic = edge && !stage.plain;
+            let proxy = ai_proxy::render(&renderer, &mut caches, &req, stage.scale);
             req.settings.edge_demosaic = edge;
             match proxy {
                 Some(result) => {
-                    caches.native.base = (result.is_ok() && !transient).then_some(req.generation);
+                    caches.native.base =
+                        (result.is_ok() && !stage.transient).then_some(req.generation);
                     let result = result.map(|output| native::Frame::Whole(output, size));
                     if !send(result, started, false, caches.ai.status.clone()) {
-                        break;
+                        return;
                     }
                     ctx.request_repaint();
                 }
-                None => continue, // cancelled — a newer edit is already waiting
+                None if req.cancel.load(Ordering::Relaxed) => continue 'requests,
+                None => {} // No compatible proxy. Continue to full resolution.
             }
 
             // If a newer edit already arrived, stay responsive: skip the full
@@ -211,10 +244,10 @@ pub(super) fn worker_loop_cached(
             match rx.try_recv() {
                 Ok(newer) => {
                     pending = Some(newer);
-                    continue;
+                    continue 'requests;
                 }
                 Err(TryRecvError::Empty) => {}
-                Err(TryRecvError::Disconnected) => break,
+                Err(TryRecvError::Disconnected) => return,
             }
         }
 
@@ -223,7 +256,7 @@ pub(super) fn worker_loop_cached(
         let started = Instant::now();
         let result = if let Some(target) = target {
             let raw = &caches.decoded.as_ref().expect("decoded ensured").2;
-            caches.native.render(&renderer, raw, &req, target)
+            caches.native.refine(&renderer, raw, &req, target)
         } else {
             render_pass(&renderer, &mut caches, &req, full_ds).map(|result| {
                 caches.native.base = result.is_ok().then_some(req.generation);
@@ -239,28 +272,8 @@ pub(super) fn worker_loop_cached(
             }
             None => continue, // cancelled mid-render; loop back to the newer edit
         }
-        if denoise_requested(&req.settings)
-            && caches.ai.needs_head()
-            && !req.cancel.load(Ordering::Relaxed)
-        {
-            let params = RenderParams::full();
-            if !caches.heads.iter().any(|(_, ds, _)| *ds == 1) {
-                if let Some(head) =
-                    renderer.working_image(caches.decoded(), &params, Some(req.cancel.as_ref()))
-                {
-                    if caches.heads.len() >= 2 {
-                        caches.heads.remove(0);
-                    }
-                    caches.heads.push((req.id, 1, head));
-                }
-            }
-            if let Some((_, _, head)) = caches.heads.iter().find(|(_, ds, _)| *ds == 1) {
-                caches
-                    .ai
-                    .begin(head, &caches.decoded.as_ref().expect("decoded").2.metadata);
-                let _ = tx.send(Response::status(req.generation, caches.ai.status.clone()));
-                ctx.request_repaint();
-            }
+        if req.ticket.is_none() {
+            recovery::start_local(&mut caches, &req, &renderer, lens, &tx, &ctx);
         }
     }
 }
@@ -305,12 +318,19 @@ pub(super) fn render_pass_with_ai(
         return None;
     }
     let decoded = &caches.decoded.as_ref().expect("decoded ensured").2;
+    let fallback;
+    let source = if denoise_requested(&req.settings) && (ds != 1 || caches.ai.plate.is_none()) {
+        fallback = render_settings(&req.settings, &DenoiseStatus::Pending);
+        &fallback
+    } else {
+        &req.settings
+    };
     // Drop stale pixels before allocating their replacement. An AI job
     // may also take the cached 1:1 head after a reduced preview.
     caches.heads.retain(|(id, scale, head)| {
         *id == req.id
             && ((*scale != ds && !denoise_requested(&req.settings))
-                || head.matches_demosaic(decoded, &req.settings))
+                || head.matches_demosaic(decoded, source))
     });
 
     // Build (and cache) the demosaic head for this resolution if we lack it.
@@ -323,12 +343,8 @@ pub(super) fn render_pass_with_ai(
             downsample: ds,
             ..Default::default()
         };
-        let head = renderer.working_image_for_settings(
-            caches.decoded(),
-            &params,
-            &req.settings,
-            cancel,
-        )?;
+        let head =
+            renderer.working_image_for_settings(caches.decoded(), &params, source, cancel)?;
         // Keep only the active asset's heads, capped at the two resolutions used.
         if caches.heads.len() >= 2 {
             caches.heads.remove(0);
@@ -352,7 +368,12 @@ pub(super) fn render_pass_with_ai(
     };
     let settings = render_settings(&req.settings, &pass_status);
     let head = &mut caches.heads[head_index].2;
-    renderer.set_ai_plate(head, plate);
+    if !renderer.set_ai_plate(head, plate) {
+        renderer.set_ai_plate(head, None);
+        return Some(Err(
+            "The denoise result does not match this preview size.".into()
+        ));
+    }
     let decoded = &caches.decoded.as_ref().expect("decoded ensured").2;
     let (image, screen, mask_overlay) = if req.sharpen_mask {
         match renderer.render_sharpen_mask(head, decoded, &settings, cancel) {

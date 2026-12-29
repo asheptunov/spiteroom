@@ -14,6 +14,7 @@ pub mod compatibility;
 mod copy_out;
 pub mod dcp;
 pub mod deletion;
+pub mod denoise_refs;
 pub mod error;
 pub mod external;
 pub mod file_ops;
@@ -30,6 +31,7 @@ pub mod recycle_bin;
 pub mod relink;
 pub mod rename;
 pub mod rescan;
+mod restore_guard;
 mod schema;
 pub mod session;
 pub mod store;
@@ -62,6 +64,7 @@ pub use query::{
 };
 pub use relink::{relink, relink_with, RelinkOptions, RelinkReport, RelinkSearch, RelinkTarget};
 pub use rescan::{rescan, RescanReport};
+pub use restore_guard::{restore_blocker, RestoreBlocker};
 pub use session::{Module, Session};
 pub use store::{
     peek, Catalog, CatalogPeek, ImportInfo, NewAsset, OpenReport, Removed, MAX_READABLE_SCHEMA,

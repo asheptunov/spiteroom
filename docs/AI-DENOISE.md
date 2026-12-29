@@ -1,10 +1,10 @@
 # AI denoise requirements
 
-Status: M1 and M2 implementation merged in PRs #475 and #477. The photographer has accepted SCUNet FP16 TensorRT RTX quality across six Sony A1 II images and authorized M3 implementation. Windows NVIDIA integration is in progress; packaged performance, recovery, memory, and macOS verification remain open. Diagnostic timing does not establish completed-GUI performance.
-Updated: 2026-10-22
+The Windows and macOS builds include the SCUNet model. Windows also offers optional NVIDIA acceleration. The six-photo model comparison passed photographer review. Packaged performance, physical Mac testing and the owner's workflow review remain open for [#705](https://github.com/asheptunov/spiteroom/issues/705).
+Updated 2026-12-26
 Audience: Spiteroom users, implementers, and testers evaluating desktop denoise.
 
-## Intent and current situation
+## Original report and historical baseline
 
 A photographer using Sony A1 II RAW files reports that enabling Develop → Detail → Denoise leaves a zoomed image permanently blurry. Normally the quick, low-resolution preview is replaced by a full-resolution render. Waiting several minutes did not restore detail.
 
@@ -18,7 +18,7 @@ The user agreed to:
 
 - Preserve normal full-resolution viewing when AI fails and visibly explain the failure and its cause.
 - Deliver working denoise on Windows and macOS; Linux is outside this delivery.
-- Offer a one-time model download on first use, with offline operation afterward. Bundling the model in the installer is not required.
+- Let photographers start offline with the bundled model. Keep the verified download available for installations missing the model.
 - Require a clear improvement over manual noise reduction initially. Lightroom AI denoise parity is a later goal, not a release prerequisite.
 
 The requirements below translate those outcomes into a testable experience. The M2 candidate uses ONNX Runtime with the pinned SCUNet color real-photo model. Model quality and packaged acceleration remain subject to acceptance on both platforms. CPU inference is a functional fallback when acceleration is unavailable; CPU speed must be measured rather than assumed equivalent to GPU speed.
@@ -31,16 +31,22 @@ Following the six-image comparison, the selected M3 direction is the same SCUNet
 | --- | --- | --- |
 | AI off | Open a RAW and zoom to 100% | Existing refinement and manual noise reduction work. AI remains off by default for new edits. |
 | AI unavailable or failed | Enable Denoise or load saved edits with AI enabled | Show the ordinary full-resolution render using saved manual noise reduction values. Persistent status beside Denoise explains that AI is not applied, why, and how to recover. |
-| Model missing, M2 | Enable Denoise | Offer Download with size information and Cancel. Declining preserves editing and does not cause repeated prompts on every frame. No shell setup is needed. |
+| Model missing | Enable Denoise | Offer a verified download with size information and a way to cancel. Keep editing available. |
 | Downloading | Cancel, lose connectivity, or exhaust disk space | Stop or fail visibly, retain editing, and offer a new download attempt. Never load partial or unverified models. |
 | Model ready | Enable Denoise | Make the ordinary full-resolution image available while processing; show preparation/processing status and real completed-work progress, then apply the finished result. |
 | Processing | Change exposure, Amount, zoom, or pan | Keep editing responsive. Changes that do not alter model input must not restart inference. Apply the latest settings when the result completes. |
-| Processing | Cancel, disable AI, change photo, or change catalog | Reject stale results. Cancel leaves ordinary rendering and a canceled status with Retry; disabling restores ordinary rendering. Switching cancels obsolete work. |
-| AI complete | Change Amount | Blend the cached result without rerunning inference. At zero, bypass inference and match rendering with Denoise off. |
-| Model installed | Restart offline and enable AI | Use the local model without network access. Recomputing the photo result after restart is allowed. |
+| Processing | Open another photo in the same catalog | Keep the original job running in the background. Show its photo, progress and cancellation control. Only the selected photo and version may update the viewer. |
+| Processing | Cancel, disable AI or remove the photo | Stop that job and discard partial output. Preserve an ordinary render for any open photo. |
+| Processing | Change catalogs or quit | Stop the outgoing queue. Only completed results can be reused. |
+| Multiple photos selected | Choose **Denoise selected photos** in Library | Enable AI for eligible photos and process them one at a time. Preserve existing AI edits. Overlapping requests share matching work. |
+| AI complete | Change Amount | Blend the finished result without running the model again. Show a reduced denoised preview during adjustment, then refine to full resolution. With manual NR after AI, keep the previous image until refinement finishes. |
+| AI complete | Export a selection | Reuse matching results even when the selection exceeds the in-memory limit. For missing results, identify the current photo and offer progress and cancellation. |
+| Saved catalog | Restart offline and open or export the same photo | Reuse the matching saved result. Recompute locally if the result is missing, damaged or stale. |
 | Failure corrected | Choose Retry or Download | Make an explicit new attempt. Do not endlessly retry a known failure in the render loop. Clear failure status as recovery progresses. |
 
-The checkbox represents the requested edit; status represents whether AI is applied. Failure or cancellation must not silently rewrite saved edits. Manual Color/Luminance controls remain usable while AI is unavailable, pending, canceled, or failed. Preserve their values while a successful positive-Amount AI result replaces manual reduction. Undo/redo retains ordinary edit semantics.
+Use the checkbox to turn Denoise off. Newly enabled edits start at Amount 30 unless the user chose **Set as default**. Amount ranges from 1 to 100. Enabling AI sets manual Luminance and Color to zero. Adjusting either afterward affects the result. Disabling AI restores the previous manual strengths. Preserve older edits until the user explicitly enables AI again.
+
+Keep the saved edit separate from processing status. A failed attempt must leave the photo editable. Undo and redo follow normal Develop history.
 
 Distinguish missing model, download/verification failure, incompatible model, unavailable runtime, and inference failure where the underlying error permits. Show a plain-language reason and expandable diagnostic details. Do not invent a specific cause from a generic backend error. Status must remain visible alongside a successfully rendered image. Actual RAW decode/render failures retain their own error handling; AI fallback cannot repair an unreadable original.
 
@@ -48,7 +54,8 @@ Distinguish missing model, download/verification failure, incompatible model, un
 
 - Never modify original RAW files. Download model files into local application storage; do not upload photos.
 - Keep inference and model lifecycle behavior testable outside the GUI. Reuse tiled processing and verified-download infrastructure where appropriate. A denoised result is full-resolution image data produced by inference before Amount blending.
-- Cache identity includes source identity, model version, and preprocessing inputs. Never reuse another asset's or catalog's result, or one invalidated by source/model changes. Active-photo in-memory caching is required; persistent denoised-image caching is deferred.
+- Store the edit in the catalog and the losslessly compressed result under `denoise-v1` in local application data. Match catalog, source content and path, frame, lens preparation, model and processing version before reuse. Amount changes and toggles must neither move nor rewrite a result.
+- Protect results referenced by any enabled version. In Develop → Detail → **Denoise storage**, show **Enabled** and **Unused** separately. The default 20 GiB limit applies only to unused results across catalogs. Remove the oldest unused results first and warn when disk space runs low.
 - Package runtime dependencies and validate installers on both operating systems. A working development environment is insufficient. Verify model licensing and redistribution rights before selecting its download artifact.
 - Use the same model contract for GUI and `rpe render`. If requested AI cannot be applied, the CLI must fail clearly rather than silently export ordinary output as AI-denoised.
 - Bound memory and concurrent work. Check cancellation between tiles. A slow native inference call must not freeze the UI or prevent ordinary full-resolution rendering. This specification establishes no unmeasured completion-time promise.
@@ -59,7 +66,9 @@ Distinguish missing model, download/verification failure, incompatible model, un
 | --- | --- | --- | --- |
 | M1 | Edit a sharp image and understand an AI failure | None; no new backend/model required | Implemented and automatically verified; PR #475 merged after user approval |
 | M2 | Download once and use useful AI denoise on Windows and macOS | M1; model and platform acceptance | Implementation merged in PR #477 (issue #476); full local CI and Windows real-model tests pass; macOS and human acceptance pending |
-| M3 | Finish accepted full-resolution denoise sooner on compatible Windows NVIDIA hardware | M2; accepted SCUNet TensorRT quality | Implementation authorized and in progress; six-image visual acceptance complete; packaged timing, memory, recovery, and regression acceptance pending |
+| M3 | Finish full-resolution denoise sooner on compatible Windows NVIDIA hardware | M2 and accepted SCUNet quality | Integrated. Packaged timing, memory, recovery and owner acceptance remain open. |
+
+The M1 and M2 tests below describe the original milestone builds, including the old Amount range and download prompt. For current packages, [verify the current workflow](#verify-the-current-workflow-on-windows-and-macos).
 
 ### M1 — Recover full-resolution viewing
 
@@ -101,13 +110,13 @@ These investigations are not standalone delivery milestones and do not block M1.
 | Which acceleration providers work in packaged builds? | Hardware support and speed vary. | Prototype using the existing runtime dependency on both OSes; record provider/runtime versions, supported hardware, and CPU recovery. |
 | What timing and memory targets are acceptable? | Eventual completion may still be impractical. | Measure named Windows/Mac hardware and obtain user acceptance of concrete targets; record them here before declaring M2 release-ready. |
 
-For performance measurements use release builds and the selected full-resolution RAWs. Record CPU/GPU/RAM, image dimensions, model/runtime versions, cold model-load time, inference time, time to ordinary full-resolution fallback, peak process memory, cancellation response, and cached Amount-change latency. Run three trials per condition and report each result. Model selection and performance targets remain unresolved engineering acceptance work, not implied user approval of a particular model or speed.
+For performance measurements use release builds and the selected full-resolution RAWs. Record CPU/GPU/RAM, image dimensions, model/runtime versions, cold model-load time, inference time, time to ordinary full-resolution fallback, peak process memory, cancellation response, and cached Amount-change latency. Run three trials per condition and report each result. Keep diagnostic runs separate from packaged acceptance results.
 
 The superseded macOS diagnostic setup used to require users to set `RPE_AI_FDNCNN_MODEL` to a compiled Core ML model directory before launching. The existing [Qualcomm converter](../scripts/export_qualcomm_dncnn_coreml.py) exports a grayscale model; that does not establish the quality bar above. M2 removes manual setup for ordinary users.
 
 ## M2 merged implementation
 
-This section records the merged M2 baseline. M3 additions below supersede its Windows runtime selection and per-job session lifetime.
+This section records the original M2 behavior. For current controls, bundling, navigation and saved results, use [User scenarios and required behavior](#user-scenarios-and-required-behavior) and [Shared constraints](#shared-constraints).
 
 Ordinary users enable Develop → Detail → Denoise and choose **Download denoise model**. The app shows the approximately 77 MB download size, progress, and Cancel. Downloaded files are verified before use; later sessions use them offline. The checkbox and Amount remain saved edits, while status states whether AI is actually applied. Cancel preserves those edits and requires Retry for another attempt.
 
@@ -122,11 +131,11 @@ Windows stores the model in `%LOCALAPPDATA%/Spiteroom/models`; macOS uses `~/Lib
 
 The model receives 512 × 512 sRGB tiles and returns cleaned RGB, rather than a noise residual. `crates/rpe-core/src/denoise_color.rs` converts camera RGB and fixed as-shot white balance into that space, then applies the model's change back in camera space while retaining the original out-of-range signal. Tiles overlap by 64 pixels and feather their edges. Exposure, Amount, zoom, and pan do not alter this model input.
 
-The Develop render worker first delivers ordinary rendering with manual noise reduction. A separate AI worker reports preparation and completed tiles; after success, the latest develop settings blend a cached full-resolution result. `denoise_job.rs` owns the active-photo cache, model identity, cancellation, and failures. Source/model changes invalidate the cached result. Switching photos cancels obsolete work and rejects stale results. Cancellation is checked between tiles; an already-running native call must return before its worker stops. The model stays installed across photos, but denoised photo results stay only in memory for the active photo.
+The Develop render worker first delivers ordinary rendering with manual noise reduction. A separate AI worker reports preparation and completed tiles; after success, the latest develop settings blend a cached full-resolution result. `denoise_job.rs` owns the active-photo cache, model identity, cancellation, and failures. Source/model changes invalidate the cached result. Switching photos cancels obsolete work and rejects stale results. Cancellation is checked between tiles; an already-running native call must return before its worker stops. The model stays installed across photos, but denoised results stay only in memory, for the active photo and the few opened before it.
 
 A shared permit allows one native AI job across the main and comparison preview workers. Catalog switches and successful restores preserve that permit, so a new worker waits for a canceled native call to finish before allocating another photo input. Each preview worker also retains its retiring job until completion. Tiled output uses compact 16-bit RGB and weights, and rejects images above 128 megapixels. These limits do not establish an acceptable peak-memory target; installed-app memory acceptance remains required.
 
-Windows requests DirectML acceleration; macOS requests Core ML with fixed input dimensions. Session creation falls back to CPU if acceleration cannot initialize. A failure during inference is reported through ordinary-render fallback and Retry. The Windows MSI includes `DirectML.dll`; ONNX Runtime is statically linked in both builds. The macOS bundle still requires native packaged verification. Provider selection does not prove every operator executes on the GPU.
+Windows requests DirectML acceleration with the bundled FP16 graph, and falls back to the downloaded FP32 model when that graph is missing or damaged. On an 8 GB RTX 3070 Ti Laptop GPU, FP32 filled the card and spilled into system memory: a 2048 × 2048 crop took 98.6 seconds, against 17.9 seconds and a 5.0 GB device peak with FP16. The rendered crops differed by at most 3/255. macOS requests Core ML with fixed input dimensions. Session creation falls back to CPU if acceleration cannot initialize. A failure during inference is reported through ordinary-render fallback and Retry. The Windows MSI includes `DirectML.dll`; ONNX Runtime is statically linked in both builds. The macOS bundle still requires native packaged verification. Provider selection does not prove every operator executes on the GPU.
 
 See [AI-DENOISE-EVALUATION.md](AI-DENOISE-EVALUATION.md) for reproducible Windows measurements and remaining acceptance work. Diagnostic tests can override the model directory with `RPE_DENOISE_MODELS_DIR`; ordinary app use needs no environment variable or conversion script. The old FDnCNN helpers remain diagnostic code and are not the M2 application backend.
 
@@ -211,9 +220,24 @@ Processing the visible region first could improve perceived wait time without re
 
 ## Verification and tracking
 
-Follow [TESTING.md](TESTING.md), render parity requirements, and [AGENTS.md](../AGENTS.md). Implementation PRs require full local CI against `origin/main`; hosted PR checks are currently absent under the tag-only policy in [ci-status.md](ci-status.md). Inject configuration or use child-process environments in tests; never mutate process-global environment variables.
+Follow [TESTING.md](TESTING.md), render parity requirements, and [AGENTS.md](../AGENTS.md). Implementation PRs follow the merge gate in [ci-status.md](ci-status.md). Inject configuration or use child-process environments in tests; never mutate process-global environment variables.
 
 Keep implementation, automated verification, and human acceptance distinct in the status table. Link implementation PRs, model provenance, benchmark records, and human comparison results as they become available. See AI-DENOISE-EVALUATION.md for measured Windows results and the outstanding macOS and human acceptance work.
+
+### Verify the current workflow on Windows and macOS
+
+Use a disposable catalog with four distinct 50 MP RAW copies. Record the build, OS, hardware, actual backend and any warnings. Repeat the interaction checks in both interfaces. Keep photos and performance traces private.
+
+1. Start Denoise on A. Once tiles are processing, open B. Let A finish, then return to A. Confirm that B never showed A's result and A required just one model run. Repeat with a fresh photo and cancel from the other photo. Verify that retry completes. Check that an idle model unloads after two minutes.
+2. Queue all four in Library and submit an overlapping selection. Adjust Amount on one completed photo. Export all four. Check the current photo and progress, confirm that each uncached input runs once and verify that export adds no runs. Repeat after an offline restart with the same catalog and compare the exported JPEG hashes.
+3. In a separate test with one version of A, turn AI off and back on. Confirm that storage moves between the usage totals after refresh while the result path and modification time stay unchanged. Use a nonzero unused limit with ample free space.
+4. For the release comparison, measure ordinary display, first AI feedback and final full-resolution texture upload separately. A completed tile count or an Applied status can precede the final upload. Separate first initialization from reuse in the same process.
+
+For an independent model-run count, use a separate test account. Copy the bundled `scunet_color_real_psnr.onnx` and `scunet_color_real_psnr.onnx.data` from beside the installed Windows executable or from the Mac app’s `Contents/Resources` into the test account’s empty models folder (`%LOCALAPPDATA%/Spiteroom/models` on Windows or `~/Library/Application Support/Spiteroom/models` on macOS). Leave the unused storage limit at 20 GiB.
+
+Build with `cargo build -p rpe-gui --features stress-harness`. Run the resulting executable from the Cargo target directory with `--measure-denoise-selection A.ARW B.ARW C.ARW D.ARW`, substituting absolute paths to the four copies. Set `RPE_MEASURE_CATALOG` to the absolute path of a fresh, saved test catalog. Leave `RPE_MEASURE_REOPEN` unset on the first run. Repeat in a new process with `RPE_MEASURE_REOPEN=1` and the same inputs. Expect four runs after both queue and export on the first invocation, zero at both checkpoints on the second, and matching hashes. The harness writes temporary exports and does not exercise the installed UI.
+
+Record physical Mac evidence in [#681](https://github.com/asheptunov/spiteroom/issues/681) and [#721](https://github.com/asheptunov/spiteroom/issues/721). The owner records packaged performance and responsiveness acceptance in [#481](https://github.com/asheptunov/spiteroom/issues/481) and confirms the real-set workflow in [#705](https://github.com/asheptunov/spiteroom/issues/705).
 
 ## M3 implementation details (verification in progress)
 
@@ -221,11 +245,11 @@ Tracked in [issue #481](https://github.com/asheptunov/spiteroom/issues/481).
 
 The Windows MSI packages `scunet-fp16.onnx`, generated by `scripts/prepare_denoise_bundle.py` from the pinned M2 graph and weights. The build verifies SHA-256 `6ab5f92c932e1a7d8eed0a713fa3d5e6fa9145c6c51dd21d3f2d5e75e0d00161` for its 40,307,256-byte output. Python and conversion tools run at build time only; installed application inference is native.
 
-On eligible Windows NVIDIA systems, first-time model installation offers up to 197 MB including the optional acceleration runtime and links its terms. Existing model users can separately agree to download approximately 120 MB of runtime archives. Declining leaves the existing denoiser available. Runtime files are installed under the shared models directory in `rtx-0.4.2`. `crates/rpe-ai/src/rtx_store.rs` pins archive and DLL sizes, SHA-256 hashes, and official download sources. The installer extracts only allowlisted files and vendor notices; the worker verifies every runtime DLL and graph before loading them. The selected stack is ONNX Runtime 1.31.0 and NVIDIA TensorRT RTX EP 0.4.2 with TensorRT RTX 1.6.
+The installer includes the base SCUNet graph and weights. Eligible Windows users can opt into a separate NVIDIA runtime download during setup or later in Develop. Declining leaves the existing denoiser available. Runtime files are installed under the shared models directory in `rtx-0.4.2`. `crates/rpe-ai/src/rtx_store.rs` pins archive and DLL sizes, SHA-256 hashes, and official download sources. The installer extracts only allowlisted files and vendor notices; the worker verifies every runtime DLL and graph before loading them. The selected stack is ONNX Runtime 1.31.0 and NVIDIA TensorRT RTX EP 0.4.2 with TensorRT RTX 1.6.
 
 The application launches its own executable with private worker arguments before normal GUI or CLI startup. A readiness handshake precedes fixed-size, little-endian float32 RGB tile exchanges over anonymous pipes. The child contains the newer runtime and any native crash. Startup failure tries the existing backend. Inference failure discards the session, reports ordinary-render fallback, and disables TensorRT for that model identity until its files change; Retry uses the existing backend. Cancellation polls every 50 ms and kills a blocked child. The parent rejects malformed or nonfinite output and never installs a partial plate.
 
-The shared GUI job gate retains a healthy session across photos. Its identity includes model, runtime, and bundled-graph file metadata. Photo changes cancel obsolete jobs while retaining the one-job permit; file changes and explicit downloads invalidate the session. Cancellation discards an interrupted worker without marking the runtime permanently failed. Completed AI photo pixels remain scoped to the active photo. The bounded tile loop prepares at most 128 MiB of color values, uses up to six conversion threads, and preserves original tile order and integer blending. macOS retains Core ML/CPU execution and uses the same bounded color loop; it receives no TensorRT runtime or graph.
+The shared GUI job gate retains a healthy session across photos. Its identity includes model, runtime, and bundled-graph file metadata. Photo changes switch preview subscriptions while the catalog queue retains the job. Model file changes and explicit downloads invalidate the session. Cancellation discards an interrupted worker without marking the runtime permanently failed. The session is unloaded after two minutes without a job (#572), because a loaded model holds several gigabytes. Completed AI photo pixels belong to one source file, frame and lens correction. Each preview worker keeps those of recently opened photos, up to 640 MiB, so returning to a photo doesn't run the model again. The bounded tile loop prepares at most 128 MiB of color values, uses up to six conversion threads, and preserves original tile order and integer blending. macOS retains Core ML/CPU execution and uses the same bounded color loop; it receives the base model without the TensorRT runtime or FP16 graph.
 
 On Windows only one process at a time has an accelerated model loaded (#624). A SCUNet DirectML session used up to 6.6 GB on an 8 GB laptop card, and two at once locked up its NVIDIA driver for minutes. Limiting only the calculations was not enough: with both models still loaded, both processes hung while closing. `denoise_turn` therefore ties the turn to the life of the model. A second process waits, and canceling ends the wait. An idle session is dropped within about a quarter of a second of a request, so its next photo pays the load time again. Windows frees the turn of a process that dies. CPU sessions take no turn. macOS does not take turns, and two sessions there are untested.
 

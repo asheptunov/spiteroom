@@ -1,0 +1,15 @@
+{
+  "schema_version": 1,
+  "rubric_version": 1,
+  "subject": {
+    "kind": "fragment",
+    "id": "805-catalog",
+    "sha256": "950b8cc813fcddd4b4a592c50095d9d69fa087237696ad0fcf0a86e169fc3316",
+    "context_sha256": "fd6c33527c6c035800da3be882ff49829a1dfdd9cee231d77ecd72726b983abc"
+  },
+  "reviewed_entries": [
+    "805-catalog"
+  ],
+  "verdict": "pass",
+  "findings": []
+}

@@ -209,10 +209,12 @@ describe estimating noise at several spacings and checking brightness and
 spatial support before removing an isolated color speck. These are useful
 tests for a filter even when its working space and scale differ.
 
-Spiteroom predicts two color differences from a quarter-resolution brightness
+Current V2 edits average color only across blocks of similar brightness and
+color (see [the render pipeline](../documentation/render-pipeline.md)). Older V2
+edits predict two color differences from a quarter-resolution brightness
 guide in linear camera space. A small blue light next to a large warm surface
 can have few samples at its brightness. The guide may then predict *red* at
-the light's center. For new V2 Color and mask Noise edits we fade back to
+the light's center. Their Color and mask Noise fade back to
 the measured color when the peak rises above the surrounding blocks and
 multiple nearby blocks support both its brightness and hue. A lone speck
 on a flat area lacks this support. Reopening a saved recipe preserves the
@@ -228,7 +230,7 @@ These are synthetic checks, independent of Lightroom pixel comparisons.
 
 ## Color and Luminance in deep shadows
 
-At 1:1 on a high-ISO RAW, enable Recover fine detail, set Color to 25,
+At 1:1 on a high-ISO RAW, choose Use V2, set Color to 25,
 and sweep Luminance from 0 to 100. Repeat at +2 EV, with sharpening off
 and then at 40. Check for bright speckles, dark areas losing tonal steps
 and changes to narrow colored edges. Compare fine grain separately from

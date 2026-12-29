@@ -1,5 +1,6 @@
 //! Full render regressions for #514. The synthetic camera matrix makes errors
 //! in extrapolated reds especially visible in the green display channel.
+use rpe_core::test_support::plain_v2;
 use rpe_core::{
     color, test_support::XTRANS, AdaptiveToneVersion as Revision, CpuRenderer, DecodedRaw,
     DevelopSettings, RenderParams, Renderer,
@@ -49,7 +50,7 @@ fn capture(pattern: &str, white: u16, wb: Rgb, scene: impl Fn(usize, usize) -> R
 
 fn edit(version: Revision, highlights: f32) -> DevelopSettings {
     let mut settings = DevelopSettings::default();
-    assert!(settings.upgrade_process());
+    assert!(plain_v2(&mut settings));
     settings.set_adaptive_tone(true);
     settings.adaptive_tone_version = version;
     settings.highlights = highlights;
@@ -131,7 +132,9 @@ fn crossing_the_ratio_limit_or_losing_green_no_longer_changes_the_surrounding_hu
             // Leave the default Color and sharpening active in these repros.
             let green = 4 * (MID * SIDE + MID) + 1;
             for version in [Revision::LocalContrastV7, Revision::LocalContrastV8] {
-                let [a, b] = frames(version, highlights);
+                let mut old = edit(version, highlights);
+                old.v2_minor = rpe_core::V2Minor::V2_1;
+                let [a, b] = pair.each_ref().map(|raw| render(raw, &old, 1));
                 assert!(
                     a[green] > 220 && b[green] < 5,
                     "{version:?} {pattern} {highlights} went {} to {}",
@@ -205,6 +208,8 @@ fn exposures(pattern: &str, wb: Rgb, scene: impl Fn(usize, usize) -> Rgb) -> [Ve
     [(1., -2.), (0.25, 0.)].map(|(scale, ev)| {
         let raw = capture(pattern, WHITE, wb, |x, y| scene(x, y).map(|v| v * scale));
         let mut settings = edit(V9, -100.);
+        // V2.2 measures the whole photo, so clipped samples move its pivot.
+        settings.v2_minor = rpe_core::V2Minor::V2_1;
         settings.exposure = ev;
         settings.sharpen.amount = 0.;
         settings.color_nr = 0.;
@@ -322,10 +327,11 @@ fn standard_sharpening_keeps_a_single_code_step_smooth_near_white() {
         saved.smooth_low_bit_edges = false;
         saved.balance_xtrans_guide = false;
         saved.smooth_halo_guard = false;
+        saved.v2_minor = rpe_core::V2Minor::V2_1;
         let json = saved.to_json().unwrap();
         assert!(!json.contains("smooth_low_bit_edges"));
         let mut old = DevelopSettings::from_json(&json).unwrap();
-        assert!(!old.upgrade_process());
+        assert!(!plain_v2(&mut old));
         let [a, b] = pair.each_ref().map(|raw| render(raw, &old, 1));
         assert_eq!(a.iter().zip(&b).map(|(x, y)| x.abs_diff(*y)).max(), Some(3));
         for balanced in [false, true] {

@@ -66,7 +66,9 @@ fn dispatch_prefers_the_newest_request() {
     store.ensure_pool(&ctx);
     store.dispatch();
 
-    assert_eq!(store.dispatched(), 3, "all three dispatched");
+    // A computer with few cores has fewer decode threads than requests.
+    let expected = crate::thumb_pool::decode_threads().min(3) as u64;
+    assert_eq!(store.dispatched(), expected, "every free thread gets one");
     // The in-flight set doesn't record order, so assert the queue drained
     // newest-first by dispatching one at a time instead.
     let mut store = store;

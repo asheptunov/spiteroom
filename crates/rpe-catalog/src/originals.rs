@@ -7,9 +7,11 @@
 //! original has become redundant, and only a [`BurstRemoval`] it returns, with
 //! the person's [`Consent`], can act on that.
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::sync::mpsc;
 
+use rayon::prelude::*;
 use rusqlite::params;
 
 use crate::file_ops::{CheckDepth, FileIdentity, Recheck};
@@ -32,39 +34,58 @@ pub(crate) fn is_unchanged(path: &Path, recorded: &FileIdentity) -> bool {
 pub enum OriginalState {
     Same,
     /// Another file now has this name, or the original was rewritten.
+    /// Either way its contents are not the imported ones.
     Different,
     Unavailable,
 }
 
-/// Compare the file at `asset.path` with the catalog's record of it. Reads the
-/// capture time when both sides have one, since cameras reuse names and many
-/// write every file at one size, and falls back to hashing the whole file.
-/// A quick answer for scans: two photos from one second can look the same, so
-/// never delete a file because of it.
-pub fn original_state(asset: &Asset) -> OriginalState {
-    let Ok(meta) = std::fs::metadata(&asset.path) else {
-        return OriginalState::Unavailable;
-    };
-    if !meta.is_file() || meta.len() != asset.file_size {
-        return OriginalState::Different;
+/// Compare the file at each asset's path with the contents recorded at import,
+/// and hand each answer to `checked` on this thread as soon as it is known, so
+/// that what was settled survives if the run is stopped.
+///
+/// Only the SHA-256 can say `Same`: two photos from one burst can share a name,
+/// size, capture time and camera. A file is read only when its size matches, and
+/// once however many frames of it are asked about. An asset with no recorded
+/// hash cannot be confirmed.
+pub fn check_originals(
+    assets: &[&Asset],
+    mut checked: impl FnMut(&Asset, OriginalState) -> Result<()>,
+) -> Result<()> {
+    let mut files: BTreeMap<&Path, Vec<&Asset>> = BTreeMap::new();
+    for &asset in assets {
+        files.entry(&asset.path).or_default().push(asset);
     }
-    let recorded = &asset.metadata;
-    if recorded.captured_at.is_some() {
-        if let Ok(found) = rpe_core::probe_frame(&asset.path, asset.frame_index as usize) {
-            let same = (&found.captured_at, &found.make, &found.model)
-                == (&recorded.captured_at, &recorded.make, &recorded.model);
-            return if same {
-                OriginalState::Same
-            } else {
-                OriginalState::Different
-            };
+    std::thread::scope(|scope| {
+        let (send, receive) = mpsc::channel();
+        scope.spawn(move || {
+            files
+                .into_par_iter()
+                .try_for_each_with(send, |send, (path, frames)| {
+                    send.send(file_states(path, &frames))
+                })
+        });
+        for (asset, state) in receive.into_iter().flatten() {
+            checked(asset, state)?;
         }
-    }
-    match hash_file(&asset.path) {
-        Ok(hash) if hash == asset.content_hash => OriginalState::Same,
-        Ok(_) => OriginalState::Different,
-        Err(_) => OriginalState::Unavailable,
-    }
+        Ok(())
+    })
+}
+
+fn file_states<'a>(path: &Path, frames: &[&'a Asset]) -> Vec<(&'a Asset, OriginalState)> {
+    let meta = std::fs::metadata(path);
+    let size = meta.ok().map(|m| (m.is_file(), m.len()));
+    let fits = |a: &Asset| size == Some((true, a.file_size));
+    let readable = frames.iter().any(|a| fits(a) && !a.content_hash.is_empty());
+    let hash = readable.then(|| hash_file(path).ok()).flatten();
+    let state = |a: &Asset| match &hash {
+        _ if size.is_none() => OriginalState::Unavailable,
+        _ if !fits(a) => OriginalState::Different,
+        _ if a.content_hash.is_empty() => OriginalState::Unavailable,
+        Some(hash) if *hash == a.content_hash => OriginalState::Same,
+        Some(_) => OriginalState::Different,
+        None => OriginalState::Unavailable,
+    };
+    frames.iter().map(|&a| (a, state(a))).collect()
 }
 
 /// Assets, hidden ones included, that use the file at `path`. Also catches the

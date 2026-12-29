@@ -1,5 +1,6 @@
 use super::*;
 use crate::smoke_helpers::app_in_develop;
+use rpe_core::test_support::saved_in_v2_0;
 
 #[test]
 fn reset_availability_tracks_active_edits() {
@@ -19,7 +20,7 @@ fn reset_availability_tracks_active_edits() {
 fn edge_demosaic_is_a_detail_setting() {
     let (mut app, _) = app_in_develop();
     let w = app.develop.working_mut();
-    w.upgrade_process();
+    saved_in_v2_0(w);
     w.edge_demosaic = true;
     app.commit_edit();
     let ctx = Context::default();
@@ -41,7 +42,7 @@ fn edge_demosaic_is_a_detail_setting() {
 fn float_sharpen_resets_with_detail_only_and_supports_undo() {
     let (mut app, _) = app_in_develop();
     let w = app.develop.working_mut();
-    w.upgrade_process();
+    saved_in_v2_0(w);
     w.float_sharpen = true;
     app.commit_edit();
     let ctx = Context::default();

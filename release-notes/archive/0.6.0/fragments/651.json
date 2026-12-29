@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "id": "651",
+  "section": "Fixed",
+  "area": "Develop",
+  "surface": "app",
+  "platforms": [
+    "all"
+  ],
+  "summary": "In V2, Color noise reduction no longer leaves thin color fringes along sharp high-contrast edges."
+}

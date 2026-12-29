@@ -25,7 +25,7 @@ impl<'a> Prepared<'a> {
         index: Option<usize>,
         cancel: Option<&AtomicBool>,
     ) -> Option<Self> {
-        let denoise = ManualNr::prepare(working, raw, settings, pipeline.calib, None, cancel)?;
+        let denoise = blend_cache::global(working, raw, settings, pipeline.calib, cancel)?;
         let scene = scene_mapping::Mapping::prepare(
             working,
             raw,
@@ -114,9 +114,10 @@ pub(super) fn coverage(
     cancel: Option<&AtomicBool>,
 ) -> Option<RenderedMaskCoverage> {
     let head = demosaic::matching(renderer, working, raw, settings, cancel)?;
-    let working = head.as_ref();
+    let input = ai::manual_input(&head, settings, &renderer.calibration, cancel)?;
+    let working = input.as_ref();
     let denoise = if mask.coverage_needs_pixels() {
-        ManualNr::prepare(working, raw, settings, &renderer.calibration, None, cancel)?
+        blend_cache::global(working, raw, settings, &renderer.calibration, cancel)?
     } else {
         None
     };
@@ -241,7 +242,11 @@ pub(super) fn planes(
     let Some(head) = demosaic::matching(renderer, head, raw, settings, cancel) else {
         return Ok(None);
     };
-    let Some(prepared) = Prepared::new(&head, raw, settings, &pipeline, Some(index), cancel) else {
+    let Some(input) = ai::manual_input(&head, settings, &renderer.calibration, cancel) else {
+        return Ok(None);
+    };
+    let Some(prepared) = Prepared::new(&input, raw, settings, &pipeline, Some(index), cancel)
+    else {
         return Ok(None);
     };
     let mut original = convert.map(|_| RenderedImage {

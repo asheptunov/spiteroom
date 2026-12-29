@@ -4,15 +4,20 @@
 use super::{chroma::EdgeGuard, DenoiseApply, DenoisePlanes, SCALE};
 
 pub(super) struct Grid {
-    center: f32,
-    signed_dims: Option<(usize, usize)>,
+    pub(super) center: f32,
+    pub(super) signed_dims: Option<(usize, usize)>,
 }
 
 // A signed guide moves the last 6x6 block inward to keep it fully
 // inside the active image. The final interval can be 1 to 4 pixels long.
 // When two filtered entries represent the same center, clamp to the
 // first one so the interpolation stays continuous at that endpoint.
-fn axis(offset: usize, count: usize, center: f32, extent: Option<usize>) -> (usize, usize, f32) {
+pub(super) fn axis(
+    offset: usize,
+    count: usize,
+    center: f32,
+    extent: Option<usize>,
+) -> (usize, usize, f32) {
     let u = ((offset as f32 - center) / SCALE as f32).clamp(0., (count - 1) as f32);
     let lo = u as usize;
     if let Some(size) = extent {
@@ -30,6 +35,17 @@ fn axis(offset: usize, count: usize, center: f32, extent: Option<usize>) -> (usi
     (lo, (lo + 1).min(count - 1), u - lo as f32)
 }
 
+/// Reduce the color of a block of brightness `block` for a darker pixel.
+#[inline]
+fn shade(color: [f32; 2], pixel: f32, block: f32) -> [f32; 2] {
+    if block <= pixel {
+        return color;
+    }
+    let e2 = 2e-4_f32 * 2e-4;
+    let ratio = ((pixel * block + e2) / (block * block + e2)).min(1.);
+    color.map(|c| c * ratio)
+}
+
 impl DenoiseApply<'_> {
     pub(crate) fn align_xtrans(&mut self, box_head: bool, signed_dims: Option<(usize, usize)>) {
         // The guide block centered at +2.5 overlaps its neighbors. An
@@ -45,6 +61,11 @@ impl DenoiseApply<'_> {
 }
 
 impl EdgeGuard {
+    /// Position of a guide block's center from its first pixel.
+    pub(super) fn grid_center(&self) -> f32 {
+        self.xtrans_grid.as_ref().map_or(1.5, |g| g.center)
+    }
+
     pub(super) fn align_target(
         &self,
         p: &DenoisePlanes,
@@ -84,14 +105,9 @@ impl EdgeGuard {
         let mix = crate::render::smoothstep(limit, 4. * limit, energy);
         let taps = taps(grid.center, grid.signed_dims);
         let sample = |plane: &[f32]| taps.iter().map(|&(i, w)| w * plane[i]).sum::<f32>();
-        // Linear Cr and Cb rise with brightness even for a constant tint.
-        // Bring a brighter guide down to native Y without amplifying either
-        // component. Regularize the ratio near black with the absolute
-        // brightness tolerance from the edge guard.
-        let guide = sample(&p.y).max(0.);
-        let floor = 0.01_f32.powi(2);
-        let scale = ((l * guide + floor) / (guide * guide + floor)).min(1.);
-        std::array::from_fn(|i| original[i] + mix * (sample(chroma[i]) * scale - original[i]))
+        let color = [sample(chroma[0]), sample(chroma[1])];
+        let aligned = shade(color, luma.max(0.), sample(&p.y).max(0.));
+        std::array::from_fn(|i| original[i] + mix * (aligned[i] - original[i]))
     }
 }
 

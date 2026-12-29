@@ -173,7 +173,7 @@ pub fn rescan(catalog: &Catalog) -> Result<()> {
         println!("  recovered : asset {id}");
     }
     for id in &report.replaced {
-        println!("  missing   : asset {id} (a different photo now has its name)");
+        println!("  missing   : asset {id} (the file with its name is not the one imported)");
     }
     for drive in &report.offline {
         println!("  offline   : {}", drive.display());

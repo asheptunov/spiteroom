@@ -348,10 +348,10 @@ def rehearse(args):
     v2 = v2_dir / CATALOG
     shutil.copy2(catalog, v2)
     rpe(out, new, v2, "develop", "set", ids[0], "--upgrade-v2", "--exposure", "0.1")
-    check(schema_version(v2) == 9, "the first V2 save moves to format 9")
+    check(schema_version(v2) == 10, "the first V2 save moves to format 10")
     before_v2 = premigration_backups(v2)
     check(len(before_v2) == 1 and schema_version(before_v2[0]) == 8, "and backs up format 8 first")
-    old_refuses(out, old, v2, "format 9")
+    old_refuses(out, old, v2, "format 10")
 
     # Roll back: restore the pre-upgrade backup somewhere else and use 0.5.0.
     restored_dir = out / "restored"

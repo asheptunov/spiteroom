@@ -63,6 +63,8 @@ impl Plan {
 pub(in crate::render) struct Cache {
     pub(super) pyramid: Mutex<Option<Arc<Pyramid>>>,
     pub(in crate::render) blend: crate::render::blend_cache::Cache,
+    // Separate from the local mask endpoint, so a mask edit can use both.
+    pub(in crate::render) filtered: crate::render::blend_cache::Cache,
     // Native windows have no pyramid. Keep their correction with the
     // immutable camera buffer, separate from the guide shared across pans.
     pub(in crate::render) native_luma: crate::render::manual::luma_cache::Cache,
@@ -90,8 +92,10 @@ impl std::fmt::Debug for Cache {
 
 pub(super) struct Pyramid {
     pub(super) gains: [f32; 2],
+    pub(super) v2_0: bool,
     pub(super) color_variance: f32,
     pub(super) edge_variance: f32,
+    pub(super) reach: Option<denoise::Reach>,
     pub(super) target: Vec<Pixel>,
     pub(super) terminal: Option<Terminal>,
     pub(super) fine: Option<Vec<f32>>,
@@ -99,11 +103,14 @@ pub(super) struct Pyramid {
 
 impl Pyramid {
     fn matches(&self, plan: &Plan, gains: [f32; 2]) -> bool {
-        if self.gains != gains {
+        if self.gains != gains || self.v2_0 != plan.v2_0 {
             return false;
         }
         if plan.color == 0. {
             return true;
+        }
+        if plan.reach.is_some() || self.reach.is_some() {
+            return self.reach == plan.reach;
         }
         // Whole-radius edits rarely change levels during a drag. Keep their
         // cached result cheap on unrelated edits, even after switching history.
@@ -125,9 +132,11 @@ impl Pyramid {
 }
 
 impl Cache {
+    pub(in crate::render) const MAX_PYRAMID_PIXELS: usize = 2 * 1024 * 1024;
+
     pub(super) fn target(
         &self,
-        working: &WorkingImage,
+        (working, raw): (&WorkingImage, &DecodedRaw),
         plan: &Plan,
         gains: [f32; 2],
         store: bool,
@@ -139,7 +148,7 @@ impl Cache {
         // target for an unrelated mask. Concurrent renders own their Arc.
         // 32 MiB at worst, including the optional fine band.
         let pixels = working.cam.len();
-        let store = store && pixels <= 2 * 1024 * 1024;
+        let store = store && pixels <= Self::MAX_PYRAMID_PIXELS;
         let mut changing_radius = false;
         {
             let mut slot = self.pyramid.lock().unwrap_or_else(|e| e.into_inner());
@@ -164,6 +173,7 @@ impl Cache {
         };
         let target = Arc::new(build(
             working,
+            raw,
             plan,
             gains,
             store || tune,
@@ -205,6 +215,7 @@ mod tests {
         for ds in [3, 4] {
             let mut edit = DevelopSettings::default();
             edit.upgrade_process();
+            edit.smooth_halo_guard = false;
             edit.smooth_color_steps = false;
             assert!(Plan::new(&edit, ds)
                 .unwrap()
@@ -236,6 +247,7 @@ mod tests {
                 .unwrap();
             let edit = DevelopSettings {
                 process_version: ProcessVersion::V2,
+                v2_minor: crate::V2Minor::LATEST,
                 smooth_color_steps: true,
                 color_nr: 60.,
                 luma_nr: 80.,
@@ -252,6 +264,7 @@ mod tests {
                 let data = Arc::new(
                     build(
                         &head,
+                        &raw,
                         &cold.plan,
                         cold.data.gains,
                         true,
@@ -309,6 +322,7 @@ mod tests {
                 .unwrap();
             let mut edit = DevelopSettings {
                 process_version: ProcessVersion::V2,
+                v2_minor: crate::V2Minor::LATEST,
                 color_nr: 25.,
                 luma_nr: 80.,
                 luma_detail: 78.,

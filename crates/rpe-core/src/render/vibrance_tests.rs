@@ -2,6 +2,7 @@
 use super::tests::{synth_raw, XTRANS};
 use super::*;
 use crate::develop::{LocalAdjustments, MaskGeometry};
+use crate::test_support::{plain_v2, saved_in_v2_0};
 
 fn adjust(sat: f32, vib: f32, smooth: bool) -> ColorAdjust {
     ColorAdjust::from_sliders(
@@ -11,7 +12,7 @@ fn adjust(sat: f32, vib: f32, smooth: bool) -> ColorAdjust {
         [1.; 4],
         ProcessVersion::V2,
         smooth,
-        false,
+        None,
         &Calibration::default(),
     )
     .unwrap()
@@ -25,7 +26,7 @@ fn adjust_linear(sat: f32, vib: f32, smooth: bool) -> ColorAdjust {
         [1.; 4],
         ProcessVersion::V2,
         smooth,
-        true,
+        Some(color_adjust::Rule::V2_1),
         &Calibration::default(),
     )
     .unwrap()
@@ -113,7 +114,7 @@ fn widening_the_transition_keeps_slider_strength_ordered() {
 #[test]
 fn absent_flags_are_legacy_and_different_profiles_suspend_the_choice() {
     let mut edit = DevelopSettings::default();
-    edit.upgrade_process();
+    plain_v2(&mut edit);
     edit.vibrance = 50.;
     let mut mask = Mask::from_geometry(MaskGeometry::Rect {
         min: [0.; 2],
@@ -177,7 +178,7 @@ fn independent_mask_and_photo_choices_survive_preview_zoom_and_export() {
         raw.metadata.black_levels = vec![0.; n * n];
         raw.metadata.color_matrix = color::invert3(&color::SRGB_TO_XYZ_D65).unwrap();
         let mut edit = DevelopSettings::default();
-        edit.upgrade_process();
+        saved_in_v2_0(&mut edit);
         edit.sharpen.amount = 0.;
         edit.color_nr = 0.;
         edit.vibrance = 40.;
@@ -297,5 +298,14 @@ fn positive_vibrance_calms_red_pink_and_deep_shadow_neutrals() {
         let cool_muted = [0.38, 0.44, 0.54];
         let cool_ratio = lin_chroma(a.apply(cool_muted)) / lin_chroma(cool_muted);
         assert!(cool_ratio > 2.2, "smooth={smooth} cool_ratio={cool_ratio}");
+        // Bright lit near-neutral tones taper below midtones of matching saturation (#649).
+        let mid_pale = [0.42, 0.45, 0.49];
+        let bright_pale = [0.78, 0.81, 0.84];
+        let mid_ratio = lin_chroma(a.apply(mid_pale)) / lin_chroma(mid_pale);
+        let bright_ratio = lin_chroma(a.apply(bright_pale)) / lin_chroma(bright_pale);
+        assert!(
+            bright_ratio > 1.3 && bright_ratio < mid_ratio * 0.88,
+            "smooth={smooth} bright_ratio={bright_ratio} mid_ratio={mid_ratio}"
+        );
     }
 }

@@ -29,6 +29,7 @@ fn task(ui: &mut Ui, label: &str, progress: Option<(usize, usize)>, unit: &str) 
 }
 
 pub(crate) fn show(app: &mut RpeApp, ctx: &Context) {
+    crate::denoise_selection::warnings(app);
     let import = app.import_flow.importer.progress();
     let export = app.export_flow.exporter.is_busy();
     let mask = app.subject.status();
@@ -39,7 +40,8 @@ pub(crate) fn show(app: &mut RpeApp, ctx: &Context) {
     } else {
         DenoiseStatus::Off
     };
-    let ai = denoise_preview::running(&status);
+    let current = crate::ui_denoise_queue::current(app);
+    let ai = current.is_some() || denoise_preview::running(&status);
     let key = egui::Id::new("compact import progress");
     if import.is_none() {
         ctx.data_mut(|d| d.remove::<bool>(key));
@@ -79,7 +81,9 @@ pub(crate) fn show(app: &mut RpeApp, ctx: &Context) {
                             }
                         });
                     }
-                    if ai {
+                    if let Some((job, waiting)) = &current {
+                        crate::ui_denoise_queue::show(app, ui, job, *waiting);
+                    } else if ai {
                         ui.push_id("noise reduction", |ui| {
                             let downloading = matches!(status, DenoiseStatus::Downloading { .. });
                             ui.label(if downloading {
@@ -97,7 +101,7 @@ pub(crate) fn show(app: &mut RpeApp, ctx: &Context) {
                                 .clicked()
                             {
                                 queue_denoise(app, DenoiseAction::Cancel);
-                                app.develop.working_mut().ai_denoise.enabled = false;
+                                rpe_core::develop::set_ai_denoise(app.develop.working_mut(), false);
                                 app.stage_working(crate::DevelopAction::Auto);
                             }
                         });
@@ -186,7 +190,12 @@ pub(crate) fn show(app: &mut RpeApp, ctx: &Context) {
                             |phase| format!("Exporting — {phase}"),
                         );
                         ui.push_id("export", |ui| {
-                            task(ui, &label, app.export_flow.exporter.progress(), "%")
+                            task(ui, &label, app.export_flow.exporter.progress(), "%");
+                            if app.export_flow.exporter.can_cancel()
+                                && crate::tasks::cancel_button(ui, "Cancel export")
+                            {
+                                app.export_flow.exporter.cancel();
+                            }
                         });
                     }
                 });

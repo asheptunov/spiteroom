@@ -44,7 +44,7 @@ fn jpeg_matches_float_conversion_and_embeds_exact_profile_for_the_whole_batch() 
             ExportFormat::Jpeg { quality },
             Some(&profile),
             |_| {},
-            |_, _| Ok(plate.clone().unwrap()),
+            |_, _, _| Ok(plate.clone().unwrap()),
         )
         .unwrap();
         let full = RenderParams::full();

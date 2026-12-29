@@ -4,6 +4,7 @@ use crate::develop::{
     BrushStroke, LocalAdjustments, MaskGeometry, RangeChannel, RangeMask, StrokePoint,
 };
 use crate::render::tests::synth_raw;
+use crate::test_support::plain_v2;
 
 fn source() -> DecodedRaw {
     let mut raw = synth_raw(192, 128, 4095, [1.; 4], None, |x, y| {
@@ -17,7 +18,7 @@ fn source() -> DecodedRaw {
 }
 fn settings() -> DevelopSettings {
     let mut s = DevelopSettings::default();
-    s.upgrade_process();
+    plain_v2(&mut s);
     s.set_profile(Profile::Linear);
     assert!(s.set_working_space(LinearProPhoto));
     s.color_nr = 0.;
@@ -111,7 +112,7 @@ fn linear_chroma_uses_working_primaries_and_preserves_y() {
             [1.; 4],
             ProcessVersion::V2,
             false,
-            false,
+            None,
             &Calibration::default(),
         )
         .unwrap()
@@ -186,13 +187,15 @@ fn full_mask_matches_global_tone_color_dehaze_and_grade() {
         a.color_grade.global.hue = 300.;
         global.exposure = a.exposure;
         global.contrast = a.contrast;
-        global.highlights = a.highlights;
-        global.shadows = a.shadows;
+        // Since V2.2 these are 1.2 times as strong in a mask.
+        let tone = if adaptive { 1.2 } else { 1. };
+        global.highlights = a.highlights * tone;
+        global.shadows = a.shadows * tone;
         global.whites = a.whites;
         global.blacks = a.blacks;
         global.saturation = a.saturation;
         global.vibrance = a.vibrance;
-        global.dehaze = a.dehaze;
+        global.dehaze = a.dehaze * tone;
         global.color_grade = a.color_grade;
         local.masks.push(full(a));
         let reference = image(&cpu, &raw, &global);
@@ -468,8 +471,8 @@ fn masked_noise_and_recovery_share_the_global_wide_conversion() {
         ..Default::default()
     });
     for (h, s) in [(0., 0.), (-65., 55.)] {
-        global.highlights = h;
-        global.shadows = s;
+        global.highlights = h * 1.2;
+        global.shadows = s * 1.2;
         mask.adjustments.highlights = h;
         mask.adjustments.shadows = s;
         local.masks = vec![mask.clone()];
@@ -509,4 +512,35 @@ fn linear_exposure_has_no_white_face_jump_on_signed_ramps() {
             last = Some((y, encoded));
         }
     }
+}
+
+#[test]
+fn a_full_mask_looks_like_the_whole_photo_in_a_new_v2_edit() {
+    let raw = source();
+    let cpu = CpuRenderer::default();
+    let mut local = DevelopSettings::default();
+    local.upgrade_process();
+    let mut global = local.clone();
+    let a = LocalAdjustments {
+        highlights: -75.,
+        shadows: 59.,
+        vibrance: 43.,
+        dehaze: 47.,
+        ..Default::default()
+    };
+    global.highlights = a.highlights * 1.2;
+    global.shadows = a.shadows * 1.2;
+    global.vibrance = a.vibrance;
+    global.dehaze = a.dehaze * 1.2;
+    local.masks.push(full(a));
+    let peak = |local: &DevelopSettings| {
+        let (whole, masked) = (image(&cpu, &raw, &global), image(&cpu, &raw, local));
+        let pairs = whole.rgba.iter().zip(&masked.rgba);
+        pairs.map(|(a, b)| a.abs_diff(*b)).max().unwrap()
+    };
+    assert!(peak(&local) <= 6, "{}", peak(&local));
+    // The mask follows the photo, whatever its own saved choice is.
+    let same = image(&cpu, &raw, &local);
+    local.masks[0].adjustments.smooth_vibrance = true;
+    assert_eq!(same, image(&cpu, &raw, &local));
 }

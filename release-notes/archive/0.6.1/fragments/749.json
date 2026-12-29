@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "id": "749",
+  "section": "Fixed",
+  "area": "Develop",
+  "surface": "app",
+  "platforms": [
+    "all"
+  ],
+  "summary": "In new V2 edits, bright oranges and yellows keep their natural color with Camera tone and a creative look, instead of turning greenish or cream."
+}

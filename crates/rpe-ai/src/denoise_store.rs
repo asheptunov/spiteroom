@@ -27,7 +27,26 @@ pub fn models_dir_from(local: Option<OsString>, home: Option<OsString>, windows:
             .join("Library/Application Support/Spiteroom/models")
     }
 }
+// Bundled files are read-only. User downloads and the optional runtime
+// always stay in the per-user models directory.
+fn bundle_at(exe: &Path, mac: bool) -> Option<PathBuf> {
+    let parent = exe.parent()?;
+    if mac {
+        if !parent.ends_with("MacOS") {
+            return None;
+        }
+        Some(parent.parent()?.join("Resources"))
+    } else {
+        Some(parent.to_owned())
+    }
+}
+fn bundle() -> Option<PathBuf> {
+    bundle_at(&std::env::current_exe().ok()?, cfg!(target_os = "macos"))
+}
 pub fn present(dir: &Path) -> bool {
+    pair(dir) || bundle().is_some_and(|p| pair(&p))
+}
+fn pair(dir: &Path) -> bool {
     [GRAPH, WEIGHTS].iter().all(|s| fetch::is_fetched(s, dir))
 }
 pub fn download_bytes() -> u64 {
@@ -41,6 +60,9 @@ pub fn download_bytes() -> u64 {
 }
 pub fn stamp(dir: &Path) -> Vec<(u64, Option<std::time::SystemTime>)> {
     let mut paths: Vec<_> = [GRAPH, WEIGHTS].iter().map(|s| dir.join(s.name)).collect();
+    if let Some(p) = bundle() {
+        paths.extend([GRAPH, WEIGHTS].map(|s| p.join(s.name)));
+    }
     paths.extend(
         crate::rtx_store::FILES
             .iter()
@@ -57,6 +79,15 @@ pub fn stamp(dir: &Path) -> Vec<(u64, Option<std::time::SystemTime>)> {
         .collect()
 }
 pub fn verified(dir: &Path) -> Result<PathBuf, FetchError> {
+    verified_in(dir, bundle().as_deref())
+}
+fn verified_in(dir: &Path, bundled: Option<&Path>) -> Result<PathBuf, FetchError> {
+    verify_pair(dir).or_else(|error| match bundled.filter(|p| pair(p)) {
+        Some(p) => verify_pair(p),
+        None => Err(error),
+    })
+}
+fn verify_pair(dir: &Path) -> Result<PathBuf, FetchError> {
     fetch::verify_model(&WEIGHTS, dir)?;
     fetch::verify_model(&GRAPH, dir)
 }
@@ -64,6 +95,28 @@ pub fn verified(dir: &Path) -> Result<PathBuf, FetchError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn denoise_bundle_is_a_complete_verified_pair_separate_from_downloads() {
+        assert_eq!(
+            bundle_at(Path::new("app/rpe-gui.exe"), false),
+            Some("app".into())
+        );
+        assert_eq!(
+            bundle_at(Path::new("app/Contents/MacOS/rpe-gui"), true),
+            Some("app/Contents/Resources".into())
+        );
+        assert_eq!(bundle_at(Path::new("build/rpe-gui"), true), None);
+        let local = tempfile::tempdir().unwrap();
+        let install = tempfile::tempdir().unwrap();
+        std::fs::write(install.path().join(GRAPH.name), b"bad").unwrap();
+        std::fs::write(local.path().join(WEIGHTS.name), b"bad").unwrap();
+        assert!(!pair(install.path()));
+        assert!(verified_in(local.path(), Some(install.path())).is_err());
+        std::fs::write(install.path().join(WEIGHTS.name), b"bad").unwrap();
+        assert!(pair(install.path()));
+        assert!(verified_in(local.path(), Some(install.path())).is_err());
+        assert!(!local.path().join(GRAPH.name).exists());
+    }
     #[test]
     fn native_model_locations_match_each_platform_contract() {
         assert_eq!(

@@ -2,6 +2,9 @@
 
 use super::*;
 
+#[path = "classic_grid.rs"]
+pub(crate) mod classic_grid;
+
 impl RpeApp {
     pub(crate) fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
@@ -17,6 +20,7 @@ impl RpeApp {
             crate::ui_develop_sliders::denoise::settle(self, &ctx);
             crate::ui_import_overlay::drop_files(self, &ctx);
         }
+        crate::diagnostics::feedback::step_aside(self);
         let screen =
             gallery && (self.overlays.settings.is_some() || self.import_flow.overlay.is_some());
         let modal = self.catalog_flow.upgrade.is_some()
@@ -73,9 +77,7 @@ impl RpeApp {
             crate::ui_progress::show(self, &ctx);
         }
         self.update_toast_ui(&ctx);
-        self.support_flow
-            .panic_recovery
-            .ui(&ctx, &mut self.status, !screen);
+        self.support_flow.ui(&ctx, &mut self.status, !screen);
 
         if gallery {
             if !screen {
@@ -150,6 +152,7 @@ impl RpeApp {
             if action == Action::ToggleDebugOverlay {
                 self.debug_overlay = !self.debug_overlay;
             }
+            crate::diagnostics::feedback::shortcut(self, action);
             if action == Action::OpenImport {
                 self.open_import_overlay();
             }
@@ -173,8 +176,12 @@ impl RpeApp {
             }
         }
 
-        if self.session.module() == Module::Library && v2::enabled(ctx) {
-            v2_library::grid_keys::marks(self, ctx);
+        if self.session.module() == Module::Library {
+            if v2::enabled(ctx) {
+                v2_library::grid_keys::marks(self, ctx);
+            } else {
+                classic_grid::keys(self, ctx);
+            }
         }
 
         // Esc collapses a Library multi-selection back to the active photo.
@@ -293,6 +300,7 @@ impl RpeApp {
                 | Action::InterfaceSmaller
                 | Action::OpenImport
                 | Action::CheckForUpdates
+                | Action::SendFeedback
                 | Action::SelectAll
                 | Action::DeletePhotos
                 | Action::FocusTagField => {}

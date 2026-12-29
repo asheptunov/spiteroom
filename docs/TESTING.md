@@ -45,13 +45,9 @@ When an E2E genuinely doesn't fit, the PR body must say so: `no-e2e: <reason>`
 ## Enforcement (CI gates, required by branch protection)
 
 - **`fmt` + `clippy -D warnings`** — style/lint.
-- **`cargo test --workspace`** — all layers run (via `cargo-llvm-cov`).
-- **Diff coverage ≥ 80%** — changed lines must be covered (`diff-cover` against
-  the base branch). **Scope: the engine crates** (`rpe-core`, `rpe-catalog`);
-  the binary/UI crates (`rpe-cli`, `rpe-gui`) are excluded from line coverage and
-  instead verified by E2E tests, the headless GUI smoke test, the `egui_kittest`
-  interaction tests (in-tree, run with the workspace tests), and the enforced
-  manual repro. Forces tests to exist for new engine code.
+- **`cargo test --workspace`** — all layers run (uninstrumented by default;
+  on-demand `cargo-llvm-cov` + `diff-cover` is available via `--coverage` or
+  `RPE_FORCE_COVERAGE=1`). Per-crate test additions are enforced by `pr_gate.py`.
 - **PR gate** (`scripts/pr_gate.py`) —
   - required "How to verify / reproduce" section;
   - source changes in a crate must come with test changes **in that same
@@ -92,25 +88,26 @@ When an E2E genuinely doesn't fit, the PR body must say so: `no-e2e: <reason>`
 ## Running CI locally
 
 `scripts/ci-local.sh` reproduces the GitHub Actions jobs on your machine — for
-when Actions minutes are exhausted, or to catch platform-specific failures the
-Linux runner can't (see **Platforms** below). It mirrors the jobs in
+when hosted CI is unavailable, or to catch platform-specific failures that
+hosted CI can't (see **Platforms** below). It mirrors the jobs in
 `.github/workflows/{ci,pr-gate}.yml`; keep it in sync when those change.
 
 ```bash
 scripts/ci/bootstrap-tools.sh                         # install pinned local CI tools
-scripts/ci-local.sh --pr-body-file .git/pr-body.md    # every job (full CI parity)
-scripts/ci-local.sh --solo --pr-body-file .git/pr-body.md  # faster solo run on an idle PC (cap 8)
-scripts/ci-local.sh --coverage --pr-body-file .git/pr-body.md  # force coverage even without covered crate changes
+scripts/ci-local.sh gate arch fmt --base origin/main --pr-body-file .git/pr-body.md   # fast pre-push check (recommended when hosted CI is enabled)
+scripts/ci-local.sh --base origin/main --pr-body-file .git/pr-body.md                 # every job (full CI parity, fail-fast)
+scripts/ci-local.sh --keep-going --base origin/main --pr-body-file .git/pr-body.md    # run all jobs even after a failure
+scripts/ci-local.sh --solo --pr-body-file .git/pr-body.md                             # faster solo run on an idle PC (cap 8)
+scripts/ci-local.sh --coverage --pr-body-file .git/pr-body.md                         # opt-in LLVM coverage + diff-cover (>= 80%)
 scripts/ci-local.sh --fast --pr-body-file .git/pr-body.md
-scripts/ci-local.sh lint gate --pr-body-file .git/pr-body.md
 scripts/ci-local.sh --list
 ```
 
 Copy `.github/pull_request_template.md` to `.git/pr-body.md`, fill it in, and pass that same file to `--pr-body-file` before a PR exists. With a body file but no title, the gate uses the last commit subject; without a body file and without an open PR, the gate is BLOCKED.
 
-Iterate with `--fast` (or a single named job), then run the full set before pushing. Full mode (no job args) runs `lint`, `arch`, `test`, `parity`, `bench`, `transcripts`, `deny`, and `gate` — skipping the redundant `quick-test` job because `test` already executes the full workspace test suite, doc tests, and hermetic shell tests — and finishes with a per-job and per-step timing summary table. `ci-local.sh` verifies the RAW fixtures once per run for all selected fixture jobs (`test`, `parity`, `bench`) and skips repeating `cli_trycmd` in `transcripts` when `test` or `quick-test` already passed it in the same invocation. The fast preset is local-only: `lint`, `arch`, `quick-test`, `transcripts`, `deny`, and `gate`. `arch` enforces `arch-budget.toml` (see `docs/architecture-budgets.md`). `quick-test` runs ordinary `cargo test --workspace` without fixture fetching, `RPE_REQUIRE_SAMPLES`, or coverage. The fixture jobs (`test`, `parity`, `bench`) fetch the private RAW fixtures via an authenticated `gh`.
+When hosted CI is **ENABLED** (see `docs/ci-status.md`), iterate with targeted `cargo test -p <crate>`, run `scripts/ci-local.sh gate arch fmt --base origin/main --pr-body-file .git/pr-body.md` (plus `parity` for render/color changes, and `lint` for code that only compiles on Windows or macOS) before pushing, and let GitHub Actions run the full suite in parallel. `fmt` is the part of `lint` that compiles nothing; `lint` adds clippy. Full mode (no job args) runs cheap gates first (`gate`, `arch`, `lint`, `deny`, `test`, `parity`, `bench`, `transcripts`), **fails fast** on the first failing job (pass `--keep-going` to run remaining jobs), skips the redundant `quick-test` job because `test` already executes the full workspace test suite, doc tests, and hermetic shell tests, and finishes with a per-job and per-step timing summary table. `ci-local.sh` verifies the RAW fixtures once per run for all selected fixture jobs (`test`, `parity`, `bench`) and skips repeating `cli_trycmd` in `transcripts` when `test` or `quick-test` already passed it in the same invocation. The fast preset is local-only: `gate`, `arch`, `lint`, `deny`, `quick-test`, and `transcripts`. `arch` enforces `arch-budget.toml` (see `docs/architecture-budgets.md`). `quick-test` runs ordinary `cargo test --workspace` without fixture fetching, `RPE_REQUIRE_SAMPLES`, or coverage. The fixture jobs (`test`, `parity`, `bench`) fetch the RAW fixtures via `gh`.
 
-Run `scripts/ci/bootstrap-tools.sh` once to install Rust components plus the exact auxiliary versions in `scripts/ci/tool-versions.env`. Missing or wrong selected prerequisites are reported as BLOCKED with exit 3. Coverage collection in `test` is **diff-scoped**: whenever the diff against `--base` (default `origin/main`, including staged, unstaged, and untracked files) touches any covered crate's `.rs` files (every workspace crate except `rpe-cli` and `rpe-gui`) or the coverage harness itself (`scripts/ci/jobs/test.sh`, `scripts/ci/run_cov_tests.py`, `scripts/ci/tool-versions.env`, `rust-toolchain.toml`), `test` requires `cargo-llvm-cov` and `diff-cover`, writes reports to `${RPE_CI_ARTIFACT_DIR:-$repo_root}`, and enforces the 80% diff coverage gate. When only excluded crates (`rpe-cli`, `rpe-gui`) or non-Rust/docs/script files changed (or `RPE_DIFF_COVERAGE_REQUIRED=0`), `test` skips `-C instrument-coverage` and runs the full uninstrumented workspace test suite via `scripts/ci/run_cov_tests.py --no-coverage` (or plain `cargo test --workspace --no-fail-fast` when `RPE_COV_PARALLEL=0`) with `RPE_REQUIRE_SAMPLES=1`, `RPE_DENOISE_REQUIRE_MODEL=1`, and the parallel shell suites (pass `--coverage` or set `RPE_FORCE_COVERAGE=1` to collect coverage anyway). When coverage runs, `test` builds the workspace once with `cargo llvm-cov show-env` and runs instrumented test binaries via `scripts/ci/run_cov_tests.py` across parallel single-threaded worker processes (eliminating cross-core contention on Rust's atomic coverage counters; set `RPE_COV_PARALLEL=0` to fall back to sequential `cargo llvm-cov --workspace`), while the four hermetic shell test suites run in parallel. It verifies cached SCUNet denoise model hashes before falling back to compiling `install_denoise_model`, and runs `cargo test --workspace --doc` whenever doc-test blocks exist in `crates/*/src` (or `RPE_FORCE_DOCTESTS=1`). `parity` compiles and runs both `parity_samples` and `micro_samples` in a single invocation using the `ci-release` Cargo profile (`opt-level = 3`, `lto = false`, `codegen-units = 16`), and `[profile.bench]` uses the same fast-linking settings while shipped `[profile.release]` binaries keep thin LTO and `codegen-units = 1`.
+Run `scripts/ci/bootstrap-tools.sh` once to install Rust components plus the exact auxiliary versions in `scripts/ci/tool-versions.env`. Missing or wrong selected prerequisites are reported as BLOCKED with exit 3. By default, `test` runs the full **uninstrumented** workspace test suite via `scripts/ci/run_cov_tests.py --no-coverage` (or plain `cargo test --workspace --no-fail-fast` when `RPE_COV_PARALLEL=0`) with `RPE_REQUIRE_SAMPLES=1`, `RPE_DENOISE_REQUIRE_MODEL=1`, and the parallel shell suites. Pass `--coverage` (or set `RPE_FORCE_COVERAGE=1`) to opt into `cargo-llvm-cov` + `diff-cover` (≥ 80% on non-CLI/GUI crates), or set `RPE_DIFF_COVERAGE_REQUIRED=1` to run coverage only when covered crate `.rs` files changed against `--base`. When coverage runs, `test` writes reports to `${RPE_CI_ARTIFACT_DIR:-$repo_root}` and runs instrumented test binaries via `scripts/ci/run_cov_tests.py` across parallel single-threaded worker processes (eliminating cross-core contention on Rust's atomic coverage counters; set `RPE_COV_PARALLEL=0` to fall back to sequential `cargo llvm-cov --workspace`), while the four hermetic shell test suites run in parallel. It verifies cached SCUNet denoise model hashes before falling back to compiling `install_denoise_model`, and runs `cargo test --workspace --doc` whenever doc-test blocks exist in `crates/*/src` (or `RPE_FORCE_DOCTESTS=1`). `parity` compiles and runs both `parity_samples` and `micro_samples` in a single invocation using the `ci-release` Cargo profile (`opt-level = 3`, `lto = false`, `codegen-units = 16`), and `[profile.bench]` uses the same fast-linking settings while shipped `[profile.release]` binaries keep thin LTO and `codegen-units = 1`.
 
 Shared project commands live in `scripts/ci/jobs/` and common helpers live in `scripts/ci/lib.sh`. `scripts/ci-local.sh` owns job selection, PR metadata resolution, and aggregate summaries; GitHub workflows own runner provisioning, caches, fixture setup, event metadata, summaries, and artifact upload before invoking the same shared job scripts.
 
@@ -128,7 +125,12 @@ live as assets on a **private GitHub Release** (`test-fixtures` tag) and are
 fetched by `scripts/fetch-sample.sh`:
 
 - **CI** uses the built-in `GITHUB_TOKEN` (repo-scoped, no extra secrets).
-- **Locally** an authenticated `gh` fetches them.
+- **Locally** an authenticated `gh` fetches them. Files that another worktree of
+  the same clone already has are copied from there instead. The copy is checked
+  against the manifest, and `RPE_FIXTURE_REUSE=0` turns this off.
+- Downloads run eight at a time. A download that receives nothing for 20 seconds
+  is stopped, and each file gets three attempts. The header of
+  `scripts/fetch-sample.sh` lists the variables that change these limits.
 - Tests that need them are **gated on their presence** via
   `rpe_core::test_support::fixtures_or_skip`, so they skip cleanly if
   unavailable rather than failing spuriously. CI jobs that fetch fixtures set
@@ -137,19 +139,26 @@ fetched by `scripts/fetch-sample.sh`:
 - Every fixture is checksummed against `scripts/fixture-checksums.sha256`,
   whether it was just downloaded or was already cached from a previous run —
   a corrupt or partial file doesn't sit unnoticed. A mismatch is deleted and
-  re-fetched once; if it still doesn't verify, the script hard-errors (a
-  plain missing fixture stays a soft warning, unchanged from above). Updating
+  re-fetched once; if it still doesn't verify, the script hard-errors. A
+  plain missing fixture is a soft warning, unless `RPE_REQUIRE_SAMPLES` is set.
+  `ci-local.sh` and the hosted jobs set it for the fetch as well, so a file that
+  cannot be fetched fails the job before anything is compiled. Updating
   the `test-fixtures` release's assets requires regenerating the manifest in
   the **same PR** with `scripts/fetch-sample.sh --write-manifest` — see
   `samples/SOURCES.md`.
 
 ## Platforms
 
-CI currently runs on **Linux only** (mirrors the dev environment, unblocks us).
-The macOS/Windows matrix is tracked as a separate issue, important because the
-release targets are macOS/Windows. Until then, `scripts/ci-local.sh` on a Mac is
-the way to catch macOS-only failures (e.g. a `clippy` lint in a
-`#[cfg(target_os = "macos")]` branch the Linux runner never compiles).
+Hosted CI runs every job on **Linux**. `clippy` on macOS runs only when the
+workflow is started by hand, which a release requires before its tag, so a pull
+request does not show lint errors in `#[cfg(target_os = "macos")]` code. Tests
+don't run on macOS or Windows there, although those are the release targets. Run
+`scripts/ci-local.sh` on a Mac or a Windows machine to catch failures that only
+happen when the code runs on that platform.
+
+The hosted `test` job is split over two machines, shown as `test part 1/2` and
+`test part 2/2`. The required `test` check passes only if both do. To run one
+part yourself, set `RPE_TEST_PARTITION=1/2`; without it, every test runs.
 
 ## Offline Lightroom corpus scorers
 
@@ -165,6 +174,11 @@ the repo):
 | `scripts/score_persistent_halos.py` | Detect persistent edge overshoot on registered native flanks | [`scene-tone.md`](scene-tone.md) |
 | `scripts/score_lightroom_nr.py` | Measure 1:1 manual Luminance and Color NR against Lightroom exports | [`lightroom-nr.md`](lightroom-nr.md) |
 | `scripts/score_camera_looks.py` | Compare camera profiles/looks by color and lightness group against Lightroom | [`camera-looks.md`](camera-looks.md) |
+| `scripts/render_lightroom_cases.py` | Render Lightroom references for every slider with Photoshop (tests: `scripts/test_lightroom_cases.py`) | [`lightroom-corpus.md`](lightroom-corpus.md) |
+| `scripts/score_lightroom_cases.py` | Render V2 at the same settings and measure how closely each slider follows Lightroom | [`lightroom-corpus.md`](lightroom-corpus.md) |
+| `scripts/score_lr_asks.py` | Score every open Lightroom review ask on its private 1:1 crops (tests: `scripts/test_score_lr_asks.py`) | [`lightroom-corpus.md`](lightroom-corpus.md) |
+| `scripts/sensor_color.py` | Compare the color of a spot with the RAW samples, where Lightroom may be wrong too (tests: `scripts/test_sensor_color.py`) | [`lightroom-corpus.md`](lightroom-corpus.md) |
+| `scripts/locate_screenshot.py` | Find where a review screenshot and its marked spots lie in a full-size export | [`lightroom-corpus.md`](lightroom-corpus.md) |
 | `scripts/score_vibrance.py` | Measure signed Vibrance and Saturation response per color group | [`lightroom-corpus.md`](lightroom-corpus.md) |
 
 ## Stress and endurance runs

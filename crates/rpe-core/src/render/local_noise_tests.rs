@@ -1,6 +1,7 @@
 use super::tests::synth_raw;
 use super::*;
 use crate::develop::{MaskGeometry, RangeMask};
+use crate::test_support::plain_v2;
 
 fn chart(w: usize, h: usize) -> DecodedRaw {
     synth_raw(w, h, 4095, [1.; 4], None, |x, y| {
@@ -27,7 +28,7 @@ fn local_noise_skips_uncovered_native_head_but_keeps_other_adjustments() {
     for upgraded in [false, true] {
         let mut settings = DevelopSettings::default();
         if upgraded {
-            settings.upgrade_process();
+            plain_v2(&mut settings);
         }
         settings.masks = vec![rectangle(0.8, 1., 0.), rectangle(0., 0.25, 0.)];
         let params = viewport::params(&raw, &settings, window).unwrap();
@@ -86,7 +87,7 @@ fn local_noise_keeps_a_faint_feather_only_in_the_padding() {
     let raw = chart(384, 168);
     let cpu = CpuRenderer::default();
     let mut settings = DevelopSettings::default();
-    settings.upgrade_process();
+    plain_v2(&mut settings);
     let window = (96, 56, 64, 48);
     // The right edge falls exactly on the first visible column.
     let mut mask = rectangle(0., 0.25, 1.);
@@ -125,7 +126,7 @@ fn local_noise_resolves_range_early_only_for_cropped_previews() {
     let raw = chart(168, 144);
     let cpu = CpuRenderer::default();
     let mut settings = DevelopSettings::default();
-    settings.upgrade_process();
+    plain_v2(&mut settings);
     let mut params = RenderParams::for_max_dim(&raw, 56);
     let full = cpu
         .working_image_for_settings(&raw, &params, &settings, None)

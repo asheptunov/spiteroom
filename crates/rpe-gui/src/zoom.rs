@@ -67,6 +67,16 @@ impl PreviewZoom {
         !self.zoomed
     }
 
+    /// Whether part of the photo is out of view, so there is somewhere to
+    /// move to.
+    pub fn overflows(&self) -> bool {
+        self.zoomed
+            && self.frame.is_some_and(|frame| {
+                let size = self.rect_in(frame).size();
+                size.x > frame.viewport.width() || size.y > frame.viewport.height()
+            })
+    }
+
     /// The image point (normalized 0..=1 per axis) currently pinned to the
     /// viewport center. Shifts as the view pans; exposed so tests can assert a
     /// pan gesture moved the view.

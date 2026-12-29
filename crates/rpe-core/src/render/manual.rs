@@ -1,5 +1,6 @@
 //! Prepared manual noise reduction shared by display, export and range masks.
 use super::*;
+use crate::develop::uses_v2_0;
 use luma_candidate::dct;
 use std::sync::Arc;
 
@@ -44,15 +45,24 @@ pub(super) enum ManualNr<'a> {
         pass: denoise::DenoiseApply<'a>,
         luma: Option<Arc<Vec<f32>>>,
         wb: [f32; 2],
+        preserve_hue_clamp: bool,
     },
+    V2_0(v2_0::manual::Native<'a>),
     Preview(preview_nr::Filter),
     Blend(std::sync::Arc<Vec<[f32; 3]>>),
 }
 
+// V2.0 masks left out balance_xtrans_guide, limit_color_spread,
+// smooth_edge_support and smooth_halo_guard. A V2.0 preview reads none of them.
 fn local_settings(settings: &DevelopSettings, amount: f32) -> DevelopSettings {
     DevelopSettings {
+        v2_minor: settings.v2_minor,
         process_version: ProcessVersion::V2,
         smooth_color_steps: settings.smooth_color_steps,
+        balance_xtrans_guide: settings.balance_xtrans_guide,
+        limit_color_spread: settings.limit_color_spread,
+        smooth_edge_support: settings.smooth_edge_support,
+        smooth_halo_guard: settings.smooth_halo_guard,
         match_xtrans_preview: settings.match_xtrans_preview,
         color_nr: amount,
         luma_nr: amount,
@@ -112,9 +122,41 @@ pub(super) fn support(raw: &DecodedRaw, settings: &DevelopSettings, ds: usize) -
         } else {
             dct::SUPPORT
         }
+    } else if settings.color_nr > 0.
+        && settings.smooth_halo_guard
+        && settings.smooth_edge_support
+        && !uses_v2_0(settings)
+    {
+        // Reserve a border for the 3x3 binomial luminance guide (#683) and the
+        // pixels around thin lines (#715), so 1:1 cropped renders match
+        // whole-frame exports bit-for-bit at Luma 0.
+        denoise::REACH
     } else {
         0
     }
+}
+
+#[inline]
+fn binomial3_luma(head: &WorkingImage, wb: [f32; 2], x: usize, y: usize, sigma_y: f32) -> f32 {
+    let (w, h) = (head.width, head.height);
+    let y_at = |px: usize, py: usize| -> f32 {
+        let c = head.cam[py * w + px];
+        (c[0] * wb[0] + 2.0 * c[1] + c[2] * wb[1]) * 0.25
+    };
+    let l0 = y_at(x, y);
+    let xm = x.saturating_sub(1);
+    let xp = (x + 1).min(w - 1);
+    let ym = y.saturating_sub(1);
+    let yp = (y + 1).min(h - 1);
+    let avg = (4.0 * l0
+        + 2.0 * (y_at(xm, y) + y_at(xp, y) + y_at(x, ym) + y_at(x, yp))
+        + y_at(xm, ym)
+        + y_at(xp, ym)
+        + y_at(xm, yp)
+        + y_at(xp, yp))
+        * (1.0 / 16.0);
+    let lim = 2.0 * sigma_y;
+    avg.clamp(l0 - lim, l0 + lim)
 }
 
 impl<'a> ManualNr<'a> {
@@ -130,7 +172,9 @@ impl<'a> ManualNr<'a> {
         if is_cancelled(cancel) {
             return None;
         }
-        if settings.ai_denoise.requested() {
+        if settings.ai_denoise.requested()
+            && (local.is_some() || !ai::has_manual(settings) || head.ai_plate.is_some())
+        {
             return Some(None);
         }
         let Some(planes) = head.denoise.as_ref() else {
@@ -149,6 +193,12 @@ impl<'a> ManualNr<'a> {
                 .map(Self::Preview),
             );
         };
+        if uses_v2_0(settings) {
+            let native = v2_0::manual::Native::prepare;
+            return Some(Some(Self::V2_0(native(
+                head, planes, raw, settings, calib, local, cancel,
+            )?)));
+        }
         let color = local.unwrap_or(settings.color_nr);
         let luma = local.unwrap_or(settings.luma_nr);
         let wb = planes.neutral_gains();
@@ -188,7 +238,7 @@ impl<'a> ManualNr<'a> {
                 {
                     let (box_head, signed_dims) = match head.demosaic {
                         demosaic::Head::Cached { edge, sampling, .. } => (
-                            !edge,
+                            edge.is_none(),
                             (sampling != demosaic::GuideSampling::Legacy).then_some(head.full_dims),
                         ),
                         demosaic::Head::Probe => (false, None),
@@ -203,45 +253,84 @@ impl<'a> ManualNr<'a> {
                     if settings.signed_luminance {
                         pass.blend_signed_color(dct::blend_weight(controls.amount));
                     }
-                    Some(luma_cache::correction(
-                        head,
-                        wb,
-                        controls,
-                        dct::Spectrum::new(head, raw, settings.process_version),
-                        local.is_none(),
-                        cancel,
-                    )?)
+                    let spectrum = dct::Spectrum::new(head, raw, settings.process_version);
+                    let key = luma_cache::Key::new(wb, controls, spectrum, settings.v2_minor);
+                    let noise = Some(planes.noise_model());
+                    let global = local.is_none();
+                    Some(luma_cache::cached(head, key, global, cancel, |y, at| {
+                        dct::correction(y, head.width, at, controls, spectrum, noise, cancel)
+                    })?)
                 } else {
                     None
                 };
                 (pass, delta)
             }
         };
-        Some(Some(Self::Native { pass, luma, wb }))
+        let preserve_hue_clamp = settings.process_version == ProcessVersion::V2
+            && settings.smooth_halo_guard
+            && settings.smooth_edge_support;
+        Some(Some(Self::Native {
+            pass,
+            luma,
+            wb,
+            preserve_hue_clamp,
+        }))
     }
 
     #[inline]
     pub(super) fn pixel(&self, head: &WorkingImage, x: usize, y: usize) -> [f32; 3] {
         let index = y * head.width + x;
-        let (pass, luma, wb) = match self {
+        let (pass, luma, wb, preserve_hue_clamp) = match self {
             Self::Blend(values) => return values[index],
             Self::Preview(filter) => return filter.pixel(index, head.cam[index]),
-            Self::Native { pass, luma, wb } => (pass, luma, wb),
+            Self::V2_0(native) => return native.pixel(head, x, y),
+            Self::Native {
+                pass,
+                luma,
+                wb,
+                preserve_hue_clamp,
+            } => (pass, luma, wb, *preserve_hue_clamp),
         };
-        let p = pass.apply_relative(
-            head.origin.0 as usize + x,
-            head.origin.1 as usize + y,
-            head.cam[index],
-        );
+        let p = if preserve_hue_clamp {
+            let sig = head.denoise.as_ref().map_or(0.0, |pl| {
+                let c = head.cam[index];
+                let l = (c[0] * wb[0] + 2.0 * c[1] + c[2] * wb[1]) * 0.25;
+                pl.noise_model().sigma(l)
+            });
+            let y_g = binomial3_luma(head, *wb, x, y, sig);
+            pass.apply_relative_guided(
+                head.origin.0 as usize + x,
+                head.origin.1 as usize + y,
+                head.cam[index],
+                y_g,
+                denoise::Surroundings {
+                    cam: &head.cam,
+                    width: head.width,
+                    at: (x, y),
+                },
+            )
+        } else {
+            pass.apply_relative(
+                head.origin.0 as usize + x,
+                head.origin.1 as usize + y,
+                head.cam[index],
+            )
+        };
         let Some(delta) = luma else {
             return p;
         };
         let d = delta[index];
-        [
-            (p[0] - d / wb[0]).max(0.),
-            (p[1] - d).max(0.),
-            (p[2] - d / wb[1]).max(0.),
-        ]
+        let rgb = [p[0] - d / wb[0], p[1] - d, p[2] - d / wb[1]];
+        if preserve_hue_clamp {
+            let sig = head.denoise.as_ref().map_or(0.0, |pl| {
+                let l = (rgb[0] * wb[0] + 2.0 * rgb[1] + rgb[2] * wb[1]) * 0.25;
+                pl.noise_model().sigma(l)
+            });
+            let y_g = binomial3_luma(head, *wb, x, y, sig) - d;
+            denoise::project_nonneg_guided(rgb, *wb, y_g)
+        } else {
+            rgb.map(|v| v.max(0.))
+        }
     }
 }
 
@@ -289,6 +378,7 @@ mod tests {
         let params = RenderParams::full();
         let standard = DevelopSettings {
             process_version: ProcessVersion::V2,
+            v2_minor: crate::V2Minor::LATEST,
             luma_nr: 80.,
             ..Default::default()
         };
@@ -333,12 +423,56 @@ mod tests {
                         (0, 0),
                         Luminance::new(edit, local),
                         model,
+                        head.denoise.as_ref().map(|p| p.noise_model()),
                         None,
                     )
                     .unwrap()
                 };
                 assert!(*actual == expected(correct));
                 assert!(*actual != expected(wrong));
+            }
+        }
+    }
+
+    #[test]
+    fn color_only_v2_crop_matches_full_frame_with_binomial_guide() {
+        let raw = synth_raw(72, 60, 4095, [1.8, 1.0, 1.5, 1.0], None, |x, y| {
+            let v = match (2 * x + y) % 41 {
+                0..=5 => 3700, // thin lines, which look at the pixels around them
+                _ if x + y >= 66 => 2800,
+                _ => 700,
+            };
+            (v + ((x * 37 + y * 53) % 190)) as u16
+        });
+        let cpu = CpuRenderer::default();
+        let mut settings = DevelopSettings {
+            color_nr: 60.,
+            luma_nr: 0.,
+            ..Default::default()
+        };
+        settings.upgrade_process();
+        assert!(support(&raw, &settings, 1) >= denoise::REACH);
+        let full = cpu.render(&raw, &settings, &RenderParams::full()).unwrap();
+        let rect = (13usize, 17usize, 31usize, 29usize);
+        let crop = cpu
+            .render(
+                &raw,
+                &settings,
+                &RenderParams {
+                    downsample: 1,
+                    region: Some(rect),
+                },
+            )
+            .unwrap();
+        for y in 0..rect.3 {
+            for x in 0..rect.2 {
+                let fi = ((rect.1 + y) * full.image.width + (rect.0 + x)) * 4;
+                let ci = (y * crop.image.width + x) * 4;
+                assert_eq!(
+                    &full.image.rgba[fi..fi + 4],
+                    &crop.image.rgba[ci..ci + 4],
+                    "Luma=0 Color=60 crop mismatch at ({x},{y})"
+                );
             }
         }
     }

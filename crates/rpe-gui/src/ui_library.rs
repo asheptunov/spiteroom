@@ -6,6 +6,8 @@
 
 use super::*;
 
+use crate::offscreen_cells::{OffscreenCells, GRID_CELL};
+
 #[path = "ui_history_menu.rs"]
 mod history;
 use history::history_menu;
@@ -36,6 +38,10 @@ impl RpeApp {
                         .on_hover_text(&self.status);
                 });
             });
+            crate::denoise_selection::warnings(self);
+            if let Some((job, waiting)) = crate::ui_denoise_queue::current(self) {
+                ui.horizontal(|ui| crate::ui_denoise_queue::show(self, ui, &job, waiting));
+            }
         });
     }
 
@@ -141,6 +147,9 @@ impl RpeApp {
             // undid `visible_assets_ordered`'s no-clone design (#392).
             drop(visible);
             let order = dedup_section_order(&sections);
+            let cells = OffscreenCells::begin(ctx, "grid", GRID_CELL);
+            let Ok(mut cells) = cells.lock() else { return };
+            let mut layout = crate::app_driver::classic_grid::Layout::begin(ui);
             egui::ScrollArea::vertical().show(ui, |ui| {
                 for (key, ids) in &sections {
                     let collapsed = self.browse.is_collapsed(key);
@@ -172,9 +181,18 @@ impl RpeApp {
                     // are unaffected either way (#8 follow-up).
                     if !collapsed {
                         ui.horizontal_wrapped(|ui| {
-                            for id in ids {
+                            layout.section();
+                            for (index, id) in ids.iter().enumerate() {
+                                // A move's target is drawn however far off it is.
+                                if layout.want != Some(*id) && cells.skip(ui, ids, index) {
+                                    layout.cell(ui, *id);
+                                    continue;
+                                }
                                 let selected = self.session.is_selected(*id);
-                                if let Some(click) = self.thumb_cell(ui, *id, selected) {
+                                let (click, drawn) = self.thumb_cell(ui, *id, selected);
+                                cells.drew(*id, drawn);
+                                layout.cell(ui, *id);
+                                if let Some(click) = click {
                                     self.on_thumb_click(
                                         ui,
                                         *id,
@@ -190,6 +208,7 @@ impl RpeApp {
                     }
                 }
             });
+            layout.save(ctx);
         });
     }
 }
@@ -228,6 +247,9 @@ impl RpeApp {
                 self.open_export_dialog();
                 ui.close();
             }
+            if crate::denoise_selection::button(self, ui) {
+                ui.close();
+            }
             history_menu(self, ui);
             if !v2::enabled(ui.ctx()) {
                 let can_delete = self.session.module() == Module::Library
@@ -248,6 +270,7 @@ impl RpeApp {
                 }
             } else {
                 ui.separator();
+                crate::diagnostics::feedback::menu_item(self, ui);
                 if ui.button("Settings").clicked() {
                     self.open_settings_overlay();
                     if let Some(o) = &mut self.overlays.settings {
@@ -290,14 +313,7 @@ impl RpeApp {
                 ui.close();
             }
             ui.separator();
-            if ui
-                .button("Export Diagnostic Bundle…")
-                .on_hover_text("Review and save privacy-redacted support diagnostics")
-                .clicked()
-            {
-                self.open_diagnostics_overlay();
-                ui.close();
-            }
+            crate::diagnostics::feedback::classic_menu_items(self, ui);
             if ui.button("Manage Tags…").clicked() {
                 self.open_manage_tags_overlay();
                 ui.close();
@@ -331,7 +347,8 @@ impl RpeApp {
                 cancelable: true,
             });
         }
-        if self.export_flow.exporter.is_busy() {
+        let export_task = self.export_flow.exporter.is_busy().then_some(active.len());
+        if export_task.is_some() {
             // Determinate, phase-labelled progress (#60): e.g.
             // "Exporting — Rendering" with the bar at that phase's
             // weight. Falls back to a bare "Exporting" spinner until
@@ -343,7 +360,7 @@ impl RpeApp {
             active.push(TaskStatus {
                 label,
                 progress: self.export_flow.exporter.progress(),
-                cancelable: false,
+                cancelable: self.export_flow.exporter.can_cancel(),
             });
         }
         let copy = &self.overlays.copy;
@@ -368,6 +385,7 @@ impl RpeApp {
         }
         match tasks::tasks_ui(ui, &active) {
             task @ Some(_) if task == import_task => self.import_flow.importer.cancel(),
+            task @ Some(_) if task == export_task => self.export_flow.exporter.cancel(),
             task @ Some(_) if task == copy_task => self.overlays.copy.cancel(),
             task @ Some(_) if task == rename_task => self.overlays.rename.cancel(),
             _ => {}

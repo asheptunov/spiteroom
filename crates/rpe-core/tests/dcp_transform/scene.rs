@@ -57,6 +57,8 @@ fn camera_renderer(
     let mut s = DevelopSettings::default();
     s.upgrade_process();
     s.set_profile(Profile::Dcp(id));
+    // V2.1 replaces the display curve that these tests describe.
+    s.v2_minor = rpe_core::V2Minor::V2_0;
     s.dcp_camera_tone = true;
     s.exposure = 2. - cpu.calibration.base_exposure_ev;
     s.sharpen.amount = 0.;
@@ -220,3 +222,6 @@ mod camera_boundary;
 
 #[path = "mask_exposure.rs"]
 mod mask_exposure;
+
+#[path = "scene_tone.rs"]
+mod scene_tone;

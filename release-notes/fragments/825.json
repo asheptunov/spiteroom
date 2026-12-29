@@ -1,0 +1,9 @@
+{
+  "schema_version": 1,
+  "id": "825",
+  "section": "Changed",
+  "area": "Performance",
+  "surface": "app",
+  "platforms": ["all"],
+  "summary": "In Develop, V2 previews update more often as you drag sliders and show fine detail sooner when you release them."
+}

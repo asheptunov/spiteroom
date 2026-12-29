@@ -3,25 +3,56 @@
 //! lightness shifts caused by gamma-space luma interpolation, while keeping
 //! channel ordering, exact gray at Saturation -100, and smooth gamut-safe
 //! roll-off near full saturation and warm skin hues.
+use super::vibrance_table::VibranceTable;
 use crate::color;
+use crate::develop::{DevelopSettings, ProcessVersion, V2Minor};
 use crate::render::smoothstep;
+use std::sync::Arc;
 
+/// How an edit applies Saturation and Vibrance in linear light.
 #[derive(Clone, Copy, PartialEq)]
+pub(super) enum Rule {
+    /// Vibrance raises chroma at the same luminance.
+    V2_1,
+    /// Vibrance follows [`VibranceTable`].
+    V2_2,
+}
+
+impl Rule {
+    /// `None` for edits that still adjust gamma-encoded color.
+    pub(super) fn new(edit: &DevelopSettings) -> Option<Self> {
+        (edit.process_version == ProcessVersion::V2 && edit.linear_color_adjust).then_some(
+            match edit.v2_minor {
+                V2Minor::V2_0 | V2Minor::V2_1 => Self::V2_1,
+                V2Minor::V2_2 => Self::V2_2,
+            },
+        )
+    }
+}
+
+#[derive(Clone, PartialEq)]
 pub(super) struct LinearColor {
     sat_factor: f32,
+    /// Zero where the table applies Vibrance.
     vibrance: f32,
     smooth: bool,
+    table: Option<Arc<VibranceTable>>,
 }
 
 impl LinearColor {
-    pub(super) fn new(saturation: f32, vibrance: f32, smooth: bool) -> Option<Self> {
+    pub(super) fn new(rule: Rule, saturation: f32, vibrance: f32, smooth: bool) -> Option<Self> {
         if saturation == 0.0 && vibrance == 0.0 {
             return None;
         }
+        let (vibrance, table) = match rule {
+            Rule::V2_1 => (vibrance, None),
+            Rule::V2_2 => (0., VibranceTable::new(vibrance)),
+        };
         Some(Self {
             sat_factor: (1.0 + saturation / 100.0).max(0.0),
             vibrance,
             smooth,
+            table,
         })
     }
 
@@ -81,12 +112,15 @@ impl LinearColor {
             let d = 1.0 - rest;
             let v = self.vibrance / 100.0;
             // Calm deep linear shadows so faint sensor/fur casts do not explode
-            // into red/pink blotches at high positive Vibrance (#631).
+            // into red/pink blotches at high positive Vibrance (#631), and
+            // taper bright lit tones so high-ISO fur highlights stay natural (#649).
             let shadow_w = 0.22 + 0.78 * smoothstep(0.0, 0.06, y);
+            let hi_w = 1.0 - 0.30 * smoothstep(0.20, 0.75, y);
+            let luma_w = shadow_w * hi_w;
             let p = if self.smooth {
-                1.0 + (0.40 * v + 2.35 * v * v) * (1.0 - 0.72 * warm) * shadow_w
+                1.0 + (0.40 * v + 2.35 * v * v) * (1.0 - 0.72 * warm) * luma_w
             } else {
-                1.0 + (0.45 * v + 2.25 * v * v) * (1.0 - 0.65 * warm) * shadow_w
+                1.0 + (0.45 * v + 2.25 * v * v) * (1.0 - 0.65 * warm) * luma_w
             };
             if d > 1e-5 {
                 (1.0 - rest.powf(p)) / d
@@ -112,6 +146,10 @@ impl LinearColor {
         if f == 0.0 {
             return [color::srgb_gamma(y.clamp(0.0, 1.0)); 3];
         }
-        lin.map(|c| color::srgb_gamma((y + (c - y) * f).clamp(0.0, 1.0)))
+        let mut lin = lin.map(|c| (y + (c - y) * f).clamp(0.0, 1.0));
+        if let Some(table) = &self.table {
+            lin = table.apply(lin);
+        }
+        lin.map(color::srgb_gamma)
     }
 }

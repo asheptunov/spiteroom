@@ -1,10 +1,11 @@
 //! Refusing renames that would collide or separate a photo from its sidecar.
 use super::{Batch, Holder};
 use crate::{
-    file_ops::folded,
+    file_ops::{folded, same_file},
     rename::{
         problem::{name, Problem},
         rows::Rows,
+        settle::may_alias,
         sidecar::stem,
     },
     AssetId,
@@ -123,7 +124,7 @@ impl Batch {
         let existing = folders.sidecars(&item.dir, &item.new);
         if let Some(taken) = existing
             .all()
-            .find(|name| !leaving.contains(&item.dir.join(name)))
+            .find(|name| !leaves(leaving, &item.dir.join(name)))
         {
             return Some(Problem::SidecarTaken(taken.clone()));
         }
@@ -179,6 +180,17 @@ impl Batch {
             .any(|asset| !moving.contains(&asset))
             .then(|| Problem::CatalogConflict(item.new.clone()))
     }
+}
+
+/// Whether a file moves away in this batch. macOS finds it under other Unicode
+/// forms of its name too, so a different spelling can be the same file.
+fn leaves(leaving: &HashSet<PathBuf>, path: &Path) -> bool {
+    leaving.contains(path)
+        || leaving.iter().any(|from| {
+            from.parent() == path.parent()
+                && may_alias(from, path)
+                && same_file(from, path).unwrap_or(false)
+        })
 }
 
 /// Folder and folded filename.

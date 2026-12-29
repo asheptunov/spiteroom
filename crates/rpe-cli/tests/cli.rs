@@ -210,6 +210,8 @@ fn develop_v2_requires_consent_and_round_trips_detail_settings() {
             "--upgrade-v2",
             "--adaptive-tone",
             "true",
+            "--reduce-highlight-casts",
+            "false",
             "--recover-fine-detail",
             "true",
             "--smooth-vibrance",
@@ -231,7 +233,7 @@ fn develop_v2_requires_consent_and_round_trips_detail_settings() {
         .success();
     let mut expected = DevelopSettings::default();
     expected.upgrade_process();
-    expected.set_adaptive_tone(true);
+    assert!(expected.set_fixed_recovery(false));
     assert!(settings().uses_local_tone());
     assert_eq!(
         settings().adaptive_tone_version,

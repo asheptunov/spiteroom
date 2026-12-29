@@ -1,0 +1,9 @@
+{
+  "schema_version": 1,
+  "id": "748-728",
+  "section": "Added",
+  "area": "Develop",
+  "surface": "app",
+  "platforms": ["all"],
+  "summary": "On photos not yet switched to V2, Develop invites you to try V2 image processing and asks you to confirm before anything changes."
+}

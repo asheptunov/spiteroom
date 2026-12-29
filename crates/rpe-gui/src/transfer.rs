@@ -1,6 +1,7 @@
 //! A session-local clipboard for the active version. Never write to the system clipboard.
 use super::*;
 use egui::{Context, Id, Ui};
+use rpe_core::develop::{keep_v2_options, offers_v2_switch, uses_v2_0};
 use std::sync::Arc;
 #[derive(Clone)]
 struct Recipe {
@@ -23,7 +24,7 @@ macro_rules! groups {
  debug_assert_eq!(bit,1<<LABELS.len());
  }
  fn changed(&self)->u32{
- let defaults=DevelopSettings::default();
+ let defaults=rpe_core::develop::reset_defaults(&self.source);
  let mut flags=0;let mut bit=1;
  $(if false $(|| self.source.$field!=defaults.$field)+ {flags|=bit;}bit<<=1;)+
  debug_assert_eq!(bit,1<<LABELS.len());
@@ -36,38 +37,21 @@ groups! {"Profile"=>[profile,creative_look,dcp_camera_tone,dcp_highlights,dcp_ca
 impl Recipe {
     fn apply(&self, to: &mut DevelopSettings) {
         // A paste never upgrades a process or plants hidden tuning in V1.
-        let edge = to.edge_demosaic;
-        let original = (
-            to.luma_detail,
-            to.luma_contrast,
-            to.color_detail,
-            to.color_smoothness,
-            to.adaptive_tone,
-            to.adaptive_tone_version,
-            to.spatial_dehaze,
-            to.scene_haze,
-            to.scene_dehaze,
-            to.float_sharpen,
-            to.smooth_vibrance,
-        );
+        let before = to.clone();
         self.apply_fields(to);
-        let enabled = std::mem::replace(&mut to.edge_demosaic, edge);
+        let edge = std::mem::replace(&mut to.edge_demosaic, before.edge_demosaic);
         if to.process_version != self.source.process_version {
-            (
-                to.luma_detail,
-                to.luma_contrast,
-                to.color_detail,
-                to.color_smoothness,
-                to.adaptive_tone,
-                to.adaptive_tone_version,
-                to.spatial_dehaze,
-                to.scene_haze,
-                to.scene_dehaze,
-                to.float_sharpen,
-                to.smooth_vibrance,
-            ) = original;
+            to.luma_detail = before.luma_detail;
+            to.luma_contrast = before.luma_contrast;
+            to.color_detail = before.color_detail;
+            to.color_smoothness = before.color_smoothness;
+        }
+        if to.process_version == self.source.process_version
+            && uses_v2_0(to) == uses_v2_0(&self.source)
+        {
+            to.set_edge_demosaic(edge);
         } else {
-            to.set_edge_demosaic(enabled);
+            keep_v2_options(to, &before);
         }
         let selected = |name: &str| {
             LABELS
@@ -100,6 +84,14 @@ impl Recipe {
                     m.adjustments.blend_noise = false;
                     m.adjustments.noise = 0.;
                 }
+            }
+        }
+        if selected("AI noise reduction") && uses_v2_0(to) {
+            // V2.0 only has the earlier Denoise blend, which leaves the manual
+            // sliders alone.
+            let prior = to.ai_denoise.prior_manual.take();
+            if let Some([luma, color]) = prior.filter(|_| selected("Manual noise reduction")) {
+                (to.luma_nr, to.color_nr) = (luma, color);
             }
         }
         if selected("Masks and local edits")
@@ -261,6 +253,20 @@ fn group(label: &str) -> &'static str {
     }
 }
 
+/// The switches that this edit still has. The others are part of its version.
+fn offered(source: &DevelopSettings) -> u32 {
+    let hidden = |label: &str| match label {
+        "Adaptive tone" => !offers_v2_switch(source, source.adaptive_tone),
+        "Recover fine detail" => !offers_v2_switch(source, source.edge_demosaic),
+        _ => false,
+    };
+    LABELS
+        .iter()
+        .enumerate()
+        .filter(|(_, label)| !hidden(label))
+        .fold(0, |bits, (i, _)| bits | (1 << i))
+}
+
 fn group_bits(title: &str) -> u32 {
     LABELS
         .iter()
@@ -280,8 +286,8 @@ fn toggle_group(ui: &mut Ui, selected: &mut u32, bits: u32, label: &str) {
     }
 }
 
-fn copy_section(ui: &mut Ui, title: &str, selected: &mut u32) {
-    let bits = group_bits(title);
+fn copy_section(ui: &mut Ui, title: &str, offered: u32, selected: &mut u32) {
+    let bits = group_bits(title) & offered;
     let before = *selected;
     let mut header = before;
     v2::section_action(
@@ -319,6 +325,7 @@ pub(crate) fn dialog(ctx: &Context) {
     let Some(mut r) = ctx.data(|d| d.get_temp::<Recipe>(draft())) else {
         return;
     };
+    let offered = offered(&r.source);
     let mut cancel = false;
     let mut copy = false;
     let modal = egui::Modal::new(draft()).show(ctx, |ui| {
@@ -337,15 +344,10 @@ pub(crate) fn dialog(ctx: &Context) {
             .max_height((ctx.content_rect().height() - 260.).clamp(85., 480.))
             .show(ui, |ui| {
                 for &title in SECTIONS {
-                    copy_section(ui, title, &mut r.selected);
+                    copy_section(ui, title, offered, &mut r.selected);
                 }
             });
-        toggle_group(
-            ui,
-            &mut r.selected,
-            (1 << LABELS.len()) - 1,
-            "Select all edits",
-        );
+        toggle_group(ui, &mut r.selected, offered, "Select all edits");
         ui.horizontal(|ui| {
             cancel |= ui.button("Cancel").clicked();
             copy = ui

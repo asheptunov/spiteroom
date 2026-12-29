@@ -56,7 +56,7 @@ fn opening_preserves_writer_and_writes_are_atomic() -> Result<()> {
 
 #[test]
 fn baseline_is_explicit() {
-    for (schema, minimum) in [BASELINE, PROCESS_BASELINE] {
+    for (schema, minimum) in [BASELINE, V2_BASELINE, V2_2_BASELINE] {
         if let Some(v) = minimum {
             assert!(valid_version(v));
             let parts = |s: &str| {
@@ -67,7 +67,7 @@ fn baseline_is_explicit() {
             assert!(parts(v) > parts("0.5.0") && parts(v) <= parts(VERSION));
         } else {
             assert_eq!(
-                VERSION, "0.5.0",
+                VERSION, "0.6.1",
                 "record the first release with schema {schema}"
             );
         }

@@ -1,10 +1,12 @@
 //! A photo-scoped inference job; ordinary rendering never waits for native inference.
 pub(crate) use crate::denoise_gate::DenoiseGate;
 use crate::denoise_preview::{DenoiseFailure, DenoiseStatus};
+use crate::denoise_recent::{Finished, Recent, Source};
+use crate::denoise_reuse::Input;
 use rpe_ai::denoise_store;
 use rpe_core::{denoise_color::DenoiseColor, AiPlate, ImageMetadata, WorkingImage};
 use std::{
-    path::{Path, PathBuf},
+    path::PathBuf,
     sync::{
         atomic::{AtomicBool, Ordering},
         mpsc::{self, Receiver},
@@ -26,9 +28,9 @@ struct Job {
     cancel: Arc<AtomicBool>,
     obsolete: bool,
 }
-struct Permit(Arc<DenoiseGate>);
+pub(crate) struct Permit(Arc<DenoiseGate>);
 impl Permit {
-    fn try_acquire(gate: &Arc<DenoiseGate>) -> Option<Self> {
+    pub(crate) fn try_acquire(gate: &Arc<DenoiseGate>) -> Option<Self> {
         gate.compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
             .ok()
             .map(|_| Self(gate.clone()))
@@ -46,51 +48,29 @@ impl Drop for Job {
     }
 }
 
-const MAX_PIXELS: usize = 128_000_000;
+pub(crate) const MAX_PIXELS: usize = 128_000_000;
 
-/// Runs on the serial export thread. Wait for any active preview or download,
-/// then reuse its verified session. Never download or borrow a preview plate.
-pub(super) fn export_plate(
-    gate: &Arc<DenoiseGate>,
-    dir: &Path,
-    head: &WorkingImage,
-    metadata: &ImageMetadata,
-) -> Result<AiPlate, String> {
-    let dims = (head.width, head.height);
-    if dims.0.saturating_mul(dims.1) > MAX_PIXELS {
-        return Err("This photo is too large for AI denoise.".into());
-    }
-    let _permit = loop {
-        if let Some(permit) = Permit::try_acquire(gate) {
-            break permit;
-        }
-        thread::sleep(std::time::Duration::from_millis(50));
-    };
-    run_job(
-        dir,
-        None,
-        Arc::new(AtomicBool::new(false)),
-        (head.camera_rgb(), dims, DenoiseColor::new(metadata)),
-        gate,
-        |_| {},
-    )
-    .map_err(|failure| format!("{} Check Denoise in Develop.", failure.reason))
-}
+#[path = "denoise_job_export.rs"]
+mod export;
+pub(crate) use export::{export_plate, ExportInput};
 
 /// An explicit foreground action authorizes only the requested files.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Download {
     Model,
-    Acceleration,
 }
 
 pub(super) struct DenoiseCache {
     pub status: DenoiseStatus,
     pub plate: Option<AiPlate>,
+    /// Was the plate, or the one in progress, made from lens-corrected pixels?
+    lens: bool,
+    detail: bool,
     job: Option<Job>,
     dir: PathBuf,
     download: Option<Download>,
-    model_stamp: Vec<(u64, Option<std::time::SystemTime>)>,
+    pub(crate) model_stamp: Vec<(u64, Option<std::time::SystemTime>)>,
+    recent: Recent,
     pub(crate) gate: Arc<DenoiseGate>,
     #[cfg(test)]
     legacy: Option<legacy::LegacyCache>,
@@ -100,10 +80,13 @@ impl Default for DenoiseCache {
         Self {
             status: DenoiseStatus::Off,
             plate: None,
+            lens: false,
+            detail: false,
             job: None,
             dir: crate::app_paths::denoise_models_dir(),
             download: None,
             model_stamp: Vec::new(),
+            recent: Recent::default(),
             gate: Arc::new(DenoiseGate::default()),
             #[cfg(test)]
             legacy: None,
@@ -116,6 +99,17 @@ impl DenoiseCache {
         Self {
             dir,
             ..Default::default()
+        }
+    }
+    /// Lens correction moves pixels, so a plate made without it can't be
+    /// blended into a corrected edit, or the reverse. Start over on a change.
+    /// Likewise, a different reconstruction changes the model input.
+    pub fn match_input(&mut self, corrected: bool, detail: bool) {
+        let changed = (self.lens, self.detail) != (corrected, detail);
+        self.lens = corrected;
+        self.detail = detail;
+        if changed && (self.plate.is_some() || self.job.as_ref().is_some_and(|job| !job.obsolete)) {
+            self.reset();
         }
     }
     pub fn state_for(&mut self, enabled: bool) {
@@ -155,7 +149,38 @@ impl DenoiseCache {
         self.download = None;
         self.model_stamp.clear();
     }
+    /// Another photo opens: stop this one's work, but keep its finished result.
+    pub fn leave(&mut self, source: Option<&Source>) {
+        if let (Some(source), Some(plate)) = (source, self.plate.take()) {
+            let finished = Finished {
+                plate,
+                lens: self.lens,
+                detail: self.detail,
+                model: std::mem::take(&mut self.model_stamp),
+            };
+            self.recent.keep(source.clone(), finished);
+        }
+        self.reset();
+    }
+    /// Use the finished result of a photo opened earlier. `state_for` and
+    /// `match_input` still drop it when the model or lens correction changed.
+    pub fn enter(&mut self, source: Option<&Source>) {
+        if let Some(finished) = source.and_then(|source| self.recent.take(source)) {
+            self.plate = Some(finished.plate);
+            self.lens = finished.lens;
+            self.detail = finished.detail;
+            self.model_stamp = finished.model;
+        }
+    }
+    pub fn forget_recent(&mut self) {
+        self.recent.clear();
+    }
     pub fn retry(&mut self, download: Option<Download>) {
+        // Switching Denoise back on can reuse the same full-strength result.
+        if download.is_none() && self.plate.is_some() {
+            self.state_for(true);
+            return;
+        }
         self.reset();
         self.download = download;
         self.status = if download.is_some() || denoise_store::present(&self.dir) {
@@ -231,7 +256,7 @@ impl DenoiseCache {
         }
         self.status != before
     }
-    pub fn begin(&mut self, head: &WorkingImage, metadata: &ImageMetadata) {
+    pub fn begin(&mut self, head: &WorkingImage, metadata: &ImageMetadata, photo: Option<Input>) {
         if self.job.is_some()
             || self.plate.is_some()
             || matches!(
@@ -276,8 +301,32 @@ impl DenoiseCache {
             let send = |status| {
                 let _ = tx.send(Message::Phase(status));
             };
-            let result = run_job(&dir, download, flag, (&input, dims, color), &gate, send);
-            let _ = tx.send(Message::Done(result));
+            if download.is_none() {
+                if let Some(plate) = photo.as_ref().and_then(|p| gate.plates.find(p, &dir, dims)) {
+                    let _ = tx.send(Message::Done(Ok(plate)));
+                    return;
+                }
+            }
+            let result = run_job(
+                &dir,
+                download,
+                flag.clone(),
+                (&input, dims, color),
+                &gate,
+                send,
+            );
+            match result {
+                Ok((plate, stamp)) => {
+                    let active = !flag.load(Ordering::Relaxed);
+                    if let Some(input) = photo.filter(|_| active) {
+                        gate.plates.publish(input, dir, stamp, &plate);
+                    }
+                    let _ = tx.send(Message::Done(Ok(plate)));
+                }
+                Err(error) => {
+                    let _ = tx.send(Message::Done(Err(error)));
+                }
+            }
         });
     }
     fn installed_stamp(&self) -> Vec<(u64, Option<std::time::SystemTime>)> {
@@ -315,4 +364,4 @@ mod tests;
 
 #[path = "denoise_job_worker.rs"]
 mod worker;
-use worker::run_job;
+pub(crate) use worker::run_job;

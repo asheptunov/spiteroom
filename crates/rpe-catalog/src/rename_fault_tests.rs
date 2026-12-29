@@ -605,6 +605,8 @@ fn recovery_waits_for_an_offline_folder() {
     world.assert_rows_resolve("reconnected");
 }
 
+// Linux file ids are not trusted, so there an edited file cannot be recognized.
+#[cfg(not(target_os = "linux"))]
 #[test]
 fn recovery_keeps_an_edit_made_to_the_sidecar_in_place() {
     let mut world = half_renamed();

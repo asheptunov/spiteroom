@@ -74,7 +74,7 @@ fn worker_uses_each_amount_with_dcp_and_preserves_manual_nr_at_zero_or_off() {
         jobs.clone(),
         JPEG,
         None,
-        move |head, _| {
+        move |head, _, _| {
             assert_eq!((head.width, head.height), (32, 16));
             let plate = AiPlate::new(32, 16, vec![[2000; 3]; 32 * 16]).unwrap();
             tx.send(plate.clone()).unwrap();
@@ -114,7 +114,9 @@ fn missing_model_reports_the_source_preserves_existing_file_and_continues_batch(
         vec![ai.clone(), manual.clone()],
         JPEG,
         None,
-        move |head, metadata| denoise_job::export_plate(&worker_gate, &models, head, metadata),
+        move |head, metadata, request| {
+            denoise_job::export_plate(&worker_gate, &models, head, metadata, request)
+        },
     );
     let result = wait(&mut worker);
     assert_eq!(result.exported, vec![manual.dest.clone()]);
@@ -131,16 +133,19 @@ fn missing_model_reports_the_source_preserves_existing_file_and_continues_batch(
 fn mismatched_plate_stops_before_encoding() {
     let dir = tempfile::tempdir().unwrap();
     let ai = job(dir.path(), "wrong_size", 100.);
-    let mut phases = Vec::new();
+    let phases = std::cell::RefCell::new(Vec::new());
     let result = run_export(
         &ai,
         JPEG,
         None,
-        |p| phases.push(p),
-        |_, _| Ok(AiPlate::new(1, 1, vec![[0; 3]]).unwrap()),
+        |p| phases.borrow_mut().push(p),
+        |_, _, _| Ok(AiPlate::new(1, 1, vec![[0; 3]]).unwrap()),
     );
     assert!(result.unwrap_err().contains("size"));
-    assert_eq!(phases, [ExportPhase::Decoding, ExportPhase::Rendering]);
+    assert_eq!(
+        phases.into_inner(),
+        [ExportPhase::Decoding, ExportPhase::Rendering]
+    );
     assert!(!ai.dest.exists());
 }
 
@@ -164,8 +169,9 @@ fn verified_model_export_matches_render_with_the_generated_plate() {
         vec![ai.clone()],
         JPEG,
         None,
-        move |head, metadata| {
-            let plate = denoise_job::export_plate(&gate, Path::new(&models), head, metadata)?;
+        move |head, metadata, request| {
+            let plate =
+                denoise_job::export_plate(&gate, Path::new(&models), head, metadata, request)?;
             tx.send(plate.clone()).unwrap();
             Ok(plate)
         },
@@ -175,6 +181,33 @@ fn verified_model_export_matches_render_with_the_generated_plate() {
     let output = fs::read(&ai.dest).unwrap();
     assert_eq!(output, expected(&ai, Some(rx.recv().unwrap())));
     assert_ne!(output, expected(&ai, None));
+
+    // Race export against an in-flight preview. Even before the UI polls,
+    // the completed pixels should be available to the waiting exporter.
+    let model_dir = second.as_ref().unwrap().parent().unwrap();
+    let mut preview = denoise_job::DenoiseCache::in_dir(model_dir.into());
+    preview.gate = idle.clone();
+    let mut again = ai.clone();
+    again.dest = dir.path().join("again.jpg");
+    let reused = run_export(
+        &again,
+        JPEG,
+        None,
+        |_| {},
+        |head, metadata, request| {
+            preview.begin(head, metadata, request.photo.clone());
+            let plate = denoise_job::export_plate(&idle, model_dir, head, metadata, request)?;
+            preview.poll();
+            assert!(Arc::ptr_eq(
+                &plate.rgb,
+                &preview.plate.as_ref().unwrap().rgb
+            ));
+            Ok(plate)
+        },
+    )
+    .unwrap();
+    assert_eq!(fs::read(reused).unwrap(), output);
+    drop(preview);
 
     // The exporter's model is now idle but still loaded. It must make way for another.
     let cancel = Arc::new(std::sync::atomic::AtomicBool::new(false));
@@ -196,17 +229,68 @@ fn closing_during_a_run_writes_nothing() {
     let (entered_tx, entered) = mpsc::channel();
     let (release, held) = mpsc::channel::<()>();
     let mut worker = Exporter::default();
-    worker.start_with_plate(&Context::default(), vec![job], JPEG, None, move |_, _| {
-        entered_tx.send(()).unwrap();
-        held.recv().unwrap();
-        Ok(AiPlate::new(32, 16, vec![[2000; 3]; 32 * 16]).unwrap())
-    });
+    worker.start_with_plate(
+        &Context::default(),
+        vec![job],
+        JPEG,
+        None,
+        move |_, _, _| {
+            entered_tx.send(()).unwrap();
+            held.recv().unwrap();
+            Ok(AiPlate::new(32, 16, vec![[2000; 3]; 32 * 16]).unwrap())
+        },
+    );
     entered.recv().unwrap();
     drop(worker);
     release.send(()).unwrap();
     // Disconnects when the worker thread has finished.
     assert!(entered.recv().is_err());
     assert!(!dest.exists());
+}
+
+#[test]
+fn denoise_batch_exports_evicted_results_at_different_amounts_without_a_model() {
+    let tmp = tempfile::tempdir().unwrap();
+    let models = tmp.path().join("empty");
+    let gate = Arc::new(denoise_job::DenoiseGate::default());
+    let queue = crate::denoise_queue::Queue::default();
+    let mut jobs = Vec::new();
+    let mut expected_bytes = Vec::new();
+    for i in 1..=4 {
+        let ai = job(tmp.path(), &format!("batch{i}"), i as f32 * 20.);
+        let m = fs::metadata(&ai.src).unwrap();
+        let input = crate::denoise_reuse::Input {
+            catalog: None,
+            path: ai.src.clone(),
+            frame: 0,
+            stamp: (m.len(), m.modified().ok()),
+            lens: false,
+            detail: ai.settings.ai_denoise.detailed_input(),
+        };
+        gate.plates.select(queue.session(), &ai.src, 0);
+        let plate = AiPlate::new(32, 16, vec![[i * 6000; 3]; 512]).unwrap();
+        gate.plates.publish(
+            input,
+            models.clone(),
+            rpe_ai::denoise_store::stamp(&models),
+            &plate,
+        );
+        expected_bytes.push(expected(&ai, Some(plate)));
+        jobs.push(ai);
+    }
+    let mut worker = Exporter::default();
+    worker.start_with_plate(
+        &Context::default(),
+        jobs,
+        JPEG,
+        None,
+        move |head, meta, request| denoise_job::export_plate(&gate, &models, head, meta, request),
+    );
+    let outcome = wait(&mut worker);
+    assert_eq!(outcome.exported.len(), 4, "{:?}", outcome.failed);
+    for (file, bytes) in outcome.exported.iter().zip(expected_bytes) {
+        assert_eq!(fs::read(file).unwrap(), bytes);
+    }
 }
 
 /// One small RAW in a batch is skipped with a reason; the rest still export.
@@ -223,7 +307,7 @@ fn a_small_raw_is_not_exported_and_the_batch_continues() {
         vec![small.clone(), good.clone()],
         JPEG,
         None,
-        |_, _| unreachable!("no AI denoise in this batch"),
+        |_, _, _| unreachable!("no AI denoise in this batch"),
     );
     let result = wait(&mut worker);
     assert_eq!(result.exported, vec![good.dest]);
@@ -232,4 +316,134 @@ fn a_small_raw_is_not_exported_and_the_batch_continues() {
     assert!(summary.contains("small.dng"), "{summary}");
     assert!(summary.contains("preview only"), "{summary}");
     assert_eq!(fs::read(small.dest).unwrap(), b"prior jpeg");
+}
+
+#[test]
+fn export_reuses_the_live_preview_at_each_amount_without_a_model() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut ai = job(dir.path(), "reuse", 100.);
+    let models = dir.path().join("empty");
+    let gate = Arc::new(denoise_job::DenoiseGate::default());
+    let plate = AiPlate::new(32, 16, vec![[2000; 3]; 512]).unwrap();
+    let m = fs::metadata(&ai.src).unwrap();
+    let input = crate::denoise_reuse::Input {
+        catalog: None,
+        path: ai.src.clone(),
+        frame: 0,
+        stamp: (m.len(), m.modified().ok()),
+        lens: false,
+        detail: ai.settings.ai_denoise.detailed_input(),
+    };
+    gate.plates.publish(
+        input,
+        models.clone(),
+        rpe_ai::denoise_store::stamp(&models),
+        &plate,
+    );
+    let write = |job: &ExportJob| {
+        run_export(
+            job,
+            JPEG,
+            None,
+            |_| {},
+            |head, meta, request| denoise_job::export_plate(&gate, &models, head, meta, request),
+        )
+    };
+    for amount in [50., 100.] {
+        ai.settings.ai_denoise.amount = amount;
+        ai.dest = dir.path().join(format!("{amount}.jpg"));
+        let actual = fs::read(write(&ai).unwrap()).unwrap();
+        assert_eq!(actual, expected(&ai, Some(plate.clone())));
+    }
+    drop(plate);
+    assert!(write(&ai).unwrap_err().contains("denoise model"));
+}
+
+#[test]
+fn abandoned_export_stops_while_waiting_for_inference() {
+    let dir = tempfile::tempdir().unwrap();
+    let ai = job(dir.path(), "cancel", 50.);
+    let gate = Arc::new(denoise_job::DenoiseGate::default());
+    gate.store(true, Ordering::Release);
+    let result = run_export(
+        &ai,
+        JPEG,
+        None,
+        |_| {},
+        |head, meta, request| {
+            request.cancel.store(true, Ordering::Release);
+            denoise_job::export_plate(&gate, dir.path(), head, meta, request)
+        },
+    );
+    assert!(result.unwrap_err().contains("cancelled"));
+    assert!(!ai.dest.exists());
+}
+
+#[test]
+fn export_progress_names_the_file_and_cancel_stops_only_the_remaining_batch() {
+    use denoise_preview::DenoiseStatus;
+    let dir = tempfile::tempdir().unwrap();
+    let done = job(dir.path(), "first", 0.);
+    let ai = job(dir.path(), "robin", 30.);
+    let last = job(dir.path(), "last", 0.);
+    let (tick, next) = mpsc::channel();
+    let (resume, step) = mpsc::channel();
+    let mut worker = Exporter::default();
+    worker.start_with_plate(
+        &Context::default(),
+        vec![done.clone(), ai.clone(), last.clone()],
+        JPEG,
+        None,
+        move |_, _, request| {
+            for status in [
+                DenoiseStatus::Pending,
+                DenoiseStatus::Loading,
+                DenoiseStatus::Processing {
+                    completed: 1,
+                    total: 4,
+                    provider: "test".into(),
+                },
+                DenoiseStatus::Processing {
+                    completed: 3,
+                    total: 4,
+                    provider: "test".into(),
+                },
+            ] {
+                (request.progress)(status);
+                tick.send(()).unwrap();
+                step.recv_timeout(Duration::from_secs(10)).unwrap();
+            }
+            assert!(request.cancel.load(Ordering::Acquire));
+            // Even an inference finishing concurrently with Cancel cannot publish the file.
+            Ok(AiPlate::new(32, 16, vec![[2000; 3]; 512]).unwrap())
+        },
+    );
+    for (label, percent) in [
+        ("Waiting to denoise", 38),
+        ("Loading AI Denoise for", 38),
+        ("Denoising", 43),
+        ("Denoising", 53),
+    ] {
+        next.recv_timeout(Duration::from_secs(30)).unwrap();
+        assert!(worker.poll().is_none());
+        let text = worker.phase_label().unwrap();
+        assert!(
+            text.starts_with(&format!("2/3 — {label} robin.dng")),
+            "{text}"
+        );
+        assert_eq!(worker.progress(), Some((percent, 100)));
+        assert!(worker.can_cancel());
+        if percent == 53 {
+            assert!(text.contains("3/4 tiles"));
+            worker.cancel();
+            assert!(!worker.can_cancel());
+            assert_eq!(worker.phase_label().unwrap(), "Canceling export");
+        }
+        resume.send(()).unwrap();
+    }
+    let result = wait(&mut worker);
+    assert!(result.canceled && result.failed.is_empty());
+    assert_eq!(result.exported, vec![done.dest]);
+    assert_eq!(result.summary(), "Export canceled. 1 exported, 0 failed.");
+    assert!(!ai.dest.exists() && !last.dest.exists());
 }

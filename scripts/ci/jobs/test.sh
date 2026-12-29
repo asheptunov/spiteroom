@@ -12,16 +12,21 @@ while [[ $# -gt 0 ]]; do
 done
 ci_section "test + coverage"
 
+# RPE_TEST_PARTITION=INDEX/COUNT runs one part of the tests, so hosted CI can
+# spread them over several machines. Unset (the default, and local runs) runs all.
+partition="${RPE_TEST_PARTITION:-1/1}"
+if ! [[ "$partition" =~ ^[1-9][0-9]*/[1-9][0-9]*$ ]]; then
+	echo "RPE_TEST_PARTITION must look like 1/2, got: $partition" >&2
+	exit 2
+fi
+
 run_coverage=0
-skip_coverage_reason=""
-skip_coverage_tag=""
+skip_coverage_reason="opt-in only (pass --coverage or RPE_FORCE_COVERAGE=1)"
+skip_coverage_tag="opt-in"
 base=""
 if [[ "${RPE_FORCE_COVERAGE:-0}" == 1 ]]; then
 	run_coverage=1
-elif [[ "${RPE_DIFF_COVERAGE_REQUIRED:-1}" == 0 ]]; then
-	skip_coverage_reason="RPE_DIFF_COVERAGE_REQUIRED=0"
-	skip_coverage_tag="not required"
-else
+elif [[ "${RPE_DIFF_COVERAGE_REQUIRED:-0}" == 1 ]]; then
 	base="$(merge_base test "$base_ref")"
 	if ci_diff_needs_coverage "$base"; then
 		run_coverage=1
@@ -29,6 +34,11 @@ else
 		skip_coverage_reason="no covered crate .rs changes vs $base_ref"
 		skip_coverage_tag="no covered changes"
 	fi
+fi
+
+if [[ "${partition#*/}" != 1 ]] && [[ "$run_coverage" == 1 || "${RPE_COV_PARALLEL:-1}" == 0 ]]; then
+	echo "RPE_TEST_PARTITION does not work with coverage or RPE_COV_PARALLEL=0" >&2
+	exit 2
 fi
 
 if [[ "$run_coverage" == 1 ]]; then
@@ -43,13 +53,18 @@ ci_step test "fetch fixtures" fetch_fixtures test
 
 # Run hermetic shell script suites in parallel alongside the Rust build & tests
 # so their process-spawn latency overlaps with compilation rather than adding
-# 2-3 minutes of serial wall time on Windows.
-trap 'ci_cleanup_shell_tests' EXIT HUP INT TERM
-ci_start_shell_tests test \
-	scripts/test_reap_lanes.sh \
-	scripts/test_check_hooks.sh \
-	scripts/test_make_macos_bundle.sh \
-	scripts/test_cpu_semaphore.sh
+# 2-3 minutes of serial wall time on Windows. With several parts, only the first
+# runs them.
+if [[ "${partition%/*}" == 1 ]]; then
+	trap 'ci_cleanup_shell_tests' EXIT HUP INT TERM
+	ci_start_shell_tests test \
+		scripts/test_reap_lanes.sh \
+		scripts/test_check_hooks.sh \
+		scripts/test_make_macos_bundle.sh \
+		scripts/test_cpu_semaphore.sh \
+		scripts/test_toolchain_warning.sh \
+		scripts/test_setup_sccache.sh
+fi
 
 # Always execute the real pinned model, rather than the optional-test skip.
 # A configured directory supports offline reruns; otherwise use lane-local storage.
@@ -118,6 +133,7 @@ else
 		fi
 		RPE_REQUIRE_SAMPLES=1 run_or_fail test "$PY" "$RPE_REPO_ROOT/scripts/ci/run_cov_tests.py" \
 			--no-coverage \
+			--partition "$partition" \
 			--repo-root "$(python_path "$RPE_REPO_ROOT")" \
 			${cov_timing_args[@]+"${cov_timing_args[@]}"}
 		if ci_has_doctests; then
@@ -133,4 +149,6 @@ else
 	fi
 	ci_record_timing step test "coverage (skipped: $skip_coverage_tag)" 0 PASS
 fi
-ci_wait_shell_tests
+if [[ "${partition%/*}" == 1 ]]; then
+	ci_wait_shell_tests
+fi

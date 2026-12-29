@@ -69,10 +69,14 @@ cargo build -p rpe-gui --release
 $targetDir = (cargo metadata --no-deps --format-version 1 | ConvertFrom-Json).target_directory
 $sourceExe = Join-Path $targetDir "release\rpe-gui.exe"
 python scripts/check_git_sha.py $sourceExe
+$runtimeDir = Join-Path $targetDir "release"
+python -m pip install onnx==1.23.2 onnxconverter-common==1.16.0 numpy==2.5.3
+python scripts/prepare_denoise_bundle.py --source "$targetDir/denoise-source" --output "$runtimeDir/scunet-fp16.onnx"
 New-Item -ItemType Directory -Force target\wix | Out-Null
 & $wix build -acceptEula wix7 -arch x64 `
   -d ProductVersion=$version `
   -d SourceExe=$sourceExe `
+  -d SourceRuntimeDir=$runtimeDir `
   -ext WixToolset.UI.wixext `
   -out "target\wix\Spiteroom-$version-x64.msi" `
   "wix\Spiteroom.wxs"
@@ -291,13 +295,17 @@ of accumulating duplicate Installed apps entries.
 
 ## Dry-run packaging
 
-Use the release workflow's manual dispatch before the first real tag release:
+Use the release workflow's manual dispatch to build and test installers without
+releasing them:
 
 1. Open the `Release` workflow in GitHub Actions.
-2. Run it with a SemVer version such as `0.1.0`; manual runs build artifacts
+2. Run it with the workspace version in `Cargo.toml`, such as `0.6.1`; any other
+   version is rejected. A version that is already published works too, and is
+   tested as an upgrade from the one before it. Manual runs build artifacts
    without publishing a GitHub Release (the `publish` job is skipped).
 3. Confirm both the `spiteroom-windows-msi` and
-   `spiteroom-macos-dmg` artifacts are produced.
+   `spiteroom-macos-dmg` artifacts are produced, and that both
+   `Installer check` jobs pass (see [Installer check](#installer-check)).
 4. Windows: download the MSI, install it on a clean Windows machine or VM,
    confirm Spiteroom starts from the Start Menu and appears in Windows
    Installed apps, then uninstall it and confirm the app is removed.
@@ -305,6 +313,34 @@ Use the release workflow's manual dispatch before the first real tag release:
    `Applications`, launch it (right-click → Open on first launch), and confirm
    it runs on Apple Silicon; uninstall by moving it to the Trash. (Intel macOS
    is no longer supported — see "Local DMG testing" above.)
+
+## Installer check
+
+Every run of the `Release` workflow, by tag or by hand, tests the two installers
+it just built, on `windows-2025` and on `macos-15` (Apple Silicon). `publish`
+waits for both jobs, so if one fails there is no draft. Each job:
+
+1. Finds the highest published version below the new one, downloads its installer
+   and checks it against that release's `SHA256SUMS`. Drafts and prereleases
+   don't count. The job fails if no lower version is published, which only
+   applies to 0.1.0, the first release.
+2. Installs and opens that version, then saves a collection in its catalog.
+3. Installs the new version over it and opens that.
+4. Fails if a window doesn't open or closes by itself, if the new version's log
+   lacks its version and commit or contains `ERROR` or `panic`, or if the
+   collection is gone. On Windows it also checks that only the new version is
+   listed as installed and that the settings folder is still there.
+
+The job log shows the app log of both versions and the SHA-256 of each installer.
+
+The check does not cover the Windows and macOS warnings about unsigned apps, real
+graphics drivers (both machines draw in software), the Start Menu shortcut,
+uninstalling, or the in-app update.
+
+If a job failed because a download or a machine did, use **Re-run failed jobs**.
+Do the same if a macOS job was cancelled after 15 minutes without starting:
+GitHub had no Mac free. A re-run keeps the installers that were already built. If the app failed, fix `main`
+and release a new patch version.
 
 ## Tag release checklist
 
@@ -318,19 +354,42 @@ Use the release workflow's manual dispatch before the first real tag release:
 4. Confirm `Cargo.toml` workspace version is `X.Y.Z` and run
    `python scripts/release_notes.py check`.
 5. Open and merge the release-prep PR.
-6. Create and push the tag:
+6. Start the `CI` workflow by hand on the exact commit you will tag, and wait for
+   it to pass. It runs the release build's format, lint, test and Lightroom
+   comparison checks on Linux, plus clippy on macOS, and publishes nothing. The
+   automatic run on `main` is not enough, because it skips macOS:
+
+   ```bash
+   gh workflow run ci.yml --ref main
+   gh run list --workflow ci.yml --event workflow_dispatch --commit "$(git rev-parse origin/main)"
+   ```
+
+   If the macOS job was cancelled after 15 minutes without starting, GitHub had no
+   Mac free. Don't tag until the check has passed: rerun that job, or run
+   `RUSTFLAGS="-D warnings" cargo clippy --workspace --all-targets` on a Mac at
+   that commit. If a check failed, fix `main` first and don't tag. A
+   green run on an earlier commit doesn't count.
+7. Create and push the tag:
 
    ```powershell
    git tag vX.Y.Z
    git push origin vX.Y.Z
    ```
 
-7. Watch the `Release` workflow.
-8. Confirm the draft GitHub Release contains both the Windows MSI and the macOS DMG
+8. Watch the `Release` workflow.
+9. Confirm the draft GitHub Release contains both the Windows MSI and the macOS DMG
    plus the changelog notes.
-9. Smoke-test the draft's MSI on Windows and the DMG on macOS.
-10. Download all draft assets into an empty directory and verify both installer digests against `SHA256SUMS`. After both native installers pass first launch, publish the reviewed draft with `gh release edit vX.Y.Z --draft=false --latest`.
-11. Check the anonymous GitHub latest-release endpoint, both website download links, and the app update check.
+10. Confirm that both `Installer check` jobs of that run passed, and look for `WARN`
+    lines in the app logs they print. A `WARN` doesn't fail the job. Don't publish
+    until you know what caused it, unless the previous version logs it too. The
+    jobs replace installing, opening and upgrading
+    by hand on both systems. If the release changes signing, graphics startup, the
+    Start Menu shortcut, uninstalling or the in-app update, try that part of the
+    draft by hand, because [the jobs don't cover it](#installer-check). If the
+    installers were not built by the `Release` workflow, nothing has tested them:
+    install and open both by hand.
+11. Download all draft assets, which include `SHA256SUMS`, into an empty directory and run `sha256sum -c SHA256SUMS` there (`shasum -a 256 -c SHA256SUMS` on macOS). Both installers must say `OK`. Then publish the reviewed draft with `gh release edit vX.Y.Z --draft=false --latest`.
+12. Check the anonymous GitHub latest-release endpoint, both website download links, and the app update check.
 
 ## Rollback
 

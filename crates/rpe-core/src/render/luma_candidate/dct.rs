@@ -6,27 +6,33 @@
 use rayon::prelude::*;
 
 #[path = "bayer.rs"]
-mod bayer;
+pub(in crate::render) mod bayer;
 #[path = "midband.rs"]
-mod midband;
+pub(in crate::render) mod midband;
 
 #[path = "spectrum.rs"]
 mod spectrum;
-use crate::render::{manual::Luminance, smoothstep};
+#[path = "vst.rs"]
+mod vst;
+use crate::{
+    denoise::NoiseModel,
+    render::{manual::Luminance, smoothstep},
+};
 pub(in crate::render) use spectrum::Spectrum;
 
-const N: usize = 8;
+pub(in crate::render) const N: usize = 8;
 const STEP: usize = N / 2;
 pub(in crate::render) const SUPPORT: usize = N - 1;
 pub(in crate::render) const WIDE_SUPPORT: usize = SUPPORT + STEP;
 pub(in crate::render) const PLANE_SUPPORT: usize = SUPPORT + N;
-type Block = [[f32; N]; N];
+pub(in crate::render) type Block = [[f32; N]; N];
 
 // Complementary overlap weights sum to one per axis. Tapering the edges of
 // each reconstruction reduces blocking near high-contrast structures.
-const WINDOW: [f32; N] = [0.125, 0.375, 0.625, 0.875, 0.875, 0.625, 0.375, 0.125];
+pub(in crate::render) const WINDOW: [f32; N] =
+    [0.125, 0.375, 0.625, 0.875, 0.875, 0.625, 0.375, 0.125];
 
-fn basis() -> Block {
+pub(in crate::render) fn basis() -> Block {
     std::array::from_fn(|k| {
         std::array::from_fn(|i| {
             let phase = std::f32::consts::PI * k as f32 * (i as f32 + 0.5) / N as f32;
@@ -41,7 +47,7 @@ fn basis() -> Block {
 
 // Matrix product A * B^T. Two applications give the separable transform.
 #[inline]
-fn project(a: &Block, b: &Block) -> Block {
+pub(in crate::render) fn project(a: &Block, b: &Block) -> Block {
     std::array::from_fn(|i| {
         std::array::from_fn(|j| a[i].iter().zip(&b[j]).map(|(p, q)| p * q).sum())
     })
@@ -52,7 +58,7 @@ fn project(a: &Block, b: &Block) -> Block {
 // that covariance onto each cosine and combine the two separable axes. This
 // weights our median and threshold by expected noise at *each* frequency.
 // A change to the demosaic kernel requires revisiting this model.
-fn inverse_noise_scales(forward: &Block, box_demosaic: bool) -> Block {
+pub(in crate::render) fn inverse_noise_scales(forward: &Block, box_demosaic: bool) -> Block {
     if !box_demosaic {
         return [[1.0; N]; N];
     }
@@ -74,7 +80,7 @@ fn inverse_noise_scales(forward: &Block, box_demosaic: bool) -> Block {
 // lowest eight AC terms (wavelengths of roughly six pixels and up).
 // The same head switches back to directional interpolation on detail,
 // so applying a fixed noise spectrum to every block would erase texture.
-fn flat_weight(freq: &Block, sigma: f32, limit: f32) -> f32 {
+pub(in crate::render) fn flat_weight(freq: &Block, sigma: f32, limit: f32) -> f32 {
     let mut energy = 0.;
     for (j, row) in freq[..3].iter().enumerate() {
         for &value in &row[usize::from(j == 0)..3] {
@@ -129,7 +135,7 @@ fn shadow_weight(y: &[f32], width: usize, x: usize, row: usize, limit: f32) -> f
 // correlated noise. Compare it to four adjacent 4×4 means centered six
 // pixels away. Symmetric taps cancel linear ramps. Reject the whole
 // correction when even one neighbor crosses a visible edge.
-fn wide_delta(
+pub(in crate::render) fn wide_delta(
     y: &[f32],
     width: usize,
     left: isize,
@@ -182,15 +188,29 @@ fn wide_delta(
 
 // Reconstruct just the part to subtract. The basic filter keeps the mean and
 // coefficients above the upper knee. The linear ramp avoids threshold jumps.
-fn residual(
+#[allow(clippy::too_many_arguments)]
+pub(in crate::render) fn residual(
     input: &Block,
     forward: &Block,
     inverse: &Block,
     scales: &Block,
     knees: &Block,
     (flat_strength, bayer_strength): (f32, f32),
+    noise: Option<NoiseModel>,
     area: midband::Neighborhood<'_>,
 ) -> Block {
+    if let Some(nm) = noise {
+        return vst::residual(
+            input,
+            forward,
+            inverse,
+            scales,
+            knees,
+            (flat_strength, bayer_strength),
+            nm,
+            area,
+        );
+    }
     let mut freq = project(forward, &project(forward, input));
     let mut magnitudes: Block =
         std::array::from_fn(|j| std::array::from_fn(|i| freq[j][i].abs() * scales[j][i]));
@@ -216,7 +236,12 @@ fn residual(
         } else {
             (0., 0.)
         };
-        (gain, 8. * dc, shadow, area.fit(mean, limit, flat_strength))
+        (
+            gain,
+            8. * dc,
+            shadow,
+            area.fit(mean, limit, sigma, flat_strength),
+        )
     } else {
         (0., 0., 0., None)
     };
@@ -251,35 +276,14 @@ fn residual(
 
 // Anchor patches to the entire sensor ROI. Include every block overlapping
 // this band, even when the requested crop starts off the block grid.
-fn starts(origin: usize, length: usize) -> impl Iterator<Item = isize> {
+pub(in crate::render) fn starts(origin: usize, length: usize) -> impl Iterator<Item = isize> {
     let first = -((origin % STEP + STEP) as isize);
     (first..length as isize).step_by(STEP)
 }
 
-pub(super) fn smooth(
-    camera: &mut [[f32; 3]],
-    width: usize,
-    origin: (usize, usize),
-    [red, blue]: [f32; 2],
-    controls: Luminance,
-    spectrum: Spectrum,
-) {
-    let y: Vec<f32> = camera
-        .par_iter()
-        .map(|p| (red * p[0] + 2.0 * p[1] + blue * p[2]) * 0.25)
-        .collect();
-    let removed =
-        correction(&y, width, origin, controls, spectrum, None).expect("uncancelled comparison");
-    camera.par_iter_mut().zip(removed).for_each(|(p, d)| {
-        p[0] = (p[0] - d / red).max(0.0);
-        p[1] = (p[1] - d).max(0.0);
-        p[2] = (p[2] - d / blue).max(0.0);
-    });
-}
-
 // Ease in extra blending near zero. Reserve the upper half for outliers.
 pub(in crate::render) fn blend_weight(amount: f32) -> f32 {
-    amount + 0.35 * (1.0 - amount) * smoothstep(0.0, 0.25, amount)
+    amount + 0.31 * (1.0 - amount) * smoothstep(0.0, 0.25, amount)
 }
 
 /// One scalar delta per pixel. The source head remains immutable and its
@@ -290,27 +294,27 @@ pub(in crate::render) fn correction(
     origin: (usize, usize),
     controls: Luminance,
     spectrum: Spectrum,
+    noise: Option<NoiseModel>,
     cancel: Option<&std::sync::atomic::AtomicBool>,
 ) -> Option<Vec<f32>> {
     let height = y.len() / width;
     let forward = basis();
     let box_demosaic = spectrum == Spectrum::SixPixelBox;
+    let vst_noise = if box_demosaic { None } else { noise };
     let strength = smoothstep(0.60, 1.0, controls.amount)
         * (1. - controls.contrast)
         * (1. - controls.detail.max(0.));
     let flat_strength = match spectrum {
-        Spectrum::EdgeXTrans => (strength, 0.),
-        Spectrum::Bayer if controls.smooth_bayer_shadows => (0., strength),
+        Spectrum::EdgeXTrans => (strength, strength),
+        _ if spectrum.is_bayer() && controls.smooth_bayer_shadows => (0., strength),
         _ => (0., 0.),
     };
-    let scales = inverse_noise_scales(&forward, box_demosaic);
+    let scales = spectrum
+        .known_scales()
+        .unwrap_or_else(|| inverse_noise_scales(&forward, box_demosaic));
     let amount = controls.amount;
     let blend = blend_weight(amount);
-    let knee = if box_demosaic {
-        3.5
-    } else {
-        3.5 + 1.2 * smoothstep(0.5, 1.0, amount)
-    };
+    let knee = 3.5;
     // Contrast retains wavelengths of at least eight pixels, Detail the rest.
     // Neither affects the noise estimate or the input block mean.
     let knees: Block = std::array::from_fn(|j| {
@@ -354,6 +358,7 @@ pub(in crate::render) fn correction(
                         &scales,
                         &knees,
                         flat_strength,
+                        vst_noise,
                         midband::Neighborhood {
                             y,
                             width,

@@ -172,13 +172,12 @@ fn cancellation_never_promotes_a_partial_or_foreign_head() {
     cache.pending = cache.head.take().unwrap().1.denoise;
     let other = (122, 63, 61, 47);
     let q = params(&raw, &s, other).unwrap();
-    assert!(crate::render::build_working::<false>(
+    assert!(crate::render::build_working(
         &raw,
         &q,
         Some(&flag),
         &cpu.calibration,
-        demosaic::GuideSampling::Legacy,
-        None,
+        Default::default(),
         &mut cache.pending
     )
     .is_none());
@@ -200,6 +199,8 @@ fn native_strong_color_follows_the_guide_across_pans_edits_and_masks() {
     for xtrans in [false, true] {
         let raw = source(xtrans);
         for v2 in [false, true] {
+            let base_planes = if v2 && !xtrans { 6 } else { 5 };
+            let extra_planes = if v2 { 3 } else { 2 };
             let mut cache = NativeHeadCache::default();
             let mut s = DevelopSettings::default();
             if v2 {
@@ -207,7 +208,7 @@ fn native_strong_color_follows_the_guide_across_pans_edits_and_masks() {
             }
             let p = params(&raw, &s, first).unwrap();
             let head = cache.prepare(&cpu, &raw, &p, &s, None).unwrap();
-            assert_eq!(head.native_guide_bytes(), 5 * bytes);
+            assert_eq!(head.native_guide_bytes(), base_planes * bytes);
             let fit = cpu
                 .working_image_for_settings(
                     &raw,
@@ -223,7 +224,10 @@ fn native_strong_color_follows_the_guide_across_pans_edits_and_masks() {
             s.color_nr = 60.;
             compare(&mut cache, &cpu, &raw, &s, first);
             let head = &cache.head.as_ref().unwrap().1;
-            assert_eq!(head.native_guide_bytes(), 7 * bytes);
+            assert_eq!(
+                head.native_guide_bytes(),
+                (base_planes + extra_planes) * bytes
+            );
             let pair = head.denoise.as_ref().unwrap().retained_color();
             s.exposure = 1.;
             s.luma_nr = 35.;
@@ -244,7 +248,10 @@ fn native_strong_color_follows_the_guide_across_pans_edits_and_masks() {
             compare(&mut cache, &cpu, &raw, &s, second);
             assert!(pair.upgrade().is_none());
             let head = &cache.head.as_ref().unwrap().1;
-            assert_eq!(head.native_guide_bytes(), 7 * bytes);
+            assert_eq!(
+                head.native_guide_bytes(),
+                (base_planes + extra_planes) * bytes
+            );
             let latest = head.denoise.as_ref().unwrap().retained_color();
             let replacement = source(xtrans);
             let stop = AtomicBool::new(true);

@@ -4,10 +4,12 @@ pub(crate) use full::{heading, page};
 #[cfg(test)]
 #[path = "ui_settings_gallery_tests.rs"]
 mod gallery_tests;
+#[path = "ui_settings_scroll.rs"]
+mod scrolling;
 
 use super::*;
 
-use crate::{ui_update_notice, update_notice};
+use crate::ui_update_notice;
 
 impl RpeApp {
     pub(crate) fn settings_overlay_ui(&mut self, ctx: &egui::Context) {
@@ -41,9 +43,10 @@ impl RpeApp {
                 ui.horizontal(|ui| {
                     for (tab, label) in [
                         (SettingsTab::Interface, "Interface"),
+                        (SettingsTab::Performance, "Performance"),
                         (SettingsTab::Keybindings, "Keybindings"),
                         (SettingsTab::Updates, "Updates"),
-                        (SettingsTab::Developer, "Developer"),
+                        (SettingsTab::Support, "Support"),
                     ] {
                         ui.selectable_value(&mut overlay.tab, tab, label);
                     }
@@ -66,9 +69,10 @@ impl RpeApp {
                     ui.heading(
                         egui::RichText::new(match section {
                             SettingsTab::Interface => "Interface",
+                            SettingsTab::Performance => "Performance",
                             SettingsTab::Catalog => "Catalog",
                             SettingsTab::Updates => "Updates",
-                            SettingsTab::Developer => "Developer",
+                            SettingsTab::Support => "Support",
                             SettingsTab::Keybindings => "Keyboard",
                         })
                         .size(26.)
@@ -89,8 +93,12 @@ impl RpeApp {
                                 full::clipping(ui, &mut overlay.clip_overlay_flash)
                             });
                         }
+                        scrolling::controls(ui, &mut overlay);
                     }
                     SettingsTab::Catalog => self.catalog_preferences(ui),
+                    SettingsTab::Performance => {
+                        crate::graphics::Edit::show(ui, &mut overlay.performance)
+                    }
                     SettingsTab::Keybindings => full::keyboard(ui, &mut overlay, binding_width),
                     SettingsTab::Updates => {
                         let UpdateFlow {
@@ -98,7 +106,7 @@ impl RpeApp {
                             installer,
                             state: update_state,
                             last_check,
-                            last_notes_summary,
+                            last_notes,
                             ..
                         } = &mut self.update_flow;
 
@@ -131,53 +139,20 @@ impl RpeApp {
                             match outcome {
                                 UpdateCheckOutcome::UpToDate => {}
                                 UpdateCheckOutcome::Available { version, release } => {
-                                    // The result is a callout, not another line
-                                    // of settings prose: a framed group with a
-                                    // headline, the version, and the actions,
-                                    // so the one part of this tab that asks for
-                                    // a decision reads as one block.
-                                    egui::Frame::group(ui.style()).show(ui, |ui| {
-                                        ui.vertical(|ui| {
-                                            ui.colored_label(
-                                                update_notice::accent(ui.visuals()),
-                                                egui::RichText::new(format!(
-                                                    "Update available: v{version}"
-                                                ))
-                                                .strong(),
-                                            );
-                                            ui.label(
-                                                egui::RichText::new(format!(
-                                                    "You have v{}.",
-                                                    rpe_update::Version::current()
-                                                ))
-                                                .weak(),
-                                            );
-                                            if let Some(summary) = &*last_notes_summary {
-                                                ui.add_space(4.0);
-                                                ui.label(summary);
-                                            }
-                                            ui.add_space(8.0);
-                                            ui.horizontal(|ui| {
-                                                let (install, release_page) =
-                                                    ui_update_notice::update_actions(
-                                                        ui,
-                                                        installer.is_busy(),
-                                                        "settings_updates",
-                                                    );
-                                                if install {
-                                                    install_update = Some(release.clone());
-                                                }
-                                                if release_page {
-                                                    if let Err(e) =
-                                                        platform::open_url(&release.html_url)
-                                                    {
-                                                        overlay.error = Some(e);
-                                                    }
-                                                }
-                                            });
-                                            installer.render_status(ui);
-                                        });
-                                    });
+                                    let choice = ui_update_notice::update_callout(
+                                        ui,
+                                        version,
+                                        last_notes.as_deref(),
+                                        installer,
+                                    );
+                                    if choice.install {
+                                        install_update = Some(release.clone());
+                                    }
+                                    if choice.release_page {
+                                        if let Err(e) = platform::open_url(&release.html_url) {
+                                            overlay.error = Some(e);
+                                        }
+                                    }
                                 }
                                 UpdateCheckOutcome::Failed(e) => {
                                     ui.colored_label(
@@ -189,24 +164,27 @@ impl RpeApp {
                         }
                     }
 
-                    SettingsTab::Developer => {
-                        if gallery {
-                            ui.horizontal(|ui| {
-                                ui.label("Diagnostic bundles");
-                                diagnostics = full::action(ui, true, "Export Diagnostic Bundle…");
-                            });
-                        }
+                    SettingsTab::Support => {
+                        full::heading(ui, "Feedback");
+                        crate::diagnostics::feedback::settings_row(
+                            &mut self.support_flow.feedback,
+                            ui,
+                        );
+                        ui.add_space(18.);
+                        full::heading(ui, "Diagnostics");
+                        ui.horizontal(|ui| {
+                            ui.label("Diagnostic bundle");
+                            diagnostics = full::action(ui, true, "Export Diagnostic Bundle…");
+                        });
                         let mut show_debug = debug_overlay;
                         if v2::toggle(ui, &mut show_debug, "Show debug overlay").changed() {
                             toggle_debug = Some(show_debug);
                         }
-                        if gallery {
-                            full::crash_reports(
-                                ui,
-                                &mut self.support_flow.panic_recovery,
-                                &mut overlay.error,
-                            );
-                        }
+                        full::crash_reports(
+                            ui,
+                            &mut self.support_flow.panic_recovery,
+                            &mut overlay.error,
+                        );
                     }
                 }
             };
@@ -314,6 +292,13 @@ impl RpeApp {
         } else if apply || done {
             if self.apply_settings_overlay() {
                 if let Some(overlay) = &mut self.overlays.settings {
+                    if let Some(edit) = &mut overlay.performance {
+                        if let Err(error) = edit.apply(ctx) {
+                            overlay.error =
+                                Some(format!("Could not save performance settings. {error}"));
+                            return;
+                        }
+                    }
                     overlay.mark_saved();
                 }
                 if done {

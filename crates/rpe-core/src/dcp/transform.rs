@@ -82,6 +82,8 @@ pub struct CameraTransform<'a> {
     gain: f32,
     look_range: LookRange,
     creative_look: Option<&'a HsvTable>,
+    /// Replaces the highlight roll-off and the display curve after it.
+    pub(crate) tone: Option<super::CameraTone>,
 }
 
 #[derive(Clone, Copy)]
@@ -153,6 +155,7 @@ impl CameraProfile {
                 LookRange::BoundedCamera
             },
             creative_look: None,
+            tone: None,
         })
     }
 
@@ -213,7 +216,17 @@ impl<'a> CameraTransform<'a> {
             } else {
                 LookRange::Extended
             };
-            shoulder.map_or(range, LookRange::Camera)
+            shoulder.map_or(range, |[knee, softness]| {
+                // Keep the rational shoulder asymptote `knee + 1/softness <= 1`
+                // so finite vignette-lifted highlights roll smoothly below 1.0
+                // instead of hard-clipping before XMP look pullback curves (#649).
+                let softness = if softness > 0.0 && knee < 1.0 {
+                    softness.max((1.0 - knee).recip())
+                } else {
+                    softness
+                };
+                LookRange::Camera([knee, softness])
+            })
         };
     }
 
@@ -223,14 +236,18 @@ impl<'a> CameraTransform<'a> {
 
     #[inline]
     pub(crate) fn encode_display(&self, rgb: [f32; 3]) -> [f32; 3] {
+        if let Some(tone) = &self.tone {
+            return tone.encode(rgb);
+        }
         match self.look_range {
             LookRange::Camera(_) => crate::color::encode_camera_tone(rgb),
             _ => WorkingSpace::LinearProPhoto.encode_srgb(rgb),
         }
     }
 
-    /// Apply additional linear user exposure after the camera correction.
-    pub(crate) fn linear_with_gain(&self, camera: [f32; 3], exposure: f32) -> [f32; 3] {
+    /// Scene light after the camera correction and exposure, before any look.
+    #[inline]
+    pub(crate) fn exposed(&self, camera: [f32; 3], exposure: f32) -> [f32; 3] {
         let rgb = self.linear_prophoto(camera);
         // Sample the SDR camera correction at the top plane in highlights.
         // Restore headroom before baseline EV, which can be negative.
@@ -240,7 +257,17 @@ impl<'a> CameraTransform<'a> {
             LookRange::BoundedCamera => self.prepared.bounded_camera(normalized, camera),
             _ => self.prepared.apply_hue_sat(normalized),
         };
-        let exposed = corrected.map(|v| v * peak * self.gain * exposure);
+        corrected.map(|v| v * peak * self.gain * exposure)
+    }
+
+    /// Apply additional linear user exposure after the camera correction.
+    pub(crate) fn linear_with_gain(&self, camera: [f32; 3], exposure: f32) -> [f32; 3] {
+        if let Some(tone) = &self.tone {
+            let camera = super::camera_tone::unclip(camera, self.neutral);
+            let exposed = self.exposed(camera, exposure);
+            return tone.look(&self.prepared, self.creative_look, exposed, exposure);
+        }
+        let exposed = self.exposed(camera, exposure);
         let look = match self.look_range {
             LookRange::Sdr => self.prepared.apply_look(exposed),
             LookRange::Extended | LookRange::BoundedCamera => self.prepared.extended_look(exposed),
@@ -248,8 +275,10 @@ impl<'a> CameraTransform<'a> {
                 // Match the look table's black boundary even when it is
                 // absent or neutral. Otherwise a negative channel keeps
                 // falling as the others roll off, turning magenta black.
-                let rolled =
-                    crate::calibration::roll_highlights(exposed.map(|v| v.max(0.)), shoulder);
+                let rolled = crate::calibration::roll_highlights_prophoto(
+                    exposed.map(|v| v.max(0.)),
+                    shoulder,
+                );
                 self.prepared.extended_look(rolled)
             }
         };

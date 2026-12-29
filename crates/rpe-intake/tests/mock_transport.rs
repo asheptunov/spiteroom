@@ -169,7 +169,9 @@ fn timeout_is_retryable() {
         TransportError::Timeout(_) | TransportError::Network(_)
     ));
     assert_eq!(RetryClassifier.classify(&error), RetryClass::Retryable);
-    server.finish();
+    // Not `finish`: on a busy computer the client can give up before it
+    // connects, and then the server waits for a connection forever.
+    drop(server);
 }
 
 #[test]

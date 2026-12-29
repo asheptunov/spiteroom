@@ -64,7 +64,7 @@ fn effective_radius_and_epsilon_are_both_part_of_the_key() {
             None,
         )
         .unwrap();
-        assert!(first[idx]
+        assert!(first.chroma[idx]
             .iter()
             .zip(direct)
             .all(|(a, b)| a.to_bits() == b.to_bits()));
@@ -85,7 +85,7 @@ fn spread_revision_shares_only_equivalent_pairs_on_the_same_guide() {
             super::super::ColorFilter {
                 smooth: false,
                 limit_spread: limit,
-                chroma_pyramid: false,
+                levels: false,
             },
             None,
         )
@@ -169,10 +169,17 @@ fn default_bypass_and_deep_clone_require_only_the_base_guide() {
     let cache = Cache::default();
     let oversized = cache
         .get_or_build(Key::new(1., 0.01, 0.), true, None, || {
-            Some([Vec::with_capacity(max + 1), Vec::with_capacity(max)])
+            Some(Targets::pair([
+                Vec::with_capacity(max + 1),
+                Vec::with_capacity(max),
+            ]))
         })
         .unwrap();
     assert_eq!(Arc::strong_count(&oversized), 1);
+    // Three-plane 50 MP pyramid (~37.5 MiB) fits under LEVELS_LIMIT (48 MiB).
+    let mp50_quarter = (8640 / 4) * (5760 / 4);
+    assert!(fits_limit(&[mp50_quarter; 3], LEVELS_LIMIT));
+    assert!(!fits_limit(&[mp50_quarter; 3], LIMIT));
 }
 
 #[test]
@@ -193,6 +200,7 @@ fn mask_and_smoothness_do_not_displace_or_modify_the_global_target() {
     assert!(!Arc::ptr_eq(&base, &masked(85.)));
     let mut edit = DevelopSettings::default();
     edit.upgrade_process();
+    edit.smooth_halo_guard = false;
     edit.color_smoothness = 90.;
     let pass = DenoiseApply::prepare(&p, 60., 0., &c, None)
         .unwrap()
@@ -211,7 +219,7 @@ fn cancelled_or_incomplete_replacements_never_displace_a_valid_pair() {
         |r, build| cache.get_or_build(Key::new(r as f32, 0.002, 0.), true, Some(&cancel), build);
     let initial = cache
         .get_or_build(Key::new(4., 0.002, 0.), true, None, || {
-            Some([vec![1.], vec![2.]])
+            Some(Targets::pair([vec![1.], vec![2.]]))
         })
         .unwrap();
     assert!(cache
@@ -219,7 +227,7 @@ fn cancelled_or_incomplete_replacements_never_displace_a_valid_pair() {
         .is_none());
     assert!(fetch(6, || {
         cancel.store(true, Ordering::Relaxed);
-        Some([vec![3.], vec![4.]])
+        Some(Targets::pair([vec![3.], vec![4.]]))
     })
     .is_none());
     assert!(cache
@@ -246,7 +254,7 @@ fn parallel_readers_keep_their_exact_pairs_across_replacement() {
                 .get_or_build(Key::new(radius as f32, 0.01, 0.), true, None, || {
                     // Both misses can make progress without holding the slot lock.
                     both.wait();
-                    Some([vec![radius as f32], vec![1.]])
+                    Some(Targets::pair([vec![radius as f32], vec![1.]]))
                 })
                 .unwrap()
         };
@@ -255,17 +263,17 @@ fn parallel_readers_keep_their_exact_pairs_across_replacement() {
             let second = run(other);
             (first.join().unwrap(), second)
         });
-        assert_eq!(a[0], [3.]);
-        assert_eq!(b[0], [other as f32]);
+        assert_eq!(a.chroma[0], [3.]);
+        assert_eq!(b.chroma[0], [other as f32]);
         assert_eq!(Arc::ptr_eq(&a, &b), other == 3);
         let replace = cache
             .get_or_build(Key::new(7., 0.001, 0.), true, None, || {
-                Some([vec![0.], vec![0.]])
+                Some(Targets::pair([vec![0.], vec![0.]]))
             })
             .unwrap();
         assert_eq!(Arc::strong_count(&replace), 2);
-        assert_eq!(a[0], [3.]);
-        assert_eq!(b[0], [other as f32]);
+        assert_eq!(a.chroma[0], [3.]);
+        assert_eq!(b.chroma[0], [other as f32]);
     }
 }
 
@@ -284,7 +292,7 @@ fn temporary_targets_stop_after_the_last_tap_without_changing_a_bit() {
             let run = |s| p.stronger_target(radius, 0.0002, s, 0.9, None).unwrap();
             let full = run(p.full(false));
             let short = run(scope);
-            for (a, b) in full.iter().zip(short.iter()) {
+            for (a, b) in full.chroma.iter().zip(short.chroma.iter()) {
                 assert_eq!(b.len(), scope.rows * p.qw);
                 if bottom < 40 {
                     assert!(b.capacity() < a.capacity());
@@ -330,10 +338,11 @@ fn smoothness_and_transition_share_full_primary_across_pans() {
         let last = run(p.scope(true, 99));
         if let Some(weak) = retained {
             let pair = weak.upgrade().expect("pan must reuse the global pair");
-            assert_eq!(pair[0].len(), p.y.len());
+            assert_eq!(pair.chroma[0].len(), p.y.len());
         }
         assert!(
-            first.stronger.as_ref().unwrap()[0].len() < last.stronger.as_ref().unwrap()[0].len()
+            first.stronger.as_ref().unwrap().chroma[0].len()
+                < last.stronger.as_ref().unwrap().chroma[0].len()
         );
         for y in 0..21 {
             for x in 0..147 {
@@ -348,7 +357,7 @@ fn smoothness_and_transition_share_full_primary_across_pans() {
 }
 
 #[test]
-fn chroma_pyramid_reuses_global_cache_trims_smoothness_and_stops_on_cancel() {
+fn levels_reuse_the_global_cache_trim_smoothness_and_stop_on_cancel() {
     let p = guide();
     let c = Calibration::default();
     let mut edit = DevelopSettings::default();
@@ -366,14 +375,20 @@ fn chroma_pyramid_reuses_global_cache_trims_smoothness_and_stops_on_cancel() {
     let a = run(60., 50., p.scope(true, 21));
     let retained = p.retained_color();
     let b = run(60., 50., p.scope(true, 99));
-    let cached = retained.upgrade().expect("pan reuses cached pyramid");
-    assert_eq!(cached[0].len(), p.y.len());
+    let cached = retained.upgrade().expect("pan reuses cached color");
+    assert_eq!(cached.chroma[0].len(), p.y.len());
+    assert_eq!(cached.mixed.as_ref().unwrap().len(), p.y.len());
+    assert_eq!(p.retained_bytes(), 8 * p.y.len() * size_of::<f32>());
     assert!(Arc::ptr_eq(a.stronger.as_ref().unwrap(), &cached));
     assert!(Arc::ptr_eq(b.stronger.as_ref().unwrap(), &cached));
     // Non-neutral smoothness trims rows without displacing the global cache.
     let s1 = run(60., 80., p.scope(true, 21));
     let s2 = run(60., 80., p.scope(true, 99));
-    assert!(s1.stronger.as_ref().unwrap()[0].len() < s2.stronger.as_ref().unwrap()[0].len());
+    assert!(
+        s1.stronger.as_ref().unwrap().chroma[0].len()
+            < s2.stronger.as_ref().unwrap().chroma[0].len()
+    );
+    assert!(s1.stronger.as_ref().unwrap().mixed.is_some());
     assert!(retained.upgrade().is_some());
     for y in 0..21 {
         for x in 0..147 {

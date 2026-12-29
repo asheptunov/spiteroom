@@ -200,7 +200,7 @@ pub(crate) struct RpeApp {
     /// `Some` exactly while open. See [`Overlays`].
     pub(crate) overlays: Overlays,
     /// Show the developer debug overlay (top-left). Session-only: resets to
-    /// `false` on every launch, toggled from Settings > Developer or a keybind.
+    /// `false` on every launch, toggled from Settings > Support or a keybind.
     pub(crate) debug_overlay: bool,
 }
 
@@ -242,6 +242,7 @@ impl ManageTagsOverlay {
 #[derive(Clone)]
 pub struct SettingsOverlay {
     pub(crate) tab: SettingsTab,
+    pub(crate) performance: Option<crate::graphics::Edit>,
     pub(crate) rows: Vec<KeybindingEdit>,
     /// Editable copy of `Settings::auto_check_updates`, applied on Apply/Done
     /// the same way keybinding edits are.
@@ -253,6 +254,9 @@ pub struct SettingsOverlay {
     pub(crate) clip_overlay_flash: bool,
     /// `Settings::clip_overlay_flash` as last saved, to detect unsaved edits.
     pub(crate) saved_clip_overlay_flash: bool,
+    /// Editable copy of `Settings::scroll_reverse`, and its value as saved.
+    pub(crate) scroll_reverse: settings::ScrollReverse,
+    pub(crate) saved_scroll_reverse: settings::ScrollReverse,
     /// Current update channel, shown read-only (see `SettingsTab::Updates`).
     pub(crate) channel: settings::Channel,
     pub(crate) message: Option<String>,
@@ -267,7 +271,8 @@ pub(crate) enum SettingsTab {
     #[default]
     Keybindings,
     Updates,
-    Developer,
+    Support,
+    Performance,
 }
 
 #[derive(Clone)]
@@ -291,6 +296,7 @@ impl SettingsOverlay {
     pub(crate) fn from_state(keymap: &Keymap, settings: &Settings) -> Self {
         Self {
             tab: SettingsTab::default(),
+            performance: None,
             rows: keymap
                 .entries()
                 .into_iter()
@@ -311,6 +317,8 @@ impl SettingsOverlay {
             saved_auto_check_updates: settings.auto_check_updates,
             clip_overlay_flash: settings.clip_overlay_flash,
             saved_clip_overlay_flash: settings.clip_overlay_flash,
+            scroll_reverse: settings.scroll_reverse,
+            saved_scroll_reverse: settings.scroll_reverse,
             channel: settings.channel,
             message: None,
             error: None,
@@ -320,8 +328,13 @@ impl SettingsOverlay {
 
     pub(crate) fn is_dirty(&self) -> bool {
         self.rows.iter().any(|row| row.chord != row.saved_chord)
+            || self
+                .performance
+                .as_ref()
+                .is_some_and(crate::graphics::Edit::dirty)
             || self.auto_check_updates != self.saved_auto_check_updates
             || self.clip_overlay_flash != self.saved_clip_overlay_flash
+            || self.scroll_reverse != self.saved_scroll_reverse
     }
 
     pub(crate) fn mark_saved(&mut self) {
@@ -330,6 +343,7 @@ impl SettingsOverlay {
         }
         self.saved_auto_check_updates = self.auto_check_updates;
         self.saved_clip_overlay_flash = self.clip_overlay_flash;
+        self.saved_scroll_reverse = self.scroll_reverse;
     }
 
     pub(crate) fn reset_defaults(&mut self) {

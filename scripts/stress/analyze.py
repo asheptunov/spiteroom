@@ -104,7 +104,7 @@ def throttled(rows):
     if rates and statistics.median(rates) < MIN_ACTIVE_FPS:
         return [
             f"the app painted {statistics.median(rates):.0f} frames a second while active; "
-            "unlock the screen and keep the window visible"
+            "the window was hidden or locked, or drawing is too slow (check cpu_percent)"
         ]
     return []
 

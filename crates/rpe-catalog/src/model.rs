@@ -139,6 +139,13 @@ fn describe_auto(previous: &DevelopSettings, current: &DevelopSettings) -> (&'st
             format!("Rendering process changed to {:?}", current.process_version),
         ));
     }
+    // A new version brings its own improvements. Name only the switch.
+    let mut switched = previous.clone();
+    if previous.process_version != current.process_version {
+        switched.process_version = current.process_version;
+        rpe_core::develop::keep_v2_options(&mut switched, current);
+    }
+    let previous = &switched;
     let reduce = rpe_core::develop::uses_fixed_recovery;
     if previous.adaptive_tone && current.adaptive_tone && reduce(previous) != reduce(current) {
         let state = if reduce(current) { "on" } else { "off" };

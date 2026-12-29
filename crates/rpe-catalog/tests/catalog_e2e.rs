@@ -254,6 +254,43 @@ fn by_keys_for_tag_count(cat: &Catalog, id: rpe_catalog::AssetId) -> usize {
     GroupBy::Tag.keys_for(&asset).len()
 }
 
+/// Photos are counted once per folder as spelled, then folders that are the
+/// same path must still be merged.
+#[test]
+fn folder_tree_counts_many_photos_and_merges_spellings_of_one_folder() {
+    let cat = Catalog::open_in_memory().unwrap();
+    let paths = [
+        "/library/a/1.arw",
+        "/library/b/2.arw",
+        "/library//a/3.arw",
+        "/library/a/4.arw",
+        "/library/5.arw",
+    ];
+    for (i, path) in paths.into_iter().enumerate() {
+        let hash = format!("h-{i}");
+        let id = cat
+            .insert_asset(&new_asset(path, &hash, "2026-06-13T08:00:00", 100))
+            .unwrap();
+        cat.set_missing(id, i == 2).unwrap();
+    }
+    let folders = folder_tree(&cat.all_assets().unwrap());
+    let counts: Vec<_> = folders
+        .iter()
+        .map(|f| {
+            (
+                f.label.as_str(),
+                f.direct_assets,
+                f.total_assets,
+                f.missing_assets,
+            )
+        })
+        .collect();
+    assert_eq!(
+        counts,
+        [("library", 1, 5, 1), ("a", 3, 3, 1), ("b", 1, 1, 0)]
+    );
+}
+
 #[test]
 fn folder_tree_and_filtering_are_derived_from_asset_paths() {
     let cat = Catalog::open_in_memory().unwrap();

@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "id": "664",
+  "section": "Changed",
+  "area": "Library",
+  "surface": "app",
+  "platforms": [
+    "all"
+  ],
+  "summary": "In Classic UI with thousands of photos, the grid scrolls much more smoothly, and painting masks in Develop is smoother too."
+}

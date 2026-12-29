@@ -1,9 +1,9 @@
 //! Resolution-independent selection, cache identity and fit rendering.
 use super::{
-    build_working, fill_with_phases, is_cancelled, phases, roi, x_trans, CpuRenderer, DecodedRaw,
-    Frame, RenderParams, WorkingImage, BAND,
+    build_working, fill, is_cancelled, roi, CpuRenderer, DecodedRaw, Frame, RenderParams,
+    WorkingImage, BAND,
 };
-use crate::{DevelopSettings, ImageMetadata};
+use crate::{develop::V2Minor, dng_opcodes::DngLensOpcodes, DevelopSettings, ImageMetadata};
 use rayon::prelude::*;
 use std::{borrow::Cow, sync::atomic::AtomicBool};
 
@@ -13,17 +13,27 @@ pub(in crate::render) enum Head {
     Probe,
     Cached {
         params: RenderParams,
-        edge: bool,
+        /// Which V2 rebuilt the fine detail, if any did.
+        edge: Option<V2Minor>,
         sampling: GuideSampling,
         lens: bool,
     },
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub(in crate::render) enum GuideSampling {
+    #[default]
     Legacy,
     Signed,
     BalancedXTrans,
+}
+
+/// How to turn sensor samples into a head. The default is the V1 method.
+#[derive(Clone, Copy, Default)]
+pub(in crate::render) struct Reconstruction<'a> {
+    pub edge: Option<V2Minor>,
+    pub sampling: GuideSampling,
+    pub lens: Option<&'a DngLensOpcodes>,
 }
 
 pub(in crate::render) fn guide_sampling(
@@ -31,6 +41,20 @@ pub(in crate::render) fn guide_sampling(
     params: &RenderParams,
     settings: &DevelopSettings,
 ) -> GuideSampling {
+    // The reconstruction noise estimate is part of the model input.
+    // Keep it independent of the downstream edit and process version.
+    if params.downsample == 1
+        && settings.ai_denoise.requested()
+        && settings.ai_denoise.detailed_input()
+        && supported(&raw.metadata)
+    {
+        let (_, _, width, height) = roi(raw);
+        return if raw.metadata.cfa_dims() == (6, 6) && width >= 6 && height >= 6 {
+            GuideSampling::BalancedXTrans
+        } else {
+            GuideSampling::Signed
+        };
+    }
     if params.downsample > 1
         || settings.process_version != crate::ProcessVersion::V2
         || !settings.signed_color_guide
@@ -47,6 +71,21 @@ pub(in crate::render) fn guide_sampling(
     GuideSampling::Signed
 }
 
+// Accept translated and reflected layouts in either orientation. Validate
+// geometry before relying on two-pixel red and blue support at the corners.
+pub(super) fn x_trans(pattern: &[u8]) -> bool {
+    const TILE: &[u8] = b"GGRGGBGGBGGRBRGRBGGGBGGRGGRGGBRBGBRG";
+    pattern.len() == 36
+        && (0..36).any(|origin| {
+            [false, true].into_iter().any(|swap| {
+                pattern.iter().enumerate().all(|(i, &p)| {
+                    let (x, y) = if swap { (i / 6, i % 6) } else { (i % 6, i / 6) };
+                    TILE[((origin / 6 + y) % 6) * 6 + (origin + x) % 6] == p
+                })
+            })
+        })
+}
+
 /// Sensor layouts supported by the V2 fine-detail reconstruction.
 pub fn supported(meta: &ImageMetadata) -> bool {
     meta.is_renderable()
@@ -57,19 +96,29 @@ pub fn supported(meta: &ImageMetadata) -> bool {
 pub(in crate::render) fn lens_opcodes<'a>(
     raw: &'a DecodedRaw,
     settings: &DevelopSettings,
-) -> Option<&'a crate::dng_opcodes::DngLensOpcodes> {
-    (settings.process_version == crate::ProcessVersion::V2 && settings.dng_lens_correction)
-        .then(|| raw.lens_opcodes())
-        .flatten()
+) -> Option<&'a DngLensOpcodes> {
+    raw.lens_opcodes().filter(|_| raw.corrects_lens(settings))
 }
 
-fn selected(raw: &DecodedRaw, settings: &DevelopSettings) -> bool {
-    if !settings.uses_edge_demosaic() || !supported(&raw.metadata) {
-        return false;
+fn selected(
+    raw: &DecodedRaw,
+    settings: &DevelopSettings,
+    params: &RenderParams,
+) -> Option<V2Minor> {
+    // A quick proxy never feeds the model. Only full-resolution AI input
+    // and the matching source for Amount need sensor reconstruction.
+    let ai = settings.ai_denoise;
+    let detailed = ai.requested() && ai.detailed_input() && params.downsample == 1;
+    if !(settings.uses_edge_demosaic() || detailed) || !supported(&raw.metadata) {
+        return None;
     }
     let (_, _, w, h) = roi(raw);
     let (cw, ch) = raw.metadata.cfa_dims();
-    w >= cw && h >= ch
+    (w >= cw && h >= ch).then_some(if detailed {
+        ai.input_version
+    } else {
+        settings.v2_minor
+    })
 }
 
 impl WorkingImage {
@@ -85,7 +134,7 @@ impl WorkingImage {
     ) -> Option<(usize, Self)> {
         let Head::Cached {
             params,
-            edge: true,
+            edge: edge @ Some(_),
             lens,
             ..
         } = self.demosaic
@@ -142,7 +191,7 @@ impl WorkingImage {
                         downsample,
                         region: None,
                     },
-                    edge: true,
+                    edge,
                     sampling: GuideSampling::Legacy,
                     lens,
                 },
@@ -167,11 +216,11 @@ impl WorkingImage {
                 sampling,
                 lens,
             } => {
-                // Active AI only consumes camera RGB. At zero strength
+                // Legacy AI only consumes camera RGB. At zero strength
                 // the manual fallback still needs the requested guide.
-                edge == selected(raw, settings)
+                edge == selected(raw, settings, &params)
                     && lens == lens_opcodes(raw, settings).is_some()
-                    && (settings.ai_denoise.requested()
+                    && ((settings.ai_denoise.requested() && !settings.ai_denoise.detailed_input())
                         || sampling == guide_sampling(raw, &params, settings))
             }
         }
@@ -179,8 +228,29 @@ impl WorkingImage {
 }
 
 impl CpuRenderer {
+    /// Reconstruction for the AI denoise model, lens-corrected like
+    /// the edit it is blended into. An uncorrected plate would show a second,
+    /// displaced copy of the photo. Rebuild the plate when
+    /// [`DecodedRaw::corrects_lens`] changes.
+    pub fn ai_input(
+        &self,
+        raw: &DecodedRaw,
+        params: &RenderParams,
+        settings: &DevelopSettings,
+        cancel: Option<&AtomicBool>,
+    ) -> Option<WorkingImage> {
+        if settings.ai_denoise.requested() && settings.ai_denoise.detailed_input() {
+            return self.working_image_for_settings(raw, params, settings, cancel);
+        }
+        let how = Reconstruction {
+            lens: lens_opcodes(raw, settings),
+            ..Default::default()
+        };
+        build_working(raw, params, cancel, &self.calibration, how, &mut None)
+    }
+
     /// Build the head needed by the selected process, including fit views.
-    /// AI's model input is always the standard reconstruction.
+    /// New AI edits use the same detailed source here and during inference.
     pub fn working_image_for_settings(
         &self,
         raw: &DecodedRaw,
@@ -202,29 +272,12 @@ impl CpuRenderer {
         if is_cancelled(cancel) {
             return None;
         }
-        let sampling = guide_sampling(raw, params, settings);
-        let lens = lens_opcodes(raw, settings);
-        if selected(raw, settings) {
-            build_working::<true>(
-                raw,
-                params,
-                cancel,
-                &self.calibration,
-                sampling,
-                lens,
-                guide,
-            )
-        } else {
-            build_working::<false>(
-                raw,
-                params,
-                cancel,
-                &self.calibration,
-                sampling,
-                lens,
-                guide,
-            )
-        }
+        let how = Reconstruction {
+            edge: selected(raw, settings, params),
+            sampling: guide_sampling(raw, params, settings),
+            lens: lens_opcodes(raw, settings),
+        };
+        build_working(raw, params, cancel, &self.calibration, how, guide)
     }
 }
 
@@ -252,7 +305,7 @@ pub(in crate::render) fn matching<'a>(
 }
 
 /// Reduce the same camera-RGB samples a native render would produce.
-/// One band per worker bounds scratch memory even when a single fit
+/// One tile or band per worker bounds scratch memory even when a fit
 /// pixel spans more sensor rows than the band. No native head or full
 /// denoise planes are built. Coordinates remain in the whole sensor ROI.
 pub(in crate::render) fn reduce(
@@ -260,13 +313,28 @@ pub(in crate::render) fn reduce(
     raw: &DecodedRaw,
     (x, y, width): (usize, usize, usize),
     ds: usize,
+    minor: V2Minor,
     cam: &mut [[f32; 3]],
     cancel: Option<&AtomicBool>,
 ) -> Option<()> {
     let (rx, ry, rw, rh) = roi(raw);
     let pitch = width.saturating_mul(ds).min(rx + rw - x);
     let group = (BAND / ds).max(1);
-    let phases = phases(frame, pitch);
+    let noise = crate::denoise::NoiseModel::estimate_mosaic(
+        (rx, ry, rw, rh),
+        raw.metadata.iso,
+        frame.bayer,
+        |px, py| frame.plane_at(px, py),
+        |px, py| frame.signed_at(px, py),
+    );
+    if frame.bayer
+        && minor != V2Minor::V2_0
+        && ds <= super::fit::SIDE
+        && width * ds == pitch
+        && cam.len() / width * ds <= ry + rh - y
+    {
+        return super::fit::reduce(frame, raw, (x, y, width), ds, noise, cam, cancel);
+    }
     cam.par_chunks_mut(width * group)
         .enumerate()
         .try_for_each(|(index, out)| {
@@ -278,7 +346,8 @@ pub(in crate::render) fn reduce(
                     return None;
                 }
                 let rows = &mut pixels[..pitch * (height - first).min(BAND)];
-                fill_with_phases(frame, raw, (x, top + first, pitch), rows, cancel, &phases)?;
+                let area = (x, top + first, pitch);
+                fill(frame, raw, area, minor, noise, rows, cancel)?;
                 for (j, row) in rows.chunks_exact(pitch).enumerate() {
                     let base = (first + j) / ds * width;
                     for (dst, block) in out[base..].iter_mut().zip(row.chunks(ds)) {

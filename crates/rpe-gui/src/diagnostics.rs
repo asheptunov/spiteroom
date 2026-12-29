@@ -11,6 +11,9 @@ use rpe_diagnostics::{
 
 use crate::settings::Settings;
 
+#[path = "feedback_flow.rs"]
+pub(crate) mod feedback;
+
 /// The filename offered in the save dialog. Must end with [`BUNDLE_SUFFIX`],
 /// or [`bundle_path`] appends a second copy of it.
 pub(crate) const DEFAULT_BUNDLE_NAME: &str = "support.spiteroom-diagnostics.zip";
@@ -28,6 +31,7 @@ pub(crate) struct DiagnosticsDialog {
 pub(crate) struct SupportFlow {
     pub(crate) diagnostics_dialog: Option<DiagnosticsDialog>,
     pub(crate) panic_recovery: crate::panic_recovery::PanicRecoveryFlow,
+    pub(crate) feedback: feedback::FeedbackFlow,
     #[cfg(test)]
     pub(crate) diagnostics_save_path: Option<PathBuf>,
 }
@@ -37,21 +41,27 @@ impl SupportFlow {
         Self {
             diagnostics_dialog: None,
             panic_recovery: crate::panic_recovery::PanicRecoveryFlow::disabled(),
+            feedback: Default::default(),
             #[cfg(test)]
             diagnostics_save_path: None,
         }
     }
 
+    /// Feedback works everywhere. The crash report flow is Windows only.
     pub(crate) fn production() -> Self {
-        Self {
-            diagnostics_dialog: None,
-            panic_recovery: crate::panic_recovery::PanicRecoveryFlow::new(
-                crate::app_paths::data_dir(),
-                None,
-            ),
-            #[cfg(test)]
-            diagnostics_save_path: None,
+        let mut flow = Self::disabled();
+        flow.feedback = feedback::FeedbackFlow::production();
+        if cfg!(target_os = "windows") {
+            flow.panic_recovery =
+                crate::panic_recovery::PanicRecoveryFlow::new(crate::app_paths::data_dir(), None);
         }
+        flow
+    }
+
+    /// The crash notice and the feedback window, with their background work.
+    pub(crate) fn ui(&mut self, ctx: &egui::Context, status: &mut String, show_notice: bool) {
+        self.panic_recovery.ui(ctx, status, show_notice);
+        self.feedback.ui(ctx, status);
     }
 }
 

@@ -5,23 +5,26 @@
 //! The fixed section model deliberately has no arbitrary metadata map.
 //!
 //! Text redaction is deliberately safety-first and ordered: malformed UTF-8
-//! becomes the replacement character; injected home prefixes, email-like
-//! strings, home-relative and absolute paths, image filenames, and injected
-//! usernames are replaced in that order. Only after redaction is the newest
-//! portion of the application log retained. Overlapping injected values use
-//! longest-first replacement with lexical tie-breaking, so the same logical
-//! input always produces the same bytes.
+//! becomes the replacement character; absolute paths, photo names, email-like
+//! strings and injected usernames are replaced in that order, and a path under
+//! an injected home directory is marked as such. Only after redaction is the
+//! newest portion of the application log retained. The same logical input
+//! always produces the same bytes.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
-use regex::{Regex, RegexBuilder};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use tempfile::Builder as TempFileBuilder;
 use thiserror::Error;
+
+mod excerpt;
+mod redact;
+pub use excerpt::log_excerpt;
+use redact::Redactor;
 
 pub const BUNDLE_SCHEMA_VERSION: u32 = 1;
 
@@ -571,7 +574,7 @@ fn prepare_text(
 ) -> PreparedSection {
     match fact {
         Fact::Available(bytes) => {
-            let redacted = redactor.redact(&String::from_utf8_lossy(bytes));
+            let redacted = redactor.redact_document(&String::from_utf8_lossy(bytes));
             let redacted = match newest_tail {
                 Some(limit) => newest_utf8_tail(&redacted, limit),
                 None => redacted,
@@ -600,99 +603,10 @@ fn sha256_hex(bytes: &[u8]) -> String {
         .collect()
 }
 
-struct Redactor {
-    homes: Vec<Regex>,
-    usernames: Vec<Regex>,
-    email: Regex,
-    quoted_home_path: Regex,
-    home_path: Regex,
-    quoted_absolute_path: Regex,
-    windows_path: Regex,
-    unix_path: Regex,
-    image_filename: Regex,
-}
-
 /// Apply the same privacy filtering used by diagnostic bundle previews to a
 /// bounded piece of text that will be shown before submission.
 pub fn redact_text(input: &str, context: &RedactionContext) -> String {
     Redactor::new(context).redact(input)
-}
-
-impl Redactor {
-    fn new(context: &RedactionContext) -> Self {
-        Self {
-            homes: replacement_patterns(&context.home_directories),
-            usernames: replacement_patterns(&context.usernames),
-            email: Regex::new(r"(?i)\b[a-z0-9._%+\-]+@[a-z0-9.\-]+\.[a-z]{2,}\b")
-                .expect("static email regex"),
-            quoted_home_path: Regex::new(r#"<HOME>[\\/][^"\r\n]+"#)
-                .expect("static quoted home regex"),
-            home_path: Regex::new(r#"<HOME>[\\/][^\s<>"']+"#)
-                .expect("static home regex"),
-            quoted_absolute_path: Regex::new(
-                r#"(?i)"(?:[a-z]:[\\/]|\\\\|/(?:users|home|private|var|tmp|volumes|mnt|opt|etc)/)[^"\r\n]+""#,
-            )
-            .expect("static quoted path regex"),
-            windows_path: Regex::new(r#"(?i)(?:[a-z]:[\\/]|\\\\)[^\s<>"']+"#)
-                .expect("static Windows path regex"),
-            unix_path: Regex::new(
-                r#"(^|[\s(='"])(/(?:users|home|private|var|tmp|volumes|mnt|opt|etc)/[^\s<>"']+)"#,
-            )
-            .expect("static Unix path regex"),
-            image_filename: Regex::new(
-                r#"(?i)\b[^\s/\\<>"']+\.(?:arw|cr2|cr3|dng|nef|nrw|orf|raf|rw2|pef|srw|jpg|jpeg|png|tif|tiff|heic)\b"#,
-            )
-            .expect("static image filename regex"),
-        }
-    }
-
-    fn redact(&self, input: &str) -> String {
-        let mut output = input.to_owned();
-        for pattern in &self.homes {
-            output = pattern.replace_all(&output, "<HOME>").into_owned();
-        }
-        output = self.email.replace_all(&output, "<EMAIL>").into_owned();
-        output = self
-            .quoted_home_path
-            .replace_all(&output, "<HOME>/<PATH>")
-            .into_owned();
-        output = self
-            .home_path
-            .replace_all(&output, "<HOME>/<PATH>")
-            .into_owned();
-        output = self
-            .quoted_absolute_path
-            .replace_all(&output, "\"<PATH>\"")
-            .into_owned();
-        output = self
-            .windows_path
-            .replace_all(&output, "<PATH>")
-            .into_owned();
-        output = self.unix_path.replace_all(&output, "$1<PATH>").into_owned();
-        output = self
-            .image_filename
-            .replace_all(&output, "<FILENAME>")
-            .into_owned();
-        for pattern in &self.usernames {
-            output = pattern.replace_all(&output, "<USER>").into_owned();
-        }
-        output
-    }
-}
-
-fn replacement_patterns(values: &[String]) -> Vec<Regex> {
-    let mut values: Vec<_> = values.iter().filter(|value| !value.is_empty()).collect();
-    values.sort_by(|left, right| right.len().cmp(&left.len()).then_with(|| left.cmp(right)));
-    values.dedup();
-    values
-        .into_iter()
-        .map(|value| {
-            RegexBuilder::new(&regex::escape(value))
-                .case_insensitive(true)
-                .build()
-                .expect("escaped literal is valid regex")
-        })
-        .collect()
 }
 
 struct ZipEntry {

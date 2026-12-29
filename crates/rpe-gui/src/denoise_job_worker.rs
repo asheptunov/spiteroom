@@ -8,17 +8,17 @@ use std::sync::{
     atomic::{AtomicBool, Ordering},
     Arc,
 };
-pub(super) fn run_job(
+pub(crate) fn run_job(
     dir: &std::path::Path,
     download: Option<super::Download>,
     cancel: Arc<AtomicBool>,
     image: (&[[f32; 3]], (usize, usize), DenoiseColor),
     gate: &DenoiseGate,
     send: impl Fn(DenoiseStatus),
-) -> Result<AiPlate, DenoiseFailure> {
+) -> Result<(AiPlate, Vec<crate::denoise_recent::Stamp>), DenoiseFailure> {
     let (input, dims, color) = image;
     let canceled = || cancel.load(Ordering::Relaxed);
-    if let Some(request) = download {
+    if download.is_some() {
         *gate.session.lock().map_err(|e| {
             DenoiseFailure::new(
                 "The denoise session could not be recovered.",
@@ -26,10 +26,7 @@ pub(super) fn run_job(
                 true,
             )
         })? = Default::default();
-        let total = match request {
-            super::Download::Model => denoise::GRAPH.bytes + denoise::WEIGHTS.bytes,
-            super::Download::Acceleration => denoise_store::download_bytes(),
-        };
+        let total = denoise::GRAPH.bytes + denoise::WEIGHTS.bytes;
         let mut previous = 0;
         for spec in [denoise::WEIGHTS, denoise::GRAPH] {
             if canceled() {
@@ -66,27 +63,6 @@ pub(super) fn run_job(
             }
             previous += spec.bytes;
         }
-        #[cfg(windows)]
-        if request == super::Download::Acceleration && rpe_ai::rtx_store::eligible() {
-            rpe_ai::rtx_store::download(
-                dir,
-                |done, _| {
-                    send(DenoiseStatus::Downloading {
-                        downloaded: previous + done,
-                        total,
-                    })
-                },
-                canceled,
-            )
-            .map_err(|e| DenoiseFailure {
-                download: Some(super::Download::Acceleration),
-                ..DenoiseFailure::new(
-                    "NVIDIA denoise acceleration could not be downloaded or verified.",
-                    e,
-                    true,
-                )
-            })?;
-        }
     }
     let path = denoise_store::verified(dir).map_err(|e| {
         DenoiseFailure::new(
@@ -112,8 +88,8 @@ pub(super) fn run_job(
     })?;
     let stamp = denoise_store::stamp(dir);
     let model = session
-        .acquire((path.clone(), stamp), |allow_rtx| {
-            Model::load_cancellable(&path, false, allow_rtx, cancel.clone())
+        .acquire((path.clone(), stamp.clone()), |allow_rtx| {
+            Model::load_with_runtime(&path, Some(dir), false, allow_rtx, cancel.clone())
         })
         .map_err(|e| {
             DenoiseFailure::new(
@@ -125,6 +101,8 @@ pub(super) fn run_job(
     model.set_cancel(cancel.clone());
     let provider = model.provider.clone();
     let isolated = model.is_isolated();
+    #[cfg(feature = "stress-harness")]
+    gate.runs.fetch_add(1, Ordering::Relaxed);
     let pixels = denoise_tiles::run_cached(
         model,
         input,
@@ -159,11 +137,16 @@ pub(super) fn run_job(
             true,
         ));
     }
-    AiPlate::new(dims.0, dims.1, pixels).ok_or_else(|| {
-        DenoiseFailure::new(
-            "AI denoise produced an invalid image.",
-            "Choose Retry.",
-            true,
-        )
-    })
+    if let Ok(mut last) = gate.last_provider.lock() {
+        *last = Some(provider);
+    }
+    AiPlate::new(dims.0, dims.1, pixels)
+        .map(|plate| (plate, stamp))
+        .ok_or_else(|| {
+            DenoiseFailure::new(
+                "AI denoise produced an invalid image.",
+                "Choose Retry.",
+                true,
+            )
+        })
 }

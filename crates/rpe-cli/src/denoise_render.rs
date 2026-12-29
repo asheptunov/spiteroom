@@ -1,11 +1,14 @@
 use anyhow::{anyhow, Context, Result};
 use rpe_ai::{denoise::Model, denoise_store, denoise_tiles};
-use rpe_core::{denoise_color::DenoiseColor, AiPlate, CpuRenderer, DecodedRaw, RenderParams};
+use rpe_core::{
+    denoise_color::DenoiseColor, AiPlate, CpuRenderer, DecodedRaw, DevelopSettings, RenderParams,
+};
 
 pub(super) fn plate(
     renderer: &CpuRenderer,
     raw: &DecodedRaw,
     params: &RenderParams,
+    settings: &DevelopSettings,
 ) -> Result<AiPlate> {
     if params.downsample != 1 {
         return Err(anyhow!(
@@ -23,7 +26,7 @@ pub(super) fn plate(
     })?;
     let mut model = Model::load(&path, false).context("loading AI denoise runtime")?;
     let working = renderer
-        .working_image(raw, params, None)
+        .ai_input(raw, params, settings, None)
         .ok_or_else(|| anyhow!("denoise head canceled"))?;
     let color = DenoiseColor::new(&raw.metadata);
     let pixels = denoise_tiles::run_cached(

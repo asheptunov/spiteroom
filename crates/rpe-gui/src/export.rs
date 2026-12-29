@@ -11,9 +11,7 @@
 //! The worker reports which [`ExportPhase`] it's in as it goes, so the shared
 //! task strip (#60) shows *determinate* progress — "Exporting — Rendering",
 //! a bar advancing decode → render → encode → write — instead of a bare
-//! spinner. Progress is phase-granular (there's no sub-render % without an
-//! engine progress hook, deliberately left out to avoid churning the
-//! actively-calibrated render path).
+//! spinner. Uncached AI work reports each completed tile.
 
 use std::io::Write;
 use std::path::PathBuf;
@@ -31,39 +29,9 @@ use rpe_core::{
 
 use crate::{denoise_job, denoise_preview, export_publish};
 
-/// A stage of the export pipeline, reported by the worker as it starts each.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum ExportPhase {
-    Decoding,
-    Rendering,
-    Encoding,
-    Writing,
-}
-
-impl ExportPhase {
-    /// Short verb shown after "Exporting — " in the task strip.
-    pub fn label(self) -> &'static str {
-        match self {
-            ExportPhase::Decoding => "Decoding",
-            ExportPhase::Rendering => "Rendering",
-            ExportPhase::Encoding => "Encoding",
-            ExportPhase::Writing => "Writing",
-        }
-    }
-
-    /// Cumulative percent (0..=100) at which this phase *begins*, weighted by
-    /// the rough share of wall-clock each takes on a large RAW — the full-res
-    /// render dominates, so the bar dwells there. `progress()` reports this, so
-    /// a determinate bar advances at each phase boundary.
-    pub fn percent_at_start(self) -> usize {
-        match self {
-            ExportPhase::Decoding => 0,
-            ExportPhase::Rendering => 15,
-            ExportPhase::Encoding => 85,
-            ExportPhase::Writing => 97,
-        }
-    }
-}
+#[path = "export_progress.rs"]
+mod progress;
+use progress::ExportPhase;
 
 /// One image to export: its source RAW and frame, the develop settings to apply,
 /// and the full destination path to write.
@@ -90,6 +58,7 @@ pub struct ExportJob {
 pub struct ExportOutcome {
     /// Files written successfully, in the order they were exported.
     pub exported: Vec<PathBuf>,
+    pub canceled: bool,
     /// `(source, reason)` for each image that failed — the rest still export.
     pub failed: Vec<(PathBuf, String)>,
 }
@@ -97,6 +66,13 @@ pub struct ExportOutcome {
 impl ExportOutcome {
     /// A user-facing one-line summary for the status bar.
     pub fn summary(&self) -> String {
+        if self.canceled {
+            return format!(
+                "Export canceled. {} exported, {} failed.",
+                self.exported.len(),
+                self.failed.len()
+            );
+        }
         match (self.exported.as_slice(), self.failed.as_slice()) {
             ([one], []) => format!("exported {}", one.display()),
             (ok, []) => format!("exported {} image(s)", ok.len()),
@@ -123,8 +99,8 @@ impl ExportOutcome {
 
 /// Where the run is: `done` images finished of `total`, plus the phase of the
 /// one in flight.
-#[derive(Clone, Copy)]
 pub(crate) struct Progress {
+    name: Arc<str>,
     done: usize,
     total: usize,
     phase: ExportPhase,
@@ -174,31 +150,6 @@ impl Exporter {
         self.in_flight.is_some()
     }
 
-    /// `(done, total)` for a determinate bar, or `None` when idle. `total` is
-    /// 100, so `done` reads as an overall percent across all images: each
-    /// completed image is a full slice, and the in-flight one advances by its
-    /// current [`ExportPhase`]'s weight within its own slice.
-    pub fn progress(&self) -> Option<(usize, usize)> {
-        self.progress.map(|p| {
-            let per = 100.0 / p.total as f32;
-            let pct = per * (p.done as f32 + p.phase.percent_at_start() as f32 / 100.0);
-            (pct.round() as usize, 100)
-        })
-    }
-
-    /// The task-strip label, e.g. `"Rendering"` for one image or `"2/5 —
-    /// Rendering"` for a batch; `None` when idle.
-    pub fn phase_label(&self) -> Option<String> {
-        self.progress.map(|p| {
-            let phase = p.phase.label();
-            if p.total > 1 {
-                format!("{}/{} — {phase}", p.done + 1, p.total)
-            } else {
-                phase.to_string()
-            }
-        })
-    }
-
     /// Spawn a worker that exports every job in `jobs` (with `format`) in order.
     /// A no-op if one is already running — the caller gates on [`is_busy`].
     pub fn start(
@@ -209,13 +160,9 @@ impl Exporter {
         profile: Option<Output>,
         gate: Arc<denoise_job::DenoiseGate>,
     ) {
-        self.start_with_plate(ctx, jobs, format, profile, move |head, metadata| {
-            denoise_job::export_plate(
-                &gate,
-                &crate::app_paths::denoise_models_dir(),
-                head,
-                metadata,
-            )
+        let models = crate::app_paths::denoise_models_dir();
+        self.start_with_plate(ctx, jobs, format, profile, move |head, meta, input| {
+            denoise_job::export_plate(&gate, &models, head, meta, input)
         });
     }
 
@@ -225,7 +172,9 @@ impl Exporter {
         jobs: Vec<ExportJob>,
         format: ExportFormat,
         profile: Option<Output>,
-        infer: impl Fn(&WorkingImage, &ImageMetadata) -> Result<AiPlate, String> + Send + 'static,
+        infer: impl Fn(&WorkingImage, &ImageMetadata, denoise_job::ExportInput) -> Result<AiPlate, String>
+            + Send
+            + 'static,
     ) {
         if self.in_flight.is_some() || jobs.is_empty() {
             return;
@@ -238,18 +187,35 @@ impl Exporter {
             let total = jobs.len();
             let mut outcome = ExportOutcome::default();
             for (done, mut job) in jobs.into_iter().enumerate() {
+                if cancel.load(Ordering::Relaxed) {
+                    break;
+                }
                 job.cancel = cancel.clone();
                 // Report each phase as it starts; `request_repaint` wakes the UI
                 // so `poll` picks the transition up promptly.
+                let name: Arc<str> = job
+                    .src
+                    .file_name()
+                    .unwrap_or_default()
+                    .to_string_lossy()
+                    .as_ref()
+                    .into();
                 let report = |phase: ExportPhase| {
-                    let _ = tx.send(ExportMsg::Progress(Progress { done, total, phase }));
+                    let _ = tx.send(ExportMsg::Progress(Progress {
+                        name: name.clone(),
+                        done,
+                        total,
+                        phase,
+                    }));
                     ctx.request_repaint();
                 };
                 match run_export(&job, format, profile.as_ref(), report, &infer) {
                     Ok(written) => outcome.exported.push(written),
+                    Err(_) if cancel.load(Ordering::Relaxed) => break,
                     Err(e) => outcome.failed.push((job.src, e)),
                 }
             }
+            outcome.canceled = cancel.load(Ordering::Relaxed);
             let _ = tx.send(ExportMsg::Finished(outcome));
             ctx.request_repaint();
         });
@@ -291,8 +257,12 @@ fn run_export(
     job: &ExportJob,
     format: ExportFormat,
     profile: Option<&Output>,
-    mut report: impl FnMut(ExportPhase),
-    infer: impl FnOnce(&WorkingImage, &ImageMetadata) -> Result<AiPlate, String>,
+    report: impl Fn(ExportPhase),
+    infer: impl FnOnce(
+        &WorkingImage,
+        &ImageMetadata,
+        denoise_job::ExportInput,
+    ) -> Result<AiPlate, String>,
 ) -> Result<PathBuf, String> {
     let abandoned = || match job.cancel.load(Ordering::Relaxed) {
         true => Err("Export cancelled.".to_owned()),
@@ -304,8 +274,13 @@ fn run_export(
     }
     abandoned()?;
     report(ExportPhase::Decoding);
+    let stamp = denoise_preview::requested(&job.settings)
+        .then(|| std::fs::metadata(&job.src).ok())
+        .flatten()
+        .map(|m| (m.len(), m.modified().ok()));
     let decoded = decode_editable(&job.src, job.frame as usize).map_err(|e| e.to_string())?;
     report(ExportPhase::Rendering);
+    abandoned()?;
     let renderer =
         rpe_catalog::dcp::renderer_for(job.catalog.as_deref(), &decoded, &job.src, &job.settings)
             .map_err(|e| e.to_string())?;
@@ -316,7 +291,32 @@ fn run_export(
     // free of model access and avoid copying masks unless normalizing zero.
     let mut settings = std::borrow::Cow::Borrowed(&job.settings);
     if denoise_preview::requested(&settings) {
-        let plate = infer(&head, &decoded.metadata)?;
+        let denoising = std::cell::Cell::new(false);
+        let plate = infer(
+            &head,
+            &decoded.metadata,
+            denoise_job::ExportInput {
+                progress: &|status| {
+                    if let Some(phase) = ExportPhase::denoise(status) {
+                        denoising.set(true);
+                        report(phase);
+                    }
+                },
+                photo: stamp.map(|stamp| crate::denoise_reuse::Input {
+                    catalog: job.catalog.clone(),
+                    path: job.src.clone(),
+                    frame: job.frame,
+                    stamp,
+                    lens: decoded.corrects_lens(&job.settings),
+                    detail: job.settings.ai_denoise.detailed_input(),
+                }),
+                cancel: job.cancel.clone(),
+            },
+        )?;
+        abandoned()?;
+        if denoising.get() {
+            report(ExportPhase::FinishingRender);
+        }
         if !renderer.set_ai_plate(&mut head, Some(plate)) {
             return Err("AI denoise returned the wrong image size.".into());
         }
@@ -336,6 +336,7 @@ fn run_export(
     .map_err(|e| e.to_string())?
     .ok_or("Could not render the photo.")?;
     drop(head);
+    abandoned()?;
     report(ExportPhase::Encoding);
     let bytes = match (profile, format) {
         (Some(p), ExportFormat::Jpeg { quality }) => {
@@ -406,16 +407,18 @@ mod tests {
             ..Default::default()
         };
         let jpeg = ExportFormat::Jpeg { quality: 94 };
-        run_export(&job, jpeg, None, |_| {}, |_, _| unreachable!()).unwrap();
+        run_export(&job, jpeg, None, |_| {}, |_, _, _| unreachable!()).unwrap();
         assert_eq!(
             std::fs::read(&job.dest).unwrap(),
             export::encode(&image, jpeg).unwrap()
         );
         std::fs::remove_file(dir.path().join("dcp-profiles").join(format!("{id}.dcp"))).unwrap();
         std::fs::write(&job.dest, b"prior file").unwrap();
-        assert!(run_export(&job, jpeg, None, |_| {}, |_, _| unreachable!())
-            .unwrap_err()
-            .contains("missing"));
+        assert!(
+            run_export(&job, jpeg, None, |_| {}, |_, _, _| unreachable!())
+                .unwrap_err()
+                .contains("missing")
+        );
         assert_eq!(std::fs::read(&job.dest).unwrap(), b"prior file");
     }
 
@@ -440,7 +443,12 @@ mod tests {
     }
 
     fn tick(done: usize, total: usize, phase: ExportPhase) -> ExportMsg {
-        ExportMsg::Progress(Progress { done, total, phase })
+        ExportMsg::Progress(Progress {
+            name: "test.dng".into(),
+            done,
+            total,
+            phase,
+        })
     }
 
     #[test]
@@ -487,6 +495,7 @@ mod tests {
         assert_eq!(exporter.phase_label().as_deref(), Some("2/4 — Rendering"));
 
         let outcome = ExportOutcome {
+            canceled: false,
             exported: vec!["/a.jpg".into(), "/b.jpg".into()],
             failed: vec![("/c.arw".into(), "boom".into())],
         };

@@ -1,19 +1,22 @@
 name: CI
 
-# Dispatch-only by design. Hosted Actions is re-enabled repo-wide solely so
-# `release.yml` can build installers on `v*` tags; the repo toggle is
-# all-or-nothing, so a `pull_request` or `push: main` trigger here would
-# immediately start burning billable minutes again. The per-PR merge gate is a
-# green full local `scripts/ci-local.sh` run instead — see docs/ci-status.md.
-# Run this by hand (Actions → CI → Run workflow) when you want hosted
-# confirmation for a branch.
+# Runs on every PR and push to main (repo is public: unlimited standard runners).
+# Also supports manual workflow_dispatch for testing an arbitrary branch.
 on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
   workflow_dispatch:
     inputs:
       base:
-        description: "Branch the diff-scoped checks compare against (arch ratchet, diff coverage)"
+        description: "Branch the diff-scoped checks compare against (arch ratchet)"
         required: false
         default: "main"
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 permissions:
   contents: read # fetch-sample.sh reads fixtures from a private release
@@ -35,9 +38,32 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y libxkbcommon-dev libwayland-dev libxcb1-dev \
             libxrandr-dev libxi-dev libgl1-mesa-dev libegl1-mesa-dev
+      # rust-cache leaves the root Cargo.toml out of its key, so a change to the
+      # build profiles there kept restoring files built with the old ones, and
+      # every run recompiled all external packages. Same for each job below.
       - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ hashFiles('Cargo.toml') }}
       - name: Run lint job
         run: bash scripts/ci/jobs/lint.sh
+
+  # Linux never compiles `#[cfg(target_os = "macos")]` code, so its lint errors
+  # used to surface only while building a release (#687). GitHub often has no Mac
+  # free, which failed unrelated pull requests, so this runs only when the
+  # workflow is started by hand. docs/RELEASING.md requires that before a tag.
+  lint-macos:
+    name: clippy (macOS)
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: macos-15 # same runner as the release DMG
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install Rust
+        run: rustup toolchain install --profile minimal # honors rust-toolchain.toml (pinned; see #440)
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ hashFiles('Cargo.toml') }}
+      - name: Run clippy
+        run: cargo clippy --workspace --all-targets
 
   arch:
     name: architecture budgets
@@ -53,72 +79,73 @@ jobs:
           workspaces: tools/arch-budget
       - name: Run architecture-budget job
         env:
-          # Via env, not inline interpolation: a dispatch input is free text, and
-          # substituting it into the script text would let it run as shell.
-          BASE: ${{ inputs.base }}
+          # Via env, not inline interpolation: a dispatch input or branch name
+          # is untrusted text, and substituting it into shell is unsafe.
+          BASE: ${{ github.event_name == 'pull_request' && github.base_ref || inputs.base || 'main' }}
         run: bash scripts/ci/jobs/arch.sh --base "origin/$BASE"
+      # Runs scripts/ci-local.sh against stand-in tools, so it needs no build. It
+      # lives here because this job is quick.
+      - name: Test the local CI script
+        run: bash scripts/test_ci_local.sh
 
-  test:
-    name: test + coverage
+  # The slowest job, so its tests are spread over two machines. Each builds every
+  # test program and runs its own part. To use more machines, extend the list and
+  # change the count in the two places that say 2.
+  test-part:
+    name: test part ${{ matrix.part }}/2
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false # show every failing test, not just the first part's
+      matrix:
+        part: [1, 2]
     steps:
       - uses: actions/checkout@v7
         with:
-          fetch-depth: 0 # diff-cover needs history to compare against base
+          fetch-depth: 0
       - name: Install Rust
-        run: rustup toolchain install --profile minimal --component llvm-tools-preview # toolchain from rust-toolchain.toml (#440)
+        run: rustup toolchain install --profile minimal # toolchain from rust-toolchain.toml (#440)
       - name: System deps (egui/eframe build)
         run: |
           sudo apt-get update
           sudo apt-get install -y libxkbcommon-dev libwayland-dev libxcb1-dev \
             libxrandr-dev libxi-dev libgl1-mesa-dev libegl1-mesa-dev
       - uses: Swatinem/rust-cache@v2
-      - name: Install pinned auxiliary tools
-        run: |
-          source scripts/ci/tool-versions.env
-          cargo install cargo-llvm-cov --version "$CARGO_LLVM_COV_VERSION" --locked
-          python3 -m pip install --quiet "diff-cover==$DIFF_COVER_VERSION"
+        with:
+          key: ${{ hashFiles('Cargo.toml') }}
       - name: Cache test fixtures
         uses: actions/cache@v6
         with:
           path: samples
           key: test-fixtures-${{ hashFiles('scripts/fetch-sample.sh', 'scripts/fixture-checksums.sha256') }}
-      - name: Fetch test fixtures from private release
+      - name: Fetch test fixtures from release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RPE_REQUIRE_SAMPLES: 1 # a missing fixture fails here, not after the build
         run: bash scripts/fetch-sample.sh
-      - name: Test + collect coverage
+      - name: Run workspace test suite
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           RPE_REQUIRE_SAMPLES: 1
           RPE_FIXTURES_READY: 1
-          # Via env, not inline interpolation: a dispatch input is free text, and
-          # substituting it into the script text would let it run as shell.
-          BASE: ${{ inputs.base }}
-          REF_NAME: ${{ github.ref_name }}
-        # Diff coverage needs a base the dispatched ref is actually ahead of.
-        # Dispatching the workflow on its own base (the default `main` on `main`)
-        # makes the merge base HEAD itself, so the diff is empty and scoring it is
-        # meaningless — waive it there and run the suite alone, exactly as the old
-        # `push: main` arm did.
+          RPE_TEST_PARTITION: ${{ matrix.part }}/2
+          RUST_TEST_THREADS: 4 # test programs at once; the runner has 4 CPUs
+          BASE: ${{ github.event_name == 'pull_request' && github.base_ref || inputs.base || 'main' }}
+        run: bash scripts/ci/jobs/test.sh --base "origin/$BASE"
+
+  # `main` requires a check named "test". GitHub counts a skipped check as passed,
+  # so this must always run and fail unless every part succeeded.
+  test:
+    name: test
+    needs: test-part
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require every test part to pass
+        env:
+          RESULT: ${{ needs.test-part.result }}
         run: |
-          if [[ "$REF_NAME" == "$BASE" ]]; then
-            RPE_DIFF_COVERAGE_REQUIRED=0 bash scripts/ci/jobs/test.sh --base "origin/$BASE"
-          else
-            bash scripts/ci/jobs/test.sh --base "origin/$BASE"
-          fi
-      - name: Coverage summary
-        if: always()
-        run: cat diff-cover.md >> "$GITHUB_STEP_SUMMARY" 2>/dev/null || true
-      - name: Upload coverage report
-        if: always()
-        uses: actions/upload-artifact@v7
-        with:
-          name: coverage
-          path: |
-            cobertura.xml
-            diff-cover.md
-          if-no-files-found: ignore
+          echo "test parts: $RESULT"
+          [[ "$RESULT" == success ]]
 
   parity:
     name: parity vs Lightroom reference
@@ -128,6 +155,8 @@ jobs:
       - name: Install Rust
         run: rustup toolchain install --profile minimal # honors rust-toolchain.toml (pinned; see #440)
       - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ hashFiles('Cargo.toml') }}
       - name: Cache test fixtures
         uses: actions/cache@v6
         with:
@@ -136,6 +165,7 @@ jobs:
       - name: Fetch test fixtures from private release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RPE_REQUIRE_SAMPLES: 1 # a missing fixture fails here, not after the build
         run: bash scripts/fetch-sample.sh
       - name: Parity non-regression vs committed baseline
         env:
@@ -151,6 +181,8 @@ jobs:
       - name: Install Rust
         run: rustup toolchain install --profile minimal # honors rust-toolchain.toml (pinned; see #440)
       - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ hashFiles('Cargo.toml') }}
       - name: Cache test fixtures
         uses: actions/cache@v6
         with:
@@ -159,6 +191,7 @@ jobs:
       - name: Fetch test fixtures from private release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RPE_REQUIRE_SAMPLES: 1 # a missing fixture fails here, not after the build
         run: bash scripts/fetch-sample.sh
       - name: Run decode + render benchmarks
         env:
@@ -192,6 +225,8 @@ jobs:
       - name: Install Rust
         run: rustup toolchain install --profile minimal # honors rust-toolchain.toml (pinned; see #440)
       - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ hashFiles('Cargo.toml') }}
       - name: Validate committed transcripts
         run: bash scripts/ci/jobs/transcripts.sh
 

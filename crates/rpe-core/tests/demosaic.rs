@@ -17,6 +17,7 @@ mod signed;
 #[path = "demosaic/xtrans_guide.rs"]
 mod xtrans_guide;
 
+use rpe_core::test_support::plain_v2;
 use rpe_core::{
     color, micro, render::demosaic, test_support::XTRANS, AiPlate, CpuRenderer, DecodedRaw,
     DevelopSettings, Mask, MaskGeometry, RangeMask, RenderParams, Renderer, WorkingImage,
@@ -39,7 +40,9 @@ fn mosaic(pattern: &str, fill: impl Fn(usize, usize) -> Rgb) -> DecodedRaw {
     let metadata = serde_json::from_value(serde_json::json!({
         "make":"Test", "model":"Synthetic", "orientation":"Normal", "width":width,
         "height":height, "cfa_pattern":pattern, "bits_per_sample":14, "white_level":16383,
-        "black_levels":black, "wb_coeffs":[1.,1.,1.,1.], "crop_area":[LEFT,TOP,W,H]
+        "black_levels":black, "wb_coeffs":[1.,1.,1.,1.], "crop_area":[LEFT,TOP,W,H],
+        // These charts have no noise. Without an ISO, the engine expects ISO 400 noise.
+        "iso":100
     }))
     .unwrap();
     let mut samples = vec![0; width * height];
@@ -80,7 +83,7 @@ fn feather(x: usize, y: usize) -> Rgb {
 
 fn selected() -> DevelopSettings {
     let mut s = DevelopSettings::default();
-    s.upgrade_process();
+    plain_v2(&mut s);
     s.edge_demosaic = true;
     s
 }
@@ -137,7 +140,7 @@ fn old_edits_unsupported_sensors_and_ai_keep_standard_mosaics() {
     assert!(!edit.uses_edge_demosaic());
     assert!(standard.matches_demosaic(&raw, &edit));
     let mut off = DevelopSettings::from_json(&v1).unwrap();
-    off.upgrade_process();
+    plain_v2(&mut off);
     assert!(!off.to_json().unwrap().contains("edge_demosaic"));
     let mut s = selected();
     assert_eq!(
@@ -243,15 +246,36 @@ fn absolute_phase_measured_texture_samples_and_region_seams() {
     for pattern in PATTERNS {
         let raw = mosaic(pattern, feather);
         let full = trial(&raw, RenderParams::full());
+        let mut worst = 0.0f32;
+        let mut xtrans_moved = (0.0f64, 0.0f32);
         for (i, pixel) in full.camera_rgb().iter().enumerate() {
             let (x, y) = (LEFT + i % W, TOP + i / W);
             let p = raw.metadata.cfa_color_at(y, x).plane();
             let period = raw.metadata.cfa_dims().0;
             let black = raw.metadata.black_levels[(y % period) * period + x % period];
             let sample = raw.samples[y * raw.width + x] as f32;
-            assert_eq!(pixel[p], (sample - black) * (1. / (16383. - black)));
+            let measured = (sample - black) * (1. / (16383. - black));
+            if period == 6 {
+                xtrans_moved.0 += f64::from(pixel[p] - measured);
+                xtrans_moved.1 = xtrans_moved.1.max((pixel[p] - measured).abs());
+            } else {
+                // The Bayer mosaic filter may move a sample, but by no more than
+                // the largest sensor noise at this chart's ISO 100 (#715).
+                let noise = (3.8e-5 * measured / 0.64).sqrt();
+                worst = worst.max((pixel[p] - measured).abs() / noise);
+            }
             assert!(pixel.iter().all(|v| v.is_finite() && *v >= 0.));
         }
+        println!("{pattern} moved samples by {worst} times their noise");
+        assert!(
+            worst < 3.5,
+            "{pattern} moved a sample by {worst} times its noise"
+        );
+        // The X-Trans grain filter softens strong fine detail, which sharpening
+        // restores. It must stay close to neutral on average (#715).
+        let (sum, most) = xtrans_moved;
+        let mean = sum / (W * H) as f64;
+        assert!(mean.abs() < 0.01 && most < 0.16, "{pattern} {mean} {most}");
         // Odd offsets, a one-pixel corner, adjacent slices crossing internal
         // band boundaries, and clipping to the recommended camera crop.
         for (x, y, w, h) in [
@@ -457,17 +481,45 @@ fn synthetic_detail_tradeoffs() {
                 assert!(after.zipper < 0.01, "{pattern} {after:?}");
             }
             if pattern.len() == 36 && matches!(name, "equal_green" | "saturated" | "zipper") {
+                // The grain filter softens the step evenly along its length.
+                let step = match name {
+                    "equal_green" => 0.001,
+                    "saturated" => 0.025,
+                    _ => 0.06,
+                };
                 assert!(
-                    after.luma < 0.001 && after.chroma < 0.001 && after.zipper < 0.001,
+                    after.luma < step && after.chroma < 0.001 && after.zipper < 0.001,
                     "{pattern} {name} {after:?}"
                 );
+            }
+            if pattern.len() == 4 {
+                if name == "feather" {
+                    // Copying each red and blue sample into green scores 0.005 here,
+                    // because this chart has the same detail in every channel. In
+                    // photos it also copies color detail, as jagged edges and dots
+                    // (#715).
+                    assert!(
+                        after.luma < 0.014 && after.chroma < 0.017 && after.zipper < 0.020,
+                        "{pattern} {name} {after:?}"
+                    );
+                } else if name == "moire" {
+                    assert!(
+                        after.luma < 0.010 && after.chroma < 0.010 && after.zipper < 0.012,
+                        "{pattern} {name} {after:?}"
+                    );
+                } else if name == "saturated" {
+                    assert!(
+                        after.luma < 0.010 && after.zipper < 0.005,
+                        "{pattern} {name} {after:?}"
+                    );
+                }
             }
         }
     }
 }
 
 // Independent triangular noise on raw samples, before the as-shot gains.
-fn noisy(pattern: &str, sigma: f32, fill: Chart) -> DecodedRaw {
+fn noisy(pattern: &str, sigma: f32, fill: impl Fn(usize, usize) -> Rgb) -> DecodedRaw {
     let mut raw = mosaic(pattern, fill);
     let mut rng = 529u32;
     let mut random = || {
@@ -560,9 +612,55 @@ fn x_trans_noise_and_fine_structure() {
                 trial(&texture, RenderParams::full()),
             );
             println!("noise {pattern} sigma={sigma} (Lab, flat, detail) before {before:?} after {after:?}");
-            assert!(after.0 < 0.8 * before.0);
-            assert!(after.1.chroma < 0.95 * before.1.chroma && after.1.luma < 0.95 * before.1.luma);
+            // Edge-aware X-Trans preserves measured sensor sites without a 9x9
+            // flat box blur (#665): bound flat noise gain relative to input
+            // sigma while keeping fine-structure reconstruction far sharper
+            // than the 6x6 box default.
+            let sigma_f64 = f64::from(sigma);
+            assert!(after.1.luma < 0.85 * sigma_f64, "{pattern} {after:?}");
+            assert!(after.1.chroma < 1.10 * sigma_f64, "{pattern} {after:?}");
             assert!(after.2.luma < 0.5 * before.2.luma && after.2.chroma < 0.5 * before.2.chroma);
+        }
+    }
+}
+
+#[test]
+fn x_trans_preserves_dark_high_iso_fine_texture() {
+    // Regression for #665: dark low-contrast textures (linear mean ~0.02,
+    // amplitude ~0.005, periods 2.5-6 px) with high-ISO noise must retain
+    // high signal correlation instead of collapsing under a flat-area blur.
+    for pattern in [XTRANS, XTRANS_SHIFTED] {
+        for period in [2.6_f32, 4.0, 6.0] {
+            let dark_tex = |x: usize, y: usize| -> Rgb {
+                let s = 0.020
+                    + 0.005 * (std::f32::consts::TAU * (x as f32 + y as f32 * 0.35) / period).sin();
+                [s / 2., s, s / 1.5]
+            };
+            let raw = noisy(pattern, 0.005, dark_tex);
+            let head = trial(&raw, RenderParams::full());
+            let (mut num, mut den) = (0.0f64, 0.0f64);
+            for y in 8..H - 8 {
+                for x in 8..W - 8 {
+                    let target = f64::from(dark_tex(x, y)[1] - 0.020);
+                    let got = f64::from(head.camera_rgb()[y * W + x][1] - 0.020);
+                    num += target * got;
+                    den += target * target;
+                }
+            }
+            let retention = num / den;
+            let min_retention = if period < 3.0 {
+                // The grain filter alone keeps about half here. It acts the same
+                // in flat and textured areas, so sharpening can restore it.
+                0.18
+            } else if period < 5.0 {
+                0.48
+            } else {
+                0.70
+            };
+            assert!(
+                retention > min_retention,
+                "{pattern} period={period} retention={retention:.3}"
+            );
         }
     }
 }
@@ -605,5 +703,174 @@ fn x_trans_weak_detail_and_flat_transitions_share_the_whole_frame_result() {
             let start = (j + 19) * W + 23;
             assert_eq!(row, &head.camera_rgb()[start..start + crop.width]);
         }
+    }
+}
+
+#[test]
+fn bayer_nyquist_moire_suppression_preserves_vivid_edges_and_crop_identity() {
+    use rpe_core::render::viewport;
+    // Left half (x < 96): dark neutral T ≈ 2.22 px diagonal feather barbs
+    // beside a bright vertical shaft (x = 84..90) so across_light_step fires.
+    // Right half (x >= 96): vivid red-to-green macro boundary (no Nyquist).
+    let freq = std::f32::consts::TAU / 2.22;
+    let mut raw = mosaic("RGGB", |x, y| {
+        if x < W / 2 {
+            if (84..90).contains(&x) {
+                [0.35 / 2.5, 0.35, 0.35 / 1.6]
+            } else {
+                let g = 0.045 + 0.018 * ((x as f32 + y as f32 * 0.75) * freq).cos();
+                [g / 2.5, g, g / 1.6]
+            }
+        } else if y < H / 2 {
+            [0.24 / 2.5, 0.06, 0.05 / 1.6]
+        } else {
+            [0.06 / 2.5, 0.24, 0.06 / 1.6]
+        }
+    });
+    raw.metadata.wb_coeffs = [2.5, 1.0, 1.6, 1.0];
+    raw.metadata.iso = Some(125);
+    let cpu = CpuRenderer::default();
+    let render_with = |color_nr: f32, win: (usize, usize, usize, usize)| {
+        let mut s = DevelopSettings::default();
+        plain_v2(&mut s);
+        s.signed_color_guide = true;
+        s.set_edge_demosaic(true);
+        s.float_sharpen = true;
+        s.luma_nr = 0.0;
+        s.color_nr = color_nr;
+        let params = viewport::params(&raw, &s, win).unwrap();
+        let head = cpu
+            .working_image_for_settings(&raw, &params, &s, None)
+            .unwrap();
+        viewport::render_checked(&cpu, &head, &raw, &s, win, None)
+            .unwrap()
+            .unwrap()
+    };
+    let full0 = render_with(0.0, (0, 0, W, H));
+    let full60 = render_with(60.0, (0, 0, W, H));
+
+    // 1. Chroma variance on the dark Nyquist barb patch beside the bright shaft
+    //    must drop strongly with V2 Color NR 60.
+    let patch_chroma_std = |img: &rpe_core::RenderedImage| {
+        let mut rg = Vec::new();
+        let mut bg = Vec::new();
+        for y in 24..H - 24 {
+            for x in 20..80 {
+                let k = (y * img.width + x) * 4;
+                rg.push(img.rgba[k] as f32 - img.rgba[k + 1] as f32);
+                bg.push(img.rgba[k + 2] as f32 - img.rgba[k + 1] as f32);
+            }
+        }
+        let std = |v: &[f32]| {
+            let m = v.iter().sum::<f32>() / v.len() as f32;
+            (v.iter().map(|a| (a - m) * (a - m)).sum::<f32>() / v.len() as f32).sqrt()
+        };
+        std(&rg).hypot(std(&bg))
+    };
+    let c0 = patch_chroma_std(&full0);
+    let c60 = patch_chroma_std(&full60);
+    assert!(
+        c60 < c0 * 0.55,
+        "Nyquist moiré near bright step not suppressed: c0={c0:.2} c60={c60:.2}"
+    );
+
+    // 2. Vivid red and green patches must retain >95% of their saturation.
+    let vivid_chroma = |img: &rpe_core::RenderedImage| {
+        let mut sum = 0.0f64;
+        let mut n = 0usize;
+        for y in 20..H - 20 {
+            if (H / 2 - 4..H / 2 + 4).contains(&y) {
+                continue;
+            }
+            for x in 116..W - 20 {
+                let k = (y * img.width + x) * 4;
+                let rg = img.rgba[k] as f64 - img.rgba[k + 1] as f64;
+                let bg = img.rgba[k + 2] as f64 - img.rgba[k + 1] as f64;
+                sum += rg.hypot(bg);
+                n += 1;
+            }
+        }
+        sum / n as f64
+    };
+    let v0 = vivid_chroma(&full0);
+    let v60 = vivid_chroma(&full60);
+    assert!(
+        v60 > v0 * 0.95,
+        "vivid patches desaturated: v0={v0:.2} v60={v60:.2}"
+    );
+
+    // 3. 1:1 crop spanning the moiré zone and bright shaft must match full render bit-for-bit.
+    let win = (29, 27, 96, 80);
+    let crop60 = render_with(60.0, win);
+    for y in 0..win.3 {
+        let full_off = ((win.1 + y) * W + win.0) * 4;
+        let crop_off = y * win.2 * 4;
+        assert_eq!(
+            &crop60.rgba[crop_off..crop_off + win.2 * 4],
+            &full60.rgba[full_off..full_off + win.2 * 4],
+            "1:1 crop diverged from full render at row {y}"
+        );
+    }
+}
+
+#[test]
+fn new_ai_reconstructs_the_same_sensor_detail_on_both_processes() {
+    let cpu = CpuRenderer::default();
+    let params = RenderParams::full();
+    for pattern in PATTERNS {
+        let raw = mosaic(pattern, feather);
+        let original = cpu.working_image(&raw, &params, None).unwrap();
+        let mut v1 = DevelopSettings::default();
+        let before = v1.clone();
+        rpe_core::develop::set_ai_denoise(&mut v1, true);
+        assert_eq!(v1.process_version, before.process_version);
+        let mut v2 = selected();
+        rpe_core::develop::set_ai_denoise(&mut v2, true);
+        let full = cpu.ai_input(&raw, &params, &v1, None).unwrap();
+        assert_eq!(
+            rpe_core::render::camera_dimensions(&raw),
+            (full.width, full.height)
+        );
+        assert_ne!(full.camera_rgb(), original.camera_rgb());
+        let mut manual = selected();
+        manual.signed_color_guide = false;
+        let prior = cpu
+            .working_image_for_settings(&raw, &params, &manual, None)
+            .unwrap();
+        assert!(!prior.matches_demosaic(&raw, &v1));
+        assert_eq!(
+            cpu.ai_input(&raw, &params, &v2, None).unwrap().camera_rgb(),
+            full.camera_rgb()
+        );
+        let mut first = v2.clone();
+        first.v2_minor = rpe_core::V2Minor::V2_0;
+        v2.v2_minor = rpe_core::V2Minor::V2_1;
+        for s in [&v1, &first, &v2] {
+            let loaded = DevelopSettings::from_json(&s.to_json().unwrap()).unwrap();
+            let preview = cpu
+                .working_image_for_settings(&raw, &params, &loaded, None)
+                .unwrap();
+            assert_eq!(preview.camera_rgb(), full.camera_rgb());
+            assert!(!original.matches_demosaic(&raw, s));
+            let mut old = loaded;
+            old.ai_denoise.input_version = rpe_core::V2Minor::V2_0;
+            let saved = old.to_json().unwrap();
+            assert!(!saved.contains("input_version"));
+            assert_eq!(
+                cpu.ai_input(
+                    &raw,
+                    &params,
+                    &DevelopSettings::from_json(&saved).unwrap(),
+                    None
+                )
+                .unwrap()
+                .camera_rgb(),
+                original.camera_rgb()
+            );
+        }
+        rpe_core::develop::set_ai_denoise(&mut v1, false);
+        assert_eq!(v1.process_version, before.process_version);
+        assert!(!v1.edge_demosaic);
+        assert!(!v1.ai_denoise.detailed_input());
     }
 }

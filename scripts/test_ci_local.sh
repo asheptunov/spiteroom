@@ -52,7 +52,8 @@ new_repo() {
 	for stub_script in \
 		fetch-sample.sh test_fetch_sample.sh \
 		test_reap_lanes.sh test_check_hooks.sh \
-		test_make_macos_bundle.sh test_cpu_semaphore.sh; do
+		test_make_macos_bundle.sh test_cpu_semaphore.sh \
+		test_toolchain_warning.sh test_setup_sccache.sh; do
 		cat >"$dir/scripts/$stub_script" <<'SH'
 #!/usr/bin/env bash
 exit 0
@@ -97,7 +98,10 @@ SH
 #!/usr/bin/env bash
 case "$1" in
 fmt) exit "${CARGO_FMT_STATUS:-0}" ;;
-clippy) exit "${CARGO_CLIPPY_STATUS:-0}" ;;
+clippy)
+	echo "cargo $*" >> test-calls.log
+	exit "${CARGO_CLIPPY_STATUS:-0}"
+	;;
 test)
 	echo "cargo $*" >> test-calls.log
 	exit "${CARGO_TEST_STATUS:-0}"
@@ -146,6 +150,8 @@ run_ci() {
 		cd "$dir"
 		unset PY
 		export RPE_DISK_CHECK=0
+		export RPE_CPU_SEM_DIR="$tmp/cpu-sem" # never the machine's real claims
+		export RPE_CI_THROTTLE=0 # low priority starves these stubs on a busy machine
 		export PATH="$dir/bin:$PATH"
 		bash scripts/ci-local.sh "$@"
 	)
@@ -157,6 +163,8 @@ run_ci_command() {
 		cd "$dir"
 		unset PY
 		export RPE_DISK_CHECK=0
+		export RPE_CPU_SEM_DIR="$tmp/cpu-sem" # never the machine's real claims
+		export RPE_CI_THROTTLE=0 # low priority starves these stubs on a busy machine
 		export PATH="$dir/bin:$PATH"
 		bash -c "$command"
 	)
@@ -170,6 +178,10 @@ check "help" 0 run_ci "$r" --help
 check_contains "help mentions body file" "$tmp/out" "--pr-body-file"
 check "unknown option" 2 run_ci "$r" --bogus
 
+# Windows restarts the script once to share a console; arguments must survive.
+check "restart keeps arguments" 2 run_ci_command "$r" 'unset RPE_SHARED_CONSOLE; OSTYPE=msys bash scripts/ci-local.sh --list-nothing "a b"'
+check_contains "restart keeps arguments" "$tmp/err" "unknown argument: --list-nothing"
+
 r="$tmp/repo-blocked"
 new_repo "$r"
 check "missing selected tool blocks" 3 run_ci_command "$r" 'CARGO_DENY_MISSING=1 bash scripts/ci-local.sh deny'
@@ -182,7 +194,11 @@ check_contains "actual failure summary" "$tmp/err" "FAILED jobs: lint"
 
 r="$tmp/repo-mixed"
 new_repo "$r"
-check "failure beats blocker" 1 run_ci_command "$r" 'CARGO_FMT_STATUS=1 CARGO_DENY_MISSING=1 bash scripts/ci-local.sh lint deny'
+check "failure stops early by default (fail-fast)" 1 run_ci_command "$r" 'CARGO_FMT_STATUS=1 CARGO_DENY_MISSING=1 bash scripts/ci-local.sh lint deny'
+check_contains "fail-fast failure visible" "$tmp/err" "FAILED jobs: lint"
+check_contains "fail-fast notes early stop" "$tmp/err" "stopping early after lint failed"
+check_not_contains "fail-fast skips subsequent jobs" "$tmp/err" "BLOCKED jobs: deny"
+check "keep-going runs remaining jobs after failure" 1 run_ci_command "$r" 'CARGO_FMT_STATUS=1 CARGO_DENY_MISSING=1 bash scripts/ci-local.sh --keep-going lint deny'
 check_contains "mixed failure visible" "$tmp/err" "FAILED jobs: lint"
 check_contains "mixed blocker visible" "$tmp/err" "BLOCKED jobs: deny"
 
@@ -240,6 +256,7 @@ check_contains "transcripts notes skipped trycmd" "$tmp/out" "skipping duplicate
 check "help documents solo mode" 0 run_ci "$r" --help
 check_contains "help mentions solo" "$tmp/out" "--solo"
 check_contains "help mentions coverage" "$tmp/out" "--coverage"
+check_contains "help mentions keep-going" "$tmp/out" "--keep-going"
 
 # Diff-scoped coverage: GUI-only change skips LLVM coverage and removes stale reports.
 r="$tmp/repo-diff-cov-gui"
@@ -267,6 +284,21 @@ check "gui-only parallel=0 falls back to cargo test" 0 run_ci_command "$r" 'GH_T
 check_contains "gui-only parallel=0 runs plain cargo test" "$r/test-calls.log" "cargo test --workspace --no-fail-fast"
 check_not_contains "gui-only parallel=0 skips run_cov_tests" "$r/test-calls.log" "run_cov_tests"
 
+# RPE_TEST_PARTITION runs one part of the tests; only the first part runs the shell suites.
+rm -f "$r/test-calls.log"
+check "partition 2/2 passes" 0 run_ci_command "$r" 'GH_TOKEN=fake RPE_TEST_PARTITION=2/2 CARGO_LLVM_COV_MISSING=1 bash scripts/ci-local.sh --base main test'
+check_contains "partition 2/2 runs the parallel runner" "$r/test-calls.log" "run_cov_tests --no-coverage"
+check_not_contains "partition 2/2 skips shell suites" "$tmp/out" "shell: test_reap_lanes.sh"
+check "partition 1/2 passes" 0 run_ci_command "$r" 'GH_TOKEN=fake RPE_TEST_PARTITION=1/2 CARGO_LLVM_COV_MISSING=1 bash scripts/ci-local.sh --base main test'
+check_contains "partition 1/2 runs shell suites" "$tmp/out" "shell: test_reap_lanes.sh"
+rm -f "$r/test-calls.log"
+check "malformed partition fails" 2 run_ci_command "$r" 'GH_TOKEN=fake RPE_TEST_PARTITION=2 CARGO_LLVM_COV_MISSING=1 bash scripts/ci-local.sh --base main test'
+check "partition with coverage fails" 2 run_ci_command "$r" 'GH_TOKEN=fake RPE_TEST_PARTITION=1/2 bash scripts/ci-local.sh --coverage --base main test'
+check "partition with plain cargo test fails" 2 run_ci_command "$r" 'GH_TOKEN=fake RPE_TEST_PARTITION=1/2 RPE_COV_PARALLEL=0 CARGO_LLVM_COV_MISSING=1 bash scripts/ci-local.sh --base main test'
+if [[ -e "$r/test-calls.log" ]]; then
+	failures+=("a rejected partition still ran tests")
+fi
+
 # --coverage forces LLVM coverage + diff-cover even on a GUI-only branch.
 rm -f "$r/test-calls.log"
 check "force coverage flag overrides skip" 0 run_ci_command "$r" 'GH_TOKEN=fake bash scripts/ci-local.sh --coverage --base main test'
@@ -286,7 +318,7 @@ check "cli-only change skips coverage" 0 run_ci_command "$r" 'GH_TOKEN=fake bash
 check_contains "cli-only runs parallel uninstrumented runner" "$r/test-calls.log" "run_cov_tests --no-coverage"
 check_not_contains "cli-only skips instrumented runner" "$r/test-calls.log" "run_cov_tests --with-coverage"
 
-# Covered crate committed change runs coverage + diff-cover.
+# Covered crate committed change skips coverage by default (coverage is opt-in).
 r="$tmp/repo-diff-cov-core"
 new_repo "$r"
 (
@@ -295,31 +327,38 @@ new_repo "$r"
 	git add crates/rpe-core/src/lib.rs
 	git commit -q -m 'core change'
 )
-check "core change runs coverage" 0 run_ci_command "$r" 'GH_TOKEN=fake bash scripts/ci-local.sh --base main test'
-check_contains "core change runs instrumented runner" "$r/test-calls.log" "run_cov_tests --with-coverage"
-check_contains "core change runs diff_cover" "$r/test-calls.log" "diff_cover"
+check "core change skips coverage by default" 0 run_ci_command "$r" 'GH_TOKEN=fake CARGO_LLVM_COV_MISSING=1 bash scripts/ci-local.sh --base main test'
+check_contains "core change default runs parallel uninstrumented runner" "$r/test-calls.log" "run_cov_tests --no-coverage"
+check_not_contains "core change default skips instrumented runner" "$r/test-calls.log" "run_cov_tests --with-coverage"
+check_not_contains "core change default skips diff_cover" "$r/test-calls.log" "diff_cover"
 
-# RPE_DIFF_COVERAGE_REQUIRED=0 skips coverage even when a covered crate changed.
+# --coverage enables LLVM coverage + diff-cover on a covered crate change.
 rm -f "$r/test-calls.log"
-check "diff coverage not required skips instrumentation" 0 run_ci_command "$r" 'GH_TOKEN=fake RPE_DIFF_COVERAGE_REQUIRED=0 bash scripts/ci-local.sh --base main test'
-check_contains "not required runs parallel uninstrumented runner" "$r/test-calls.log" "run_cov_tests --no-coverage"
-check_not_contains "not required skips instrumented runner" "$r/test-calls.log" "run_cov_tests --with-coverage"
+check "core change with --coverage runs coverage" 0 run_ci_command "$r" 'GH_TOKEN=fake bash scripts/ci-local.sh --coverage --base main test'
+check_contains "core change --coverage runs instrumented runner" "$r/test-calls.log" "run_cov_tests --with-coverage"
+check_contains "core change --coverage runs diff_cover" "$r/test-calls.log" "diff_cover"
 
-# Unstaged working-tree edit in a covered crate still triggers coverage.
+# RPE_DIFF_COVERAGE_REQUIRED=1 restores diff-scoped coverage on covered crate changes.
+rm -f "$r/test-calls.log"
+check "diff coverage required runs instrumentation on core change" 0 run_ci_command "$r" 'GH_TOKEN=fake RPE_DIFF_COVERAGE_REQUIRED=1 bash scripts/ci-local.sh --base main test'
+check_contains "required runs instrumented runner" "$r/test-calls.log" "run_cov_tests --with-coverage"
+check_contains "required runs diff_cover" "$r/test-calls.log" "diff_cover"
+
+# Unstaged working-tree edit in a covered crate triggers coverage when RPE_DIFF_COVERAGE_REQUIRED=1.
 r="$tmp/repo-diff-cov-dirty"
 new_repo "$r"
 printf 'pub fn dirty() {}\n' >> "$r/crates/rpe-core/src/lib.rs"
-check "unstaged core edit triggers coverage" 0 run_ci_command "$r" 'GH_TOKEN=fake bash scripts/ci-local.sh --base main test'
+check "unstaged core edit triggers coverage when required" 0 run_ci_command "$r" 'GH_TOKEN=fake RPE_DIFF_COVERAGE_REQUIRED=1 bash scripts/ci-local.sh --base main test'
 check_contains "unstaged core runs instrumented runner" "$r/test-calls.log" "run_cov_tests --with-coverage"
 
-# Untracked new .rs file in a covered crate still triggers coverage.
+# Untracked new .rs file in a covered crate triggers coverage when RPE_DIFF_COVERAGE_REQUIRED=1.
 r="$tmp/repo-diff-cov-untracked"
 new_repo "$r"
 printf 'pub fn untracked() {}\n' > "$r/crates/rpe-catalog/src/new_mod.rs"
-check "untracked catalog file triggers coverage" 0 run_ci_command "$r" 'GH_TOKEN=fake bash scripts/ci-local.sh --base main test'
+check "untracked catalog file triggers coverage when required" 0 run_ci_command "$r" 'GH_TOKEN=fake RPE_DIFF_COVERAGE_REQUIRED=1 bash scripts/ci-local.sh --base main test'
 check_contains "untracked catalog runs instrumented runner" "$r/test-calls.log" "run_cov_tests --with-coverage"
 
-# Changing coverage harness files still triggers coverage.
+# Changing coverage harness files triggers coverage when RPE_DIFF_COVERAGE_REQUIRED=1.
 r="$tmp/repo-diff-cov-infra"
 new_repo "$r"
 (
@@ -328,8 +367,47 @@ new_repo "$r"
 	git add scripts/ci/jobs/test.sh
 	git commit -q -m 'touch test.sh'
 )
-check "test.sh change triggers coverage" 0 run_ci_command "$r" 'GH_TOKEN=fake bash scripts/ci-local.sh --base main test'
+check "test.sh change triggers coverage when required" 0 run_ci_command "$r" 'GH_TOKEN=fake RPE_DIFF_COVERAGE_REQUIRED=1 bash scripts/ci-local.sh --base main test'
 check_contains "test.sh change runs instrumented runner" "$r/test-calls.log" "run_cov_tests --with-coverage"
+
+# Sourcing lib.sh without dirname on PATH must still resolve RPE_REPO_ROOT.
+check "lib.sh sources without dirname on PATH" 0 bash -c '
+	empty_bin="$1"
+	lib_path="$2"
+	expected_root="$3"
+	mkdir -p "$empty_bin"
+	PATH="$empty_bin" source "$lib_path"
+	[[ "$RPE_REPO_ROOT" == "$expected_root" ]]
+' _ "$tmp/empty-bin" "$repo_root/scripts/ci/lib.sh" "$repo_root"
+
+# lib.sh leaves RUSTFLAGS alone, or cargo rebuilds every dependency.
+check "lib.sh leaves RUSTFLAGS unchanged" 0 bash -c '
+	lib_path="$1"
+	export RUSTFLAGS="-C link-self-contained=yes"
+	source "$lib_path"
+	[[ "$RUSTFLAGS" == "-C link-self-contained=yes" ]]
+' _ "$repo_root/scripts/ci/lib.sh"
+
+# Warnings still fail lint, through clippy's own arguments.
+r="$tmp/repo-deny-warnings"
+new_repo "$r"
+check "lint passes" 0 run_ci_command "$r" 'bash scripts/ci-local.sh lint'
+check_contains "lint denies warnings" "$r/test-calls.log" "cargo clippy --workspace --all-targets -- -D warnings"
+
+# A gate-only run compiles nothing, so it takes no CPU claim; other jobs do.
+printf 'body\n' >"$r/body.md"
+check "gate alone passes" 0 run_ci_command "$r" 'bash scripts/ci-local.sh --base main --pr-body-file body.md gate'
+check_not_contains "gate alone takes no claim" "$tmp/err" "[cpu]"
+check "fmt passes" 0 run_ci_command "$r" 'rm -f test-calls.log; bash scripts/ci-local.sh fmt'
+check_contains "fmt checks formatting" "$tmp/out" "cargo fmt"
+check_not_contains "fmt takes no claim" "$tmp/err" "[cpu]"
+if grep -q clippy "$r/test-calls.log" 2>/dev/null; then
+	failures+=("fmt ran clippy")
+fi
+check "fmt fails on bad formatting" 1 run_ci_command "$r" 'CARGO_FMT_STATUS=1 bash scripts/ci-local.sh fmt'
+check_contains "fmt failure summary" "$tmp/err" "FAILED jobs: fmt"
+check "gate with lint passes" 0 run_ci_command "$r" 'bash scripts/ci-local.sh --base main --pr-body-file body.md gate lint'
+check_contains "gate with lint claims" "$tmp/err" "[cpu]"
 
 if [[ ${#failures[@]} -gt 0 ]]; then
 	printf 'FAILED:\n' >&2

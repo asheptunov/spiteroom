@@ -2,7 +2,10 @@
 //! stage it as a live edit: record_history would retry a failed save.
 use crate::{egui, v2, DevelopVersionId, Module, RpeApp};
 use egui::{Context, Id, Ui};
-use rpe_core::ProcessVersion;
+use rpe_core::{develop::offers_v2_switch, ProcessVersion};
+
+#[path = "ui_v2_invite.rs"]
+pub(crate) mod invite;
 
 pub(crate) struct Prompt {
     version: DevelopVersionId,
@@ -10,9 +13,11 @@ pub(crate) struct Prompt {
     first_save: bool,
     opening: bool,
     error: Option<String>,
+    /// Opened by the invitation, which stops asking once the photo switches.
+    invited: bool,
 }
 
-fn target(app: &RpeApp) -> Option<DevelopVersionId> {
+pub(crate) fn target(app: &RpeApp) -> Option<DevelopVersionId> {
     let state = &app.develop;
     if app.session.module() == Module::Develop
         && state.working_id.is_some()
@@ -28,10 +33,14 @@ fn target(app: &RpeApp) -> Option<DevelopVersionId> {
     }
 }
 
-const HELP: &str = "Review V2 noise reduction, DNG brightness and local camera profiles.";
+/// Short enough for the Classic UI status line at the default window size.
+const SWITCHED: &str = "Switched 1 photo to V2. To report a problem, use File > Send Feedback.";
+
+const HELP: &str = "See what V2 changes before you switch this photo.";
 
 pub(crate) fn recover_detail(app: &mut RpeApp, ui: &mut Ui) -> bool {
-    if app.develop.working().process_version != ProcessVersion::V2 {
+    let w = app.develop.working();
+    if !offers_v2_switch(w, w.edge_demosaic) {
         return false;
     }
     let supported = app
@@ -40,14 +49,22 @@ pub(crate) fn recover_detail(app: &mut RpeApp, ui: &mut Ui) -> bool {
         .and_then(|id| app.asset(id))
         .is_some_and(|asset| rpe_core::render::demosaic::supported(&asset.metadata));
     let ai = crate::denoise_preview::requested(app.develop.working());
+    let detail = app.develop.working().ai_denoise.detailed_input();
     let help = if !supported {
         "Choose a Bayer or X-Trans RAW photo to use this setting."
+    } else if ai && detail {
+        "Denoise recovers fine detail automatically. Turn off Denoise to choose this setting."
     } else if ai {
         "Turn off Denoise to recover fine detail."
     } else {
         "Rebuild fine edges from the original RAW samples. The first preview can take longer."
     };
-    let mut enabled = app.develop.working().edge_demosaic;
+    let mut enabled = supported
+        && if ai {
+            detail
+        } else {
+            app.develop.working().edge_demosaic
+        };
     let label = "Recover fine detail";
     let available = supported && !ai;
     if !available && v2::enabled(ui.ctx()) {
@@ -75,14 +92,8 @@ pub(crate) fn recover_detail(app: &mut RpeApp, ui: &mut Ui) -> bool {
     v2::help(response, help).changed()
 }
 
-fn process_toggle(
-    ui: &mut Ui,
-    version: ProcessVersion,
-    value: &mut bool,
-    label: &str,
-    help: &str,
-) -> bool {
-    if version != ProcessVersion::V2 {
+fn process_toggle(ui: &mut Ui, offered: bool, value: &mut bool, label: &str, help: &str) -> bool {
+    if !offered {
         return false;
     }
     let response = v2::toggle(ui, value, label);
@@ -99,10 +110,17 @@ pub(crate) fn smooth_vibrance(ui: &mut Ui, enabled: &mut bool) -> bool {
     v2::help(v2::toggle(ui, enabled, "Smooth Vibrance"), VIBRANCE_HELP).changed()
 }
 
+/// The photo's own Smooth Vibrance switch, for edits that still have one.
+pub(crate) fn photo_vibrance(ui: &mut Ui, settings: &mut rpe_core::DevelopSettings) -> bool {
+    rpe_core::develop::supports_smooth_vibrance(settings)
+        && offers_v2_switch(settings, settings.smooth_vibrance)
+        && smooth_vibrance(ui, &mut settings.smooth_vibrance)
+}
+
 pub(crate) fn precision_sharpening(ui: &mut Ui, settings: &mut rpe_core::DevelopSettings) -> bool {
     process_toggle(
         ui,
-        settings.process_version,
+        offers_v2_switch(settings, settings.float_sharpen),
         &mut settings.float_sharpen,
         "Precision sharpening",
         "Sharpen fine texture in the photo and masks while limiting halos around edges.",
@@ -113,7 +131,7 @@ pub(crate) fn adaptive_dehaze(ui: &mut Ui, settings: &mut rpe_core::DevelopSetti
     let mut enabled = settings.spatial_dehaze;
     let changed = process_toggle(
         ui,
-        settings.process_version,
+        offers_v2_switch(settings, enabled),
         &mut enabled,
         "Adaptive Dehaze",
         "Adjust Dehaze to the amount of haze in each area of the photo, including inside masks.",
@@ -128,7 +146,7 @@ pub(crate) fn controls(app: &mut RpeApp, ui: &mut Ui) {
     ui.horizontal(|ui| {
         match app.develop.working().process_version {
             ProcessVersion::V2 => {
-                let help = "Use V2 noise reduction, DNG brightness and local camera profiles.";
+                let help = "Use newer color, noise and detail processing on this photo.";
                 ui.label("Processing").on_hover_text(help);
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     ui.label("V2").on_hover_text(help);
@@ -150,19 +168,23 @@ pub(crate) fn controls(app: &mut RpeApp, ui: &mut Ui) {
             {
                 button.request_focus();
             }
-            if button.clicked() {
-                app.develop.process_prompt = version.map(|version| Prompt {
-                    version,
-                    opener: button.id,
-                    first_save: rpe_catalog::compatibility::needs_process_upgrade(
-                        &app.session.catalog,
-                    )
-                    .unwrap_or(true),
-                    opening: true,
-                    error: None,
-                });
+            if let Some(version) = version.filter(|_| button.clicked()) {
+                open(app, version, button.id);
             }
         });
+    });
+}
+
+/// Ask before switching `version` to V2. Focus returns to `opener`.
+pub(crate) fn open(app: &mut RpeApp, version: DevelopVersionId, opener: Id) {
+    app.develop.process_prompt = Some(Prompt {
+        version,
+        opener,
+        first_save: rpe_catalog::compatibility::needs_process_upgrade(&app.session.catalog)
+            .unwrap_or(true),
+        opening: true,
+        error: None,
+        invited: false,
     });
 }
 
@@ -172,7 +194,7 @@ fn explanation(ui: &mut Ui, prompt: &Prompt) {
     ui.label(
         "Switch only this version of the current photo to V2 without changing the slider values.",
     );
-    ui.label("V2 changes how manual noise reduction preserves detail. Some DNG photos may look brighter or darker.");
+    ui.label("V2 shows more fine detail and changes how the light, color and noise sliders work. Some DNG photos may look brighter or darker.");
     ui.label("You can also import DCP camera profiles.");
     if prompt.first_save {
         ui.add_space(8.);
@@ -242,7 +264,10 @@ pub(crate) fn dialog(app: &mut RpeApp, ctx: &Context) {
         match app.session.catalog.upgrade_process(prompt.version) {
             Ok(Some(entry)) => {
                 app.accept_saved_edit(entry);
-                app.status = "This photo now uses V2.".into();
+                app.status = SWITCHED.into();
+                if prompt.invited {
+                    invite::accepted(app);
+                }
                 ctx.request_repaint();
                 return;
             }

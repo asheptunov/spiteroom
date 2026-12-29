@@ -1,12 +1,15 @@
 //! V2 sharpening on display RGB before quantization.
 //! Local edits are ordered and feed the global pass, including its overlay.
 use super::*;
-use crate::develop::Sharpen;
+use crate::develop::{uses_v2_0, Sharpen};
 
-const MIN_SIGMA: f32 = 0.5;
+#[path = "float_sharpen_response.rs"]
+mod response;
+
+pub(super) const MIN_SIGMA: f32 = 0.5;
 const ROWS: usize = 128;
 
-fn radius(value: f32) -> f32 {
+pub(super) fn radius(value: f32) -> f32 {
     if value.is_finite() {
         value.clamp(0.5, 3.)
     } else {
@@ -14,13 +17,20 @@ fn radius(value: f32) -> f32 {
     }
 }
 
-fn resolve(mut sh: Sharpen, calib: &Calibration, working: &WorkingImage) -> Option<SharpenPass> {
+/// `scale` narrows the detail blur relative to the requested radius.
+fn resolve(
+    mut sh: Sharpen,
+    scale: f32,
+    calib: &Calibration,
+    working: &WorkingImage,
+) -> Option<SharpenPass> {
     sh.amount = sh.amount.clamp(0., 150.);
     sh.radius = radius(sh.radius);
     if !sh.detail.is_finite() {
         sh.detail = LOCAL_SHARPEN_DETAIL;
     }
     let mut pass = SharpenPass::resolve(&sh, calib, working)?;
+    pass.sigma *= scale;
     // A sampled Gaussian rapidly becomes a point below half a preview
     // pixel. Instead blend with identity to scale its second moment with
     // the square of the requested radius, without a zoom-dependent cutoff.
@@ -31,15 +41,49 @@ fn resolve(mut sh: Sharpen, calib: &Calibration, working: &WorkingImage) -> Opti
     Some(pass)
 }
 
+fn sigma_scale(settings: &DevelopSettings) -> f32 {
+    if uses_v2_0(settings) {
+        1.
+    } else {
+        response::SIGMA
+    }
+}
+
 fn global(
     settings: &DevelopSettings,
     calib: &Calibration,
     working: &WorkingImage,
 ) -> Option<SharpenPass> {
-    resolve(settings.sharpen, calib, working)
+    resolve(settings.sharpen, sigma_scale(settings), calib, working)
+}
+
+/// Pack the two blur kernels and calibrated response for an unmasked
+/// Precision preview. An absent global pass has zero gain.
+pub(super) fn preview(
+    settings: &DevelopSettings,
+    raw: &DecodedRaw,
+    calib: &Calibration,
+    working: &WorkingImage,
+) -> impl Iterator<Item = f32> {
+    let camera = if raw.metadata.cfa_dims() == (6, 6) {
+        response::XTRANS
+    } else {
+        1.
+    };
+    let (sigma, gain, detail) = global(settings, calib, working).map_or((MIN_SIGMA, 0., 0.), |p| {
+        (p.sigma, p.gain * camera, p.detail)
+    });
+    let inner = blur::kernel(sigma);
+    let outer = blur::kernel(sigma * response::AROUND);
+    [(inner.len() / 2) as f32, (outer.len() / 2) as f32]
+        .into_iter()
+        .chain(response::parameters(gain, detail))
+        .chain(inner)
+        .chain(outer)
 }
 
 pub(super) fn local(
+    settings: &DevelopSettings,
     amount: f32,
     calib: &Calibration,
     working: &WorkingImage,
@@ -51,17 +95,29 @@ pub(super) fn local(
             detail: LOCAL_SHARPEN_DETAIL,
             masking: 0.,
         },
+        sigma_scale(settings),
         calib,
         working,
     )
 }
 
+/// Neighbors that Precision needs on each side: first to find detail, then to
+/// compare it with the detail around it. The edge mask needs fewer, because it
+/// reads one blur at the full Radius and one more pixel.
+fn detail_reach(sigma: f32) -> usize {
+    gaussian_half_width(sigma) + gaussian_half_width(sigma * response::AROUND)
+}
+
 /// Each local pass reads the output of its predecessor. Region padding must
 /// account for the complete chain, even when a mask ends just outside a tile.
 pub(super) fn support(s: &DevelopSettings, downsample: usize) -> usize {
-    let reach = |r: f32| gaussian_half_width((r / downsample.max(1) as f32).max(MIN_SIGMA));
+    if uses_v2_0(s) {
+        return v2_0::sharpen::support(s, downsample);
+    }
+    let widest = |r: f32| (r / downsample.max(1) as f32).max(MIN_SIGMA / response::SIGMA);
+    let reach = |r: f32| detail_reach(widest(r) * response::SIGMA);
     let global = if s.sharpen.amount > 0. {
-        reach(radius(s.sharpen.radius)) + usize::from(s.sharpen.masking > 0.)
+        reach(radius(s.sharpen.radius))
     } else {
         0
     };
@@ -74,11 +130,18 @@ pub(super) fn support(s: &DevelopSettings, downsample: usize) -> usize {
 }
 
 /// Standard keeps the existing gain, knee, preview cut-off and endpoint
-/// protection. Precision has a separate detail response and halo limit.
-#[derive(Clone, Copy)]
+/// protection. Precision follows Lightroom's measured response (#715).
+#[derive(Clone, Copy, PartialEq)]
 enum Response {
     Standard,
-    Precision,
+    /// `camera` is the sensor's strength.
+    Precision {
+        camera: f32,
+    },
+    /// Precision of V2.0, limited by the noise expected after reduction.
+    V2_0 {
+        noise: f32,
+    },
 }
 
 pub(super) struct SharpenPlan {
@@ -101,7 +164,15 @@ pub(super) fn plan(
         return None;
     }
     let (global, response) = if precision {
-        (global(settings, calib, working), Response::Precision)
+        let xtrans = raw.metadata.cfa_dims() == (6, 6);
+        let camera = if xtrans { response::XTRANS } else { 1. };
+        let response = if uses_v2_0(settings) {
+            let noise = v2_0::sharpen::post_nr_noise_sigma(settings, raw, working);
+            Response::V2_0 { noise }
+        } else {
+            Response::Precision { camera }
+        };
+        (global(settings, calib, working), response)
     } else if overlay {
         (
             SharpenPass::for_mask(settings, calib, working),
@@ -124,10 +195,10 @@ pub(super) fn plan(
 
 type Pixel = [f32; 3];
 
-struct Strip {
-    width: usize,
-    start: usize,
-    pixels: Vec<Pixel>,
+pub(super) struct Strip {
+    pub(super) width: usize,
+    pub(super) start: usize,
+    pub(super) pixels: Vec<Pixel>,
 }
 
 impl Strip {
@@ -139,6 +210,9 @@ impl Strip {
         overlay: bool,
         cancel: Option<&AtomicBool>,
     ) -> Option<()> {
+        if let Response::V2_0 { noise } = response {
+            return v2_0::sharpen::apply(self, pass, noise, local, overlay, cancel);
+        }
         let w = self.width;
         let h = self.pixels.len() / w;
         let luma: Vec<f32> = self
@@ -147,9 +221,26 @@ impl Strip {
             .map(|&[r, g, b]| 0.2126 * r + 0.7152 * g + 0.0722 * b)
             .collect();
         let blurred = gaussian_blur(&luma, w, h, pass.sigma, cancel)?;
-        let weights = match pass.mask_threshold {
-            Some(t) => Some(pass.mask_weights(&blurred, w, h, t, cancel)?),
-            None => None,
+        let weights = match (pass.mask_threshold, response) {
+            // Find edges at the full Radius. The narrower detail blur would
+            // take noise for edges.
+            (Some(t), Response::Precision { .. }) => {
+                let edges = gaussian_blur(&luma, w, h, pass.sigma / response::SIGMA, cancel)?;
+                Some(pass.mask_weights(&edges, w, h, t, cancel)?)
+            }
+            (Some(t), _) => Some(pass.mask_weights(&blurred, w, h, t, cancel)?),
+            (None, _) => None,
+        };
+        // The mean square of the detail around each pixel.
+        let around = if overlay || response == Response::Standard {
+            Vec::new()
+        } else {
+            let square: Vec<f32> = luma
+                .par_iter()
+                .zip(&blurred)
+                .map(|(l, b)| (l - b) * (l - b))
+                .collect();
+            gaussian_blur(&square, w, h, pass.sigma * response::AROUND, cancel)?
         };
         self.pixels
             .par_chunks_mut(w)
@@ -170,61 +261,26 @@ impl Strip {
                     if mask <= 0. || coverage <= 0. || hp.abs() < 1e-6 {
                         continue;
                     }
-                    let min = rgb.iter().copied().fold(1., f32::min);
-                    let max = rgb.iter().copied().fold(0., f32::max);
-                    let d = match response {
+                    match response {
+                        Response::V2_0 { .. } => {}
                         Response::Standard => {
                             // Sharpen the unrounded luma and mix the bounded
                             // result through the mask before quantizing once.
+                            let min = rgb.iter().copied().fold(1., f32::min);
+                            let max = rgb.iter().copied().fold(0., f32::max);
                             let soft = hp / (1. + hp.abs() / pass.knee);
                             let high = soft + (hp - soft) * pass.detail;
                             let delta = pass.gain * mask * high;
                             let lower = (1. / 255. - min).min(0.);
                             let upper = (254. / 255. - max).max(0.);
-                            coverage * delta.max(lower).min(upper)
+                            let d = coverage * delta.max(lower).min(upper);
+                            *rgb = rgb.map(|c| c + d);
                         }
-                        Response::Precision => {
-                            // Detail lifts small residuals and 1px micro-texture.
-                            // Cap monotonic edge overshoot tightly to prevent halos
-                            // while allowing 1D directional ridges (feather barbs,
-                            // fur strands, foliage veins) crisp local contrast (#634).
-                            let gain = pass.gain * mask * coverage;
-                            let left = luma[y * w + x.saturating_sub(1)];
-                            let right = luma[y * w + (x + 1).min(w - 1)];
-                            let up = luma[y.saturating_sub(1) * w + x];
-                            let down = luma[(y + 1).min(h - 1) * w + x];
-                            let lap = luma[i] - 0.25 * (left + right + up + down);
-                            // Gate fine 1px Laplacian lift above flat-sky grain so
-                            // smooth backgrounds stay quiet while feathers/fur pop.
-                            let micro_w = super::smoothstep(0.004, 0.015, lap.abs());
-                            let fine = hp * (1.20 + 1.40 * pass.detail)
-                                + lap * micro_w * (1.05 + 1.35 * pass.detail);
-                            let delta = gain * fine / (1. + fine.abs() / (pass.knee * 1.60));
-                            let n_min = left.min(right).min(up.min(down));
-                            let n_max = left.max(right).max(up.max(down));
-                            let margin = pass.knee * (0.10 + 0.30 * pass.detail) * gain.min(1.);
-                            let ridge_peak = (luma[i] - left.max(right))
-                                .max(luma[i] - up.max(down))
-                                .max(0.);
-                            let ridge_valley = (left.min(right) - luma[i])
-                                .max(up.min(down) - luma[i])
-                                .max(0.);
-                            let ext_scale = (1.25 + 1.65 * pass.detail) * gain.min(1.5);
-                            let hi_ext = ridge_peak
-                                * super::smoothstep(0.004, 0.015, ridge_peak)
-                                * ext_scale;
-                            let lo_ext = ridge_valley
-                                * super::smoothstep(0.004, 0.015, ridge_valley)
-                                * ext_scale;
-                            let lo = n_min.min(luma[i]) - luma[i] - margin - lo_ext;
-                            let hi = n_max.max(luma[i]) - luma[i] + margin + hi_ext;
-                            // The same move on all channels keeps opponent differences
-                            // intact even when one channel reaches the display boundary.
-                            delta.max(lo).min(hi).max(-min).min(1. - max)
+                        Response::Precision { camera } => {
+                            let gain = pass.gain * mask * coverage * camera;
+                            let d = response::delta(hp, around[i], blurred[i], gain, pass.detail);
+                            *rgb = response::apply(*rgb, luma[i], d);
                         }
-                    };
-                    for c in rgb {
-                        *c += d;
                     }
                 }
                 Some(())
@@ -264,8 +320,12 @@ pub(super) fn render(
         .iter()
         .filter_map(|l| l.sharpen.as_ref().map(|s| (l, s)))
         .collect();
-    let reach = |pass: &SharpenPass| {
-        gaussian_half_width(pass.sigma) + usize::from(pass.mask_threshold.is_some())
+    let reach = |pass: &SharpenPass| match response {
+        Response::Standard => {
+            gaussian_half_width(pass.sigma) + usize::from(pass.mask_threshold.is_some())
+        }
+        Response::Precision { .. } => detail_reach(pass.sigma),
+        Response::V2_0 { .. } => v2_0::sharpen::reach(pass.sigma),
     };
     let pad = global.as_ref().map_or(0, reach)
         + local_passes.iter().map(|(_, p)| reach(p)).sum::<usize>();
@@ -336,74 +396,4 @@ pub(super) fn render(
         height,
         rgba,
     }))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn hard_edge_halo_is_bounded_and_chroma_stays_constant_at_gamut_limits() {
-        let pass = SharpenPass {
-            gain: 1.5,
-            sigma: 3.,
-            detail: 1.,
-            knee: 0.05,
-            mask_threshold: None,
-        };
-        for (left, right) in [
-            ([0.1, 0.2, 0.3], [0.8, 0.7, 0.9]),
-            ([0., 0.1, 0.3], [1., 0.9, 0.7]),
-        ] {
-            let source = |x| if x < 16 { left } else { right };
-            let mut strip = Strip {
-                width: 32,
-                start: 0,
-                pixels: (0..32).map(source).collect(),
-            };
-            strip
-                .apply(&pass, Response::Precision, None, false, None)
-                .unwrap();
-            for (x, after) in strip.pixels.iter().enumerate() {
-                let before = source(x);
-                let d = after[0] - before[0];
-                assert!(d.abs() <= 0.02001);
-                for c in 0..3 {
-                    assert!((0.0..=1.0).contains(&after[c]));
-                    assert!((after[c] - before[c] - d).abs() < 1e-6);
-                }
-            }
-        }
-    }
-
-    #[test]
-    fn default_precision_sharpen_lifts_fine_1d_ridges_without_amplifying_flat_grain() {
-        let pass = SharpenPass {
-            gain: 0.4,
-            sigma: 1.0,
-            detail: 0.25,
-            knee: 0.05,
-            mask_threshold: None,
-        };
-        // 2px vertical feather-barb grating (amplitude 0.03): should get crisp
-        // micro-contrast lift (> 1.25x) at default Amount 40, Detail 25 (#634).
-        let (w, h) = (64usize, 16usize);
-        let source = |x: usize| 0.5 + 0.03 * ((x as f32) * std::f32::consts::FRAC_PI_2).sin();
-        let mut strip = Strip {
-            width: w,
-            start: 0,
-            pixels: (0..w * h).map(|i| [source(i % w); 3]).collect(),
-        };
-        strip
-            .apply(&pass, Response::Precision, None, false, None)
-            .unwrap();
-        let (mut lo, mut hi) = (1.0f32, 0.0f32);
-        for x in 8..w - 8 {
-            let v = strip.pixels[8 * w + x][0];
-            lo = lo.min(v);
-            hi = hi.max(v);
-        }
-        let lift = (hi - lo) / 0.06;
-        assert!(lift > 1.25 && lift < 1.75, "ridge lift={lift}");
-    }
 }

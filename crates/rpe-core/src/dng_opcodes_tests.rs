@@ -248,3 +248,75 @@ fn dng_lens_opcodes_brighten_corners_realign_ca_match_regions_and_preserve_v1() 
         .apply_warp(&buf, (0, 0, 16, 16), (0, 0, 16, 16), 1, Some(&stop))
         .is_none());
 }
+
+fn scaled_warp(w: usize, h: usize, scale: f64) -> DngLensOpcodes {
+    let plane = WarpPlane {
+        kr: [scale, 0.0, 0.0, 0.0],
+        kt: [0.0, 0.0],
+    };
+    DngLensOpcodes {
+        active_area: [0, 0, w as u32, h as u32],
+        vignette: Some(FixVignetteRadial {
+            k: [0.5, 0.0, 0.0, 0.0, 0.0],
+            center: [0.5, 0.5],
+        }),
+        warp: Some(WarpRectilinear {
+            planes: [plane; 3],
+            center: [0.5, 0.5],
+        }),
+    }
+}
+
+#[test]
+fn small_corner_tiles_match_the_whole_photo_when_the_warp_reaches_outside() {
+    let (w, h) = (192usize, 144usize);
+    let raw = synthetic_dng_raw(w, h, Some(scaled_warp(w, h, 1.3)));
+    let cpu = CpuRenderer::default();
+    let mut edit = DevelopSettings::default();
+    edit.upgrade_process();
+    edit.sharpen.amount = 0.0;
+    edit.color_nr = 0.0;
+    let full = cpu
+        .working_image_for_settings(&raw, &RenderParams::full(), &edit, None)
+        .unwrap();
+    let full_cam = full.camera_rgb();
+    for (tw, th) in [(4, 4), (1, 9)] {
+        for x in [0, full.width - tw] {
+            for y in [0, full.height - th] {
+                let tile = RenderParams::for_region(x, y, tw, th);
+                let tile = cpu
+                    .working_image_for_settings(&raw, &tile, &edit, None)
+                    .unwrap();
+                for (j, row) in tile.camera_rgb().chunks_exact(tw).enumerate() {
+                    let start = (y + j) * full.width + x;
+                    assert_eq!(row, &full_cam[start..start + tw], "{tw}x{th} at {x},{y}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn ai_input_lines_up_with_the_edit_it_is_blended_into() {
+    let (w, h) = (192usize, 144usize);
+    let raw = synthetic_dng_raw(w, h, Some(scaled_warp(w, h, 0.9)));
+    let cpu = CpuRenderer::default();
+    let full = RenderParams::full();
+    let mut v2 = DevelopSettings::default();
+    v2.upgrade_process();
+    // Same reconstruction on both sides, so only alignment can differ.
+    v2.edge_demosaic = false;
+    let mut v2_off = v2.clone();
+    v2_off.dng_lens_correction = false;
+    let v1 = DevelopSettings::default();
+    let input = |edit: &DevelopSettings| cpu.ai_input(&raw, &full, edit, None).unwrap();
+    for (edit, corrected) in [(&v2, true), (&v2_off, false), (&v1, false)] {
+        assert_eq!(raw.corrects_lens(edit), corrected);
+        let head = cpu
+            .working_image_for_settings(&raw, &full, edit, None)
+            .unwrap();
+        assert_eq!(input(edit).camera_rgb(), head.camera_rgb());
+    }
+    assert_ne!(input(&v2).camera_rgb(), input(&v1).camera_rgb());
+    assert!(!synthetic_dng_raw(w, h, None).corrects_lens(&v2));
+}

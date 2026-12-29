@@ -1,4 +1,5 @@
 use super::*;
+use crate::test_support::plain_v2;
 use crate::{
     render::tests::synth_raw, AdaptiveToneVersion as Revision, Mask, MaskGeometry, RenderParams,
     Renderer,
@@ -63,7 +64,8 @@ fn new_enable_changes_only_opposing_controls_including_split_mask_edits() {
         (65535. * ev.exp2()).round() as u16
     });
     let mut saved = DevelopSettings::default();
-    saved.upgrade_process();
+    plain_v2(&mut saved);
+    saved.v2_minor = crate::V2Minor::V2_1;
     saved.set_adaptive_tone(true);
     saved.adaptive_tone_version = Revision::LocalContrastV3;
     saved.highlights = -100.;
@@ -133,7 +135,8 @@ fn a_backlit_subject_keeps_its_lift_as_file_gain_uses_up_the_headroom() {
     });
     let cpu = CpuRenderer::default();
     let mut edit = DevelopSettings::default();
-    edit.upgrade_process();
+    plain_v2(&mut edit);
+    edit.v2_minor = crate::V2Minor::V2_1;
     edit.set_adaptive_tone(true);
     assert_eq!(edit.adaptive_tone_version, Revision::LocalContrastV13);
     edit.highlights = -100.;

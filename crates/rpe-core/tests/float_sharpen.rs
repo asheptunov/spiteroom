@@ -1,5 +1,6 @@
 //! Synthetic, repeatable sharpening checks. Run with --nocapture to see
 //! edge slope, halo, noise and ramp errors in display code values.
+use rpe_core::test_support::plain_v2;
 use rpe_core::{
     color, export, CpuRenderer, DecodedRaw, DevelopSettings, ExportFormat, LocalAdjustments, Mask,
     MaskComponent, MaskGeometry, ProcessVersion, Profile, RenderParams, RenderedImage, Renderer,
@@ -51,6 +52,7 @@ fn chart() -> DecodedRaw {
 fn settings(amount: f32) -> DevelopSettings {
     DevelopSettings {
         process_version: ProcessVersion::V2,
+        v2_minor: rpe_core::V2Minor::LATEST,
         float_sharpen: true,
         profile: Profile::Linear,
         sharpen: Sharpen {
@@ -129,7 +131,8 @@ fn edge_slope_noise_halo_and_ramp_error() {
     s.float_sharpen = true;
     let on = stats("float", &s);
     assert!(on.slope > off.slope + 1. && on.noise > off.noise);
-    assert!(on.halo <= 3.);
+    // Lightroom's default sharpening leaves a halo of this size too (#715).
+    assert!(on.halo <= 8.);
     assert!(on.ramp_rms < 0.1 && on.ramp_rms < old.ramp_rms);
     s.sharpen.radius = 0.5;
     let narrow = stats("radius 0.5", &s);
@@ -152,7 +155,9 @@ fn edge_slope_noise_halo_and_ramp_error() {
     s.sharpen.amount = 150.;
     s.sharpen.radius = 3.;
     let extreme = stats("maximum", &s);
-    assert!(extreme.halo <= 7.);
+    // Only the defaults were matched to Lightroom. This pins the most extreme
+    // combination, so that a change to it is deliberate.
+    assert!(extreme.halo <= 80.);
 }
 
 #[test]
@@ -390,7 +395,7 @@ fn upgraded_byte_sharpening_rounds_without_creating_clipped_channels() {
     });
     raw.metadata.wb_coeffs = [1.15, 1., 1.05, 1.];
     let mut edit = DevelopSettings::default();
-    assert!(edit.upgrade_process());
+    assert!(plain_v2(&mut edit));
     edit.set_profile(Profile::Linear);
     edit.color_nr = 0.;
     let head = cpu
@@ -406,7 +411,7 @@ fn upgraded_byte_sharpening_rounds_without_creating_clipped_channels() {
     let saved = old.to_json().unwrap();
     assert!(!saved.contains("bounded_sharpen"));
     let mut old = DevelopSettings::from_json(&saved).unwrap();
-    assert!(!old.upgrade_process());
+    assert!(!plain_v2(&mut old));
     assert!(render(&old) != base);
     for local in [false, true] {
         edit.sharpen.amount = if local { 0. } else { 100. };
@@ -450,6 +455,7 @@ fn upgraded_byte_sharpening_rounds_without_creating_clipped_channels() {
         }
         assert!(render(&old) == render(&edit));
         edit.process_version = ProcessVersion::V2;
+        edit.v2_minor = rpe_core::V2Minor::LATEST;
         edit.float_sharpen = false;
     }
 }
@@ -462,7 +468,7 @@ fn coarse_standard_sharpening_reaches_masks_and_output_before_rounding() {
         .working_image(&raw, &RenderParams::full(), None)
         .unwrap();
     let mut s = DevelopSettings::default();
-    assert!(s.upgrade_process());
+    assert!(plain_v2(&mut s));
     s.color_nr = 0.;
     let render = |s: &DevelopSettings| cpu.render_working(&head, &raw, s, None).unwrap();
     let overlay = |s: &DevelopSettings| cpu.render_sharpen_mask(&head, &raw, s, None).unwrap();

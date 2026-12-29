@@ -1,4 +1,5 @@
 use super::*;
+use crate::test_support::plain_v2;
 use crate::{
     color,
     render::{scene_tone::Anchors, tests::synth_raw, CpuRenderer},
@@ -69,7 +70,8 @@ fn raising_shadows_leaves_bright_tiles_alone_with_positive_highlights() {
     raw.metadata.iso = Some(100);
     let cpu = CpuRenderer::default();
     let mut edit = DevelopSettings::default();
-    edit.upgrade_process();
+    plain_v2(&mut edit);
+    edit.v2_minor = crate::V2Minor::V2_1;
     edit.set_adaptive_tone(true);
     edit.sharpen.amount = 0.;
     edit.color_nr = 0.;

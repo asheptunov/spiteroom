@@ -1,6 +1,7 @@
 //! Native V2 Luminance works on the unedited camera buffer. Color and
 //! subsequent edits can change without changing its signed correction.
 use super::{dct, is_cancelled, Arc, AtomicBool, Luminance, WorkingImage};
+use crate::develop::V2Minor;
 use rayon::prelude::*;
 use std::sync::Mutex;
 
@@ -12,10 +13,27 @@ const MAX_SAMPLES: usize = 20 * 1024 * 1024 / size_of::<f32>();
 // The caller supplies the neutral gains, noise spectrum and normalized
 // controls. The signed Color blend is applied separately on every render.
 #[derive(Clone, Copy, PartialEq)]
-struct Key {
+pub(in crate::render) struct Key {
     gains: [u32; 2],
     controls: Luminance,
     spectrum: dct::Spectrum,
+    minor: V2Minor,
+}
+
+impl Key {
+    pub(in crate::render) fn new(
+        wb: [f32; 2],
+        controls: Luminance,
+        spectrum: dct::Spectrum,
+        minor: V2Minor,
+    ) -> Self {
+        Self {
+            gains: wb.map(f32::to_bits),
+            controls,
+            spectrum,
+            minor,
+        }
+    }
 }
 
 type Plane = Arc<Vec<f32>>;
@@ -62,14 +80,15 @@ impl Cache {
     }
 }
 
-pub(super) fn correction(
+/// `filter` gets the neutral brightness of the head and its origin.
+pub(in crate::render) fn cached(
     head: &WorkingImage,
-    wb: [f32; 2],
-    controls: Luminance,
-    spectrum: dct::Spectrum,
+    key: Key,
     global: bool,
     cancel: Option<&AtomicBool>,
+    filter: impl FnOnce(&[f32], (usize, usize)) -> Option<Vec<f32>>,
 ) -> Option<Plane> {
+    let wb = key.gains.map(f32::from_bits);
     let build = || {
         let mut y = vec![0.; head.cam.len()];
         y.par_chunks_mut(head.width)
@@ -83,18 +102,12 @@ pub(super) fn correction(
                 }
                 Some(())
             })?;
-        let origin = (head.origin.0 as usize, head.origin.1 as usize);
-        dct::correction(&y, head.width, origin, controls, spectrum, cancel)
+        filter(&y, (head.origin.0 as usize, head.origin.1 as usize))
     };
     // Whole-image renders, including export, never pin another plane.
     if (head.width, head.height) == head.full_dims || head.cam.len() > MAX_SAMPLES {
         return build().map(Arc::new);
     }
-    let key = Key {
-        gains: wb.map(f32::to_bits),
-        controls,
-        spectrum,
-    };
     head.preview_filter
         .native_luma
         .get_or_build(key, global, cancel, build)

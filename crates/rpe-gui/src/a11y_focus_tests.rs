@@ -188,9 +188,13 @@ fn shortcut_capture_takes_the_key_instead_of_the_app() {
         h.state_mut().open_settings_overlay();
         h.state_mut().overlays.settings.as_mut().unwrap().tab = SettingsTab::Keybindings;
         settle(&mut h);
-        h.get_all_by_label_contains("Ctrl+Z")
+        let undo_key = if cfg!(target_os = "macos") {
+            "Cmd+Z"
+        } else {
+            "Ctrl+Z"
+        };
+        h.get_all_by_label_contains(undo_key)
             .next()
-            .or_else(|| h.get_all_by_label_contains("Cmd+Z").next())
             .expect("undo keycap")
             .click();
         settle(&mut h);

@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "id": "835",
+  "section": "Changed",
+  "area": "Performance",
+  "surface": "app",
+  "platforms": [
+    "all"
+  ],
+  "summary": "Fine detail returns sooner as you pan at 100% in Develop or move back to a previous view."
+}

@@ -8,6 +8,13 @@ use serde::{Deserialize, Serialize};
 
 use crate::{color::WorkingSpace, metadata::Orientation};
 
+mod v2_minor;
+mod v2_options;
+pub use v2_minor::{uses_v2_0, V2Minor};
+pub use v2_options::{
+    keep_v2_options, offers_v2_switch, smooths_mask_vibrance, use_v2_improvements,
+};
+
 /// Highest settings schema supported. ProPhoto opts into schema 2.
 pub const DEVELOP_SCHEMA_VERSION: u32 = 2;
 /// Keep ordinary recipes byte-compatible, including V2 upgrades.
@@ -282,15 +289,74 @@ impl Default for Sharpen {
 /// the cached plate into the render.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct AiDenoise {
-    /// Whether the cached AI plate replaces the manual NR stage.
+    /// Whether AI denoise is enabled.
     #[serde(default)]
     pub enabled: bool,
-    /// Blend amount, 0..=100. The default is Lightroom's 50.
+    /// New edits use 1..=100. Legacy edits may contain zero.
     #[serde(default = "default_ai_denoise_amount")]
     pub amount: f32,
+    /// Luminance and Color to restore when switching AI off. V2.0 and older
+    /// edits have no saved pair. They use the original RGB blend and NR bypass.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prior_manual: Option<[f32; 2]>,
+    /// Reconstruct sensor detail before inference and Amount blending.
+    /// Missing in existing edits, which keep the original model input.
+    #[serde(default, skip_serializing_if = "V2Minor::is_first")]
+    pub input_version: V2Minor,
+}
+
+/// Enabling AI starts a fresh blend. A repeated enable (for example
+/// on retry) must not overwrite the manual settings saved before it.
+pub fn set_ai_denoise(settings: &mut DevelopSettings, enabled: bool) {
+    if settings.ai_denoise.enabled == enabled {
+        return;
+    }
+    if enabled && uses_v2_0(settings) {
+        // Keep the RGB blend, which replaces manual noise reduction.
+        if settings.ai_denoise.amount <= 0. {
+            settings.ai_denoise.amount = default_ai_denoise_amount();
+        }
+    } else if enabled {
+        settings.ai_denoise.prior_manual = Some([settings.luma_nr, settings.color_nr]);
+        settings.ai_denoise.amount = AiDenoise::START_AMOUNT;
+        settings.luma_nr = 0.;
+        settings.color_nr = 0.;
+    } else if let Some([luma, color]) = settings.ai_denoise.prior_manual.take() {
+        settings.luma_nr = luma;
+        settings.color_nr = color;
+    }
+    settings.ai_denoise.input_version = if enabled {
+        V2Minor::V2_1
+    } else {
+        V2Minor::V2_0
+    };
+    settings.ai_denoise.enabled = enabled;
 }
 
 impl AiDenoise {
+    /// AI owns its input version independently of the photo's rendering process.
+    /// New inputs need distinct cache identities before a new version can be used.
+    pub fn detailed_input(self) -> bool {
+        match self.input_version {
+            V2Minor::V2_0 => false,
+            // V2.2 still uses the input of V2.1.
+            V2Minor::V2_1 | V2Minor::V2_2 => true,
+        }
+    }
+
+    /// Starting strength for a new activation without a user override.
+    pub const START_AMOUNT: f32 = 30.;
+    pub fn separate_chroma(self) -> bool {
+        self.prior_manual.is_some()
+    }
+
+    pub fn set_amount(&mut self, value: f32) {
+        let min = if self.separate_chroma() { 1. } else { 0. };
+        if value.is_finite() {
+            self.amount = value.clamp(min, 100.);
+        }
+    }
+
     /// At zero strength, keep the switch on but render with manual noise
     /// reduction. Only a positive blend needs an AI plate.
     pub fn requested(self) -> bool {
@@ -307,6 +373,8 @@ impl Default for AiDenoise {
         Self {
             enabled: false,
             amount: default_ai_denoise_amount(),
+            prior_manual: None,
+            input_version: V2Minor::V2_0,
         }
     }
 }
@@ -1043,6 +1111,10 @@ pub struct DevelopSettings {
     #[serde(default = "legacy_process")]
     pub process_version: ProcessVersion,
 
+    /// Which V2 processing to use. Omitted for 2.0, the only one 0.6.0 had.
+    #[serde(default, skip_serializing_if = "V2Minor::is_first")]
+    pub v2_minor: V2Minor,
+
     /// Opt-in so edits saved before scene-relative recovery keep their pixels.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub adaptive_tone: bool,
@@ -1175,7 +1247,7 @@ pub struct DevelopSettings {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub sharpen_before_output: bool,
 
-    /// AI denoise. Old catalogs load this as disabled with amount 50.
+    /// AI denoise. Missing controls load disabled.
     #[serde(default)]
     pub ai_denoise: AiDenoise,
 
@@ -1224,8 +1296,8 @@ pub struct DevelopSettings {
     /// a brightness edge. Older continuous Color edits opt in on adjustment.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub limit_edge_tint: bool,
-    /// Use full box luminance extrema and smooth chroma-aware edge gating
-    /// during native Color NR to eliminate block-grid halo artifacts (#480).
+    /// With the other revisions above, V2.1 uses `denoise/color_levels.rs`
+    /// instead of the guided filter. V2.0 smooths the halo guard here (#480).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub smooth_halo_guard: bool,
 
@@ -1291,6 +1363,7 @@ impl Default for DevelopSettings {
         DevelopSettings {
             version: SRGB_SCHEMA_VERSION,
             process_version: ProcessVersion::default(),
+            v2_minor: V2Minor::default(),
             adaptive_tone: false,
             adaptive_tone_version: AdaptiveToneVersion::default(),
             edge_demosaic: false,
@@ -1405,11 +1478,18 @@ pub fn uses_fixed_recovery(edit: &DevelopSettings) -> bool {
         )
 }
 
+/// Run Camera tone in scene light with a black point for each photo.
+/// V2.0 maps display values through the Camera curve instead.
+pub fn uses_scene_camera_tone(edit: &DevelopSettings) -> bool {
+    edit.process_version == ProcessVersion::V2 && edit.dcp_camera_tone && !uses_v2_0(edit)
+}
+
 /// Defaults for this photo, including its saved processing revisions.
 /// Reset availability and partial resets use the same values as a full reset.
 pub fn reset_defaults(edit: &DevelopSettings) -> DevelopSettings {
-    DevelopSettings {
+    let mut defaults = DevelopSettings {
         process_version: edit.process_version,
+        v2_minor: edit.v2_minor,
         profile_xy_white: edit.profile_xy_white,
         smooth_camera_highlights: edit.smooth_camera_highlights,
         smooth_linear_highlights: edit.smooth_linear_highlights,
@@ -1435,7 +1515,9 @@ pub fn reset_defaults(edit: &DevelopSettings) -> DevelopSettings {
         signed_luminance: edit.signed_luminance,
         match_xtrans_preview: edit.match_xtrans_preview,
         ..DevelopSettings::default()
-    }
+    };
+    use_v2_improvements(&mut defaults);
+    defaults
 }
 
 impl DevelopSettings {
@@ -1551,6 +1633,7 @@ impl DevelopSettings {
         match self.process_version {
             ProcessVersion::V1 => {
                 self.process_version = ProcessVersion::V2;
+                self.v2_minor = V2Minor::LATEST;
                 self.profile_xy_white = true;
                 self.smooth_camera_highlights = true;
                 self.smooth_linear_highlights = true;
@@ -1565,6 +1648,7 @@ impl DevelopSettings {
                 self.smooth_edge_support = true;
                 self.balance_xtrans_guide = true;
                 use_current_noise_filters(self);
+                use_v2_improvements(self);
                 true
             }
             ProcessVersion::V2 => false,
@@ -1642,7 +1726,7 @@ impl DevelopSettings {
             "sharpen_radius" => self.sharpen.radius = v,
             "sharpen_detail" => self.sharpen.detail = v,
             "sharpen_masking" => self.sharpen.masking = v,
-            "ai_denoise_amount" => self.ai_denoise.amount = v,
+            "ai_denoise_amount" => self.ai_denoise.set_amount(v),
             "color_nr" => self.color_nr = v,
             "color_detail" if self.process_version == ProcessVersion::V2 => self.color_detail = v,
             "color_smoothness" if self.process_version == ProcessVersion::V2 => {

@@ -19,6 +19,9 @@ step. `Catalog::upgrade_process` handles already saved edits in a single
 transaction. A second upgrade is a no-op. See [catalog compatibility](../docs/CATALOG-COMPAT.md)
 for the backup and reader requirements.
 
+V2 edits also save a minor version, which freezes how V2 looked when the edit
+was made. [V2 versions](../docs/V2_VERSIONS.md) explains when to add one.
+
 Preview requests compare all settings, including the process, so an
 upgrade or undo cancels stale work. V1 and V2 use the same working image
 when their selected reconstruction matches. The cache key includes that
@@ -173,7 +176,7 @@ the default uses the reported pattern. Its reconstruction depends on
   to a full pattern period for non-Bayer sensors so every color is covered).
   This is also the fast proxy shown while a larger render is pending.
 
-V2 offers [Recover fine detail](../docs/demosaic.md) for Bayer and X-Trans.
+V2 uses [Recover fine detail](../docs/demosaic.md) for Bayer and X-Trans.
 It reconstructs green along edges and interpolates color differences from
 nearby samples. A settled fit preview averages these same linear RGB values
 in bounded strips. AI denoise temporarily uses the standard reconstruction
@@ -198,9 +201,25 @@ Unmanaged rendering is unchanged. Older edits still sharpen device RGB.
 Precision sharpening operates on floating-point samples and bypasses
 this step. The sharpening mask still comes from the blurred luma gradient.
 
+Precision follows the response measured in Lightroom at its default Amount 40,
+Radius 1 and Detail 25 (#715, `float_sharpen_response.rs`):
+
+- It lifts the difference from a Gaussian blur of 0.6 px times the Radius.
+- Midtones get the most and deep shadows very little.
+- Two limits level off strong detail. A fixed one keeps halos small. The other
+  is 1.5 times the typical detail nearby, so noise that stands out doesn't turn
+  into bright and dark dots at any ISO.
+- X-Trans photos get 1.65 times as much, because their reconstruction is softer.
+- 60% of a brightness change scales red, green and blue together, and 40% adds
+  the same amount to each. Lightroom's color follows its sharpening this much.
+
+Other Amount, Radius and Detail values extend this response and haven't been
+compared with Lightroom. The response changes with app updates: edits store that
+Precision is on, not a version of it.
+
 ### Adaptive tone
 
-V2 also offers [Adaptive tone](../docs/scene-tone.md). After noise reduction
+V2 also uses [Adaptive tone](../docs/scene-tone.md). After noise reduction
 the renderer can reconstruct saturated sensor channels and apply a
 frame-relative linear gain. This applies to local adjustments and global
 edits, including pixel-derived mask coverage. Adaptive tone revisions V4
@@ -213,6 +232,10 @@ proportion to the area each region covers. Range gates still sample the
 global render. V5 and earlier revisions blend each mask’s color difference separately.
 Missing or disabled `adaptive_tone` retains the display-domain
 Highlights and Shadows curve.
+
+Since V2.2, `render/scene_balance.rs` computes the gain instead. See
+[how V2.2 differs](../docs/scene-tone.md#how-v22-differs). The reconstruction
+of saturated channels and the summing of masks stay the same.
 
 When both controls brighten or both darken, V7 evaluates the expanding
 ramp at the measured brightness. Only the compressing ramp uses the
@@ -275,6 +298,56 @@ without replacing it. Color Smoothness blends into separate scratch space.
 A 50 MP frame uses about 60 MiB for the five planes and an additional
 24 MiB with the pair. Pairs above 32 MiB are processed without retention.
 Concurrent renders may still hold a previous pair until they finish.
+
+#### Color in current V2 edits
+
+V2.1 edits that have all Color revision flags (every new V2 upgrade) use `denoise/color_levels.rs` instead of the guided
+filter (#715). Its tolerances were fitted to Lightroom exports of 22 photos at
+ISO 100 to 20,000.
+
+- It works on square roots of the channels, where sensor noise is equally strong
+  at every brightness, and on the same quarter-resolution blocks.
+- Four levels average the color of 5×5 blocks, 1, 2, 4 and 8 blocks apart. A block
+  counts only if its brightness and color are similar. All color detail finer
+  than a block is dropped at Color 25 and above.
+- The average color of the area around both blocks must be similar too
+  (`denoise/color_levels/areas.rs`). Noise and false color change from block to
+  block, so this check can be much stricter (#773). Without it, a colored beak or
+  branch fades into a background that is equally bright. The limit loosens above
+  about ISO 10,000, or soft transitions between strong colors would break
+  into patches.
+- The tolerances grow with the square root of the measured noise, so small
+  colored details survive in clean photos.
+- A block partway across a brightness edge has an unreliable color: a mix of both
+  sides, or a lens fringe. It takes its color from the nearer side and hardly
+  counts for others. The same goes for a block on a thin line, which is brighter
+  or darker than the blocks on both sides.
+- Each pixel then combines the 3×3 blocks around it, preferring those of its own
+  brightness. A pixel darker than those blocks gets less of their color.
+- If fewer than half of those blocks match, the pixel also uses the average color
+  of similarly bright pixels up to 6 pixels away
+  (`denoise/color_levels/surroundings.rs`). This gives lines narrower than two
+  blocks their own color, and it cancels the opposite lens fringes on their two
+  sides. Zoomed-out previews skip this step.
+- A pixel on or next to an edge takes a mix of the colors of the clean blocks on
+  both sides, by its brightness between them (`denoise/color_levels/sides.rs`).
+  This removes false colors that demosaicing leaves along an edge. The step
+  leaves out lines, never makes a color stronger, and skips edges of nearly
+  clipped areas. Zoomed-out previews skip it too.
+- Averages of square roots are too low by a share of the noise variance. The
+  filter adds that back. Without it, dark shadows turn green at high ISO.
+
+Below 25, Color blends the result of 25 in. Above, it widens the tolerances.
+Color Detail narrows them, and Color Smoothness changes the reach by up to one
+level. The filtered colors are cached with the guide, in three planes (about
+36 MiB at 50 MP). Previews run the same filter on their own pixels, starting at
+the level that matches their size, so they show the same colors as the export.
+
+[V2.0 edits](../docs/V2_VERSIONS.md) never use this filter. They keep the one
+from 0.6.0 in `denoise/v2_0/`. The rest of this section describes edits without
+all Color revision flags, which keep the guided filter and its corrections.
+
+#### Color in older edits, and Luminance
 
 Fresh upgrades set `limit_color_spread`. Missing means false, including
 for older V2 recipes. The cache for stronger targets distinguishes the two
@@ -354,10 +427,13 @@ splits the cosine coefficients at an eight-pixel wavelength. Each slider
 adjusts the threshold for its own band and leaves the block mean alone.
 Fit previews approximate those bands using the first filter pass and the
 remaining correction, with progressively less fine detail at lower zoom.
+
+The slider matches the share of one- to four-pixel grain that Lightroom keeps at
+25 and 50 (#715). At 100 it still leaves more coarse grain than Lightroom does.
 Local Noise retains its own strength and the neutral tuning defaults.
 
-At coarser scales V2 uses a short edge-aware filter pyramid. The radius
-depends on sensor scale and Color amount. Local Noise selects its own
+At coarser scales V2 uses a short edge-aware filter pyramid for Luminance, and
+for Color in older edits. The radius depends on sensor scale and Color amount. Local Noise selects its own
 absolute strengths, including in previews. AI denoise bypasses all manual
 passes in both versions. Reverting a V2 edit to V1 replaces an edge-aware
 working image with a standard one.
@@ -624,8 +700,18 @@ the positive slider strength through +50 and gradually restores full
 strength at +100. Near full saturation, a polynomial matches the weight
 and slope at the transition and reaches zero with finite slope. The
 transition widens as the gain rises to limit jumps near black.
-The photo and each mask store their own choice. Older edits default to off.
+Photos edited in 0.6.0 store a choice for the photo and for each mask, off by
+default. In newer V2 edits it is on, and masks follow the photo.
 Use `develop set ID --smooth-vibrance true` for the photo in the CLI.
+
+Since V2.2, `render/vibrance_table.rs` applies Vibrance instead, for the photo and
+in masks, except in Linear edits that work in ProPhoto. It converts to linear ProPhoto RGB, keeps
+the hue, and scales HSV saturation and value by factors that depend on hue,
+saturation and value. Blues gain most, reds and dark tones least, and strong blues
+get darker or lighter with their color. Colors that leave sRGB are clipped per
+channel. The factors were fitted to Lightroom exports at -100, -50, 50 and 100.
+Other slider values lie on a parabola through 0 and the two fitted values.
+Saturation comes first and still scales linear color around luminance.
 
 **Color Grading** runs next, still in display-referred space. Smoothstep
 weights divide each pixel's luma among shadows, midtones, and highlights;
@@ -639,12 +725,20 @@ wheels. Identity grades allocate no pass and leave output bytes unchanged.
 
 Output is then quantized to 8-bit RGBA.
 
-### Resolution (why previews are fast)
-A 50MP full-res develop takes ~1–2s. An interactive preview doesn't need full
-res, so the GUI requests `RenderParams::for_max_dim(raw, max_dim)`, which picks a
-`downsample` factor so the longer side fits `max_dim`. Recover fine detail
-can take longer on a new resolution. Later slider edits reuse that reconstruction.
-The renderer is parallelized across scanlines with `rayon`.
+### Preview resolution
+
+`RenderParams::for_max_dim` chooses a downsampling factor for the requested
+long edge. Recover fine detail still processes the sensor at full resolution
+the first time. The worker keeps that reconstruction for later slider edits.
+For large Fit images and native windows up to 4,194,304 pixels, it can also
+reuse filtered camera RGB until a noise setting changes. Each eligible
+reconstruction retains at most 48 MiB for this result.
+
+During ordinary V2 slider drags with AI denoise off, the worker finishes one
+small preview at a time and picks up the latest edit on the next repaint.
+These temporary previews use standard reconstruction at up to 480 pixels on
+the long edge. Releasing the pointer or pausing for 100 ms requests the exact
+picture. A cached Fit reconstruction can skip the intermediate preview.
 
 ## Where it's exercised
 - `rpe render <id> [--out preview.png] [--max-dim N]` — develop an asset, print
@@ -653,8 +747,8 @@ The renderer is parallelized across scanlines with `rayon`.
 - The GUI Develop pane live-renders through the same `Renderer` on a background
   thread (`develop_preview.rs`): edits to the working `DevelopSettings` are
   rendered at `for_max_dim` resolution off the UI thread, the decoded RAW is
-  cached per asset, rapid slider drags are coalesced (only the newest settings
-  render), and the camera JPEG is shown until the first render lands. The worker
+  cached per asset, rapid slider drags are coalesced (intermediate edits can be
+  skipped), and the camera JPEG is shown until the first render lands. The worker
   also computes a per-channel + luma histogram (`RenderedImage::histogram`) over
   that output, which the pane draws above the sliders — note this is the
   **display-referred** histogram (reflects every edit), distinct from the

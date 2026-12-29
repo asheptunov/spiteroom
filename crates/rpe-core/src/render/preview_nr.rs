@@ -4,9 +4,10 @@
 //! a short pyramid of edge-aware low-pass filters, all on the preview grid.
 
 use super::{
-    demosaic::Head, denoise, is_cancelled, manual::Luminance, smoothstep, DecodedRaw,
-    DevelopSettings, WorkingImage,
+    demosaic::Head, denoise, is_cancelled, luma_candidate, manual::Luminance, noise_model,
+    smoothstep, v2_0, DecodedRaw, DevelopSettings, Frame, WorkingImage,
 };
+use crate::develop::uses_v2_0;
 use rayon::prelude::*;
 use std::borrow::Cow;
 use std::sync::{atomic::AtomicBool, Arc, Mutex};
@@ -21,6 +22,9 @@ struct Plan {
     edge_variance: f32,
     luminance: f32,
     color: f32,
+    v2_0: bool,
+    /// Edits since V2.1 filter color as at full size, not with this pyramid.
+    reach: Option<denoise::Reach>,
 }
 
 impl Plan {
@@ -40,12 +44,24 @@ impl Plan {
         let smooth = s.process_version == crate::ProcessVersion::V2 && s.smooth_color_steps;
         let r = if smooth { radius } else { radius.round() } * tuning.smoothness.exp2();
         let scale = (ds as f32).recip().powi(2);
+        let v2_0 = uses_v2_0(s);
+        let reach = tuning.reach(color).filter(|_| color > 0. && !v2_0);
         Some(Self {
-            y_var: 6.0 * scale,
+            v2_0,
+            y_var: if v2_0 { 6.0 } else { 9.0 } * scale,
             smooth_color_steps: smooth,
             edge_variance: tuning.variance,
-            c_var: (2.0 * 16.0 / 3.0) * r * (r + 1.0) * scale,
-            luminance: luma + 0.35 * (1.0 - luma) * smoothstep(0.0, 0.25, luma),
+            c_var: if reach.is_some() {
+                0.
+            } else {
+                (2.0 * 16.0 / 3.0) * r * (r + 1.0) * scale
+            },
+            reach,
+            luminance: if v2_0 {
+                v2_0::blend_weight(luma)
+            } else {
+                luma_candidate::dct::blend_weight(luma)
+            },
             color: (color / 25.0).min(1.0),
         })
     }
@@ -84,7 +100,11 @@ pub fn support(settings: &DevelopSettings, downsample: usize) -> usize {
     Plan::new(settings, downsample)
         .map(|plan| {
             let extra = plan.extra_smoothing(Luminance::new(settings, None).detail);
-            plan.levels().map(|(step, _, _)| step).sum::<usize>() + usize::from(extra > 0.)
+            let own = plan.levels().map(|(step, _, _)| step).sum::<usize>();
+            let color = plan
+                .reach
+                .map_or(0, |reach| denoise::preview_support(reach, downsample));
+            (own + usize::from(extra > 0.)).max(color)
         })
         .unwrap_or(0)
 }
@@ -94,51 +114,15 @@ fn split([r, g, b]: Pixel, [wr, wb]: [f32; 2]) -> Pixel {
     [y, r * wr - y, b * wb - y]
 }
 
-// Aggregate differences from the center. Rejected neighbors leave their
-// weight on the center. Use the same edge weight for both chroma components,
-// including cases where two colors have equal brightness.
-fn low_pass(
-    source: &[Pixel],
-    width: usize,
-    x: usize,
-    y: usize,
-    step: usize,
-    noise_scale: f32,
-    edge_variance: f32,
-) -> Pixel {
-    let height = source.len() / width;
-    let [l, r, b] = source[y * width + x];
-    // Use brighter-pixel headroom and a wider range for sparse R/B samples.
-    // Fade out each tap from one to two thresholds without per-tap division.
-    let y_scale = ((0.015 + 0.05 * l) * noise_scale).powi(2).recip();
-    let c_scale = (((0.045 + 0.25 * l) * noise_scale).powi(2) * edge_variance).recip();
-    let mut sum = [0.0; 3];
-    let columns = [x.saturating_sub(step), x, (x + step).min(width - 1)];
-    let rows = [y.saturating_sub(step), y, (y + step).min(height - 1)];
-    for (j, row) in rows.into_iter().enumerate() {
-        for (i, col) in columns.into_iter().enumerate() {
-            if (i, j) == (1, 1) {
-                continue;
-            }
-            let [yy, rr, bb] = source[row * width + col];
-            let (dy, dr, db) = (yy - l, rr - r, bb - b);
-            let spatial = if i == 1 || j == 1 { 0.125 } else { 0.0625 };
-            let wy = spatial * (1.0 - smoothstep(1.0, 4.0, y_scale * dy * dy));
-            let wc = wy * (1.0 - smoothstep(1.0, 4.0, c_scale * (dr * dr + db * db)));
-            sum[0] += wy * dy;
-            sum[1] += wc * dr;
-            sum[2] += wc * db;
-        }
-    }
-    sum
-}
-
+mod low_pass;
+use low_pass::low_pass;
 mod cache;
 pub(super) use cache::Cache;
 use cache::{Pyramid, Terminal};
 
 fn build(
     working: &WorkingImage,
+    raw: &DecodedRaw,
     plan: &Plan,
     gains: [f32; 2],
     keep_fine: bool,
@@ -222,8 +206,20 @@ fn build(
         std::mem::swap(&mut source, &mut scratch);
     }
 
+    if let Some(reach) = plan.reach {
+        denoise::filter_preview(
+            &mut source,
+            (width, working.downsample),
+            (gains, noise_model(raw, &Frame::new(raw))),
+            reach,
+            |k| split(working.cam[k], gains),
+            cancel,
+        )?;
+    }
     Some(Pyramid {
         gains,
+        v2_0: plan.v2_0,
+        reach: plan.reach,
         color_variance: if plan.color == 0. { 0. } else { plan.c_var },
         edge_variance: plan.edge_variance,
         target: source,
@@ -266,20 +262,25 @@ impl Filter {
 
         let controls = Luminance::new(settings, None);
         let xtrans = raw.metadata.cfa_dims() == (6, 6);
-        // Edge-aware X-Trans already averages reconstructed pixels. Scale
-        // only the Y blend to preserve broad structure and match native
-        // shadow smoothing above 60 without changing the Color guide.
+        // Unblurred X-Trans averages opposing greens at R/B sites (4/9 of pixels).
         if settings.match_xtrans_preview
             && settings.process_version == crate::ProcessVersion::V2
             && xtrans
-            && matches!(working.demosaic, Head::Cached { edge: true, .. })
+            && matches!(working.demosaic, Head::Cached { edge: Some(_), .. })
         {
-            plan.luminance *= 0.25 * (1. + smoothstep(0.6, 1., controls.amount));
+            let fine = if plan.v2_0 {
+                0.85 + 0.12 * smoothstep(0.6, 1., controls.amount)
+            } else {
+                0.97
+            };
+            plan.luminance *= fine + smoothstep(2., 8., working.downsample as f32) * (1. - fine);
         }
         let tune = controls.detail != 0. || controls.contrast != 0.;
-        let data = working
-            .preview_filter
-            .target(working, &plan, gains, store, tune, cancel)?;
+        let data =
+            working
+                .preview_filter
+                .target((working, raw), &plan, gains, store, tune, cancel)?;
+        let v2_0 = plan.v2_0;
         let detail = if controls.detail > 0. {
             0.5 * controls.detail
         } else {
@@ -302,7 +303,7 @@ impl Filter {
             data,
             plan,
             detail,
-            contrast: 0.65 * controls.contrast,
+            contrast: if v2_0 { 0.65 } else { 0.35 } * controls.contrast,
             fine_weight,
         }))
     }
@@ -419,6 +420,7 @@ mod tests {
         let before = head.clone();
         let mut settings = DevelopSettings {
             process_version: ProcessVersion::V2,
+            v2_minor: crate::V2Minor::LATEST,
             color_nr: 25.,
             luma_nr: 0.,
             ..Default::default()

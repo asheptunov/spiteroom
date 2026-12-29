@@ -147,7 +147,8 @@ fn local_camera_profile_requires_v2_and_never_falls_back_when_missing() {
         .args(["develop", "show", &id])
         .assert()
         .success()
-        .stdout(predicate::str::contains("preserve hue  : on"));
+        // The current Camera tone places hues itself.
+        .stdout(predicate::str::contains("preserve hue").not());
     render().assert().success();
     set()
         .args(["--preserve-profile-hue", "false"])

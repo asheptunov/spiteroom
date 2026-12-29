@@ -197,8 +197,14 @@ fn batch_undo_restores_what_it_can_and_explains_the_rest() {
     fs::remove_file(world.path("b2.arw")).unwrap();
     fs::rename(world.path("new"), world.path("b2.arw")).unwrap();
     fs::write(world.path("c.arw"), "took the old name").unwrap();
-    // Editing metadata in place keeps the file recognizable.
-    fs::write(world.path("d2.arw"), "d.arw with a new title").unwrap();
+    // Editing metadata in place keeps the file recognizable, except on Linux, where
+    // file ids are not trusted and only the same contents confirm a file.
+    let edited = if cfg!(target_os = "linux") {
+        "d.arw"
+    } else {
+        "d.arw with a new title"
+    };
+    fs::write(world.path("d2.arw"), edited).unwrap();
     assert_eq!(world.rename(&[("e2.arw", "e3")]).failed, []);
 
     let outcome = undo(&world.catalog, &done, &mut everything).unwrap();
@@ -223,7 +229,7 @@ fn batch_undo_restores_what_it_can_and_explains_the_rest() {
     );
     assert_eq!(world.read("b2.arw"), "another photo");
     assert_eq!(world.read("c.arw"), "took the old name");
-    assert_eq!(world.read("d.arw"), "d.arw with a new title");
+    assert_eq!(world.read("d.arw"), edited);
 }
 
 #[test]

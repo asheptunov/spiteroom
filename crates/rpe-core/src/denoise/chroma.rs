@@ -6,8 +6,8 @@ mod light_ranges;
 mod light_step;
 
 use super::{
-    is_cancelled, radius, stronger::Pair, AtomicBool, Calibration, ColorFilter, DenoiseApply,
-    DenoisePlanes, SCALE,
+    color_levels, is_cancelled, radius, stronger::Pair, AtomicBool, Calibration, ColorFilter,
+    DenoiseApply, DenoisePlanes, SCALE,
 };
 use crate::{DevelopSettings, ProcessVersion};
 use rayon::prelude::*;
@@ -22,8 +22,10 @@ pub(crate) fn chroma_variance(sensitivity: f32, level: f32) -> f32 {
 
 pub(crate) struct Tuning {
     pub variance: f32,
+    pub detail: f32,
     pub smoothness: f32,
     pub filter: ColorFilter,
+    pub areas: color_levels::Limit,
     limit_edge_tint: bool,
     smooth_edge_support: bool,
     protect_fringes: bool,
@@ -43,7 +45,9 @@ impl Tuning {
         // Keep the noise estimate and the multiscale reach independent.
         Self {
             variance: (-2. * normalize(settings.color_detail)).exp2(),
+            detail: normalize(settings.color_detail),
             smoothness: normalize(settings.color_smoothness),
+            areas: color_levels::Limit::new(settings),
             limit_edge_tint: settings.limit_edge_tint,
             smooth_edge_support: settings.smooth_edge_support,
             filter: ColorFilter {
@@ -51,7 +55,7 @@ impl Tuning {
                     && settings.limit_color_spread,
                 smooth: settings.process_version == ProcessVersion::V2
                     && settings.smooth_color_steps,
-                chroma_pyramid: settings.process_version == ProcessVersion::V2
+                levels: settings.process_version == ProcessVersion::V2
                     && settings.balance_xtrans_guide
                     && settings.limit_color_spread
                     && settings.smooth_color_steps
@@ -130,7 +134,9 @@ impl Tuning {
                 Some(())
             })?;
         // The smoothness blend belongs to this render only.
-        Some(std::sync::Arc::new([cr, cb]))
+        Some(std::sync::Arc::new(super::stronger::Targets::pair([
+            cr, cb,
+        ])))
     }
 }
 
@@ -143,7 +149,6 @@ pub(super) struct EdgeGuard {
     fade: f32,
     tint_strength: f32,
     smooth_edge_support: bool,
-    pub(super) smooth_halo_guard: bool,
     // Only non-neutral Smoothness needs another pair for the Color 25 anchor.
     anchor: Option<Pair>,
     protect_fringes: bool,
@@ -172,13 +177,16 @@ impl DenoiseApply<'_> {
         if pass.color_strength <= 0. {
             return Some(pass);
         }
+        if tuning.filter.levels {
+            pass.use_levels(&tuning, cancel)?;
+            return Some(pass);
+        }
         if let Some(guard) = pass.edge_guard.as_mut() {
             guard.sensitivity *= tuning.variance;
             guard.protect_fringes = tuning.protect_fringes;
             guard.protect_points = tuning.protect_points;
             if tuning.filter.smooth {
                 guard.smooth_edge_support = tuning.smooth_edge_support;
-                guard.smooth_halo_guard = tuning.filter.chroma_pyramid;
                 // Transition over approximately one default radius step.
                 guard.fade = ((pass.color_amount - 25.) / 8.).clamp(0., 1.);
                 if tuning.limit_edge_tint {
@@ -202,14 +210,6 @@ impl DenoiseApply<'_> {
                     )?);
                 }
             }
-        }
-        if pass
-            .edge_guard
-            .as_ref()
-            .is_some_and(|g| g.smooth_halo_guard)
-        {
-            super::chroma_pyramid::attach(&mut pass, iso, &tuning, calib, cancel)?;
-            return Some(pass);
         }
         if tuning.smoothness == 0. {
             return Some(pass);
@@ -364,8 +364,9 @@ impl EdgeGuard {
         } else {
             target
         };
+        let c_var = var + super::moire::extra_variance_xy(p, x, y);
         let discrepancy = sq(cr - target[0]) + sq(cb - target[1]);
-        if discrepancy <= 4. * var {
+        if discrepancy <= 4. * c_var {
             return target;
         }
         let mut support = 0.;
@@ -376,11 +377,9 @@ impl EdgeGuard {
                 let k = j * p.qw + i;
                 let dc = sq(cr - p.raw_cr[k]) + sq(cb - p.raw_cb[k]);
                 let dl = sq(l - p.y[k]);
-                // Require a second color at similar brightness. Otherwise
-                // a textured neutral and a noisy center can mimic an edge.
-                opposite += ((dc - 4. * dl) / (36. * var) - 1.).clamp(0., 1.);
+                opposite += ((dc - 4. * dl) / (36. * c_var) - 1.).clamp(0., 1.);
                 let distance = dc + 0.25 * dl;
-                let weight = sq((1. - distance / (16. * var)).max(0.));
+                let weight = sq((1. - distance / (16. * c_var)).max(0.));
                 support += weight;
                 sum[0] += weight * p.raw_cr[k];
                 sum[1] += weight * p.raw_cb[k];
@@ -390,7 +389,7 @@ impl EdgeGuard {
             return target;
         }
         let consistency = ((support.min(opposite) - 1.) * 0.5).min(1.);
-        let correction = ((discrepancy / var - 4.) / 12.).min(1.) * consistency;
+        let correction = ((discrepancy / c_var - 4.) / 12.).min(1.) * consistency;
         std::array::from_fn(|i| target[i] + correction * (sum[i] / support - target[i]))
     }
 }

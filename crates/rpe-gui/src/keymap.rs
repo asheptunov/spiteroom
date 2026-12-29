@@ -116,6 +116,8 @@ pub enum Action {
     ToggleDebugOverlay,
     OpenImport,
     CheckForUpdates,
+    /// Open the Send Feedback window.
+    SendFeedback,
     /// Develop: hide the surrounding panels and show only the image.
     ToggleFullscreen,
     /// Library: add every visible photo to the multi-selection.
@@ -170,6 +172,7 @@ impl Action {
             Action::ToggleDebugOverlay => "Toggle debug overlay".into(),
             Action::OpenImport => "Import photos".into(),
             Action::CheckForUpdates => "Check for updates".into(),
+            Action::SendFeedback => "Send feedback".into(),
             Action::ToggleFullscreen => "Toggle fullscreen".into(),
             Action::CopyEdits => "Copy edits".into(),
             Action::PasteEdits => "Paste edits".into(),
@@ -193,6 +196,7 @@ impl Action {
             | Action::ToggleDebugOverlay
             | Action::OpenImport
             | Action::CheckForUpdates
+            | Action::SendFeedback
             | Action::CopyEdits
             | Action::PasteEdits
             | Action::SelectAll
@@ -261,6 +265,7 @@ impl fmt::Display for Action {
             Action::ToggleDebugOverlay => f.write_str("toggle-debug-overlay"),
             Action::OpenImport => f.write_str("open-import"),
             Action::CheckForUpdates => f.write_str("check-for-updates"),
+            Action::SendFeedback => f.write_str("send-feedback"),
             Action::ToggleFullscreen => f.write_str("toggle-fullscreen"),
             Action::CopyEdits => f.write_str("copy-edits"),
             Action::PasteEdits => f.write_str("paste-edits"),
@@ -308,6 +313,7 @@ impl FromStr for Action {
             "toggle-debug-overlay" => return Ok(Action::ToggleDebugOverlay),
             "open-import" => return Ok(Action::OpenImport),
             "check-for-updates" => return Ok(Action::CheckForUpdates),
+            "send-feedback" => return Ok(Action::SendFeedback),
             "toggle-fullscreen" => return Ok(Action::ToggleFullscreen),
             "copy-edits" => return Ok(Action::CopyEdits),
             "paste-edits" => return Ok(Action::PasteEdits),
@@ -356,6 +362,8 @@ pub enum MouseGesture {
     /// ratio; releasing returns to freeform. Only meaningful when no preset
     /// ratio is padlocked.
     ConstrainAspect,
+    /// Held while scrolling over the photo to change photos.
+    ScrollPhotos,
 }
 
 impl MouseGesture {
@@ -366,6 +374,7 @@ impl MouseGesture {
             MouseGesture::SharpenMaskPreview => "Sharpen mask preview drag",
             MouseGesture::ClippingPreview => "Clipping preview drag",
             MouseGesture::ConstrainAspect => "Constrain crop aspect drag",
+            MouseGesture::ScrollPhotos => "Change photos by scrolling",
         }
     }
 }
@@ -486,6 +495,9 @@ impl ModifierBinding {
 
 impl fmt::Display for ModifierBinding {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if !has_any_modifier(self.modifiers) {
+            return f.write_str(scroll::PLAIN);
+        }
         write_modifiers(f, self.modifiers)
     }
 }
@@ -495,6 +507,9 @@ impl FromStr for ModifierBinding {
 
     fn from_str(s: &str) -> Result<Self, Self::Err> {
         let mut modifiers = Modifiers::NONE;
+        if s.trim().eq_ignore_ascii_case(scroll::PLAIN) {
+            return Ok(Self { modifiers });
+        }
         let mut saw = false;
         for token in s.split('+').map(str::trim).filter(|t| !t.is_empty()) {
             if !apply_modifier_token(&mut modifiers, token) {
@@ -658,6 +673,12 @@ const DEFAULT_KEY_BINDINGS: &[KeyBindingDef] = &[
         context: InputContext::App,
         action: Action::CheckForUpdates,
         default: Some(Chord::command_shift(Key::K)),
+    },
+    KeyBindingDef {
+        id: "app.send-feedback",
+        context: InputContext::App,
+        action: Action::SendFeedback,
+        default: None,
     },
     KeyBindingDef {
         id: "app.delete-photos",
@@ -976,6 +997,12 @@ const DEFAULT_GESTURE_BINDINGS: &[GestureBindingDef] = &[
         context: InputContext::Crop,
         gesture: MouseGesture::ConstrainAspect,
         default: ModifierBinding::shift(),
+    },
+    GestureBindingDef {
+        id: "develop.scroll-photos",
+        context: InputContext::Develop,
+        gesture: MouseGesture::ScrollPhotos,
+        default: ModifierBinding::alt(),
     },
 ];
 
@@ -1341,7 +1368,9 @@ impl Keymap {
                 self.gesture_modifiers[idx] = if is_cleared_binding(binding) {
                     None
                 } else {
-                    Some(binding.parse::<ModifierBinding>()?)
+                    let parsed = binding.parse::<ModifierBinding>()?;
+                    scroll::check(DEFAULT_GESTURE_BINDINGS[idx].gesture, parsed)?;
+                    Some(parsed)
                 };
             }
         }
@@ -1463,6 +1492,9 @@ fn write_replaceable(path: &Path, text: &str) -> Result<(), String> {
 #[cfg(test)]
 #[path = "keymap_tests.rs"]
 mod tests;
+
+#[path = "keymap_scroll.rs"]
+pub(crate) mod scroll;
 
 #[path = "keymap_grid.rs"]
 pub(crate) mod grid;

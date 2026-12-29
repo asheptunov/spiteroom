@@ -44,6 +44,8 @@ fn lamp(cfa: &str, center: usize) -> DecodedRaw {
 fn recovered() -> DevelopSettings {
     let mut edit = DevelopSettings::default();
     assert!(edit.upgrade_process());
+    // In V2.2 a mask is stronger, so equal and opposite values differ.
+    edit.v2_minor = rpe_core::V2Minor::V2_1;
     edit.set_adaptive_tone(true);
     edit.adaptive_tone_version = Rev::LocalContrastV9;
     edit.set_profile(Profile::Linear);

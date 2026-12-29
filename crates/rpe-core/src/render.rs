@@ -61,6 +61,9 @@ mod camera_white;
 mod chroma;
 pub use chroma::render_chroma_working;
 mod blend_cache;
+mod blur;
+mod display_histogram;
+use blur::gaussian_blur;
 mod color_adjust;
 pub mod demosaic;
 mod float_sharpen;
@@ -74,6 +77,7 @@ fn smooth_low_bit_edges(settings: &DevelopSettings, raw: &DecodedRaw) -> bool {
         && (1..=4096).contains(&raw.metadata.white_level)
 }
 
+pub mod exposure_preview;
 mod haze;
 pub mod highlight_recovery;
 mod linear;
@@ -86,9 +90,13 @@ use manual::ManualNr;
 pub use mask_preview::{render_mask_preview, MaskPreview};
 mod output;
 mod profile_tone;
+mod scene_black;
+mod v2_0;
+mod vibrance_table;
 pub use output::OutputTransform;
 pub use viewport::render_preview_pair;
 pub mod preview_nr;
+mod scene_balance;
 mod scene_mapping;
 pub mod scene_tone;
 pub mod viewport;
@@ -226,24 +234,7 @@ impl RenderedImage {
     /// sees, it reflects every develop edit — unlike [`Histogram`], which is over
     /// the raw mosaic. Alpha is ignored.
     pub fn histogram(&self, bins: usize) -> RgbHistogram {
-        let bins = bins.max(1);
-        let mut h = RgbHistogram {
-            r: vec![0; bins],
-            g: vec![0; bins],
-            b: vec![0; bins],
-            luma: vec![0; bins],
-        };
-        let idx = |v: u8| (v as usize * bins / 256).min(bins - 1);
-        for px in self.rgba.chunks_exact(4) {
-            h.r[idx(px[0])] += 1;
-            h.g[idx(px[1])] += 1;
-            h.b[idx(px[2])] += 1;
-            // Rec.709 luma on display values (matches how editors draw the luma
-            // curve — over gamma-encoded output, not linear light).
-            let y = 0.2126 * px[0] as f32 + 0.7152 * px[1] as f32 + 0.0722 * px[2] as f32;
-            h.luma[idx(y.round().clamp(0.0, 255.0) as u8)] += 1;
-        }
-        h
+        display_histogram::displayed(&self.rgba, bins)
     }
 
     /// Which channels clip to the extreme (byte 0 or byte 255) *anywhere* in the
@@ -606,15 +597,8 @@ impl CpuRenderer {
         params: &RenderParams,
         cancel: Option<&AtomicBool>,
     ) -> Option<WorkingImage> {
-        build_working::<false>(
-            raw,
-            params,
-            cancel,
-            &self.calibration,
-            demosaic::GuideSampling::Legacy,
-            None,
-            &mut None,
-        )
+        let how = Default::default();
+        build_working(raw, params, cancel, &self.calibration, how, &mut None)
     }
 
     /// Attach or replace the cached AI plate without rebuilding the RAW head.
@@ -840,6 +824,23 @@ fn padded_region(
 /// crop when the decoder reported one (what in-camera JPEGs and Lightroom
 /// show — e.g. 8640×5760 on a sensor whose active area is 8672×5784), else
 /// the valid active area, else the full mosaic.
+/// Measured on the whole photo, so crops and previews agree.
+fn noise_model(raw: &DecodedRaw, frame: &Frame) -> denoise::NoiseModel {
+    denoise::NoiseModel::estimate_mosaic(
+        roi(raw),
+        raw.metadata.iso,
+        frame.bayer,
+        |x, y| frame.plane_at(x, y),
+        |x, y| frame.signed_at(x, y),
+    )
+}
+
+/// Unoriented camera plane dimensions before user cropping or rotation.
+pub fn camera_dimensions(raw: &DecodedRaw) -> (usize, usize) {
+    let (_, _, width, height) = roi(raw);
+    (width, height)
+}
+
 fn roi(raw: &DecodedRaw) -> (usize, usize, usize, usize) {
     [raw.metadata.crop_area, raw.metadata.active_area]
         .into_iter()
@@ -1283,7 +1284,7 @@ impl ColorAdjust {
             chroma_by_luma,
             s.process_version,
             s.smooth_vibrance && crate::develop::supports_smooth_vibrance(s),
-            s.process_version == ProcessVersion::V2 && s.linear_color_adjust,
+            color_adjust::Rule::new(s),
             calib,
         )
     }
@@ -1301,7 +1302,7 @@ impl ColorAdjust {
         chroma_by_luma: [f32; 4],
         version: ProcessVersion,
         smooth: bool,
-        linear_adjust: bool,
+        linear: Option<color_adjust::Rule>,
         calib: &Calibration,
     ) -> Option<ColorAdjust> {
         (saturation != 0.0 || vibrance != 0.0 || chroma_gain != 1.0 || chroma_by_luma != [1.0; 4])
@@ -1327,9 +1328,9 @@ impl ColorAdjust {
                         * sat
                             .abs()
                             .powf(Calibration::signed(calib.saturation_gamma, sat));
-                let linear = linear_adjust
-                    .then(|| color_adjust::LinearColor::new(saturation, vibrance, smooth))
-                    .flatten();
+                let linear = linear.and_then(|rule| {
+                    color_adjust::LinearColor::new(rule, saturation, vibrance, smooth)
+                });
                 // Both fitted factors can go negative near their lower stops.
                 // In V2 a fully desaturated pixel must stay gray even where
                 // negative Vibrance would make the product positive again.
@@ -1702,12 +1703,12 @@ impl<'a> LocalPass<'a> {
             1.0 + calib.dehaze_chroma * dehaze,
             [1.0; 4],
             settings.process_version,
-            a.smooth_vibrance && crate::develop::supports_smooth_vibrance(settings),
-            settings.process_version == ProcessVersion::V2 && settings.linear_color_adjust,
+            crate::develop::smooths_mask_vibrance(settings, a.smooth_vibrance),
+            color_adjust::Rule::new(settings),
             calib,
         );
         let sharpen = if settings.uses_float_sharpen() {
-            float_sharpen::local(a.sharpness, calib, working)
+            float_sharpen::local(settings, a.sharpness, calib, working)
         } else {
             SharpenPass::for_local(a.sharpness, calib, working)
         };
@@ -2090,61 +2091,6 @@ fn gaussian_half_width(sigma: f32) -> usize {
     (3.0 * sigma).ceil().max(1.0) as usize
 }
 
-/// Separable Gaussian blur of a single plane (clamped edges). Returns `None`
-/// if cancelled.
-fn gaussian_blur(
-    src: &[f32],
-    w: usize,
-    h: usize,
-    sigma: f32,
-    cancel: Option<&AtomicBool>,
-) -> Option<Vec<f32>> {
-    let half = gaussian_half_width(sigma) as i64;
-    let kernel: Vec<f32> = (-half..=half)
-        .map(|k| (-((k * k) as f32) / (2.0 * sigma * sigma)).exp())
-        .collect();
-    let norm: f32 = kernel.iter().sum();
-    let kernel: Vec<f32> = kernel.into_iter().map(|v| v / norm).collect();
-
-    // Horizontal pass…
-    let mut tmp = vec![0.0f32; w * h];
-    tmp.par_chunks_mut(w).enumerate().for_each(|(y, row)| {
-        if is_cancelled(cancel) {
-            return;
-        }
-        for (x, out) in row.iter_mut().enumerate() {
-            let mut acc = 0.0;
-            for (k, wt) in kernel.iter().enumerate() {
-                let xx = (x as i64 + k as i64 - half).clamp(0, w as i64 - 1) as usize;
-                acc += src[y * w + xx] * wt;
-            }
-            *out = acc;
-        }
-    });
-    if is_cancelled(cancel) {
-        return None;
-    }
-    // …then vertical.
-    let mut out = vec![0.0f32; w * h];
-    out.par_chunks_mut(w).enumerate().for_each(|(y, row)| {
-        if is_cancelled(cancel) {
-            return;
-        }
-        for (x, o) in row.iter_mut().enumerate() {
-            let mut acc = 0.0;
-            for (k, wt) in kernel.iter().enumerate() {
-                let yy = (y as i64 + k as i64 - half).clamp(0, h as i64 - 1) as usize;
-                acc += tmp[yy * w + x] * wt;
-            }
-            *o = acc;
-        }
-    });
-    if is_cancelled(cancel) {
-        return None;
-    }
-    Some(out)
-}
-
 /// The profile-derived base look: every per-profile constant the pixel
 /// pipeline consumes, resolved by one `match` so the profiles' differences
 /// read side by side instead of scattering through `render_image`. Linear is
@@ -2241,17 +2187,21 @@ impl BaseLook {
 
 /// Pipeline head at the selected resolution and reconstruction mode.
 /// Returns `None` if `cancel` is tripped mid-flight.
-fn build_working<const EDGE_AWARE: bool>(
+fn build_working(
     raw: &DecodedRaw,
     params: &RenderParams,
     cancel: Option<&AtomicBool>,
     calib: &Calibration,
-    sampling: demosaic::GuideSampling,
-    lens: Option<&crate::dng_opcodes::DngLensOpcodes>,
+    how: demosaic::Reconstruction<'_>,
     // A native cache can lend its complete guide. Transfer ownership only
     // on success so cancellation during a camera fill leaves it available.
     guide: &mut Option<denoise::DenoisePlanes>,
 ) -> Option<WorkingImage> {
+    let demosaic::Reconstruction {
+        edge,
+        sampling,
+        lens,
+    } = how;
     let full_roi = roi(raw);
     let (mut x0, mut y0, mut rw, mut rh) = full_roi;
     // A region render shifts the origin and shrinks the extent; everything
@@ -2295,7 +2245,7 @@ fn build_working<const EDGE_AWARE: bool>(
             }
             frame.block_mean::<true>(x, y, width.min(block), height.min(block))
         };
-        *guide = Some(denoise::DenoisePlanes::build(
+        let mut built = denoise::DenoisePlanes::build(
             full_roi,
             nr_wb,
             calib,
@@ -2320,7 +2270,65 @@ fn build_working<const EDGE_AWARE: bool>(
                 })
             },
             cancel,
-        )?);
+        )?;
+        built.set_noise_model(noise_model(raw, &frame), v2_0::noise_model(raw, &frame));
+        if frame.bayer && sampling != demosaic::GuideSampling::Legacy {
+            let (left, top, width, height) = full_roi;
+            let (rx_end, ry_end) = (left + width, top + height);
+            let sample_nyq = |mx: usize, my: usize| -> f32 {
+                let (sx, sy, vig) = match lens {
+                    Some(op) => {
+                        let (cx, cy) = (mx as f64 + 2.0, my as f64 + 2.0);
+                        let (ux, uy) = if op.warp.is_some() {
+                            op.warp_source(cx, cy, 1)
+                        } else {
+                            (cx, cy)
+                        };
+                        let x = (ux - 2.0).round().clamp(left as f64, (rx_end - 1) as f64) as usize;
+                        let y = (uy - 2.0).round().clamp(top as f64, (ry_end - 1) as f64) as usize;
+                        (x, y, op.vignette_gain(ux, uy))
+                    }
+                    None => (mx, my, 1.0),
+                };
+                let (mut sum, mut cnt) = (0.0f32, 0.0f32);
+                for dy in 0..4 {
+                    let y = sy + dy;
+                    if y < top + 2 || y + 2 >= ry_end {
+                        continue;
+                    }
+                    for dx in 0..4 {
+                        let x = sx + dx;
+                        if x < left + 2 || x + 2 >= rx_end || frame.plane_at(x, y) != 1 {
+                            continue;
+                        }
+                        let a1 = denoise::moire::alternating_green(
+                            frame.signed_at(x - 2, y - 2),
+                            frame.signed_at(x - 1, y - 1),
+                            frame.signed_at(x, y),
+                            frame.signed_at(x + 1, y + 1),
+                            frame.signed_at(x + 2, y + 2),
+                        );
+                        let a2 = denoise::moire::alternating_green(
+                            frame.signed_at(x - 2, y + 2),
+                            frame.signed_at(x - 1, y + 1),
+                            frame.signed_at(x, y),
+                            frame.signed_at(x + 1, y - 1),
+                            frame.signed_at(x + 2, y - 2),
+                        );
+                        sum += a1.max(a2) * vig;
+                        cnt += 1.0;
+                    }
+                }
+                if cnt > 0.0 {
+                    sum / cnt
+                } else {
+                    0.0
+                }
+            };
+            let nyq = denoise::moire::build_plane(&built, raw.metadata.iso, sample_nyq, cancel)?;
+            built.set_nyquist(nyq);
+        }
+        *guide = Some(built);
     }
     if is_cancelled(cancel) {
         return None;
@@ -2331,10 +2339,15 @@ fn build_working<const EDGE_AWARE: bool>(
         None => (x0, y0, out_w, out_h),
     };
     let mut cam = vec![[0.0f32; 3]; src_w * src_h];
-    if EDGE_AWARE && ds > 1 {
-        demosaic::reduce(&frame, raw, (src_x0, src_y0, src_w), ds, &mut cam, cancel)?;
-    } else if EDGE_AWARE {
-        demosaic::fill(&frame, raw, (src_x0, src_y0, src_w), &mut cam, cancel)?;
+    let source = (src_x0, src_y0, src_w);
+    if let Some(minor) = edge.filter(|_| ds > 1) {
+        demosaic::reduce(&frame, raw, source, ds, minor, &mut cam, cancel)?;
+    } else if let Some(minor) = edge {
+        let noise = guide.as_ref().map_or_else(
+            || denoise::NoiseModel::from_iso(raw.metadata.iso),
+            |g| g.noise_model(),
+        );
+        demosaic::fill(&frame, raw, source, minor, noise, &mut cam, cancel)?;
     } else {
         cam.par_chunks_mut(src_w).enumerate().for_each(|(oy, row)| {
             if is_cancelled(cancel) {
@@ -2372,7 +2385,7 @@ fn build_working<const EDGE_AWARE: bool>(
         height: out_h,
         demosaic: demosaic::Head::Cached {
             params: *params,
-            edge: EDGE_AWARE,
+            edge,
             sampling,
             lens: lens.is_some(),
         },
@@ -2486,24 +2499,8 @@ fn denoised_camera_pixel(
     denoise.pixel(working, x, y)
 }
 
-#[inline]
-fn ai_camera_pixel(
-    working: &WorkingImage,
-    settings: &DevelopSettings,
-    x: usize,
-    y: usize,
-) -> [f32; 3] {
-    let source = working.cam[y * working.width + x];
-    let Some(plate) = &working.ai_plate else {
-        return source;
-    };
-    if !settings.ai_denoise.requested() {
-        return source;
-    }
-    let target = plate.sample(x, y);
-    let amount = (settings.ai_denoise.amount / 100.0).clamp(0.0, 1.0);
-    std::array::from_fn(|channel| source[channel] + (target[channel] - source[channel]) * amount)
-}
+mod ai;
+use ai::pixel as ai_camera_pixel;
 
 /// Settings-dependent global develop math shared by the photo render and
 /// pixel-aware mask coverage. Keeping it in one object guarantees Auto Mask
@@ -2608,7 +2605,7 @@ impl<'a> DisplayPipeline<'a> {
         if let (Some(transform), Some(cl)) = (dcp.as_mut(), creative) {
             transform.attach_creative_look(&cl.table);
         }
-        let creative_curve = creative.map(|cl| {
+        let mut creative_curve = creative.map(|cl| {
             let xs: Vec<f32> = cl.tone_curve.iter().map(|p| p[0]).collect();
             let ys: Vec<f32> = cl.tone_curve.iter().map(|p| p[1]).collect();
             MonotoneSpline::new(&xs, &ys)
@@ -2617,8 +2614,14 @@ impl<'a> DisplayPipeline<'a> {
         let camera_tone =
             settings.dcp_camera_tone && dcp.as_ref().is_some_and(|p| !p.prepared.has_tone_curve());
         let mut profile_tone = None;
-        if camera_tone {
-            let curve = MonotoneSpline::new(&BASE_CURVE_XS, &calib.base_curve);
+        let scene_tone = camera_tone && crate::develop::uses_scene_camera_tone(settings);
+        if camera_tone && !scene_tone {
+            let knots = if calib.base_curve == Calibration::default().base_curve {
+                &crate::calibration::DCP_DEFAULT_BASE_CURVE
+            } else {
+                &calib.base_curve
+            };
+            let curve = MonotoneSpline::new(&BASE_CURVE_XS, knots);
             if settings.process_version == ProcessVersion::V2 && settings.dcp_preserve_hue {
                 profile_tone = Some(profile_tone::HueCurve::new(&curve));
             } else {
@@ -2640,6 +2643,13 @@ impl<'a> DisplayPipeline<'a> {
         } else {
             look.exposure_ev
         };
+        if let Some(transform) = dcp.as_mut().filter(|_| scene_tone) {
+            let gain = raw.display_gain(settings.profile, look_ev);
+            transform.tone = Some(scene_black::camera_tone(
+                raw, transform, creative, settings, gain,
+            ));
+            creative_curve = None;
+        }
         let exposure_gain = match settings.process_version {
             ProcessVersion::V1 => 2.0f32.powf(look_ev + settings.exposure),
             ProcessVersion::V2 => raw.display_gain(settings.profile, look_ev + settings.exposure),
@@ -2852,8 +2862,10 @@ fn develop_display(
     output: output::Target<'_>,
     cancel: Option<&AtomicBool>,
 ) -> Result<Option<RenderedImage>> {
-    let Some(prepared) =
-        mask_preview::Prepared::new(working, raw, settings, pipeline, None, cancel)
+    let Some(input) = ai::manual_input(working, settings, pipeline.calib, cancel) else {
+        return Ok(None);
+    };
+    let Some(prepared) = mask_preview::Prepared::new(&input, raw, settings, pipeline, None, cancel)
     else {
         return Ok(None);
     };

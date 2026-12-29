@@ -1,4 +1,5 @@
 //! A small translation must not change the shadow lift on repeated detail.
+use rpe_core::test_support::plain_v2;
 use rpe_core::{
     color, render::viewport, test_support::XTRANS, AdaptiveToneVersion as Rev, CpuRenderer,
     DecodedRaw, DevelopSettings, Mask, MaskGeometry, Profile, RenderParams, RenderedImage,
@@ -28,7 +29,9 @@ fn frame(cfa: &str, height: usize, value: impl Fn(usize, usize) -> u16) -> Decod
 
 fn adaptive() -> DevelopSettings {
     let mut s = DevelopSettings::default();
-    assert!(s.upgrade_process());
+    assert!(plain_v2(&mut s));
+    // V2.2 has its own model, tested in `scene_balance/tests.rs`.
+    s.v2_minor = rpe_core::V2Minor::V2_1;
     s.set_profile(Profile::Linear);
     s.set_adaptive_tone(true);
     assert_eq!(s.adaptive_tone_version, Rev::LocalContrastV13);

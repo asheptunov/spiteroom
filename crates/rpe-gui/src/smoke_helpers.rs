@@ -409,7 +409,7 @@ pub(crate) fn filmstrip_harness(app: RpeApp) -> egui_kittest::Harness<'static, R
             let ctx = ui.ctx().clone();
             app.sync_working();
             app.handle_keys(&ctx);
-            ui.add(egui::TextEdit::singleline(&mut typed).hint_text("import path"));
+            ui.add(crate::v2::field(ui, &mut typed).hint_text("import path"));
             app.filmstrip(ui);
         },
         app,
@@ -453,7 +453,7 @@ pub(crate) fn filmstrip_requests_per_call(
             let ctx = ui.ctx().clone();
             app.sync_working();
             app.handle_keys(&ctx);
-            ui.add(egui::TextEdit::singleline(&mut typed).hint_text("import path"));
+            ui.add(crate::v2::field(ui, &mut typed).hint_text("import path"));
             let before = requested_thumbs(app, &owned);
             app.filmstrip(ui);
             sink.borrow_mut()

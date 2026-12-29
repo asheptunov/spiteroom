@@ -60,10 +60,12 @@ pub(super) fn render_settings(
     status: &DenoiseStatus,
 ) -> DevelopSettings {
     let mut effective = settings.clone();
-    // AI always starts from the standard mosaic, including while its
-    // model is loading or its plate is unavailable.
+    // The model has its own reconstruction choice. Leave the manual
+    // toggle untouched in the saved edit and show an ordinary fallback.
     effective.edge_demosaic &= !requested(settings);
-    effective.ai_denoise.enabled = requested(settings) && *status == DenoiseStatus::Applied;
+    if !requested(settings) || *status != DenoiseStatus::Applied {
+        rpe_core::develop::set_ai_denoise(&mut effective, false);
+    }
     effective
 }
 
@@ -186,29 +188,6 @@ pub(crate) fn controls(ui: &mut egui::Ui, status: &DenoiseStatus) {
         }
         _ => {}
     }
-}
-
-pub(crate) fn acceleration_download(ui: &mut egui::Ui, denoise_status: &DenoiseStatus) -> bool {
-    if !running(denoise_status)
-        && rpe_ai::rtx_store::eligible()
-        && !rpe_ai::rtx_store::present(&crate::app_paths::denoise_models_dir())
-        && !matches!(
-            denoise_status,
-            DenoiseStatus::NeedsDownload
-                | DenoiseStatus::Downloading { .. }
-                | DenoiseStatus::Unavailable(_)
-        )
-    {
-        ui.small("Download the optional NVIDIA runtime (120 MB) to speed up noise reduction.");
-        ui.hyperlink_to(
-            "NVIDIA runtime terms",
-            "https://docs.nvidia.com/deeplearning/tensorrt-rtx/latest/reference/sla.html",
-        );
-        return ui
-            .button("Agree and download NVIDIA acceleration")
-            .clicked();
-    }
-    false
 }
 
 pub(crate) fn running(status: &DenoiseStatus) -> bool {

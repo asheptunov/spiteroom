@@ -47,6 +47,10 @@ mod cull_toast;
 mod denoise_gate;
 mod denoise_job;
 mod denoise_preview;
+mod denoise_queue;
+mod denoise_recent;
+mod denoise_reuse;
+mod denoise_selection;
 mod develop_preview;
 mod develop_state;
 mod diagnostics;
@@ -75,11 +79,13 @@ mod mask_geometry;
 mod mask_types;
 mod menu_keys;
 mod module_switcher;
+mod offscreen_cells;
 mod originals_flow;
 mod overlays;
 mod panic_recovery;
 mod panic_worker;
 mod platform;
+pub mod preview_compute;
 mod preview_state;
 mod repaint;
 mod settings;
@@ -104,6 +110,7 @@ mod ui_catalog;
 mod ui_crop;
 mod ui_crop_interact;
 mod ui_dcp;
+mod ui_denoise_queue;
 mod ui_develop_controls;
 mod ui_develop_sliders;
 mod ui_develop_view;
@@ -192,11 +199,7 @@ use update_install::InstallOutcome;
 /// Start the GUI: parse args, open (or offer to recover) the catalog, and run
 /// the eframe event loop. The binary's `main` is a one-line call to this.
 pub fn run() -> eframe::Result<()> {
-    if let Some(result) = rpe_ai::denoise_worker::entry() {
-        if let Err(error) = result {
-            eprintln!("{error}");
-            std::process::exit(1);
-        }
+    if denoise_selection::handle_command() {
         return Ok(());
     }
     if std::env::args().any(|a| a == "--print-keybindings") {
@@ -217,6 +220,9 @@ pub fn run() -> eframe::Result<()> {
         panic!("controlled packaged-app panic for recovery testing");
     }
     platform::prepare();
+    if let Some(result) = denoise_gate::acceleration::setup_if_requested() {
+        return result;
+    }
     // Bound the thumbnail cache once, at launch, on a background thread. Never
     // mid-session: a sweep then could delete an entry the grid is about to ask
     // for (#345 decision 8).
@@ -252,21 +258,13 @@ pub fn run() -> eframe::Result<()> {
             RpeAppState::Open(app) => ui_preview_choice::preferred(app),
             RpeAppState::Recovery(_) => ui_preview_choice::startup(&settings::Settings::load()),
         };
-    let options = eframe::NativeOptions {
-        // See `platform::renderer` for the cross-platform backend rationale.
-        renderer: platform::renderer(gallery),
-        wgpu_options: graphics::options(),
-        viewport: egui::ViewportBuilder::default()
-            .with_inner_size([1280.0, 820.0])
-            .with_min_inner_size(MIN_WINDOW)
-            .with_title(branding::APP_NAME)
-            .with_icon(branding::window_icon()),
-        ..Default::default()
-    };
-
+    let graphics = graphics::Startup::new();
+    let options = graphics::window(&graphics, gallery);
     graphics::loss::run(options, move |cc| {
         configure_egui(&cc.egui_ctx);
         v2::enable(&cc.egui_ctx, gallery);
+        graphics.install(cc);
+        crate::develop_preview::install_gpu(cc);
         if gallery && matches!(&state, RpeAppState::Recovery(_)) {
             settings::appearance::restore_startup(
                 &cc.egui_ctx,

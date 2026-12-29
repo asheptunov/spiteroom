@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import copy
 import json
+import subprocess
 import sys
 import tempfile
 from pathlib import Path
@@ -231,6 +232,39 @@ with tempfile.TemporaryDirectory() as directory:
             )
         ),
     )
+
+    # render-unreleased --write replaces Unreleased in-place while preserving releases
+    write_root = Path(directory) / "write-test"
+    (write_root / "release-notes").mkdir(parents=True)
+    (write_root / "release-notes/config.json").write_text(
+        (ROOT / "release-notes/config.json").read_text(encoding="utf-8"),
+        encoding="utf-8",
+    )
+    (write_root / "CHANGELOG.md").write_text(
+        "# Changelog\n\n## Unreleased\n\n### Fixed\n\n- Stale bullet.\n\n## 0.1.0 - 2026-01-01\n\n### Added\n\n- Initial release.\n",
+        encoding="utf-8",
+    )
+    write_run = subprocess.run(
+        [sys.executable, str(ROOT / "scripts/release_notes.py"), "--root", str(write_root), "render-unreleased", "--write"],
+        capture_output=True,
+        text=True,
+    )
+    check("render-unreleased --write succeeds", write_run.returncode == 0)
+    updated_cl = (write_root / "CHANGELOG.md").read_text(encoding="utf-8")
+    check("render-unreleased --write updates Unreleased", "No user-facing changes yet." in updated_cl and "Stale bullet." not in updated_cl)
+    check("render-unreleased --write preserves released sections", "## 0.1.0 - 2026-01-01\n\n### Added\n\n- Initial release.\n" in updated_cl)
+    check_run = subprocess.run(
+        [sys.executable, str(ROOT / "scripts/release_notes.py"), "--root", str(write_root), "render-unreleased", "--check"],
+        capture_output=True,
+        text=True,
+    )
+    check("render-unreleased --check passes immediately after --write", check_run.returncode == 0)
+    conflict_run = subprocess.run(
+        [sys.executable, str(ROOT / "scripts/release_notes.py"), "--root", str(write_root), "render-unreleased", "--write", "--check"],
+        capture_output=True,
+        text=True,
+    )
+    check("render-unreleased rejects --write with --check", conflict_run.returncode == 2)
 
 check("complete repository check passes", release_notes.validate_repository(ROOT) == [])
 

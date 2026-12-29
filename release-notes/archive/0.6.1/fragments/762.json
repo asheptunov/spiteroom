@@ -1,0 +1,9 @@
+{
+  "schema_version": 1,
+  "id": "762",
+  "section": "Changed",
+  "area": "Develop",
+  "surface": "app",
+  "platforms": ["all"],
+  "summary": "Move freely around a zoomed photo with two fingers or a mouse wheel, and hold Alt (Option on Mac) while scrolling to change photos."
+}

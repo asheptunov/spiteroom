@@ -1,7 +1,10 @@
 # Compare scene-relative tone response (#492)
 
-In Develop, choose **Use V2** above Profile and enable **Adaptive tone**
-below Exposure. Newly enabled edits keep more local contrast when lifting
+**Use V2** turns on Adaptive tone and Reduce highlight casts, and new V2
+edits have no switch for either. The switches described below appear on photos
+edited in 0.6.0. For newer edits, use the `rpe develop set` options.
+
+Newly enabled edits keep more local contrast when lifting
 shadows and recovering highlights. Older edits with Adaptive tone already
 enabled keep their original response. To try the new response on one of
 those edits, turn Adaptive tone off and back on. Undo both changes to
@@ -98,6 +101,51 @@ Check a dark edge against a bright background, then try a mask with
 Sharpness on just one side. Very small adjustments can round to zero.
 **Precision sharpening** keeps its separate response. Older V2 edits
 keep their previous sharpening after reset, paste or reopening.
+
+### How V2.2 differs
+
+New V2 edits use a new model, in `render/scene_balance.rs`. The sections below
+describe the tone response of 0.6.0 and 0.6.1, which saved edits keep.
+
+Each photo has one pivot brightness. Shadows changes what is darker, Highlights
+what is brighter. All brightness is in stops.
+
+1. Average the RAW samples of up to 256 × 256 cells that cover the whole photo.
+   Clipping has not happened yet, so bright areas count in full.
+2. Find the pivot: the square of the average square root of brightness. It moves
+   up a little for photos with a few very bright areas, and down for photos with
+   a few very dark ones.
+3. Smooth the brightness of the cells with an edge-keeping filter that spans
+   about an eighth of the photo.
+4. Give each pixel a smoothed brightness. Pixels close to the brightness of
+   their cell take that brightness, so texture moves as one and keeps its
+   contrast. Pixels more than about two stops away follow the filter instead,
+   and so do pixels next to strong edges, where a cell mixes both sides.
+5. Measure how far the smoothed brightness is from the pivot. The change is that
+   distance times a strength for this photo.
+6. Add a small change that depends on the pixel's own brightness. It is largest
+   at the pivot and zero at the darkest and brightest tones. Both sliders share
+   it.
+7. Apply the total to all channels alike. At high ISO the sensor reads slightly
+   above its stated black, which adds a color. The change skips that color.
+   Lifting it would tint black areas purple.
+
+The strengths depend on how much light lies above the pivot, how many tones lie
+near it, and how wide the range is. The change in stops is proportional to the
+slider. Positive Shadows eases off towards black, which keeps noise down. The
+filter is limited so that a dark tone never ends up brighter than a light one
+beside it.
+
+A mask is 1.2 times as strong as the global slider. The total of the slider and
+all masks stops at 100, so a mask at 100 matches the slider at 100.
+
+All constants were fitted to Lightroom exports of the private photo set. Because
+Lightroom's output defines the target, compare any change to them on photos that
+were left out of the fit. The math uses basic arithmetic only (`stops.rs`), so
+Windows and Linux give identical pixels.
+
+Run `cargo test -p rpe-core --lib scene_balance` for order of brightness,
+texture, color, black, crop and mask checks.
 
 ### Comparing tone response
 

@@ -70,6 +70,13 @@ pub fn directory(models: &Path) -> PathBuf {
 pub fn bundled_graph() -> Option<PathBuf> {
     Some(std::env::current_exe().ok()?.parent()?.join(GRAPH.name))
 }
+/// The graph beside the program, unless it is missing or damaged.
+pub fn verified_graph() -> Option<PathBuf> {
+    verified_graph_in(bundled_graph()?.parent()?)
+}
+fn verified_graph_in(dir: &Path) -> Option<PathBuf> {
+    fetch::verify_model(&GRAPH, dir).ok()
+}
 pub fn eligible() -> bool {
     #[cfg(windows)]
     {
@@ -115,3 +122,17 @@ pub fn verified(runtime: &Path, graph: &Path) -> Result<(), String> {
 mod install;
 #[cfg(windows)]
 pub use install::download;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_missing_or_damaged_bundled_graph_is_not_used() {
+        let dir = tempfile::tempdir().unwrap();
+        assert!(verified_graph_in(dir.path()).is_none());
+        let damaged = vec![0; GRAPH.bytes as usize];
+        std::fs::write(dir.path().join(GRAPH.name), damaged).unwrap();
+        assert!(verified_graph_in(dir.path()).is_none());
+    }
+}

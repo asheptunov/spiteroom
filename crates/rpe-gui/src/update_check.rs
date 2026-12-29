@@ -148,11 +148,9 @@ pub struct UpdateFlow {
     /// Outcome of the last finished update check, shown in the Updates tab
     /// and (for `Available`) as a toast-style notice near the top bar.
     pub last_check: Option<UpdateCheckOutcome>,
-    /// `notes_summary` of `last_check`'s release notes, computed once
-    /// in `pump_update_check` rather than every frame the Updates tab renders
-    /// an `Available` outcome (the notes text itself never changes between
-    /// frames).
-    pub last_notes_summary: Option<String>,
+    /// `last_check`'s release notes, parsed once in `pump_update_check` rather
+    /// than every frame. `None` when the release has nothing to show.
+    pub last_notes: Option<std::sync::Arc<rpe_update::Notes>>,
     /// Whether the in-flight (or last-finished) check was the silent,
     /// throttled startup auto-check (#181) rather than a manual one — gates
     /// whether `pump_update_check` surfaces a `Failed` outcome to the status
@@ -178,7 +176,7 @@ impl Default for UpdateFlow {
             installer: crate::update_install::UpdateInstaller::default(),
             state: crate::settings::UpdateState::load(),
             last_check: None,
-            last_notes_summary: None,
+            last_notes: None,
             check_silent: false,
             auto_check_started: false,
             // Nothing listens on this port, so a test that forgets its stub

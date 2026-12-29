@@ -3,16 +3,18 @@
 # Run the GitHub Actions CI checks locally.
 #
 # Usage:
-#   scripts/ci-local.sh [--fast] [--solo] [--coverage] [--list] [--base REF]
-#                       [--pr-body-file PATH] [--pr-title TITLE] [JOB ...]
+#   scripts/ci-local.sh [--fast] [--solo] [--coverage] [--keep-going] [--list]
+#                       [--base REF] [--pr-body-file PATH] [--pr-title TITLE] [JOB ...]
 #
-#   (no args)   run the full CI parity jobs: lint arch test parity bench transcripts deny gate
-#   --fast      run local-only checkpoint jobs: lint arch quick-test transcripts deny gate
-#   --solo      raise per-run CPU cap (RPE_CPU_MAX_SLICE=8) for faster runs on an idle PC
-#   --coverage  force LLVM coverage + diff-cover even when no covered crate changed
-#   --list      print all selectable job names and exit
-#   --base REF  compare branch/ref for changed files and diff coverage [default: main]
-#   JOB ...     run only the named jobs, in the given order
+#   (no args)     run the full CI parity jobs: gate arch lint deny test parity bench transcripts
+#   --fast        run local-only checkpoint jobs: gate arch lint deny quick-test transcripts
+#   --solo        raise per-run CPU cap (RPE_CPU_MAX_SLICE=8) for faster runs on an idle PC
+#   --coverage    collect LLVM coverage + diff-cover (>= 80%) in the test job (off by default)
+#   --keep-going  continue running remaining jobs after a job fails (fail-fast is the default)
+#                 (before a push, "gate arch fmt" is enough while hosted CI is on)
+#   --list        print all selectable job names and exit
+#   --base REF    compare branch/ref for changed files and diff coverage [default: main]
+#   JOB ...       run only the named jobs, in the given order
 #
 # Exit codes:
 #   0 = all selected checks executed and passed
@@ -21,18 +23,36 @@
 #   3 = selected checks were blocked by missing prerequisites or metadata
 set -uo pipefail
 
-repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# On Windows, restart once so that the whole run shares one hidden console.
+# Agent tools start Git Bash without any console. Every subprocess then makes a
+# hidden one of its own, through a helper program that has 10 seconds to answer.
+# On a busy machine some miss that, and Git Bash opens a visible, empty terminal
+# window instead. The exec makes one console, which everything after it inherits.
+case "${OSTYPE:-}" in
+msys* | cygwin*)
+	if [[ -z "${RPE_SHARED_CONSOLE:-}" ]]; then
+		export RPE_SHARED_CONSOLE=1
+		exec "$BASH" "$0" "$@"
+	fi
+	;;
+esac
+
+_rpe_script_src="${BASH_SOURCE[0]}"
+_rpe_script_dir="${_rpe_script_src%/*}"
+[[ "$_rpe_script_dir" == "$_rpe_script_src" ]] && _rpe_script_dir="."
+repo_root="$(cd "$_rpe_script_dir/.." && pwd)"
 cd "$repo_root"
 
 source "$repo_root/scripts/ci/lib.sh"
 orig_args=("$@")
 
-ALL_JOBS=(lint arch quick-test test parity bench transcripts deny gate)
-FULL_JOBS=(lint arch test parity bench transcripts deny gate)
-FAST_JOBS=(lint arch quick-test transcripts deny gate)
+ALL_JOBS=(gate arch fmt lint deny quick-test test parity bench transcripts)
+FULL_JOBS=(gate arch lint deny test parity bench transcripts)
+FAST_JOBS=(gate arch lint deny quick-test transcripts)
 base_ref="$(default_base_ref)"
 pr_body_file=""
 pr_title=""
+keep_going=0
 jobs=()
 failures=()
 blockers=()
@@ -49,12 +69,13 @@ while [[ $# -gt 0 ]]; do
 	--fast) jobs+=("${FAST_JOBS[@]}"); shift ;;
 	--solo) export RPE_CPU_MAX_SLICE="${RPE_CPU_SOLO_SLICE:-8}"; shift ;;
 	--coverage) export RPE_FORCE_COVERAGE=1; shift ;;
+	--keep-going | --no-fail-fast) keep_going=1; shift ;;
 	--list) printf '%s\n' "${ALL_JOBS[@]}"; exit 0 ;;
 	--base) [[ $# -ge 2 && -n "$2" ]] || { echo "--base requires a ref" >&2; exit 2; }; base_ref="$2"; shift 2 ;;
 	--pr-body-file) [[ $# -ge 2 && -n "$2" ]] || { echo "--pr-body-file requires a path" >&2; exit 2; }; pr_body_file="$2"; shift 2 ;;
 	--pr-title) [[ $# -ge 2 && -n "$2" ]] || { echo "--pr-title requires a title" >&2; exit 2; }; pr_title="$2"; shift 2 ;;
 	-h | --help) usage; exit 0 ;;
-	lint | arch | quick-test | test | parity | bench | transcripts | deny | gate) jobs+=("$1"); shift ;;
+	fmt | lint | arch | quick-test | test | parity | bench | transcripts | deny | gate) jobs+=("$1"); shift ;;
 	*) echo "unknown argument: $1" >&2; echo "run '$0 --list' for job names, '$0 --help' for usage" >&2; exit 2 ;;
 	esac
 done
@@ -64,7 +85,15 @@ done
 # exit above without ever touching priority or CARGO_BUILD_JOBS, so they stay
 # fast and side-effect-free. Pass the original argv (before the parsing loop
 # above shifted it away) so a Darwin/Linux re-exec replays the same invocation.
-rpe_throttle ${orig_args[@]+"${orig_args[@]}"}
+#
+# The gate, which the pre-push hook runs on every push, and fmt compile nothing.
+# A run of only those skips this, the disk check and the CPU claim: on a busy
+# machine the small programs those start took minutes.
+builds=0
+for job in "${jobs[@]}"; do
+	case "$job" in gate | fmt) ;; *) builds=1 ;; esac
+done
+((builds == 0)) || rpe_throttle ${orig_args[@]+"${orig_args[@]}"}
 
 # Collect per-job and per-step wall-clock durations across child job scripts.
 # Created after rpe_throttle so a Darwin/Linux re-exec never leaks a temp file,
@@ -83,13 +112,16 @@ disk_check_path="$RPE_REPO_ROOT"
 if [[ -n "${CARGO_TARGET_DIR:-}" && -d "${CARGO_TARGET_DIR}" ]]; then
 	disk_check_path="$CARGO_TARGET_DIR"
 fi
-rpe_require_free_space "ci-local" "$((RPE_DISK_RESERVE_GB + RPE_DISK_LANE_BUDGET_GB))" "$disk_check_path"
+((builds == 0)) || rpe_require_free_space "ci-local" "$((RPE_DISK_RESERVE_GB + RPE_DISK_LANE_BUDGET_GB))" "$disk_check_path"
 
 # Claim a share of the machine's CPU budget, coordinated with any other run in
 # progress (see rpe_cpu_claim() in scripts/ci/lib.sh). The claim arms its own
 # EXIT/INT/TERM cleanup, so a Ctrl-C'd run doesn't leave a phantom claim
 # shrinking everyone else's slice until the TTL expires.
-rpe_cpu_claim "ci-local"
+if ((builds)); then
+	rpe_cpu_claim "ci-local"
+	rpe_warn_toolchain_mismatch
+fi
 
 ensure_fixtures_once() {
 	local job="$1"
@@ -172,8 +204,12 @@ for job in "${jobs[@]}"; do
 	# a job we hold whatever we claimed, so the total can briefly exceed the
 	# budget when another run starts mid-job. Fixing that exactly would need a
 	# jobserver (and would still miss libtest's threads); see issue #441.
-	rpe_cpu_claim "ci-local:$job"
+	((builds == 0)) || rpe_cpu_claim "ci-local:$job"
 	run_job "$job"
+	if [[ "$keep_going" == 0 && ${#failures[@]} -gt 0 ]]; then
+		printf '\n\033[1;31m[ci-local] stopping early after %s failed (pass --keep-going to run remaining jobs)\033[0m\n' "$job" >&2
+		break
+	fi
 done
 
 # Report — never fail on — broken hook wiring. This is the only automated

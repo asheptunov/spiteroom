@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "id": "836",
+  "section": "Changed",
+  "area": "Performance",
+  "surface": "app",
+  "platforms": [
+    "macos"
+  ],
+  "summary": "On Mac, Exposure adjustments appear sooner as you drag the slider in Develop with the New UI."
+}

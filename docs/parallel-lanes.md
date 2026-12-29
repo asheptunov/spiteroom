@@ -11,7 +11,9 @@ store but have independent working trees, indexes, and branches.
 ## Invariants
 
 - **One lane = one worktree = one branch = one issue.** Keep a session's context
-  to its own lane; do not peek at or build another lane's worktree.
+  to its own lane; do not peek at or build another lane's worktree. The one
+  exception is automatic: `scripts/fetch-sample.sh` copies test fixtures from
+  another worktree's `samples/` and checks each copy against the manifest.
 - **Each lane gets its own `target-dir`** via a per-worktree
   `.cargo/config.toml`. This is the only real contention point: a *shared*
   target-dir makes concurrent `cargo build`/`test` block on cargo's build lock,
@@ -24,15 +26,11 @@ store but have independent working trees, indexes, and branches.
   invocations in the lane, which no cross-lane coordination can reach. Runs
   through `scripts/ci-local.sh` instead get a slice from the global CPU
   semaphore (below), which overrides this via `CARGO_BUILD_JOBS`.
-- **The template repeats `rustc-wrapper = "sccache"`.** A lane's own
-  `.cargo/config.toml` shadows the repo-root one *entirely* — cargo does not
-  merge `[build]` tables across config files; the nearest file in the walk-up
-  wins outright. So a lane that only sets `target-dir` silently drops the root's
-  sccache wrapper and cold-builds every dependency from scratch. The template
-  must restate the wrapper in each lane so lanes get cache hits too. (This
-  matters only if you use sccache; see CONTRIBUTING.md's **Build cache**
-  section. If sccache isn't installed, drop the line — a missing wrapper binary
-  fails the build.)
+- **sccache is set once, in the main checkout.** Cargo merges config files from
+  parent folders key by key, so a lane under `.claude/worktrees/` inherits
+  `rustc-wrapper` and the `SCCACHE_*` settings that `scripts/setup-sccache.sh`
+  writes there. A worktree somewhere else does not. See CONTRIBUTING.md's
+  **Build cache** section.
 
 ## Create a lane
 
@@ -54,14 +52,30 @@ local convenience workflow, not a required gate, and is skippable with
 `RPE_DISK_CHECK=0`.
 
 Create the worktree under `.claude/worktrees/<name>`, then **immediately** write
-a worktree-local cargo config so it doesn't share the main target-dir:
+a worktree-local cargo config pointing `target-dir` at `~/.cache/rpe-target-<lane>`
+(matching the `rpe-target-*` prefix so `scripts/reap-lanes.sh` automatically
+reclaims the cache when the lane finishes):
 
 ```powershell
+# Windows (PowerShell)
 $lane = "issue-NN"   # short slug, e.g. issue-39-slider-calibration
+$target = "$($HOME -replace '\\','/')/.cache/rpe-target-$lane"
 git worktree add ".claude/worktrees/$lane" -b "feat/$lane"
 New-Item -ItemType Directory -Force ".claude/worktrees/$lane/.cargo"
 Set-Content ".claude/worktrees/$lane/.cargo/config.toml" `
-  "[build]`nrustc-wrapper = `"sccache`"`ntarget-dir = `"C:/Users/andri/.cache/rpe-target-$lane`"`njobs = 6"
+  "[build]`ntarget-dir = `"$target`"`njobs = 6"
+```
+
+```bash
+# macOS / Linux
+lane="issue-NN"
+git worktree add ".claude/worktrees/$lane" -b "feat/$lane"
+mkdir -p ".claude/worktrees/$lane/.cargo"
+cat > ".claude/worktrees/$lane/.cargo/config.toml" <<EOF
+[build]
+target-dir = "$HOME/.cache/rpe-target-$lane"
+jobs = 6
+EOF
 ```
 
 Use the repo's `feat/issue-NN-…` / `fix/issue-NN-…` branch convention. (Claude
@@ -130,32 +144,54 @@ measured timing.
 | Env var | Default | Meaning |
 | --- | --- | --- |
 | `RPE_CPU_USER_RESERVE` | `4` | CPUs never claimable by builds, in total |
-| `RPE_CPU_MAX_SLICE` | `2` | Ceiling for *one* run — **raise for faster solo runs on a machine you aren't using** |
+| `RPE_CPU_MAX_SLICE` | `4` | Ceiling for *one* run — **raise for faster solo runs on a machine you aren't using** |
 | `RPE_CPU_MIN_SLICE` | `2` | Floor per run, so a late arrival is never starved |
 | `RPE_CPU_SEM` | `1` | `0` disables the semaphore entirely |
 | `RPE_CPU_SEM_DIR` | `~/.cache/rpe-cpu-sem` | Where claims live |
+| `RPE_CPU_LOCK_WAIT` | `10` | Seconds to wait for another run's lock before taking it over |
 | `RPE_CPU_CLAIM_TTL` | `14400` | Seconds before a claim with a recycled PID is reaped |
 
-With the defaults every run gets 2, until eight runs are live and the budget
-starts dividing below the ceiling. An explicit `CARGO_BUILD_JOBS` in your own
-shell is respected and disables the claim.
+Runs that overlap split the ceiling between them, down to the floor, so the
+total load stays close to that of one lone run. Dividing only the budget would
+let two runs take the full ceiling each. A run of `gate` alone, which is what the
+pre-push hook starts, compiles nothing and takes no claim. An explicit `CARGO_BUILD_JOBS` in your
+own shell is respected and disables the claim.
 
 **The reserve alone is not enough, which is why there are two knobs.** The
 reserve bounds the *total*, so without a per-run ceiling a lone run correctly
 claims the entire budget, and on this machine that pegged every logical
-processor. Everything runs at `BelowNormal`, so the desktop stays responsive,
-but "responsive" is not "idle".
+processor. On macOS and Linux the run also lowers its own priority. On Windows it
+stays at normal priority, so the job limits are what keep the desktop responsive.
 
-**The slice counts processes, not threads — which is why the default is low.**
+**Why not low priority on Windows.** On a CPU with fast and efficiency cores,
+Windows queues `BelowNormal` programs on the efficiency cores, even when other
+builds fill those and fast cores are idle. Measured on the machine below beside
+other lanes' builds (2026-12-27): `where.exe` started in 0.3 to 0.7 seconds at
+normal priority and had not finished after 8 seconds at `BelowNormal`. Every step
+of a build starts programs, so whole runs stalled. Turning off Windows power
+saving for the program did not help.
+
+**The slice counts processes, not threads — which is why the default is well below the core count.**
 Measured on this workspace, each `rustc` carries about **7 threads** of its own,
 and cargo runs `slice` of them concurrently, plus linkers. Actual load is
-therefore roughly `7 x slice`:
+therefore at least `7 x slice`:
 
 | `RPE_CPU_MAX_SLICE` | rustc procs | approx. threads | Effect on 20 CPUs |
 | --- | --- | --- | --- |
 | 16 | 16 | ~112 | every core pegged; the machine freezes |
 | 8 | 8 | ~56 | high utilization, still heavy |
-| **2** (default) | 2 | ~14 | cores genuinely left idle |
+
+The default is 4, chosen from cold runs of `gate arch lint parity` with no other
+build running (i9-12900H, 20 threads, 2026-12-27, nobody using the computer):
+
+| `RPE_CPU_MAX_SLICE` | Cold run | Average CPU | Peak `rustc` threads |
+| --- | --- | --- | --- |
+| 2 | 20m 20s | 16 % | 20 |
+| **4** (default) | 10m 30s | 25 % | 40 |
+| 6 | 8m 37s | 30 % | 60 |
+
+A warm run took 2 to 3 minutes at every setting, nearly all of it running the
+parity tests. Two overlapping runs still get 2 each.
 
 Capping `-Ccodegen-units` was tried as a way to shrink rustc's own thread pool
 and measured to make no difference (default/8/2 gave 7/10/10 peak threads), so
@@ -169,6 +205,37 @@ its next boundary, so the total can transiently exceed the budget when several
 runs start at once. Fixing that exactly needs a jobserver, which would still not
 cover libtest's threads; see issue #441.
 
+**Builds can be much slower while nobody uses the computer.** On a CPU with fast
+and efficiency cores, Windows can keep windowless programs on the efficiency
+cores. After five hours without input, test programs at both normal and
+`BelowNormal` priority ran only on the 8 efficiency threads of the machine above,
+with the 12 fast ones about 95 % idle. Builds that overlap then compete for those
+8 threads. A program can opt out for itself, but the programs it starts do not
+inherit that, so the scripts cannot turn it off once for a whole run.
+
+### Keep one toolchain and one RUSTFLAGS per lane
+
+Cargo reuses nothing across Rust toolchains, and on Windows the pinned version
+can be installed as both `x86_64-pc-windows-gnu` and `x86_64-pc-windows-gnullvm`.
+A run that picks the other one rebuilds the whole lane. `ci-local.sh` compares
+its toolchain with the one recorded in the lane's `target/.rustc_info.json`, and
+prints a `[toolchain]` warning with the `RUSTUP_TOOLCHAIN` value to use when they
+differ.
+
+A different `RUSTFLAGS` has the same effect, dependencies included. That is why
+`ci-local.sh` leaves it alone and denies warnings through clippy's arguments
+(`cargo clippy ... -- -D warnings`), so its builds are shared with your own
+`cargo` commands. Hosted CI sets `RUSTFLAGS="-D warnings"` for every job.
+
+### Empty terminal windows on Windows
+
+Agent tools start Git Bash without a console. Each program it runs then gets a
+hidden console from a helper that must answer within 10 seconds. On an overloaded
+machine it can miss that, and Git Bash opens a visible, empty window instead.
+`ci-local.sh` and the pre-push hook restart themselves once with `exec`, which
+gives the whole run a single hidden console. Other commands started by an agent
+can still open a window, so the lasting remedy is not to overload the machine.
+
 ## Tear down a lane (after the PR merges)
 
 From the main checkout:
@@ -177,8 +244,20 @@ From the main checkout:
 $lane = "issue-NN"
 git worktree remove ".claude/worktrees/$lane"
 git branch -d "feat/$lane"
-Remove-Item -Recurse -Force "C:/Users/andri/.cache/rpe-target-$lane"   # optional, reclaim disk
+Remove-Item -Recurse -Force "$HOME/.cache/rpe-target-$lane"   # optional, reclaim disk
 ```
+
+### Automatic hourly lane reaper (opt-in)
+
+Install the hourly `:47` scheduler once per machine:
+
+* **Windows:** `powershell -NoProfile -ExecutionPolicy Bypass -File scripts/reap-lanes-windows.ps1 install`
+* **macOS:** `bash scripts/reap-lanes-macos.sh install`
+* **Linux / WSL:** `bash scripts/reap-lanes-linux.sh install`
+
+For superseded/squashed lanes whose GitHub issue is already closed, run an
+explicit pass: `bash scripts/reap-lanes.sh --issue-proof` (archives any
+uncommitted diff under `~/scratch/rpe-lane-archive/` before removing).
 
 ## Notes
 

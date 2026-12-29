@@ -128,12 +128,25 @@ fn filter(
         });
     drop(color);
     let spectrum = dct::Spectrum::new(work, raw, settings.process_version);
-    dct::smooth(
-        &mut work.cam,
+    let [red, blue] = planes.neutral_gains();
+    let y: Vec<f32> = work
+        .cam
+        .par_iter()
+        .map(|p| (red * p[0] + 2.0 * p[1] + blue * p[2]) * 0.25)
+        .collect();
+    let removed = dct::correction(
+        &y,
         width,
         (x0, y0),
-        planes.neutral_gains(),
         manual::Luminance::new(settings, None),
         spectrum,
-    );
+        Some(planes.noise_model()),
+        None,
+    )
+    .expect("uncancelled comparison");
+    work.cam.par_iter_mut().zip(removed).for_each(|(p, d)| {
+        p[0] = (p[0] - d / red).max(0.0);
+        p[1] = (p[1] - d).max(0.0);
+        p[2] = (p[2] - d / blue).max(0.0);
+    });
 }

@@ -1,0 +1,15 @@
+{
+  "schema_version": 1,
+  "rubric_version": 1,
+  "subject": {
+    "kind": "fragment",
+    "id": "810-tone",
+    "sha256": "349f7478583705194dd30784068b4c551bb63293bff27adf45440023b721a5d0",
+    "context_sha256": "2cc44a9c888801ffc18ef22c41aae1dd9a0ed7dfb1b610e78f738520eae23b17"
+  },
+  "reviewed_entries": [
+    "810-tone"
+  ],
+  "verdict": "pass",
+  "findings": []
+}

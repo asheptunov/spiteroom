@@ -1,4 +1,5 @@
 use super::*;
+use crate::test_support::plain_v2;
 use crate::{
     render::{
         scene_tone::{preview, Anchors},
@@ -11,6 +12,8 @@ use crate::{
 fn settings() -> DevelopSettings {
     DevelopSettings {
         process_version: ProcessVersion::V2,
+        // V2.2 has its own model in `scene_balance.rs`.
+        v2_minor: crate::V2Minor::V2_1,
         color_nr: 0.,
         shadows: 100.,
         sharpen: Sharpen {
@@ -72,12 +75,10 @@ fn pre_versioned_edits_remain_pointwise_until_a_new_enable() {
     assert_eq!(edit.adaptive_tone_version, AdaptiveToneVersion::Global);
     edit.set_adaptive_tone(true);
     edit.reset();
+    assert_eq!(edit, crate::develop::reset_defaults(&legacy));
     assert_eq!(
-        edit,
-        DevelopSettings {
-            process_version: ProcessVersion::V2,
-            ..Default::default()
-        }
+        edit.adaptive_tone_version,
+        AdaptiveToneVersion::FixedRecoveryV13
     );
 }
 
@@ -86,7 +87,7 @@ fn invalid_tone_revision_fails_on_load_and_save() {
     let mut edit = DevelopSettings::default();
     edit.set_adaptive_tone(true);
     assert_eq!(edit, DevelopSettings::default());
-    edit.upgrade_process();
+    plain_v2(&mut edit);
     edit.set_adaptive_tone(true);
     let json = edit.to_json().unwrap();
     assert!(DevelopSettings::from_json(&json.replace("local_contrast", "future")).is_err());

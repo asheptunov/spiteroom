@@ -1,7 +1,7 @@
 //! Color radius changes in reduced previews and mask Noise (#508).
 use rpe_core::{
     color, test_support::XTRANS, CpuRenderer, DecodedRaw, DevelopSettings, Mask, MaskGeometry,
-    RenderParams, RenderedImage,
+    RenderParams, RenderedImage, Renderer,
 };
 
 fn chart(pattern: &str) -> DecodedRaw {
@@ -73,6 +73,7 @@ fn fractional_color_changes_are_continuous_across_cached_fit_levels() {
         let render = |s: &DevelopSettings| cpu.render_working(&head, &raw, s, None).unwrap();
         for smoothness in [0., 50., 100.] {
             s.color_smoothness = smoothness;
+            s.smooth_halo_guard = false;
             for amount in [0., 25., 50., 100.] {
                 s.color_nr = amount;
                 s.smooth_color_steps = false;
@@ -80,7 +81,12 @@ fn fractional_color_changes_are_continuous_across_cached_fit_levels() {
                 s.smooth_color_steps = true;
                 assert!(previous == render(&s));
             }
-            for (lo, hi) in [(29.165, 29.168), (37.499, 37.501), (54.165, 54.168)] {
+            let steps = [(29.165, 29.168), (37.499, 37.501), (54.165, 54.168)];
+            for (current, (lo, hi)) in [false, true]
+                .into_iter()
+                .flat_map(|c| steps.map(|s| (c, s)))
+            {
+                s.smooth_halo_guard = current;
                 s.color_nr = lo;
                 let before = render(&s);
                 s.color_nr = hi;
@@ -259,5 +265,57 @@ fn gradual_noise_only_applies_to_current_manual_processing() {
             none.masks.clear();
             assert!(render(&s) == render(&none));
         }
+    }
+}
+
+// Zoomed out, broad color noise must not be stronger than in the export.
+#[test]
+fn previews_remove_as_much_color_noise_as_the_export() {
+    let cpu = CpuRenderer::default();
+    let mut raw = chart("RGGB");
+    for (i, sample) in raw.samples.iter_mut().enumerate() {
+        let (x, y) = (i % raw.width, i / raw.width);
+        let seed = (i as u32).wrapping_mul(1_664_525).wrapping_add(321);
+        let noise = ((seed ^ (seed >> 13)).wrapping_mul(2_246_822_519) >> 24) as f32;
+        // Blotches 16 px wide in red, below the noise of a pixel.
+        let red = y % 2 == 0 && x % 2 == 0;
+        let wave = |v: usize| (v as f32 * std::f32::consts::TAU / 32.).sin();
+        let blotch = if red { 0.004 * wave(x) * wave(y) } else { 0. };
+        let signal = 0.1 + blotch + 0.02 * (noise - 127.5) / 127.5;
+        *sample = (512. + 15871. * signal).round() as u16;
+    }
+    let mut edit = DevelopSettings::default();
+    edit.upgrade_process();
+    edit.sharpen.amount = 0.;
+    // Mean red minus blue of 8x8 sensor pixels, over the whole photo.
+    let left = |s: &DevelopSettings, downsample: usize| {
+        let params = RenderParams {
+            downsample,
+            region: None,
+        };
+        let image = cpu.render(&raw, s, &params).unwrap().image;
+        let n = 8 / downsample;
+        let mut power = 0.;
+        let (columns, rows) = (image.width / n, image.height / n);
+        for j in 1..rows - 1 {
+            for i in 1..columns - 1 {
+                let mut sum = 0.;
+                for k in 0..n * n {
+                    let at = 4 * ((j * n + k / n) * image.width + i * n + k % n);
+                    sum += f32::from(image.rgba[at]) - f32::from(image.rgba[at + 2]);
+                }
+                power += (sum / (n * n) as f32).powi(2);
+            }
+        }
+        (power / ((rows - 2) * (columns - 2)) as f32).sqrt()
+    };
+    let mut off = edit.clone();
+    off.color_nr = 0.;
+    for downsample in [2, 4] {
+        let (export, preview) = (left(&edit, 1), left(&edit, downsample));
+        let before = left(&off, 1);
+        println!("1/{downsample}: {before} -> export {export}, preview {preview}");
+        assert!(export < 0.4 * before);
+        assert!((preview - export).abs() < 0.12 * before);
     }
 }

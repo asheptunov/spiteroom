@@ -1,0 +1,245 @@
+//! The images section of the Send Feedback window, and the large view.
+
+use egui::{
+    vec2, Align, Button, Color32, Context, CursorIcon, Image, Layout, Rect, Response, RichText,
+    Sense, Stroke, StrokeKind, Ui, Vec2, WidgetInfo, WidgetType,
+};
+use rpe_intake::ImageRole;
+
+use super::images::{Images, Picture, Request, Target};
+use crate::v2;
+
+const THUMBNAIL: Vec2 = Vec2::new(220., 140.);
+const SMALLEST: Vec2 = Vec2::splat(REMOVE + 8.);
+/// How wide the round button on each image is.
+const REMOVE: f32 = 24.;
+/// Follows the inside of the New UI's outline for the keyboard.
+const ROUNDING: u8 = 7;
+
+fn name(picture: &Picture, index: usize) -> String {
+    let kind = match picture.image.role {
+        ImageRole::Screenshot => "Screenshot",
+        ImageRole::SupportingImage => "Image",
+    };
+    format!("{kind} {}", index + 1)
+}
+
+fn named(response: &Response, name: &str) {
+    let enabled = response.enabled();
+    response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, enabled, name));
+}
+
+/// Put the keyboard back where it was, and bring what has it into view.
+fn keyboard(images: &mut Images, target: Target, response: &Response) {
+    // Only the window's body scrolls. Asked for anywhere else, the scroll
+    // would reach whatever the app draws next.
+    let scrolls = target != Target::ClosePicture;
+    if scrolls && response.gained_focus() {
+        response.scroll_to_me(None);
+    }
+    if let Some((wanted, frames)) = images.focus {
+        if wanted == target && response.enabled() {
+            response.request_focus();
+            if scrolls {
+                response.scroll_to_me(None);
+            }
+            images.focus = frames
+                .checked_sub(1)
+                .filter(|f| *f > 0)
+                .map(|f| (wanted, f));
+        }
+    }
+}
+
+pub(super) fn section(images: &mut Images, ui: &mut Ui) {
+    if !images.shown() {
+        return;
+    }
+    ui.add_space(8.);
+    ui.label(RichText::new("Images").strong());
+    if let Some(limits) = images.limits {
+        let room = images.room() > 0;
+        ui.horizontal_wrapped(|ui| {
+            let shot = ui
+                .add_enabled(room, Button::new("Take screenshot"))
+                .on_hover_text(
+                    "Takes a picture of Spiteroom without this window or Settings. \
+                     The picture can show photos and names.",
+                );
+            keyboard(images, Target::TakeScreenshot, &shot);
+            if shot.clicked() {
+                images.request = Some(Request::Screenshot);
+            }
+            let files = ui
+                .add_enabled(room, Button::new("Choose images…"))
+                .on_hover_text("Add JPEG or PNG files.");
+            if files.gained_focus() {
+                files.scroll_to_me(None);
+            }
+            if files.clicked() {
+                images.request = Some(Request::Files);
+            }
+        });
+        if !room && !images.busy() {
+            // The button that had the keyboard is off: go to the newest image.
+            if let (Some((Target::TakeScreenshot, frames)), Some(last)) =
+                (images.focus, images.pictures.last())
+            {
+                images.focus = Some((Target::Picture(last.id), frames));
+            }
+            ui.weak(format!("You can send up to {}.", count(limits.max_count)));
+        }
+    }
+    if images.busy() {
+        ui.horizontal(|ui| {
+            ui.spinner();
+            ui.label("Adding…");
+        });
+    }
+    previews(images, ui);
+    if images
+        .pictures
+        .iter()
+        .any(|p| p.image.role == ImageRole::Screenshot)
+    {
+        ui.weak("A screenshot can show photos and names.");
+    }
+    for error in &images.errors {
+        ui.colored_label(ui.visuals().warn_fg_color, error);
+    }
+}
+
+fn previews(images: &mut Images, ui: &mut Ui) {
+    let mut pictures = std::mem::take(&mut images.pictures);
+    let mut remove = None;
+    let room = vec2(ui.available_width(), THUMBNAIL.y);
+    let rows = Layout::left_to_right(Align::Min).with_main_wrap(true);
+    ui.allocate_ui_with_layout(room, rows, |ui| {
+        ui.spacing_mut().item_spacing = Vec2::splat(8.);
+        for (index, picture) in pictures.iter_mut().enumerate() {
+            let name = name(picture, index);
+            if thumbnail(images, ui, picture, &name, THUMBNAIL.min(room)) {
+                remove = Some(picture.id);
+            }
+        }
+    });
+    images.pictures = pictures;
+    if let Some(id) = remove {
+        images.remove(id);
+    }
+}
+
+/// The image alone, with a button to remove it in its corner. Returns whether
+/// that was pressed.
+fn thumbnail(
+    images: &mut Images,
+    ui: &mut Ui,
+    picture: &mut Picture,
+    name: &str,
+    room: Vec2,
+) -> bool {
+    let texture = picture.texture(ui.ctx());
+    let size = texture.size_vec2();
+    let size = size * (room.x / size.x).min(room.y / size.y).min(1.);
+    // A very small or narrow image still has to hold the button.
+    let (tile, show) = ui.allocate_exact_size(size.max(SMALLEST), Sense::click());
+    Image::new(texture)
+        .corner_radius(ROUNDING)
+        .paint_at(ui, Rect::from_center_size(tile.center(), size));
+    named(&show, name);
+    let show = show
+        .on_hover_text(format!("{name}. Show larger."))
+        .on_hover_cursor(CursorIcon::PointingHand);
+    keyboard(images, Target::Picture(picture.id), &show);
+    if show.clicked() {
+        images.enlarged = Some(picture.id);
+        images.focus = Some((Target::ClosePicture, 3));
+    }
+
+    let corner = tile.right_top() + vec2(-4. - REMOVE, 4.);
+    let corner = Rect::from_min_size(corner, Vec2::splat(REMOVE));
+    let button = ui.interact(corner, show.id.with("remove"), Sense::click());
+    let label = format!("Remove {name}");
+    named(&button, &label);
+    if button.gained_focus() {
+        button.scroll_to_me(None);
+    }
+    // It sits on a picture of any color, so it brings its own contrast.
+    let lit = button.hovered() || button.has_focus();
+    let p = ui.painter();
+    let (center, arm) = (corner.center(), vec2(3.5, 3.5));
+    p.circle(
+        center,
+        REMOVE / 2. - 1.,
+        Color32::from_black_alpha(if lit { 255 } else { 190 }),
+        Stroke::new(1., Color32::from_white_alpha(if lit { 255 } else { 150 })),
+    );
+    for arm in [arm, arm.rot90()] {
+        p.line_segment(
+            [center - arm, center + arm],
+            Stroke::new(1.5, Color32::WHITE),
+        );
+    }
+    // The New UI outlines whatever has the keyboard itself.
+    if !v2::enabled(ui.ctx()) {
+        let line = Stroke::new(2., ui.visuals().selection.bg_fill);
+        if show.has_focus() {
+            p.rect_stroke(tile.expand(2.), ROUNDING + 2, line, StrokeKind::Middle);
+        }
+        if button.has_focus() {
+            p.circle_stroke(center, REMOVE / 2. + 1., line);
+        }
+    }
+    button.on_hover_text(label).clicked()
+}
+
+/// The chosen picture over the window, as large as fits.
+pub(super) fn enlarged(images: &mut Images, ctx: &Context) {
+    let Some(id) = images.enlarged else { return };
+    let Some(index) = images.pictures.iter().position(|p| p.id == id) else {
+        images.enlarged = None;
+        return;
+    };
+    let name = name(&images.pictures[index], index);
+    let texture = images.pictures[index].texture(ctx).clone();
+    let room = (ctx.content_rect().size() - vec2(80., 130.)).max(vec2(120., 80.));
+    let size = texture.size_vec2();
+    let size = size * (room.x / size.x).min(room.y / size.y).min(1.);
+    let mut close = false;
+    let modal = v2::utility_dialog(ctx, "feedback image").show(ctx, |ui| {
+        ui.set_width(size.x.max(220.));
+        ui.horizontal(|ui| {
+            ui.heading(&name);
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let button = v2::icon(ui, "Close picture", "close");
+                keyboard(images, Target::ClosePicture, &button);
+                close = button.clicked();
+            });
+        });
+        ui.add(Image::new(&texture).fit_to_exact_size(size).alt_text(&name));
+    });
+    if close || modal.should_close() {
+        images.enlarged = None;
+        images.focus = Some((Target::Picture(id), 3));
+        ctx.request_repaint();
+    }
+}
+
+/// "1 image" or "4 images".
+pub(super) fn count(count: usize) -> String {
+    if count == 1 {
+        "1 image".into()
+    } else {
+        format!("{count} images")
+    }
+}
+
+/// What to say about the images of a report that has gone.
+pub(super) fn arrival(sent: usize, total: usize) -> String {
+    match total.saturating_sub(sent) {
+        0 if total == 1 => "The image was received.".into(),
+        0 => format!("All {total} images were received."),
+        _ if total == 1 => "The image didn't arrive.".into(),
+        missing => format!("{missing} of {total} images didn't arrive."),
+    }
+}

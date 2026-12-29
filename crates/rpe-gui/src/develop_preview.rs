@@ -12,9 +12,8 @@
 //!     worker renders a small low-res proxy for instant feedback; once edits
 //!     settle it refines to the full-resolution pass.
 //!   * **Coalescing + cancellation.** Queued requests are drained to the newest,
-//!     and each in-flight render carries a cancel flag the UI trips the moment a
-//!     newer edit supersedes it — so the worker never finishes a render nobody
-//!     will show.
+//!     and a V2 slider drag lets one small picture finish before requesting
+//!     the latest value. Releasing the slider or switching photos preempts it.
 //!
 //! The worker also caches the decoded RAW per asset/path (decode is the
 //! expensive part), and each request carries a monotonic `generation` so the UI
@@ -50,6 +49,8 @@ const HISTOGRAM_BINS: usize = 256;
 
 #[derive(Clone, Copy, Default)]
 pub struct PreviewOptions<'a> {
+    /// An adjustment slider is moving, so a temporary picture is useful.
+    pub dragging: bool,
     /// Set only when the display can composite a native refinement.
     pub visible: Option<native::Visible>,
     pub catalog: Option<&'a Path>,
@@ -73,6 +74,8 @@ type RenderPassResult = Result<RenderPassOutput, String>;
 /// to the edit that originated them, even across queued slider changes.
 #[derive(Clone)]
 struct Request {
+    motion: motion::Phase,
+    ticket: Option<crate::denoise_queue::Ticket>,
     window: Option<native::Window>,
     reuse_base: Option<u64>,
     screen: Option<rpe_icc::Transform>,
@@ -194,6 +197,8 @@ pub struct LivePreview {
 
 #[derive(Default)]
 struct PreviewStatus {
+    dragging: bool,
+    queue: Option<crate::denoise_queue::Queue>,
     screen: Option<rpe_icc::Transform>,
     error: Option<String>,
     denoise: DenoiseStatus,
@@ -243,6 +248,7 @@ impl LivePreview {
         options: PreviewOptions<'_>,
     ) {
         let PreviewOptions {
+            dragging,
             visible,
             catalog,
             frame,
@@ -251,7 +257,11 @@ impl LivePreview {
             mask_overlay,
         } = options;
         self.ensure_worker(ctx);
-        self.poll(ctx);
+        // A pending drag picture must still match the incoming view before
+        // it can be shown. Normal requests need geometry from the first poll.
+        if !self.status.dragging {
+            self.poll(ctx);
+        }
 
         let mut desired = RequestKey {
             frame,
@@ -266,7 +276,11 @@ impl LivePreview {
             mask_overlay,
         };
         desired.window = native::window(self, &desired, visible);
-        recovery::submit(self, ctx, desired);
+        if !dragging && self.wait_for_pan(&desired) {
+            ctx.request_repaint();
+            return;
+        }
+        motion::submit(self, ctx, desired, dragging);
 
         // Repaint until the worker answers - channel sends don't wake egui on
         // their own (the worker also nudges us via `request_repaint`).
@@ -461,12 +475,23 @@ impl LivePreview {
         let (resp_tx, resp_rx) = mpsc::channel::<Response>();
         let ctx = ctx.clone();
         let gate = self.status.ai_gate.clone();
-        thread::spawn(move || worker_loop(req_rx, resp_tx, ctx, gate));
+        // Only the active preview owns background jobs. The comparison
+        // worker never renders interactive slider gestures.
+        let comparison = self.status.queue.is_none();
+        thread::spawn(move || worker_loop(req_rx, resp_tx, ctx, gate, comparison));
         self.worker = Some(Worker {
             tx: req_tx,
             rx: resp_rx,
         });
     }
+}
+
+pub(crate) fn background(preview: &LivePreview) -> Option<&crate::denoise_queue::Queue> {
+    preview.status.queue.as_ref()
+}
+
+pub(crate) fn enable_background(preview: &mut LivePreview) {
+    preview.status.queue = Some(Default::default());
 }
 
 pub(crate) fn denoise_gate(preview: &LivePreview) -> Arc<crate::denoise_job::DenoiseGate> {
@@ -483,8 +508,15 @@ pub(crate) fn set_denoise_gate(
     preview.status.ai_gate = gate;
 }
 
+#[path = "develop_preview_gpu.rs"]
+mod gpu;
+pub(crate) use gpu::install_gpu;
+#[path = "develop_preview_motion.rs"]
+mod motion;
 #[path = "develop_preview_native.rs"]
 pub(crate) mod native;
+#[path = "develop_preview_quick.rs"]
+mod quick;
 #[path = "develop_preview_recovery.rs"]
 mod recovery;
 pub(crate) use recovery::{queue_denoise, DenoiseAction};

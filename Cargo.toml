@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/rpe-core", "crates/rpe-catalog", "crates/rpe-cli", "crates/rpe-gui", "crates/rpe-update", "crates/rpe-ai", "crates/rpe-diagnostics", "crates/rpe-intake", "crates/rpe-icc", "crates/rpe-agent"]
+members = ["crates/rpe-core", "crates/rpe-catalog", "crates/rpe-cli", "crates/rpe-gui", "crates/rpe-update", "crates/rpe-ai", "crates/rpe-diagnostics", "crates/rpe-intake", "crates/rpe-icc", "crates/rpe-touchpad", "crates/rpe-agent"]
 # `tools/arch-budget` is a lint tool, not part of the product. Excluding it
 # keeps `syn` out of the shipped dependency tree and keeps `cargo build/test
 # --workspace` from compiling it on every run. `scripts/ci/jobs/arch.sh` lints,
@@ -8,7 +8,7 @@ members = ["crates/rpe-core", "crates/rpe-catalog", "crates/rpe-cli", "crates/rp
 exclude = ["tools/arch-budget"]
 
 [workspace.package]
-version = "0.5.0"
+version = "0.6.1"
 edition = "2021"
 license = "MIT OR Apache-2.0"
 authors = ["RawPhotoEditor"]
@@ -35,6 +35,7 @@ rpe-intake = { path = "crates/rpe-intake" }
 rpe-update = { path = "crates/rpe-update" }
 rpe-ai = { path = "crates/rpe-ai" }
 rpe-agent = { path = "crates/rpe-agent" }
+rpe-touchpad = { path = "crates/rpe-touchpad" }
 
 # RAW decoding + image handling
 rawler = "0.7"
@@ -93,12 +94,35 @@ criterion = "0.8"
 # Debug info is line-tables-only: backtraces keep file:line, but artifacts are
 # far smaller and link faster. Override locally (debug = true) for stepping
 # through with full variable info in a debugger.
+# External crates get opt-level 3 from here and each crate of ours gets 1 below.
+# `[profile.dev.package."*"]` would be shorter, but it also fully optimizes macro
+# crates and build scripts, which only run during compilation. That made a
+# from-scratch clippy run take about half as long again. New workspace crates need
+# an entry below too; the lint job checks that.
 [profile.dev]
-opt-level = 1
+opt-level = 3
 debug = "line-tables-only"
 
-[profile.dev.package."*"]
-opt-level = 3
+[profile.dev.package.rpe-ai]
+opt-level = 1
+[profile.dev.package.rpe-catalog]
+opt-level = 1
+[profile.dev.package.rpe-cli]
+opt-level = 1
+[profile.dev.package.rpe-core]
+opt-level = 1
+[profile.dev.package.rpe-diagnostics]
+opt-level = 1
+[profile.dev.package.rpe-gui]
+opt-level = 1
+[profile.dev.package.rpe-icc]
+opt-level = 1
+[profile.dev.package.rpe-intake]
+opt-level = 1
+[profile.dev.package.rpe-touchpad]
+opt-level = 1
+[profile.dev.package.rpe-update]
+opt-level = 1
 
 [profile.release]
 opt-level = 3

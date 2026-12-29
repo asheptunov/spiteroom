@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "id": "810-715",
+  "section": "Changed",
+  "area": "Develop",
+  "surface": "app",
+  "platforms": [
+    "all"
+  ],
+  "summary": "On photos switched to V2 in this version, raising Vibrance gives deeper, richer blues and keeps more texture in bright fabric."
+}

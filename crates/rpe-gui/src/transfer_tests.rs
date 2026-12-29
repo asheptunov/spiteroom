@@ -1,9 +1,10 @@
 use super::*;
+use rpe_core::test_support::{plain_v2, saved_in_v2_0};
 
 #[test]
 fn smooth_vibrance_follows_its_own_adjustment_on_paste() {
     let mut source = DevelopSettings::default();
-    source.upgrade_process();
+    saved_in_v2_0(&mut source);
     source.smooth_vibrance = true;
     source.vibrance = 30.;
     let mut mask = rpe_core::Mask::from_geometry(rpe_core::MaskGeometry::Linear {
@@ -28,11 +29,37 @@ fn smooth_vibrance_follows_its_own_adjustment_on_paste() {
         (dest.vibrance, dest.masks[0].adjustments.vibrance),
         (30., 70.)
     );
-    dest.upgrade_process();
+    saved_in_v2_0(&mut dest);
     paste("Masks and local edits", &mut dest);
     assert!(!dest.smooth_vibrance && dest.masks[0].adjustments.smooth_vibrance);
     paste("Vibrance", &mut dest);
     assert_eq!(dest, source);
+}
+
+#[test]
+fn a_paste_keeps_the_v2_version_of_the_destination() {
+    use rpe_core::{develop::set_ai_denoise, V2Minor};
+    let mut new = DevelopSettings::default();
+    new.upgrade_process();
+    new.luma_nr = 40.;
+    set_ai_denoise(&mut new, true);
+    let mut old = DevelopSettings::default();
+    old.upgrade_process();
+    old.v2_minor = V2Minor::V2_0;
+    let everything = (1 << LABELS.len()) - 1;
+    for (from, to) in [(&new, &old), (&old, &new)] {
+        let mut dest = to.clone();
+        Recipe {
+            source: Arc::new(from.clone()),
+            selected: everything,
+        }
+        .apply(&mut dest);
+        assert_eq!(dest.v2_minor, to.v2_minor);
+        assert_eq!(dest.ai_denoise.enabled, from.ai_denoise.enabled);
+        // V2.0 has no separate brightness blend.
+        assert!(!dest.ai_denoise.separate_chroma());
+        assert_eq!(dest.luma_nr, if from.ai_denoise.enabled { 40. } else { 0. });
+    }
 }
 
 #[test]
@@ -61,7 +88,7 @@ fn profile_paste_copies_the_selected_highlight_mapping() {
 #[test]
 fn copying_dehaze_preserves_its_response_only_between_v2_edits() {
     let mut current = DevelopSettings::default();
-    current.upgrade_process();
+    saved_in_v2_0(&mut current);
     rpe_core::develop::set_spatial_dehaze(&mut current, true);
     let paste = |from: &DevelopSettings, to: &mut DevelopSettings| {
         Recipe {
@@ -73,7 +100,7 @@ fn copying_dehaze_preserves_its_response_only_between_v2_edits() {
     let mut dst = DevelopSettings::default();
     paste(&current, &mut dst);
     assert!(!dst.spatial_dehaze && !dst.scene_haze && !dst.scene_dehaze);
-    dst.upgrade_process();
+    saved_in_v2_0(&mut dst);
     paste(&current, &mut dst);
     assert_eq!(dst, current);
     assert!(dst.scene_dehaze);
@@ -88,7 +115,7 @@ fn copying_dehaze_preserves_its_response_only_between_v2_edits() {
 #[test]
 fn edge_demosaic_pastes_only_between_v2_versions() {
     let mut source = DevelopSettings::default();
-    source.upgrade_process();
+    saved_in_v2_0(&mut source);
     source.edge_demosaic = true;
     let mut recipe = Recipe {
         source: Arc::new(source),
@@ -108,7 +135,7 @@ fn edge_demosaic_pastes_only_between_v2_versions() {
     assert!(!dst.signed_color_guide);
     assert!(!dst.align_xtrans_color);
     assert!(!dst.match_xtrans_preview);
-    dst.upgrade_process();
+    saved_in_v2_0(&mut dst);
     dst.signed_color_guide = false;
     dst.align_xtrans_color = false;
     dst.match_xtrans_preview = false;
@@ -163,7 +190,7 @@ fn working_space_travels_with_profile_and_never_upgrades_v1() {
 #[test]
 fn float_sharpen_pastes_with_sharpening_only_between_v2_photos() {
     let mut source = DevelopSettings::default();
-    source.upgrade_process();
+    saved_in_v2_0(&mut source);
     source.float_sharpen = true;
     let mut recipe = Recipe {
         source: Arc::new(source),
@@ -175,7 +202,7 @@ fn float_sharpen_pastes_with_sharpening_only_between_v2_photos() {
     let mut dst = DevelopSettings::default();
     recipe.apply(&mut dst);
     assert!(!dst.float_sharpen);
-    assert!(dst.upgrade_process());
+    saved_in_v2_0(&mut dst);
     dst.bounded_sharpen = false;
     dst.smooth_low_bit_edges = false;
     dst.sharpen_before_output = false;
@@ -290,6 +317,7 @@ fn transferring_only_mask_noise_updates_the_native_guide_on_v2() {
     assert!(!dst.signed_luminance);
     assert!(!dst.noise_before_local);
     dst.process_version = rpe_core::ProcessVersion::V2;
+    dst.v2_minor = rpe_core::V2Minor::LATEST;
     paste.apply(&mut dst);
     assert!(dst.signed_color_guide);
     assert!(dst.align_xtrans_color);
@@ -349,10 +377,11 @@ fn paste_updates_each_selected_photo() {
 #[test]
 fn adaptive_tone_paste_preserves_revision_only_within_v2() {
     let mut local = DevelopSettings::default();
-    local.upgrade_process();
+    plain_v2(&mut local);
     local.set_adaptive_tone(true);
     let legacy = DevelopSettings {
         process_version: rpe_core::ProcessVersion::V2,
+        v2_minor: rpe_core::V2Minor::LATEST,
         protect_color_fringes: true,
         preserve_point_colors: true,
         noise_before_local: true,
@@ -380,7 +409,7 @@ fn adaptive_tone_paste_preserves_revision_only_within_v2() {
     let mut dst = DevelopSettings::default();
     paste(&local, &mut dst);
     assert_eq!(dst, DevelopSettings::default());
-    dst.upgrade_process();
+    plain_v2(&mut dst);
     paste(&local, &mut dst);
     assert_eq!(dst, local);
     paste(&DevelopSettings::default(), &mut dst);
@@ -495,7 +524,67 @@ fn local_noise_blend_copies_to_v2_without_planting_an_absolute_amount_in_v1() {
     assert!(!dst.masks[1].adjustments.blend_noise);
     assert_eq!(dst.masks[1].adjustments.exposure, 0.5);
     dst.process_version = rpe_core::ProcessVersion::V2;
+    dst.v2_minor = rpe_core::V2Minor::LATEST;
     paste.apply(&mut dst);
     assert_eq!(dst.masks, paste.source.masks);
     assert!(dst.noise_before_local);
+}
+
+#[test]
+fn pasting_across_v2_versions_keeps_how_the_photo_is_processed() {
+    let mut old = DevelopSettings::default();
+    saved_in_v2_0(&mut old);
+    let mut new = DevelopSettings::default();
+    new.upgrade_process();
+    for (from, to) in [(&old, &new), (&new, &old)] {
+        let mut source = from.clone();
+        source.highlights = -40.;
+        source.sharpen.amount = 90.;
+        source.vibrance = 30.;
+        source.dehaze = 20.;
+        let mut expected = to.clone();
+        expected.highlights = -40.;
+        expected.sharpen.amount = 90.;
+        expected.vibrance = 30.;
+        expected.dehaze = 20.;
+        let mut pasted = to.clone();
+        // Everything that shows how a photo is processed, and those sliders.
+        let labels = [
+            "Highlights",
+            "Vibrance",
+            "Dehaze",
+            "Sharpening",
+            "Adaptive tone",
+            "Recover fine detail",
+        ];
+        let selected = LABELS
+            .iter()
+            .enumerate()
+            .filter(|(_, label)| labels.contains(label))
+            .fold(0, |bits, (i, _)| bits | (1 << i));
+        Recipe {
+            source: Arc::new(source),
+            selected,
+        }
+        .apply(&mut pasted);
+        assert_eq!(pasted, expected);
+    }
+}
+
+#[test]
+fn only_an_edit_with_switches_offers_to_copy_them() {
+    let bits = |label: &str| 1u32 << LABELS.iter().position(|&l| l == label).unwrap();
+    let switches = bits("Adaptive tone") | bits("Recover fine detail");
+    let mut edit = DevelopSettings::default();
+    assert_eq!(offered(&edit) & switches, 0);
+    edit.upgrade_process();
+    assert_eq!(offered(&edit) & switches, 0);
+    let recipe = Recipe {
+        source: Arc::new(edit.clone()),
+        selected: 0,
+    };
+    assert_eq!(recipe.changed(), 0);
+    let mut old = DevelopSettings::default();
+    saved_in_v2_0(&mut old);
+    assert_eq!(offered(&old) & switches, switches);
 }

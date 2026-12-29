@@ -1,6 +1,7 @@
 //! Durable per-version Develop History integration and hazard coverage (#160).
 
 use super::common;
+use rpe_core::test_support::plain_v2;
 
 use std::time::Instant;
 
@@ -37,7 +38,7 @@ fn reduce_highlight_casts_has_a_distinct_name_and_survives_history_restore() {
     let db = tmp.path().join("repair.rpedb");
     let cat = Catalog::open(&db).unwrap();
     let mut edit = DevelopSettings::default();
-    edit.upgrade_process();
+    plain_v2(&mut edit);
     edit.set_adaptive_tone(true);
     let asset = cat
         .insert_asset(&new_asset("repair", edit.clone()))
@@ -232,11 +233,13 @@ fn edge_demosaic_round_trips_through_history_reopen_and_restore() {
     let db = tmp.path().join("detail.rpedb");
     let cat = Catalog::open(&db).unwrap();
     let (asset, version) = insert(&cat, "detail");
-    let off = cat.upgrade_process(version).unwrap().unwrap().develop;
-    let on = DevelopSettings {
-        edge_demosaic: true,
-        ..off.clone()
+    let on = cat.upgrade_process(version).unwrap().unwrap().develop;
+    let off = DevelopSettings {
+        edge_demosaic: false,
+        ..on.clone()
     };
+    cat.commit_develop(version, &off, DevelopAction::Auto)
+        .unwrap();
     let enabled = cat
         .commit_develop(version, &on, DevelopAction::Auto)
         .unwrap()
@@ -295,9 +298,60 @@ fn unknown_process_cannot_be_overwritten_or_copied() {
     future["process_version"] = serde_json::json!("v999");
     verify_unsupported_recipe(future.to_string());
     let mut next = DevelopSettings::default();
-    next.upgrade_process();
+    plain_v2(&mut next);
     next.set_adaptive_tone(true);
     verify_unsupported_recipe(next.to_json().unwrap().replace("local_contrast", "future"));
+}
+
+#[test]
+fn unknown_v2_minor_version_cannot_be_overwritten_or_copied() {
+    let mut edit = DevelopSettings::default();
+    edit.upgrade_process();
+    let saved = edit.to_json().unwrap();
+    let latest = format!(r#""v2_minor":{}"#, u8::from(edit.v2_minor));
+    let newer = saved.replace(&latest, r#""v2_minor":99"#);
+    assert_ne!(newer, saved);
+    verify_unsupported_recipe(newer);
+}
+
+#[test]
+fn saved_edits_and_their_copies_keep_the_v2_minor_version() {
+    use rpe_catalog::SnapshotSource;
+    use rpe_core::V2Minor;
+    let tmp = tempfile::tempdir().unwrap();
+    let db = tmp.path().join("minor.rpedb");
+    let cat = Catalog::open(&db).unwrap();
+    let (id, version) = insert(&cat, "from 0.6.0");
+    let first = cat.upgrade_process(version).unwrap().unwrap();
+    assert_eq!(first.develop.v2_minor, V2Minor::LATEST);
+    // 0.6.0 saved no number.
+    let mut old = first.develop;
+    old.v2_minor = V2Minor::V2_0;
+    old.luma_nr = 30.;
+    let saved = cat
+        .commit_develop(version, &old, DevelopAction::Auto)
+        .unwrap()
+        .unwrap();
+    assert!(cat.upgrade_process(version).unwrap().is_none());
+    let copy = cat.create_develop_version(id).unwrap();
+    assert_eq!(copy.develop.v2_minor, V2Minor::V2_0);
+    let snapshot = cat
+        .create_snapshot(version, SnapshotSource::Current, "first")
+        .unwrap();
+    drop(cat);
+    let cat = Catalog::open(&db).unwrap();
+    let mut new = old.clone();
+    new.v2_minor = V2Minor::LATEST;
+    for restore in [true, false] {
+        cat.commit_develop(version, &new, DevelopAction::Auto)
+            .unwrap();
+        let entry = if restore {
+            cat.restore_history(version, saved.id).unwrap()
+        } else {
+            cat.restore_snapshot(version, snapshot.id).unwrap()
+        };
+        assert_eq!(entry.develop, old);
+    }
 }
 
 #[test]
@@ -376,6 +430,15 @@ fn process_upgrade_is_atomic_and_reversible_across_reopen() {
         upgrade.develop,
         DevelopSettings {
             process_version: ProcessVersion::V2,
+            v2_minor: rpe_core::V2Minor::LATEST,
+            adaptive_tone: true,
+            adaptive_tone_version: rpe_core::AdaptiveToneVersion::FixedRecoveryV13,
+            edge_demosaic: true,
+            spatial_dehaze: true,
+            scene_haze: true,
+            scene_dehaze: true,
+            smooth_vibrance: true,
+            float_sharpen: true,
             protect_color_fringes: true,
             preserve_point_colors: true,
             noise_before_local: true,
@@ -405,7 +468,7 @@ fn process_upgrade_is_atomic_and_reversible_across_reopen() {
     );
     assert!(cat.upgrade_process(version).unwrap().is_none());
     assert_eq!(cat.develop_history(version).unwrap().len(), 3);
-    assert_eq!(peek(&db).unwrap().schema_version, 9);
+    assert_eq!(peek(&db).unwrap().schema_version, 10);
     let backups = || {
         list_backups(&db)
             .unwrap()
@@ -463,7 +526,7 @@ fn process_upgrade_is_atomic_and_reversible_across_reopen() {
             |row| row.get(0),
         )
         .unwrap();
-    assert_eq!(schema, 9);
+    assert_eq!(schema, 10);
 }
 
 #[test]
@@ -473,6 +536,7 @@ fn imported_tone_revision_requires_v2_and_survives_reopen_and_restore() {
     let cat = Catalog::open(&db).unwrap();
     let mut local = DevelopSettings {
         process_version: rpe_core::ProcessVersion::V2,
+        v2_minor: rpe_core::V2Minor::LATEST,
         ..Default::default()
     };
     local.set_adaptive_tone(true);
@@ -564,6 +628,9 @@ fn adaptive_tone_and_noise_controls_restore_as_independent_edits() {
     let (asset, version) = insert(&cat, "tone");
     let original = cat.upgrade_process(version).unwrap().unwrap();
     let mut settings = original.develop.clone();
+    settings.set_adaptive_tone(false);
+    cat.commit_develop(version, &settings, DevelopAction::Auto)
+        .unwrap();
     settings.luma_nr = 50.;
     let save = |settings: &DevelopSettings, key| {
         let event = cat
@@ -641,7 +708,7 @@ fn versioned_import_and_normal_edit_both_guard_against_older_readers() {
             id
         };
         assert_eq!(cat.primary_version(id).unwrap().develop, settings);
-        assert_eq!(rpe_catalog::peek(&db).unwrap().schema_version, 9);
+        assert_eq!(rpe_catalog::peek(&db).unwrap().schema_version, 10);
     }
 }
 

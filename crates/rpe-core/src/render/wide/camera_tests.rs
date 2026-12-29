@@ -1,5 +1,6 @@
 use super::*;
 use crate::render::tests::synth_raw;
+use crate::test_support::plain_v2;
 
 fn inspect(saturation: f32, vibrance: f32, test: impl FnOnce(&Pipeline<'_>)) {
     let cpu = CpuRenderer::default();
@@ -9,7 +10,7 @@ fn inspect(saturation: f32, vibrance: f32, test: impl FnOnce(&Pipeline<'_>)) {
         vibrance,
         ..Default::default()
     };
-    settings.upgrade_process();
+    plain_v2(&mut settings);
     let head = cpu
         .working_image_for_settings(&raw, &RenderParams::full(), &settings, None)
         .unwrap();
@@ -153,6 +154,7 @@ fn both_trials_follow_the_saved_camera_vibrance_response() {
         for smooth in [false, true] {
             let s = DevelopSettings {
                 process_version: ProcessVersion::V2,
+                v2_minor: crate::V2Minor::LATEST,
                 vibrance: amount,
                 smooth_vibrance: smooth,
                 // Keep the adjustment active at zero Vibrance too.

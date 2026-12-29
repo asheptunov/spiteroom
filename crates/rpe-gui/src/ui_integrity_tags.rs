@@ -109,7 +109,7 @@ impl RpeApp {
                                 .is_some_and(|(old, _)| old == &name);
                             if is_renaming {
                                 let (_, text) = overlay.renaming.as_mut().unwrap();
-                                let resp = ui.text_edit_singleline(text);
+                                let resp = ui.add(crate::v2::field(ui, text));
                                 if resp.lost_focus()
                                     && ui.input(|i| i.key_pressed(egui::Key::Enter))
                                 {
@@ -333,9 +333,10 @@ impl RpeApp {
             self.update_flow.state.last_check = Some(chrono::Utc::now().to_rfc3339());
             let _ = self.update_flow.state.save();
         }
-        self.update_flow.last_notes_summary = match &outcome {
-            UpdateCheckOutcome::Available { release, .. } if !release.body.is_empty() => {
-                Some(notes_summary(&release.body))
+        self.update_flow.last_notes = match &outcome {
+            UpdateCheckOutcome::Available { version, release } => {
+                rpe_update::Notes::parse(&release.body, &version.to_string())
+                    .map(std::sync::Arc::new)
             }
             _ => None,
         };

@@ -1,0 +1,9 @@
+{
+  "schema_version": 1,
+  "id": "748-574",
+  "section": "Fixed",
+  "area": "Library",
+  "surface": "command-line",
+  "platforms": ["all"],
+  "summary": "`rpe rescan` restores a missing photo only when the file's contents match, so another shot with the same name no longer takes over its edits."
+}

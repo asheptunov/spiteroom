@@ -1,12 +1,13 @@
 use super::*;
 use crate::smoke_helpers::app_in_develop;
 use egui_kittest::{kittest::Queryable, Harness};
+use rpe_core::test_support::saved_in_v2_0;
 
 #[test]
 fn smooth_vibrance_resets_independently_for_masks_and_photo() {
     let (mut app, _) = app_in_develop();
     let edit = app.develop.working_mut();
-    edit.upgrade_process();
+    saved_in_v2_0(edit);
     edit.smooth_vibrance = true;
     app.commit_edit();
     let ctx = Context::default();

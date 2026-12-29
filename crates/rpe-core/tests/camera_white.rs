@@ -1,4 +1,5 @@
 //! Synthetic Camera exposure ramps through the stock CPU renderer (#502).
+use rpe_core::test_support::plain_v2;
 use rpe_core::{
     color, test_support::XTRANS, AdaptiveToneVersion as Rev, CpuRenderer, DecodedRaw,
     DevelopSettings, ImageMetadata, Mask, MaskGeometry, Orientation, ProcessVersion, Profile,
@@ -95,7 +96,7 @@ fn tiny_slider_steps_stay_continuous_at_camera_white() {
     for cfa in ["RGGB", XTRANS] {
         let raw = chart(cfa);
         let mut s = DevelopSettings::default();
-        s.upgrade_process();
+        plain_v2(&mut s);
         assert!(s.smooth_camera_highlights);
         for downsample in [1, 3] {
             let p = RenderParams {
@@ -175,11 +176,13 @@ fn masked_recovery_uses_the_same_transition_as_global_rendering() {
     let raw = chart(XTRANS);
     let mut settings = DevelopSettings {
         process_version: ProcessVersion::V2,
+        v2_minor: rpe_core::V2Minor::LATEST,
         ..Default::default()
     };
     settings.set_adaptive_tone(true);
     settings.exposure = 2.;
-    settings.highlights = -25.;
+    // A mask of V2.2 is 1.2 times as strong as the global slider.
+    settings.highlights = -30.;
     let params = RenderParams::full();
     let full = cpu.render(&raw, &settings, &params).unwrap().image;
     let mut mask = Mask::from_geometry(MaskGeometry::Rect {
@@ -187,7 +190,7 @@ fn masked_recovery_uses_the_same_transition_as_global_rendering() {
         max: [1.; 2],
         feather: 0.,
     });
-    mask.adjustments.highlights = settings.highlights;
+    mask.adjustments.highlights = -25.;
     settings.highlights = 0.;
     settings.masks.push(mask);
     let head = cpu
@@ -211,9 +214,10 @@ fn older_camera_edits_opt_in_only_while_a_new_adaptive_tone_is_active() {
     };
     let mut edit = DevelopSettings {
         process_version: ProcessVersion::V2,
+        v2_minor: rpe_core::V2Minor::LATEST,
         ..Default::default()
     };
-    assert!(!edit.upgrade_process());
+    assert!(!plain_v2(&mut edit));
     assert!(edit.set_slider("exposure", 2.));
     edit.set_profile(Profile::Linear);
     edit.set_profile(Profile::Camera);
@@ -270,7 +274,7 @@ fn older_camera_edits_opt_in_only_while_a_new_adaptive_tone_is_active() {
     assert!(render(&fresh) == current);
     edit.reset();
     assert!(!edit.smooth_camera_highlights);
-    assert!(!edit.uses_adaptive_tone());
+    assert!(edit.uses_adaptive_tone());
 }
 
 #[test]
@@ -283,6 +287,7 @@ fn camera_shoulder_does_not_change_joint_recovery_on_other_profiles() {
     };
     let mut edit = DevelopSettings {
         process_version: ProcessVersion::V2,
+        v2_minor: rpe_core::V2Minor::LATEST,
         exposure: 2.,
         highlights: -25.,
         shadows: 80.,

@@ -2,14 +2,21 @@
 use super::{
     build_working, is_cancelled, roi, smoothstep, CpuRenderer, Frame, RenderParams, WorkingImage,
 };
-use crate::{CoreError, DecodedRaw, Result};
+use crate::{develop::V2Minor, CoreError, DecodedRaw, Result};
 use rayon::prelude::*;
 use std::sync::atomic::AtomicBool;
 
+mod bayer;
+mod fit;
 mod flat;
 mod selection;
+mod v2_0;
+mod xtrans;
 pub use selection::supported;
-pub(super) use selection::{guide_sampling, lens_opcodes, matching, reduce, GuideSampling, Head};
+use selection::x_trans;
+pub(super) use selection::{
+    guide_sampling, lens_opcodes, matching, reduce, GuideSampling, Head, Reconstruction,
+};
 
 /// Build a trial head for [CpuRenderer::render_working] in pre-orientation ROI coords.
 pub fn working_image(
@@ -43,37 +50,20 @@ pub fn working_image(
     if w < frame.cfa_w || h < frame.cfa_h {
         return Err(invalid("render area is smaller than one CFA repeat"));
     }
-    let working = build_working::<true>(
-        raw,
-        params,
-        cancel,
-        &cpu.calibration,
-        GuideSampling::Legacy,
-        None,
-        &mut None,
-    );
+    let how = Reconstruction {
+        edge: Some(V2Minor::LATEST),
+        ..Default::default()
+    };
+    let working = build_working(raw, params, cancel, &cpu.calibration, how, &mut None);
     Ok(working.map(|mut head| {
         head.demosaic = Head::Probe;
         head
     }))
 }
 
-// Accept translated and reflected layouts in either orientation. Validate
-// geometry before relying on two-pixel red and blue support at the corners.
-fn x_trans(pattern: &[u8]) -> bool {
-    const TILE: &[u8] = b"GGRGGBGGBGGRBRGRBGGGBGGRGGRGGBRBGBRG";
-    pattern.len() == 36
-        && (0..36).any(|origin| {
-            [false, true].into_iter().any(|swap| {
-                pattern.iter().enumerate().all(|(i, &p)| {
-                    let (x, y) = if swap { (i / 6, i % 6) } else { (i % 6, i / 6) };
-                    TILE[((origin / 6 + y) % 6) * 6 + (origin + x) % 6] == p
-                })
-            })
-        })
-}
-
-const BAND: usize = 32;
+/// Maximum sensor rows per full-width strip. Fit Bayer tiles use their
+/// own height because their width is bounded too.
+const BAND: usize = 96;
 // Every finite sensor value, including -1, can be a real measurement.
 const OUTSIDE: f32 = f32::NEG_INFINITY;
 const RADIUS: isize = 4;
@@ -204,16 +194,16 @@ impl Phase {
             total += w;
         }
         if PERIOD != 2 && total > 0. {
-            // At high frequencies a single pair can alias badly. Estimate
-            // green from the measured channel and a smooth chroma field.
+            // Fall back to R/B minus local color difference only on high-contrast
+            // Nyquist texture; on quiet noisy patches keep directional green.
             let difference = local.mean[self.own] * gain - local.mean[1];
             let estimate = data[i] * gain - difference;
             let directional = sum / total;
-            // A quiet direction alone also occurs on a flat noisy patch.
-            // Require contrast across it before trusting that direction.
             let variation = (local.span[self.own] * gain).max(local.span[1]);
-            let edge = smoothstep(0.04, 0.17, variation - 3. * quietest);
-            return (estimate + edge * (directional - estimate)).max(floor);
+            let clear_dir = smoothstep(0.04, 0.17, variation - 3. * quietest);
+            let alias = smoothstep(0.03, 0.12, quietest) * smoothstep(0.08, 0.25, variation);
+            let use_est = alias * (1. - clear_dir);
+            return (directional + use_est * (estimate - directional)).max(floor);
         }
         if total == 0. {
             // True frame edge: no axis can be supported on both sides.
@@ -269,7 +259,6 @@ impl Phase {
 }
 
 // The tap offsets depend only on the row stride and sensor pattern.
-// Fit rendering processes one short band at a time with the same stride.
 fn phases(frame: &Frame<'_>, w: usize) -> Vec<Phase> {
     (0..frame.cfa_plane.len())
         .map(|p| Phase::new(frame, p, (w + 2 * PAD) as isize))
@@ -280,27 +269,32 @@ pub(super) fn fill(
     frame: &Frame<'_>,
     raw: &DecodedRaw,
     region: (usize, usize, usize),
+    minor: V2Minor,
+    noise: crate::denoise::NoiseModel,
     cam: &mut [[f32; 3]],
     cancel: Option<&AtomicBool>,
 ) -> Option<()> {
-    fill_with_phases(frame, raw, region, cam, cancel, &phases(frame, region.2))
+    if minor == V2Minor::V2_0 {
+        v2_0::fill(frame, raw, region, cam, cancel)
+    } else if frame.bayer {
+        bayer::fill(frame, raw, region, noise, cam, cancel)
+    } else {
+        xtrans::fill(frame, raw, region, cam, cancel)
+    }
 }
 
-fn fill_with_phases(
-    frame: &Frame<'_>,
-    raw: &DecodedRaw,
-    region: (usize, usize, usize),
-    cam: &mut [[f32; 3]],
-    cancel: Option<&AtomicBool>,
-    phases: &[Phase],
-) -> Option<()> {
-    // Both supported tiles are square. Specialize the inner loops once
-    // so phase arithmetic and the Bayer path need no dynamic division.
-    if frame.bayer {
-        fill_tiled::<2>(frame, raw, region, cam, cancel, phases)
-    } else {
-        fill_tiled::<6>(frame, raw, region, cam, cancel, phases)
-    }
+/// As-shot white balance relative to green.
+fn neutral_gains(raw: &DecodedRaw) -> [f32; 3] {
+    let wb = raw.metadata.wb_coeffs;
+    let gain = |c: usize| {
+        let g = wb[c] / wb[1];
+        if g.is_finite() && g > 0. {
+            g.clamp(0.1, 10.)
+        } else {
+            1.
+        }
+    };
+    [gain(0), 1., gain(2)]
 }
 
 fn fill_tiled<const N: usize>(
@@ -312,16 +306,7 @@ fn fill_tiled<const N: usize>(
     phases: &[Phase],
 ) -> Option<()> {
     let (rx, ry, rw, rh) = roi(raw);
-    let wb = raw.metadata.wb_coeffs;
-    let gain = |c: usize| {
-        let g = wb[c] / wb[1];
-        if g.is_finite() && g > 0. {
-            g.clamp(0.1, 10.)
-        } else {
-            1.
-        }
-    };
-    let gains = [gain(0), 1., gain(2)];
+    let gains = neutral_gains(raw);
     let pitch = w + 2 * PAD;
 
     cam.par_chunks_mut(w * BAND)

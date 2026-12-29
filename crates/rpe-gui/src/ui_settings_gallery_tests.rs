@@ -21,7 +21,7 @@ fn settings_back_and_sections_keep_the_underlying_photo() {
     h.get_by_label("Catalog").click();
     h.run_steps(6);
     h.get_by_label("This catalog is in memory.");
-    h.get_by_label("Developer").click();
+    h.get_by_label("Support").click();
     h.run_steps(6);
     h.get_by_label("Export Diagnostic Bundle…");
     h.get_by_label(crate::ui_catalog::folder());

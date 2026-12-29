@@ -55,10 +55,21 @@ impl Channel {
     }
 }
 
+/// Both off by default: scrolling down or left goes to the next photo, and a
+/// zoomed photo follows the fingers in the system's scrolling direction.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ScrollReverse {
+    pub photos: bool,
+    pub moving: bool,
+}
+
 /// Roaming user preferences (`settings.json` in `app_paths::config_dir()`).
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
+    pub ai_denoise_amount: f32,
+    pub denoise_unused_gib: u32,
     pub auto_check_updates: bool,
     pub channel: Channel,
     /// Library folder-tree nodes the user has collapsed, keyed by folder path so
@@ -70,6 +81,8 @@ pub struct Settings {
     /// instead of showing it as a static tint, for users who find a moving
     /// warning easier to notice. Off by default (#102).
     pub clip_overlay_flash: bool,
+    /// Which way scrolling over the photo goes (#755).
+    pub scroll_reverse: ScrollReverse,
     /// Kept opaque so older builds can save unrelated changes without
     /// rewriting a newer gallery schema or dropping unknown properties.
     #[serde(skip_serializing_if = "serde_json::Value::is_null")]
@@ -81,10 +94,13 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Settings {
+            denoise_unused_gib: 20,
+            ai_denoise_amount: rpe_core::develop::AiDenoise::START_AMOUNT,
             auto_check_updates: true,
             channel: Channel::default(),
             collapsed_folders: BTreeSet::new(),
             clip_overlay_flash: false,
+            scroll_reverse: ScrollReverse::default(),
             appearance: Default::default(),
             extra: Default::default(),
         }
