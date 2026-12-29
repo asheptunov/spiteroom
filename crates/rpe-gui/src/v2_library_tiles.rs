@@ -318,38 +318,48 @@ pub(crate) fn filmstrip(app: &mut RpeApp, ui: &mut egui::Ui) {
     app.thumbs.pump(ui.ctx());
     let ids = app.review.order(app);
     app.review.grid.strip_pass = Some(ui.ctx().cumulative_pass_nr());
-    let mut scroll = sweep::scroll(ui)
-        .id_salt("v2-nearby")
-        .max_height(ui.available_height());
-    let h = (ui.available_width() * 0.43 + 54.).clamp(120., 320.);
+    let mut scroll = sweep::scroll_across(ui).id_salt("v2-nearby");
+    // Leave the scroll bar its own line below the captions.
+    let h = (ui.available_height() - 12.).max(90.);
+    let cell = vec2(((h - 64.) * 1.5 + 14.).max(110.), h);
+    let gap = ui.spacing().item_spacing.x;
+    let step = cell.x + gap;
+    let width = ui.available_width();
     let active = app.session.cursor().or(app.session.active_id());
     let anchor = ui.id().with("strip-active");
-    app.review.grid.page = (ui.available_height() / h).floor().max(1.) as usize;
+    app.review.grid.page = (width / step).floor().max(1.) as usize;
     if app.review.sweep.is_none() && ui.data(|d| d.get_temp::<AssetId>(anchor)) != active {
         if let Some((index, &id)) = ids.iter().enumerate().find(|(_, id)| Some(**id) == active) {
-            let center = (index as f32 + 0.5) * (h + ui.spacing().item_spacing.y);
-            scroll = scroll.vertical_scroll_offset((center - ui.available_height() * 0.5).max(0.));
+            let center = index as f32 * step + cell.x * 0.5;
+            scroll = scroll.horizontal_scroll_offset((center - width * 0.5).max(0.));
             ui.data_mut(|d| d.insert_temp(anchor, id));
         }
     }
-    scroll.show_rows(ui, h, ids.len(), |ui, range| {
-        for &id in &ids[range] {
-            let cell = vec2(ui.available_width().max(36.), h);
-            let key = egui::Id::new(("strip tile", id));
-            let response = tile(app, ui, id, cell, (key, None));
-            cursor::sync_focus(app, ui, &response, id);
-            if sweep::activate(
-                app,
-                ui,
-                &response,
-                sweep::Entry::Photo(id),
-                sweep::Items::Strip(&ids),
-            ) {
-                // A click leaves Space and the arrows to the photo.
-                response.surrender_focus();
-                crate::cull_toast::action(ui.ctx(), || "Switch photo".into());
-                cursor::clicked(app, ui, id, &ids, false);
-            }
+    scroll.show_viewport(ui, |ui, viewport| {
+        let origin = ui.max_rect().min;
+        ui.set_min_size(vec2((ids.len() as f32 * step - gap).max(0.), h));
+        let start = (viewport.left() / step).floor().max(0.) as usize;
+        let end = ((viewport.right() / step).ceil().max(0.) as usize).min(ids.len());
+        for (i, &id) in ids.iter().enumerate().take(end).skip(start) {
+            let rect = Rect::from_min_size(origin + vec2(i as f32 * step, 0.), cell);
+            let place = egui::UiBuilder::new().id_salt(id).max_rect(rect);
+            ui.scope_builder(place, |ui| {
+                let key = egui::Id::new(("strip tile", id));
+                let response = tile(app, ui, id, cell, (key, None));
+                cursor::sync_focus(app, ui, &response, id);
+                if sweep::activate(
+                    app,
+                    ui,
+                    &response,
+                    sweep::Entry::Photo(id),
+                    sweep::Items::Strip(&ids),
+                ) {
+                    // A click leaves Space and the arrows to the photo.
+                    response.surrender_focus();
+                    crate::cull_toast::action(ui.ctx(), || "Switch photo".into());
+                    cursor::clicked(app, ui, id, &ids, false);
+                }
+            });
         }
     });
     // For the nearest survivor if a photo is removed while one is open.

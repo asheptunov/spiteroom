@@ -13,7 +13,7 @@ fn frame(ctx: &Context, time: f64, pos: Pos2) {
             show(
                 ui,
                 true,
-                ["Photos", "Scopes", "Adjust", "Rate"],
+                ["Info", "Scopes", "Adjust", "Photos"],
                 false,
                 false,
                 [true; 4],
@@ -174,6 +174,9 @@ fn exclusive_edits_require_a_click() {
     }
     assert!(!Side::Right.tooltip_only(true, false, true));
     assert!(Side::Versions.tooltip_only(true, false, true));
+    // Photos ends masking to switch photos. Info only shows, so it may hover open.
+    assert!(Side::Bottom.tooltip_only(true, false, true));
+    assert!(!Side::Left.tooltip_only(true, false, true));
 }
 
 #[test]

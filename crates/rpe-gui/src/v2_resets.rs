@@ -71,7 +71,7 @@ pub(crate) fn availability(app: &RpeApp, ctx: &Context) {
     }
     let enabled = [
         (
-            Side::Bottom,
+            Side::Left,
             app.session
                 .active_id()
                 .and_then(|id| app.asset(id))
@@ -96,16 +96,16 @@ pub(crate) fn availability(app: &RpeApp, ctx: &Context) {
 pub(crate) fn header(ui: &mut Ui, side: Side) {
     if matches!(
         side,
-        Side::Right | Side::Detail | Side::Masks | Side::Crop | Side::Versions | Side::Bottom
+        Side::Right | Side::Detail | Side::Masks | Side::Crop | Side::Versions | Side::Left
     ) && ui
         .add_enabled(
             ui.data(|d| d.get_temp::<bool>(key().with(side)).unwrap_or(true)),
             egui::Button::new(v2::destructive(
                 ui,
-                if side == Side::Versions {
-                    "Reset version"
-                } else {
-                    "Reset"
+                match side {
+                    Side::Versions => "Reset version",
+                    Side::Left => "Reset rating",
+                    _ => "Reset",
                 },
             )),
         )
@@ -189,7 +189,7 @@ pub(super) fn confirm(app: &mut RpeApp, ctx: &Context) {
         true
     } else {
         let (title, description) = match p.side {
-            Some(Side::Bottom) => (
+            Some(Side::Left) => (
                 "Reset rating?",
                 "Clear the stars, flag and color label for this photo.",
             ),
@@ -239,7 +239,7 @@ pub(super) fn confirm(app: &mut RpeApp, ctx: &Context) {
         let mut cancel = false;
         let closed = dialog::surface(ctx, title, |ui| {
             ui.label(description);
-            if p.side == Some(Side::Bottom) {
+            if p.side == Some(Side::Left) {
                 ui.weak("To undo this change, return to the gallery and choose Undo.");
             } else {
                 ui.weak("You can undo this change.");
@@ -274,7 +274,7 @@ pub(super) fn confirm(app: &mut RpeApp, ctx: &Context) {
 }
 
 pub(super) fn reset(app: &mut RpeApp, side: Option<Side>, local: Option<usize>) {
-    if side == Some(Side::Bottom) {
+    if side == Some(Side::Left) {
         if let Some(id) = app.session.active_id() {
             crate::v2_library::change_photos(app, &[id], |app| {
                 app.set_rating(id, 0);

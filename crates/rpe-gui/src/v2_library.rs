@@ -238,9 +238,9 @@ pub(crate) fn panel(app: &mut RpeApp, side: Side, ui: &mut egui::Ui) {
                 close(ui.ctx());
             }
         }
-        (Module::Develop, Side::Left) => tiles::filmstrip(app, ui),
+        (Module::Develop, Side::Left) => strips::info(app, ui),
         (Module::Develop, Side::Masks | Side::Versions) => strips::show(app, side, ui),
-        (Module::Develop, Side::Bottom) => review::evaluate(app, ui),
+        (Module::Develop, Side::Bottom) => tiles::filmstrip(app, ui),
         _ => {}
     }
 }
@@ -291,7 +291,8 @@ fn properties(app: &mut RpeApp, ui: &mut egui::Ui) {
     });
     ui.separator();
     if photo.is_some() {
-        review::marks(app, ui);
+        ui.scope(|ui| review::marks(app, ui));
+        strips::details(app, ui);
     }
     crate::v2::section(ui, "Tags", true, |ui| app.library_metadata_panel(ui));
     crate::v2::section(ui, "Manage tags", false, |ui| tags::show(app, ui));

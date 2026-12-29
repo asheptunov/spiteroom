@@ -177,7 +177,7 @@ fn rate_reset_preserves_edits_and_can_be_undone_in_the_gallery() {
     app.set_flag(id, Flag::Pick);
     app.set_label(id, ColorLabel::Red);
     let previous = app.asset(id).unwrap().cull.clone();
-    reset(&mut app, Some(Side::Bottom), None);
+    reset(&mut app, Some(Side::Left), None);
     let a = &app.asset(id).unwrap().cull;
     assert_eq!(
         (a.rating, a.flag, a.label),

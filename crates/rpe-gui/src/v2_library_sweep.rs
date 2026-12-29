@@ -33,7 +33,17 @@ pub(super) enum Items<'a> {
 }
 
 pub(super) fn scroll(ui: &Ui) -> ScrollArea {
-    ScrollArea::vertical().scroll_source(ScrollSource {
+    touch(ui, ScrollArea::vertical())
+}
+
+/// The photo strip scrolls sideways, also with an ordinary mouse wheel.
+pub(super) fn scroll_across(ui: &mut Ui) -> ScrollArea {
+    ui.style_mut().always_scroll_the_only_direction = true;
+    touch(ui, ScrollArea::horizontal())
+}
+
+fn touch(ui: &Ui, area: ScrollArea) -> ScrollArea {
+    area.scroll_source(ScrollSource {
         drag: ui.input(|i| i.any_touches()),
         ..Default::default()
     })
