@@ -204,6 +204,7 @@ impl RpeApp {
     }
 
     pub(crate) fn library_sidebar(&mut self, ui: &mut egui::Ui) {
+        crate::v2_library::shoots::sidebar(self, ui);
         if crate::v2::enabled(ui.ctx()) {
             if self.browse.library_filter().is_some() && ui.button("All photos").clicked() {
                 self.set_library_filter(None);

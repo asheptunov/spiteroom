@@ -7,10 +7,17 @@ use crate::keymap::grid::{step, GridAction, Step};
 pub(super) fn keyboard(
     h: &mut Highlights,
     ov: &mut ImportOverlay,
+    layout: &groups::Layout,
     (cols, page): (usize, usize),
     cmd: GridAction,
 ) -> Option<usize> {
-    let order = eligible(ov);
+    let indices: Vec<_> = layout
+        .order
+        .iter()
+        .enumerate()
+        .filter_map(|(pos, &i)| (!ov.rows[i].0.already_imported).then_some(pos))
+        .collect();
+    let order: Vec<_> = indices.iter().map(|&p| layout.order[p]).collect();
     let first = *order.first()?;
     let cursor = h.picks.cursor().filter(|i| order.contains(i));
     let at = cursor.unwrap_or(first);
@@ -29,12 +36,9 @@ pub(super) fn keyboard(
             }
         }
         GridAction::Move { to, extend, keep } => {
-            let i = land(
-                &order,
-                cursor,
-                step(cursor, ov.rows.len(), cols, page, to),
-                to,
-            );
+            let pos = cursor.and_then(|id| layout.order.iter().position(|&v| v == id));
+            let aim = step(pos, layout.order.len(), cols, page, to);
+            let i = layout.order[land(&indices, pos, aim, to)];
             h.drag = None;
             match (extend, keep) {
                 (false, _) => h.picks.set_cursor(Some(i)),

@@ -314,7 +314,10 @@ fn map_metadata(md: &rawler::decoders::RawMetadata, raw: &RawImage) -> ImageMeta
         shutter_speed,
         aperture,
         focal_length,
-        captured_at: exif.date_time_original.as_deref().map(normalize_datetime),
+        captured_at: exif
+            .date_time_original
+            .as_deref()
+            .map(|s| capture_time(s, exif.offset_time_original.as_deref())),
         orientation,
         width: raw.width as u32,
         height: raw.height as u32,
@@ -376,14 +379,9 @@ fn sanitize_wb(mut wb: [f32; 4]) -> [f32; 4] {
     wb
 }
 
-/// Convert EXIF "YYYY:MM:DD HH:MM:SS" into "YYYY-MM-DDTHH:MM:SS".
-fn normalize_datetime(s: &str) -> String {
-    if let Some((date, time)) = s.split_once(' ') {
-        format!("{}T{}", date.replace(':', "-"), time)
-    } else {
-        s.to_string()
-    }
-}
+#[path = "raw_time.rs"]
+mod raw_time;
+use raw_time::capture_time;
 
 /// Convert [deg, min, sec] rationals + hemisphere ref into signed decimal degrees.
 fn dms_to_decimal(dms: [rawler::formats::tiff::Rational; 3], reference: Option<&str>) -> f64 {

@@ -17,7 +17,27 @@ pub(crate) fn segment_icons<T: Copy + PartialEq>(
     choices: &[(T, &str)],
     glyph: Option<fn(&Ui, egui::Pos2, T)>,
 ) -> Option<T> {
-    draw(ui, id, current, choices, glyph, |_, _| None)
+    draw(ui, id, current, choices, glyph, |_, _| None, None)
+}
+
+pub(crate) fn segment_preview<T: Copy + PartialEq>(
+    ui: &mut Ui,
+    id: Id,
+    current: T,
+    choices: &[(T, &str)],
+    value: T,
+    feature: super::preview::Feature,
+    hint: &str,
+) -> Option<T> {
+    draw(
+        ui,
+        id,
+        current,
+        choices,
+        None,
+        |_, _| None,
+        Some((value, feature, hint)),
+    )
 }
 
 pub(crate) fn channels(
@@ -26,7 +46,7 @@ pub(crate) fn channels(
     current: RangeChannel,
     choices: &[(RangeChannel, &str)],
 ) -> Option<RangeChannel> {
-    draw(ui, id, current, choices, None, channel_ink)
+    draw(ui, id, current, choices, None, channel_ink, None)
 }
 
 fn draw<T: Copy + PartialEq>(
@@ -36,7 +56,16 @@ fn draw<T: Copy + PartialEq>(
     choices: &[(T, &str)],
     glyph: Option<fn(&Ui, egui::Pos2, T)>,
     ink: fn(T, bool) -> Option<Color32>,
+    feature: Option<(T, super::preview::Feature, &str)>,
 ) -> Option<T> {
+    let badge_width = feature
+        .filter(|(_, stage, _)| stage.preview())
+        .map(|(value, _, _)| (value, super::preview::width(ui) + 5.));
+    let badge = |v: T| {
+        badge_width
+            .filter(|(value, _)| *value == v)
+            .map_or(0., |(_, w)| w)
+    };
     let extra = if glyph.is_some() { 24. } else { 0. };
     let bg = ui.painter().add(Shape::Noop);
     let mut clicked = None;
@@ -56,13 +85,14 @@ fn draw<T: Copy + PartialEq>(
         let font = egui::TextStyle::Button.resolve(ui.style());
         let desired = choices
             .iter()
-            .map(|(_, label)| {
+            .map(|(value, label)| {
                 ui.painter()
                     .layout_no_wrap((*label).into(), font.clone(), Color32::WHITE)
                     .size()
                     .x
                     + 22.
                     + extra
+                    + badge(*value)
             })
             .collect::<Vec<_>>();
         // Leave room for egui's pixel rounding. Reduce the inset down to
@@ -75,7 +105,7 @@ fn draw<T: Copy + PartialEq>(
             let hover = ui.painter().add(Shape::Noop);
             let (rect, r) = ui.allocate_exact_size(vec2(width + spare, 36.), egui::Sense::click());
             let label_rect = ui.painter().text(
-                rect.center() + vec2(extra * 0.5, 0.),
+                rect.center() + vec2((extra - badge(value)) * 0.5, 0.),
                 egui::Align2::CENTER_CENTER,
                 label,
                 font.clone(),
@@ -103,6 +133,12 @@ fn draw<T: Copy + PartialEq>(
                     label,
                 )
             });
+            if badge(value) > 0. {
+                super::preview::paint(ui, label_rect.right_center() + vec2(5., 0.), &r);
+            }
+            if let Some((_, _, hint)) = feature {
+                super::help(r.clone(), hint);
+            }
             if r.has_focus() {
                 ui.painter().rect_stroke(
                     r.rect,

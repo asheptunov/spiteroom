@@ -229,10 +229,7 @@ pub fn run() -> eframe::Result<()> {
 
     let prefs = catalog_flow::CatalogPreferences::load(catalog_flow::preferences_path().as_deref());
     let (catalog_path, create) = catalog_lifecycle::startup(
-        std::env::args()
-            .skip(1)
-            .find(|a| a != "--v2")
-            .map(PathBuf::from),
+        app_import::startup_catalog(),
         app_paths::catalog_path(),
         &prefs,
     );
@@ -247,6 +244,7 @@ pub fn run() -> eframe::Result<()> {
                 app.catalog_flow.settings_open = true;
                 app.refresh_catalog_backups();
             }
+            app_import::startup_preview(&mut app);
             RpeAppState::Open(Box::new(app))
         }
         Err(error) => RpeAppState::Recovery(Box::new(RecoveryScreen::new(catalog_path, error))),

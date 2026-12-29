@@ -14,6 +14,7 @@ use super::*;
 /// Format: `"<Name> — <what it does>"`.
 pub(crate) fn slider_description(label: &str) -> Option<&'static str> {
     Some(match label {
+"Thumbnail size" => "Thumbnail size — changes the size of photos in the grid.",
 "Quality" => "Quality — controls JPEG fidelity and exported file size.",
         "Temp (K)" => "Temp (K) — white balance color temperature in Kelvin",
         // Shared by the global WB panel and the mask panel's relative shift;

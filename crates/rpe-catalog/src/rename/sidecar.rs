@@ -35,7 +35,7 @@ pub(super) fn stem(name: &str) -> String {
 
 /// Folder listings, read once per batch.
 #[derive(Default)]
-pub(super) struct Folders(HashMap<PathBuf, HashMap<String, Vec<String>>>);
+pub(crate) struct Folders(HashMap<PathBuf, HashMap<String, Vec<String>>>);
 
 impl Folders {
     /// Files in `dir` whose name without the extension matches `stem`.
@@ -75,7 +75,7 @@ impl Folders {
 }
 
 /// `IMG_1.xmp` and `IMG_1.ARW.xmp`, the two naming conventions.
-pub(super) struct Sidecars {
+pub(crate) struct Sidecars {
     pub by_stem: Vec<String>,
     pub by_name: Vec<String>,
 }
