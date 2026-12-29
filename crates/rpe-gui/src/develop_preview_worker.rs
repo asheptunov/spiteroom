@@ -256,7 +256,7 @@ pub(super) fn worker_loop_cached(
         let started = Instant::now();
         let result = if let Some(target) = target {
             let raw = &caches.decoded.as_ref().expect("decoded ensured").2;
-            caches.native.render(&renderer, raw, &req, target)
+            caches.native.refine(&renderer, raw, &req, target)
         } else {
             render_pass(&renderer, &mut caches, &req, full_ds).map(|result| {
                 caches.native.base = result.is_ok().then_some(req.generation);

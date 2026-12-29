@@ -276,6 +276,10 @@ impl LivePreview {
             mask_overlay,
         };
         desired.window = native::window(self, &desired, visible);
+        if !dragging && self.wait_for_pan(&desired) {
+            ctx.request_repaint();
+            return;
+        }
         motion::submit(self, ctx, desired, dragging);
 
         // Repaint until the worker answers - channel sends don't wake egui on
