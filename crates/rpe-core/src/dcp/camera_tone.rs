@@ -5,6 +5,7 @@
 //! highlights off first. This one follows Lightroom more closely. It keeps
 //! scene values above white up to the curve, sets black from the darkest part of
 //! the photo, and clips to sRGB last.
+mod levels;
 use super::{HsvTable, PreparedProfile};
 use crate::calibration::MonotoneSpline;
 use crate::color::{srgb_gamma, srgb_linearize, WorkingSpace};
@@ -131,6 +132,7 @@ pub(super) fn unclip(camera: [f32; 3], neutral: [f32; 3]) -> [f32; 3] {
 }
 
 pub(crate) struct CameraTone {
+    levels: levels::Levels,
     /// At an exposure gain of 1.
     black: [f32; 3],
     /// Encoded and linear output for each entry.
@@ -162,10 +164,16 @@ impl CameraTone {
         });
         Self {
             black,
+            levels: levels::Levels::default(),
             curve: curve.collect(),
             table_scales: (0..SIZE).map(|i| fit.table_scales(light(i))).collect(),
             encoded: std::array::from_fn(|i| share.eval(i as f32 / 255.).clamp(0., 1.)),
         }
+    }
+
+    pub(crate) fn with_levels(mut self, whites: f32, blacks: f32, bright: f32) -> Self {
+        self.levels = levels::Levels::new(whites, blacks, bright);
+        self
     }
 
     /// Black belongs to the scene, so it scales with `exposure` like the light
@@ -183,7 +191,7 @@ impl CameraTone {
         exposed: [f32; 3],
         exposure: f32,
     ) -> [f32; 3] {
-        let rgb = self.subtract_black(exposed, exposure);
+        let rgb = self.levels.apply(self.subtract_black(exposed, exposure));
         // Exact for a scale of 1, so earlier versions keep every bit.
         let scale = self.table_scale(rgb)[0];
         let look = profile

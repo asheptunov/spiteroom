@@ -292,3 +292,31 @@ fn the_sensor_offset_adds_no_color_to_a_lifted_gray() {
     let spread = gray.into_iter().fold(0., f32::max) / gray.into_iter().fold(1., f32::min);
     assert!(spread < 1.0001, "{gray:?}");
 }
+
+#[test]
+fn positive_levels_leave_the_display_curve_only_with_v2_2_camera_tone() {
+    use crate::render::ToneCurve;
+    let cpu = CpuRenderer::default();
+    let curve = |edit: &DevelopSettings, scene| {
+        ToneCurve::from_settings(edit, &cpu.calibration, scene, || None)
+    };
+    for minor in [V2Minor::V2_0, V2Minor::V2_1, V2Minor::V2_2] {
+        let mut edit = DevelopSettings {
+            v2_minor: minor,
+            whites: 75.,
+            blacks: 50.,
+            ..edits(0., 0.)
+        };
+        assert!(curve(&edit, false).is_some());
+        assert_eq!(curve(&edit, true).is_none(), minor == V2Minor::V2_2);
+        edit.whites = -50.;
+        let mixed = curve(&edit, true).unwrap();
+        assert_eq!(mixed.whites, -0.5);
+        assert_eq!(mixed.blacks, if minor == V2Minor::V2_2 { 0. } else { 0.5 });
+        edit.blacks = -50.;
+        assert_eq!(
+            curve(&edit, true).unwrap().apply(0.35),
+            curve(&edit, false).unwrap().apply(0.35)
+        );
+    }
+}

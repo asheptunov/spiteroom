@@ -580,3 +580,6 @@ fn camera_tone_preserves_vignette_headroom_and_gentle_default_shadow_toe() {
         "default DCP shadow toe ({sh_code}) should lift above steep toe ({steep_code})"
     );
 }
+
+#[path = "dcp_binding/levels.rs"]
+mod levels;
