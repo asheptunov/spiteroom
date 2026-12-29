@@ -63,7 +63,8 @@ if [[ "${partition%/*}" == 1 ]]; then
 		scripts/test_make_macos_bundle.sh \
 		scripts/test_cpu_semaphore.sh \
 		scripts/test_toolchain_warning.sh \
-		scripts/test_setup_sccache.sh
+		scripts/test_setup_sccache.sh \
+		scripts/test_setup.sh
 fi
 
 # Always execute the real pinned model, rather than the optional-test skip.

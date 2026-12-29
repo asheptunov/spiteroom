@@ -206,7 +206,7 @@ RPE_CPU_MIN_SLICE="${RPE_CPU_MIN_SLICE:-2}"
 #   slice  8 ->  ~56 threads              (high utilization, still heavy)
 #
 # Hence 4, chosen from timed runs of `gate arch lint parity` with no other build
-# running (docs/parallel-lanes.md has the table). It halves a cold run compared
+# running. It halves a cold run compared
 # with 2 and averages 25% CPU; 6 saves only 2 more minutes for more load. Two
 # overlapping runs still get 2 each. Use --solo for a machine you are not using.
 RPE_CPU_MAX_SLICE="${RPE_CPU_MAX_SLICE:-4}"

@@ -53,7 +53,7 @@ new_repo() {
 		fetch-sample.sh test_fetch_sample.sh \
 		test_reap_lanes.sh test_check_hooks.sh \
 		test_make_macos_bundle.sh test_cpu_semaphore.sh \
-		test_toolchain_warning.sh test_setup_sccache.sh; do
+		test_toolchain_warning.sh test_setup_sccache.sh test_setup.sh; do
 		cat >"$dir/scripts/$stub_script" <<'SH'
 #!/usr/bin/env bash
 exit 0
