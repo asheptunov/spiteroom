@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "id": "873",
+  "section": "Changed",
+  "area": "Develop",
+  "surface": "app",
+  "platforms": [
+    "all"
+  ],
+  "summary": "Dehaze in V2 is less likely to pick up a color cast from small bright lights or reflections."
+}
