@@ -19,9 +19,24 @@ fn metadata(taken: &str) -> ImageMetadata {
 }
 
 pub(crate) fn add(catalog: &Catalog, name: &str, taken: &str) -> AssetId {
+    insert(
+        catalog,
+        PathBuf::from(format!("/shoot/{name}")),
+        name,
+        taken,
+    )
+}
+
+/// A photo whose file exists.
+pub(crate) fn add_file(catalog: &Catalog, file: &Path) -> AssetId {
+    let name = file.file_name().unwrap().to_string_lossy();
+    insert(catalog, file.into(), &name, "2026-05-01T10:00:00")
+}
+
+fn insert(catalog: &Catalog, path: PathBuf, name: &str, taken: &str) -> AssetId {
     catalog
         .insert_asset(&NewAsset {
-            path: PathBuf::from(format!("/shoot/{name}")),
+            path,
             filename: name.into(),
             content_hash: format!("hash-{name}"),
             file_size: 1,

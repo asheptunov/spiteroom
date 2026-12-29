@@ -67,13 +67,17 @@ impl RpeApp {
             .open(&mut open)
             .resizable(true)
             .show(ctx, |ui| {
-                self.catalog_preferences(ui);
+                self.catalog_preferences(ui, None);
             });
         crate::v2_focus::hold(&window);
         self.catalog_flow.settings_open = open && !crate::input_owner::escape_dialog(ctx);
     }
 
-    pub(crate) fn catalog_preferences(&mut self, ui: &mut egui::Ui) {
+    pub(crate) fn catalog_preferences(
+        &mut self,
+        ui: &mut egui::Ui,
+        sharing: Option<&mut crate::ui_agent_sharing::Pending>,
+    ) {
         let Some(path) = self.session.catalog.path().map(Path::to_path_buf) else {
             ui.label("This catalog is in memory.");
             return;
@@ -104,6 +108,9 @@ impl RpeApp {
             }
         });
         crate::catalog_lifecycle::schedule::row(ui, self, &path, "deep", "Deep integrity check");
+        if let Err(e) = crate::ui_agent_sharing::section(ui, &path, sharing) {
+            self.catalog_flow.error = Some(e);
+        }
         crate::ui_settings_overlay::heading(ui, "Scheduled backups");
         crate::catalog_lifecycle::schedule::row(ui, self, &path, "backup", "Backup frequency");
         let directory = rpe_catalog::backup::backups_dir(&path);

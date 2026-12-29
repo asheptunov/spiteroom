@@ -259,6 +259,7 @@ pub struct SettingsOverlay {
     pub(crate) saved_scroll_reverse: settings::ScrollReverse,
     /// Current update channel, shown read-only (see `SettingsTab::Updates`).
     pub(crate) channel: settings::Channel,
+    pub(crate) agent_previews: crate::ui_agent_sharing::Pending,
     pub(crate) message: Option<String>,
     pub(crate) error: Option<String>,
     pub(crate) confirm: Option<SettingsConfirm>,
@@ -320,6 +321,7 @@ impl SettingsOverlay {
             scroll_reverse: settings.scroll_reverse,
             saved_scroll_reverse: settings.scroll_reverse,
             channel: settings.channel,
+            agent_previews: None,
             message: None,
             error: None,
             confirm: None,
@@ -327,7 +329,8 @@ impl SettingsOverlay {
     }
 
     pub(crate) fn is_dirty(&self) -> bool {
-        self.rows.iter().any(|row| row.chord != row.saved_chord)
+        self.agent_previews.is_some()
+            || self.rows.iter().any(|row| row.chord != row.saved_chord)
             || self
                 .performance
                 .as_ref()
@@ -338,6 +341,7 @@ impl SettingsOverlay {
     }
 
     pub(crate) fn mark_saved(&mut self) {
+        self.agent_previews = None;
         for row in &mut self.rows {
             row.saved_chord = row.chord.clone();
         }

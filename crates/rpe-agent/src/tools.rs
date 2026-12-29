@@ -6,6 +6,7 @@ mod drafts;
 mod edits;
 mod listing;
 mod looking;
+mod previews;
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -70,6 +71,7 @@ impl Agent {
             "library_overview" => self.library_overview(),
             "find_photos" => self.find_photos(read(args)?),
             "inspect_photos" => self.inspect_photos(read(args)?),
+            "view_photos" => self.view_photos(read(args)?),
             "plan_cull" => self.plan_cull(read(args)?),
             "plan_baseline_edits" => self.plan_baseline_edits(read(args)?),
             "plan_edits" => self.plan_edits(read(args)?),

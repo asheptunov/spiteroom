@@ -101,6 +101,17 @@ pub fn list() -> Value {
             object(json!({"ids": ids}), &["ids"]),
         ),
         tool(
+            "view_photos",
+            "See photos",
+            "See small pictures of up to 6 photos as they look now, with edits, masks and crop. Leave ids out for the \
+             photo open in the app. Use it when you need to see: to place a mask, judge a look, or compare faces and \
+             moments. Skip it for simple requests such as a bit brighter. Each picture is sent to the AI service, \
+             so look only at photos the request is about. Too small to judge fine focus or noise. \
+             Works only if the user has turned previews on in Spiteroom's settings.",
+            false,
+            object(json!({"ids": {"type": "array", "items": {"type": "integer"}, "minItems": 1, "maxItems": 6}}), &[]),
+        ),
+        tool(
             "plan_cull",
             "Plan a cull",
             "Find bursts and suggest a pick and rejects in each by comparing sharpness. \

@@ -5,6 +5,8 @@
 //! - Tools that change anything only return a [`plan::Plan`]. A separate step
 //!   applies it, so the user can see what would happen first.
 //! - Nothing here can delete, move, rename or write a photo file.
+//! - A picture is handed over only by `view_photos`, small, without metadata,
+//!   and only after the user turns previews on.
 //! - The user's own edits are kept. An edit to a photo they have worked on goes
 //!   into a new Develop version, unless they ask for the current one.
 //! - Flags, ratings and labels the user has already set are kept.

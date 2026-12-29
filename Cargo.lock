@@ -3989,9 +3989,10 @@ dependencies = [
 
 [[package]]
 name = "rpe-agent"
-version = "0.5.0"
+version = "0.6.1"
 dependencies = [
  "anyhow",
+ "base64",
  "chrono",
  "rayon",
  "rpe-catalog",

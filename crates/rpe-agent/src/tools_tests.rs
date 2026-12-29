@@ -255,3 +255,95 @@ fn a_cull_points_out_rejects_the_user_has_edited() {
     let edited = &plan["rejects_the_user_has_edited"]["shown"];
     assert_eq!(*edited, json!([[ids[0], "burst0.CR3"]]));
 }
+
+/// A catalog with one tiny photo that can really be developed.
+fn one_real_photo(dir: &Path) -> (Agent, i64) {
+    let (path, catalog) = testing::catalog(dir);
+    let file = dir.join("real.dng");
+    let samples: Vec<u16> = (0..64 * 32).map(|n| 4000 + n * 12).collect();
+    std::fs::write(&file, rpe_core::test_support::mosaic_dng(64, 32, &samples)).unwrap();
+    let id = testing::add_file(&catalog, &file);
+    let sharing = rpe_catalog::agent_sharing::Sharing { previews: true };
+    rpe_catalog::agent_sharing::save(&path, sharing).unwrap();
+    (Agent::open(&path).unwrap(), id)
+}
+
+fn request(agent: &mut Agent, tool: &str, args: Value) -> Value {
+    let ask = json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": tool, "arguments": args}});
+    let mut output = Vec::new();
+    crate::mcp::serve(agent, ask.to_string().as_bytes(), &mut output).unwrap();
+    serde_json::from_slice::<Value>(&output).unwrap()["result"].clone()
+}
+
+#[test]
+fn the_agent_sees_a_photo_with_its_edits() {
+    use base64::{engine::general_purpose::STANDARD, Engine};
+    let dir = tempfile::tempdir().unwrap();
+    let (mut agent, id) = one_real_photo(dir.path());
+    let mut look = || {
+        let answer = request(&mut agent, "view_photos", json!({"ids": [id]}));
+        assert_eq!(answer["isError"], false, "{answer}");
+        let content = answer["content"].as_array().unwrap().clone();
+        assert_eq!(content.len(), 3, "facts, a caption and the picture");
+        assert!(!content[0]["text"].as_str().unwrap().contains("jpeg"));
+        assert_eq!(content[2]["type"], "image");
+        assert_eq!(content[2]["mimeType"], "image/jpeg");
+        let jpeg = STANDARD
+            .decode(content[2]["data"].as_str().unwrap())
+            .unwrap();
+        assert_eq!(jpeg[..2], [0xff, 0xd8]);
+        agent
+            .call(
+                "edit_photos",
+                json!({"ids": [id], "sliders": {"exposure": -3.0}}),
+            )
+            .unwrap();
+        jpeg
+    };
+    let before = look();
+    assert_ne!(before, look(), "the edit shows");
+}
+
+#[test]
+fn an_unreadable_photo_is_named_and_the_rest_are_shown() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut agent, id) = one_real_photo(dir.path());
+    let lost = testing::add(&agent.catalog, "lost.CR3", "2026-05-01T10:00:00");
+    let seen = agent
+        .call("view_photos", json!({"ids": [lost, id]}))
+        .unwrap();
+    let problem = seen["photos"][0]["problem"].as_str().unwrap();
+    assert!(problem.contains("couldn't show lost.CR3"), "{problem}");
+    assert!(seen["photos"][1]["jpeg"].is_string());
+    let many = agent.call("view_photos", json!({"ids": [1, 2, 3, 4, 5, 6, 7]}));
+    assert!(many.is_err());
+}
+
+#[test]
+fn no_picture_is_handed_over_unless_the_user_allows_it() {
+    use rpe_catalog::agent_sharing::{save, Sharing};
+    let dir = tempfile::tempdir().unwrap();
+    let (mut agent, id) = one_real_photo(dir.path());
+    let path = dir.path().join("photos.rpedb");
+    for allowed in [false, true, false] {
+        // Takes effect at once, even while an agent is connected.
+        save(&path, Sharing { previews: allowed }).unwrap();
+        let answer = request(&mut agent, "view_photos", json!({"ids": [id]}));
+        assert_eq!(answer["isError"], !allowed);
+        assert_eq!(answer.to_string().contains("image/jpeg"), allowed);
+        if !allowed {
+            let why = answer["content"][0]["text"].as_str().unwrap();
+            assert!(why.contains("in Settings under Catalog"), "{why}");
+        }
+    }
+}
+
+#[test]
+fn an_answer_without_photos_is_passed_on_as_it_is() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut agent, ..) = shoot(dir.path(), [1.0; 4]);
+    let direct = agent.call("list_batches", json!({})).unwrap();
+    let served = request(&mut agent, "list_batches", json!({}));
+    let text = served["content"][0]["text"].as_str().unwrap();
+    assert_eq!(serde_json::from_str::<Value>(text).unwrap(), direct);
+}

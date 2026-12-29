@@ -34,6 +34,7 @@ mod catalog_upgrade;
 mod graphics;
 mod recovery_screen;
 mod rename_flow;
+mod ui_agent_sharing;
 use recovery_screen::{restore_and_reopen, RecoveryOutcome, RecoveryScreen};
 mod app_shell;
 #[cfg(test)]

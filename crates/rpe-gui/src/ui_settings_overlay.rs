@@ -95,7 +95,9 @@ impl RpeApp {
                         }
                         scrolling::controls(ui, &mut overlay);
                     }
-                    SettingsTab::Catalog => self.catalog_preferences(ui),
+                    SettingsTab::Catalog => {
+                        self.catalog_preferences(ui, Some(&mut overlay.agent_previews))
+                    }
                     SettingsTab::Performance => {
                         crate::graphics::Edit::show(ui, &mut overlay.performance)
                     }
@@ -298,6 +300,10 @@ impl RpeApp {
                                 Some(format!("Could not save performance settings. {error}"));
                             return;
                         }
+                    }
+                    if let Err(error) = crate::ui_agent_sharing::save(&overlay.agent_previews) {
+                        overlay.error = Some(error);
+                        return;
                     }
                     overlay.mark_saved();
                 }

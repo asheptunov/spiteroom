@@ -123,7 +123,7 @@ impl Edit {
 }
 
 impl Agent {
-    fn photo(&self, id: i64) -> Result<Asset> {
+    pub(super) fn photo(&self, id: i64) -> Result<Asset> {
         self.catalog
             .get(id)?
             .ok_or_else(|| anyhow!("There is no photo {id}"))
