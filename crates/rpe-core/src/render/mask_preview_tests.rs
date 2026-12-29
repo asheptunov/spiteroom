@@ -160,3 +160,47 @@ fn invalid_mask_partial_head_and_failed_device_never_deliver_a_stale_overlay() {
     head.origin.0 = 1.;
     assert!(render_mask_preview(&cpu, &head, &raw, &s, 2, None, None).is_err());
 }
+
+#[test]
+fn gradient_preview_and_overlay_follow_the_saved_version() {
+    use crate::{coverage_for_edit, ProcessVersion, V2Minor};
+    let raw = synth_raw(80, 48, 4095, [1.; 4], None, |_, _| 700);
+    let cpu = CpuRenderer::default();
+    let mut mask = Mask::from_geometry(MaskGeometry::Linear {
+        start: [20.5 / 80., 0.5],
+        end: [60.5 / 80., 0.5],
+    });
+    mask.opacity = 0.75;
+    mask.adjustments.exposure = 1.;
+    for (process_version, v2_minor, smooth) in [
+        (ProcessVersion::V1, V2Minor::V2_2, false),
+        (ProcessVersion::V2, V2Minor::V2_0, false),
+        (ProcessVersion::V2, V2Minor::V2_1, false),
+        (ProcessVersion::V2, V2Minor::V2_2, true),
+    ] {
+        let edit = DevelopSettings {
+            process_version,
+            v2_minor,
+            masks: vec![mask.clone()],
+            ..Default::default()
+        };
+        let head = cpu
+            .working_image_for_settings(&raw, &RenderParams::full(), &edit, None)
+            .unwrap();
+        let preview = render_mask_preview(&cpu, &head, &raw, &edit, 0, None, None)
+            .unwrap()
+            .unwrap();
+        let proxy = coverage_for_edit(&mask, 80, 48, (80, 48), &edit);
+        for (x, linear, eased) in [
+            (10, 0., 0.),
+            (28, 0.2, 0.104),
+            (40, 0.5, 0.5),
+            (52, 0.8, 0.896),
+            (70, 1., 1.),
+        ] {
+            let expected = if smooth { eased } else { linear };
+            assert!((proxy[x] - expected).abs() < 1e-5);
+            assert!((preview.coverage.coverage[x] - expected * mask.opacity).abs() < 1e-5);
+        }
+    }
+}

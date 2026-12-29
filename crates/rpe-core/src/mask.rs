@@ -47,6 +47,7 @@
 use crate::develop::{BrushStroke, CombineOp, Crop, Mask, MaskComponent, MaskGeometry};
 use crate::metadata::Orientation;
 use crate::render::smoothstep;
+use crate::{DevelopSettings, ProcessVersion, V2Minor};
 
 /// Auto Mask tolerance band, as a fraction of the display cube's diagonal.
 /// Inside `INNER` a stamp paints at full strength; past `OUTER` it paints
@@ -98,6 +99,7 @@ pub(crate) struct CoverageFrame {
     pub crop: Crop,
     /// The grid being rasterized onto.
     pub space: FrameSpace,
+    pub smooth_gradient: bool,
 }
 
 impl CoverageFrame {
@@ -381,6 +383,11 @@ fn fill_raster(cov: &mut [f32], width: u32, height: u32, data: &[u8], frame: &Co
     }
 }
 
+/// Both the sensor raster and the geometry-only UI preview use the edit's version.
+pub(crate) fn smooth_gradient(edit: &DevelopSettings) -> bool {
+    edit.process_version == ProcessVersion::V2 && edit.v2_minor == V2Minor::V2_2
+}
+
 /// Linear-gradient coverage: each buffer pixel's final-frame position projects
 /// onto the `start`→`end` axis (in final-frame *pixels*, so iso-coverage lines
 /// are perpendicular on screen regardless of aspect); `t` clamps to `[0,1]`.
@@ -401,7 +408,11 @@ fn fill_linear(cov: &mut [f32], start: [f32; 2], end: [f32; 2], frame: &Coverage
             );
             let (px, py) = (u * fw - ax, v * fh - ay);
             let t = (px * dx + py * dy) / len2;
-            cov[iy * frame.buf_w + ix] = t.clamp(0.0, 1.0);
+            cov[iy * frame.buf_w + ix] = if frame.smooth_gradient {
+                smoothstep(0., 1., t)
+            } else {
+                t.clamp(0.0, 1.0)
+            };
         }
     }
 }
@@ -460,13 +471,43 @@ fn fill_radial(
 /// result matches, disc-for-disc, the coverage the render tail applies (the
 /// geometry chain never rescales; the overlay grid is one uniform scale).
 /// Includes `invert`; the mask's `opacity` is left to the caller to fold
-/// into the overlay tint.
+/// into the overlay tint. This versionless API keeps the original straight
+/// gradient ramp. For an edit's overlay use [coverage_for_edit].
 pub fn coverage_in_frame(
     mask: &Mask,
     width: usize,
     height: usize,
     oriented: (usize, usize),
     view: Crop,
+) -> Vec<f32> {
+    frame_coverage(mask, width, height, oriented, view, false)
+}
+
+/// Like [coverage_in_frame], using the crop and gradient fade of this edit.
+pub fn coverage_for_edit(
+    mask: &Mask,
+    width: usize,
+    height: usize,
+    oriented: (usize, usize),
+    edit: &DevelopSettings,
+) -> Vec<f32> {
+    frame_coverage(
+        mask,
+        width,
+        height,
+        oriented,
+        edit.crop.unwrap_or_default(),
+        smooth_gradient(edit),
+    )
+}
+
+fn frame_coverage(
+    mask: &Mask,
+    width: usize,
+    height: usize,
+    oriented: (usize, usize),
+    view: Crop,
+    smooth_gradient: bool,
 ) -> Vec<f32> {
     if width == 0 || height == 0 {
         return Vec::new();
@@ -482,6 +523,7 @@ pub fn coverage_in_frame(
         orientation: Orientation::Normal,
         crop: view,
         space: FrameSpace::Final { view },
+        smooth_gradient,
     };
     rasterize_coverage(mask, &frame)
 }
