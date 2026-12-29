@@ -143,12 +143,7 @@ to `crates/<crate>/tests/` when only the public API is needed.
 
 ## Release notes
 
-Every PR must include exactly one release-impact declaration in its body:
-
-- `release-impact: note` for a user-visible change; or
-- `release-impact: none - <reason>` for work users cannot observe.
-
-A noted change adds `release-notes/fragments/<PR>.json` — **keyed by its own PR
+A user-visible change adds `release-notes/fragments/<PR>.json` — **keyed by its own PR
 number, not the shared issue number**, or same-issue lanes collide on one
 filename and a rebase silently keeps just one (that is how PR #265's note was
 lost). Never edit the `CHANGELOG.md` `Unreleased` prose directly; regenerate it in
@@ -166,8 +161,7 @@ until it passes. Reviews are content-addressed, so editing the fragment
 invalidates the approval. Release-prep does the same per version
 (`--version X.Y.Z` → `release-notes/reviews/versions/`).
 
-Every PR also declares `platform-impact: all`, or a scoped `windows`, `macos`,
-or `none` with a reason. Paths, file deletion, native dialogs, launching files
+Paths, file deletion, native dialogs, launching files
 or URLs, external viewers, shortcuts, installers, and OS storage locations need
 explicit Windows *and* macOS reasoning in the verification steps — never infer
 one platform's behavior from the other. Use platform-neutral terms
@@ -188,7 +182,7 @@ run the heavy full suite when `docs/ci-status.md` is **ENABLED**:
 - **Before opening or updating a PR (when hosted CI is ENABLED — current state):**
   run the fast local pre-push check instead of a full local CI pass:
   ```bash
-  scripts/ci-local.sh gate arch fmt --base origin/main --pr-body-file .git/pr-body.md
+  scripts/ci-local.sh gate arch fmt --base origin/main
   ```
   Plus `scripts/ci-local.sh parity` if you changed render/color code. Leave
   clippy to hosted CI: it takes minutes here and rarely finds anything. The
@@ -201,7 +195,7 @@ run the heavy full suite when `docs/ci-status.md` is **ENABLED**:
   disk.
 - **Full local CI (when hosted CI is TAG-ONLY/DISABLED, or for Windows/macOS debugging):**
   `scripts/ci/bootstrap-tools.sh` once, then
-  `scripts/ci-local.sh --base origin/main --pr-body-file .git/pr-body.md`.
+  `scripts/ci-local.sh --base origin/main`.
   It runs cheap gates first (`gate arch lint deny test parity bench transcripts`)
   and **fails fast** on the first failing job (pass `--keep-going` to continue).
 - **Targeted re-runs:** `scripts/ci-local.sh <job> ...`; `--list` names them.
@@ -243,9 +237,7 @@ run that will never exist is the exact waste this rule prevents.
   (`gate arch fmt` + targeted `cargo test -p <crate>`) before pushing instead
   of a full local `ci-local.sh`.
 - **TAG-ONLY or DISABLED:** no PR gets hosted runs, so the merge gate falls back
-  to a green **full** `scripts/ci-local.sh --base origin/main --pr-body-file
-  .git/pr-body.md` run. State it in the PR body — `local-ci: full run green;
-  hosted Actions is tag-only (see docs/ci-status.md)`. Do **not** poll
+  to a green **full** `scripts/ci-local.sh --base origin/main` run. Do **not** poll
   `gh pr checks`/`gh run watch`. If a prerequisite genuinely BLOCKs the full
   run, name the blocked job and use the narrowest green result you can produce.
 - **ENABLED but checks fail within seconds**, with annotations saying a job
@@ -253,41 +245,15 @@ run that will never exist is the exact waste this rule prevents.
   hosted CI went down since the file was flipped. Treat it as DISABLED and
   update `docs/ci-status.md`.
 
-### PR gate (description quality)
+### PR gate
 
-The gate script (`scripts/pr_gate.py`) rejects the PR unless:
+PR descriptions are optional. Change tests in each crate where Rust source
+changes. If tests genuinely do not apply, explain why on a `no-e2e: <reason>`
+line in the PR body. Before opening the PR, supply the same line via
+`PR_BODY` or `--pr-body-file` for local checks.
 
-1. **`## How to verify`** (or `## How to reproduce`) section exists and is
-   non-empty — put concrete CLI commands or GUI click-through steps here,
-   not vague prose.
-2. **Tests or justification, per crate** — for each crate with changed
-   `crates/<name>/src/*.rs` files, the PR must *either* add/modify tests in
-   that same crate (test files, or added `#[test]` lines in its diff) *or*
-   include a justification line anywhere in the body:
-   ```
-   no-e2e: <reason, e.g. 'pure refactor, covered by existing smoke tests'>
-   ```
-3. **Ignored suites stay wired** — every `#[ignore]`-gated suite under
-   `crates/*/tests/` must be invoked by name in a `scripts/ci/jobs/*.sh` that
-   a workflow itself invokes. A new harness lands with its wiring in the same PR.
-4. **Release impact is explicit** — every PR declares `release-impact: note`
-   or `release-impact: none - <reason>`. A note adds a structured fragment,
-   generated `Unreleased` prose, and a current independent semantic review.
-5. **Platform impact is explicit** — every PR declares `platform-impact`;
-   Windows- or macOS-only scopes require a reason, and cross-platform native
-   behavior requires verification on both supported platforms.
-6. **`CLAUDE.md` stays a stub** — it must import this file (`@AGENTS.md`) and
-   carry no `##` guidance of its own. Add shared rules *here*, not there, so
-   Claude and other agents never drift.
-7. **The workspace version is releasable** — `[workspace.package] version` has
-   a matching non-empty `## X.Y.Z` section in `CHANGELOG.md`.
-8. **Release notes pass both gates** — objective lint, generated output,
-   fragment reviews, and the current version's whole-release review must agree.
-
-The gate re-runs on every push, so fixing the description afterwards works —
-`gh pr edit <N> --body "..."`. `pr_gate.py` itself has no flags; it reads
-`PR_BODY` and `CHANGED_FILES` from the environment only (`--pr-body-file`
-belongs to the `ci-local.sh` / `gate.sh` wrappers, which set them for you).
+The gate also checks ignored suite wiring, the `CLAUDE.md` import, workspace
+version, changelog and independent release-note reviews. See `CONTRIBUTING.md`.
 
 ### CI (build + tests)
 
@@ -296,21 +262,6 @@ belongs to the `ci-local.sh` / `gate.sh` wrappers, which set them for you).
   test additions are enforced by `pr_gate.py`).
 - On-demand LLVM line coverage (`cargo-llvm-cov` + `diff-cover` ≥ 80% on
   non-CLI/GUI crates) is opt-in via `--coverage` or `RPE_FORCE_COVERAGE=1`.
-
-### Minimal PR body template
-
-```markdown
-## Summary
-<what changed and why>
-
-no-e2e: <reason>          ← when no tests were added/changed
-
-## How to verify
-<concrete steps — CLI commands or GUI click-through>
-```
-
-(Plus `release-impact:` and `platform-impact:` lines, per the sections above.)
-
 
 ## Parallel work lanes (git worktrees)
 

@@ -23,11 +23,10 @@ enforces that it is.
 4. Commit using [Conventional Commits](https://www.conventionalcommits.org/)
    (`feat:`, `fix:`, `perf:`, `refactor:`, `docs:`, `test:`, `chore:`). Keep the
    subject to one line.
-5. Open a PR into `main`. Fill in the PR template (see **PR requirements**).
+5. Open a PR into `main`. Descriptions are optional unless claiming a test exception.
 6. CI must be green and the PR approved; merge is **squash**.
 
-Every PR declares `release-impact: note` or `release-impact: none - <reason>`.
-Noted changes add a structured, independently reviewed fragment under
+User-visible changes add a structured, independently reviewed fragment under
 `release-notes/fragments/`; `CHANGELOG.md` `Unreleased` is generated from those
 fragments. Releases are cut from SemVer tags (`vX.Y.Z`) through
 [`docs/RELEASING.md`](docs/RELEASING.md). The current workspace version must
@@ -36,7 +35,7 @@ this because the release workflow uses that section as GitHub Release notes.
 
 **Pre-push gate (install this).** `scripts/ci/bootstrap-tools.sh` points
 `core.hooksPath` at `scripts/hooks`, which installs a `pre-push` hook that runs
-the same PR gate against your branch's live PR body and blocks the push when it
+the same PR gate against your branch diff and blocks the push when it
 fails. This matters most while hosted CI is disabled, because a local run only
 proves the commit it ran against — merging `main` into your branch afterwards
 silently invalidates it, and the push is the last chance to re-check.
@@ -55,9 +54,6 @@ before merge, no force-push or deletion). We always branch → PR → green → 
 
 The **PR gate** check fails your PR unless:
 
-- The **"How to verify / reproduce"** section is filled with concrete steps
-  (CLI commands and/or GUI click-through). This is how features get verified
-  without reading the diff.
 - For each crate with changes under `crates/<name>/src`, tests changed **in
   that same crate** too — _or_ you add a justification line in the PR body:
   `no-e2e: <reason>`.
@@ -65,18 +61,10 @@ The **PR gate** check fails your PR unless:
   some workflow under `.github/workflows/`. Ignored suites only run when a
   workflow asks for them, so **a test harness and its CI wiring ship in the
   same PR** — otherwise the "gate" never gates.
-- Every PR contains exactly one `release-impact` declaration. A `note`
-  declaration adds a structured fragment and a passing independent semantic
-  review; `none` requires a concrete user-observability reason. The gate also
-  checks the generated `Unreleased` section, canonical headings/areas,
+- The release-note compiler checks the generated `Unreleased` section, canonical headings/areas,
   one-sentence and 28-word limits, implementation and platform vocabulary,
   planned-work language, duplicates, and content-addressed review freshness.
   See [`docs/RELEASE_NOTES.md`](docs/RELEASE_NOTES.md).
-- Every PR declares its platform impact. Windows- or macOS-only work requires
-  a reason; cross-platform filesystem, deletion, launch, viewer, shortcut,
-  installer, and storage behavior needs explicit reasoning and verification on
-  both supported platforms rather than assumptions from one development OS.
-  Fragment platform metadata must agree with the claimed product scope.
 - `CLAUDE.md` stays a stub that imports `AGENTS.md` (`@AGENTS.md`) and adds no
   `##` guidance sections of its own. All shared agent guidance lives in
   `AGENTS.md` so Claude and other agents read one source; putting rules back
@@ -181,9 +169,9 @@ runs only on Linux, plus `clippy` on macOS before a release) — run
 
 ```bash
 scripts/ci/bootstrap-tools.sh                         # install pinned local CI tools
-scripts/ci-local.sh --pr-body-file .git/pr-body.md    # full CI parity (ends with a timing table)
-scripts/ci-local.sh --fast --pr-body-file .git/pr-body.md
-scripts/ci-local.sh gate arch fmt --pr-body-file .git/pr-body.md
+scripts/ci-local.sh  # full CI parity (ends with a timing table)
+scripts/ci-local.sh --fast
+scripts/ci-local.sh gate arch fmt
 scripts/ci-local.sh --list
 ```
 

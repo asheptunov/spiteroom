@@ -39,8 +39,8 @@ acceptable for pure internal logic with no observable flow change:
   soft-skipped suites:** CI sets `RPE_REQUIRE_SAMPLES=1`, so a test whose
   fixture is missing fails there rather than silently skipping.
 
-When an E2E genuinely doesn't fit, the PR body must say so: `no-e2e: <reason>`
-(enforced by the PR gate).
+If a crate has source changes without test changes, explain why in the PR
+body with `no-e2e: <reason>`. Otherwise the description is optional.
 
 ## Enforcement (CI gates, required by branch protection)
 
@@ -49,7 +49,6 @@ When an E2E genuinely doesn't fit, the PR body must say so: `no-e2e: <reason>`
   on-demand `cargo-llvm-cov` + `diff-cover` is available via `--coverage` or
   `RPE_FORCE_COVERAGE=1`). Per-crate test additions are enforced by `pr_gate.py`.
 - **PR gate** (`scripts/pr_gate.py`) —
-  - required "How to verify / reproduce" section;
   - source changes in a crate must come with test changes **in that same
     crate** or an explicit `no-e2e: <reason>` (a GUI PR can't satisfy the rule
     with an engine test);
@@ -57,7 +56,7 @@ When an E2E genuinely doesn't fit, the PR body must say so: `no-e2e: <reason>`
     name in some `.github/workflows/*.yml` — ignored suites only run when a
     workflow asks, so a harness without CI wiring is a gate that never gates.
     **Ship the harness and its CI wiring in the same PR.**
-  - every PR declares its release impact; noted changes add a structured
+  - user-visible changes add a structured
     fragment and an independent, content-addressed semantic review;
   - the release-note compiler checks the generated changelog, objective prose
     rules, platform language, planned work, duplicates, and review freshness.
@@ -94,22 +93,26 @@ hosted CI can't (see **Platforms** below). It mirrors the jobs in
 
 ```bash
 scripts/ci/bootstrap-tools.sh                         # install pinned local CI tools
-scripts/ci-local.sh gate arch fmt --base origin/main --pr-body-file .git/pr-body.md   # fast pre-push check (recommended when hosted CI is enabled)
-scripts/ci-local.sh --base origin/main --pr-body-file .git/pr-body.md                 # every job (full CI parity, fail-fast)
-scripts/ci-local.sh --keep-going --base origin/main --pr-body-file .git/pr-body.md    # run all jobs even after a failure
-scripts/ci-local.sh --solo --pr-body-file .git/pr-body.md                             # faster solo run on an idle PC (cap 8)
-scripts/ci-local.sh --coverage --pr-body-file .git/pr-body.md                         # opt-in LLVM coverage + diff-cover (>= 80%)
-scripts/ci-local.sh --fast --pr-body-file .git/pr-body.md
+scripts/ci-local.sh gate arch fmt --base origin/main  # fast pre-push check (recommended when hosted CI is enabled)
+scripts/ci-local.sh --base origin/main  # every job (full CI parity, fail-fast)
+scripts/ci-local.sh --keep-going --base origin/main  # run all jobs even after a failure
+scripts/ci-local.sh --solo  # faster solo run on an idle PC (cap 8)
+scripts/ci-local.sh --coverage  # opt-in LLVM coverage + diff-cover (>= 80%)
+scripts/ci-local.sh --fast
 scripts/ci-local.sh --list
 ```
 
-Copy `.github/pull_request_template.md` to `.git/pr-body.md`, fill it in, and pass that same file to `--pr-body-file` before a PR exists. With a body file but no title, the gate uses the last commit subject; without a body file and without an open PR, the gate is BLOCKED.
+The gate works before a PR exists. For a test exception, pass
+`--pr-body-file PATH` or set `PR_BODY` to the same justification you plan
+to include in the PR. For example, run
+`PR_BODY="no-e2e: covered by existing smoke tests" git push` on the first push.
+Once the PR exists, the gate can read that line from GitHub.
 
-When hosted CI is **ENABLED** (see `docs/ci-status.md`), iterate with targeted `cargo test -p <crate>`, run `scripts/ci-local.sh gate arch fmt --base origin/main --pr-body-file .git/pr-body.md` (plus `parity` for render/color changes, and `lint` for code that only compiles on Windows or macOS) before pushing, and let GitHub Actions run the full suite in parallel. `fmt` is the part of `lint` that compiles nothing; `lint` adds clippy. Full mode (no job args) runs cheap gates first (`gate`, `arch`, `lint`, `deny`, `test`, `parity`, `bench`, `transcripts`), **fails fast** on the first failing job (pass `--keep-going` to run remaining jobs), skips the redundant `quick-test` job because `test` already executes the full workspace test suite, doc tests, and hermetic shell tests, and finishes with a per-job and per-step timing summary table. `ci-local.sh` verifies the RAW fixtures once per run for all selected fixture jobs (`test`, `parity`, `bench`) and skips repeating `cli_trycmd` in `transcripts` when `test` or `quick-test` already passed it in the same invocation. The fast preset is local-only: `gate`, `arch`, `lint`, `deny`, `quick-test`, and `transcripts`. `arch` enforces `arch-budget.toml` (see `docs/architecture-budgets.md`). `quick-test` runs ordinary `cargo test --workspace` without fixture fetching, `RPE_REQUIRE_SAMPLES`, or coverage. The fixture jobs (`test`, `parity`, `bench`) fetch the RAW fixtures via `gh`.
+When hosted CI is **ENABLED** (see `docs/ci-status.md`), iterate with targeted `cargo test -p <crate>`, run `scripts/ci-local.sh gate arch fmt --base origin/main` (plus `parity` for render/color changes, and `lint` for code that only compiles on Windows or macOS) before pushing, and let GitHub Actions run the full suite in parallel. `fmt` is the part of `lint` that compiles nothing; `lint` adds clippy. Full mode (no job args) runs cheap gates first (`gate`, `arch`, `lint`, `deny`, `test`, `parity`, `bench`, `transcripts`), **fails fast** on the first failing job (pass `--keep-going` to run remaining jobs), skips the redundant `quick-test` job because `test` already executes the full workspace test suite, doc tests, and hermetic shell tests, and finishes with a per-job and per-step timing summary table. `ci-local.sh` verifies the RAW fixtures once per run for all selected fixture jobs (`test`, `parity`, `bench`) and skips repeating `cli_trycmd` in `transcripts` when `test` or `quick-test` already passed it in the same invocation. The fast preset is local-only: `gate`, `arch`, `lint`, `deny`, `quick-test`, and `transcripts`. `arch` enforces `arch-budget.toml` (see `docs/architecture-budgets.md`). `quick-test` runs ordinary `cargo test --workspace` without fixture fetching, `RPE_REQUIRE_SAMPLES`, or coverage. The fixture jobs (`test`, `parity`, `bench`) fetch the RAW fixtures via `gh`.
 
 Run `scripts/ci/bootstrap-tools.sh` once to install Rust components plus the exact auxiliary versions in `scripts/ci/tool-versions.env`. Missing or wrong selected prerequisites are reported as BLOCKED with exit 3. By default, `test` runs the full **uninstrumented** workspace test suite via `scripts/ci/run_cov_tests.py --no-coverage` (or plain `cargo test --workspace --no-fail-fast` when `RPE_COV_PARALLEL=0`) with `RPE_REQUIRE_SAMPLES=1`, `RPE_DENOISE_REQUIRE_MODEL=1`, and the parallel shell suites. Pass `--coverage` (or set `RPE_FORCE_COVERAGE=1`) to opt into `cargo-llvm-cov` + `diff-cover` (≥ 80% on non-CLI/GUI crates), or set `RPE_DIFF_COVERAGE_REQUIRED=1` to run coverage only when covered crate `.rs` files changed against `--base`. When coverage runs, `test` writes reports to `${RPE_CI_ARTIFACT_DIR:-$repo_root}` and runs instrumented test binaries via `scripts/ci/run_cov_tests.py` across parallel single-threaded worker processes (eliminating cross-core contention on Rust's atomic coverage counters; set `RPE_COV_PARALLEL=0` to fall back to sequential `cargo llvm-cov --workspace`), while the four hermetic shell test suites run in parallel. It verifies cached SCUNet denoise model hashes before falling back to compiling `install_denoise_model`, and runs `cargo test --workspace --doc` whenever doc-test blocks exist in `crates/*/src` (or `RPE_FORCE_DOCTESTS=1`). `parity` compiles and runs both `parity_samples` and `micro_samples` in a single invocation using the `ci-release` Cargo profile (`opt-level = 3`, `lto = false`, `codegen-units = 16`), and `[profile.bench]` uses the same fast-linking settings while shipped `[profile.release]` binaries keep thin LTO and `codegen-units = 1`.
 
-Shared project commands live in `scripts/ci/jobs/` and common helpers live in `scripts/ci/lib.sh`. `scripts/ci-local.sh` owns job selection, PR metadata resolution, and aggregate summaries; GitHub workflows own runner provisioning, caches, fixture setup, event metadata, summaries, and artifact upload before invoking the same shared job scripts.
+Shared project commands live in `scripts/ci/jobs/` and common helpers live in `scripts/ci/lib.sh`. `scripts/ci-local.sh` owns job selection and aggregate summaries; GitHub workflows own runner provisioning, caches, fixture setup, event metadata, summaries, and artifact upload before invoking the same shared job scripts.
 
 ## Test fixtures
 
