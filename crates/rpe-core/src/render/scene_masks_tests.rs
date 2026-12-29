@@ -35,6 +35,8 @@ fn covered_controls_share_the_global_curve_and_clip_only_after_summing() {
         }
         let mut edit = DevelopSettings::default();
         plain_v2(&mut edit);
+        // In V2.2 a mask is stronger. `scene_balance/tests.rs` covers it.
+        edit.v2_minor = crate::V2Minor::V2_1;
         edit.set_adaptive_tone(true);
         assert_eq!(edit.adaptive_tone_version, Rev::LocalContrastV13);
         let mut old = edit.clone();

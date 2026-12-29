@@ -9,7 +9,7 @@ mod mist;
 mod removal;
 mod scatter;
 pub(super) use cache::Cache;
-use cells::Cells;
+pub(super) use cells::Cells;
 use field::Field;
 use mist::Mist;
 use scatter::Scatter;

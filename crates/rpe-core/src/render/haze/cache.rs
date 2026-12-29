@@ -133,7 +133,7 @@ impl Cache {
         Some(model)
     }
 
-    pub(super) fn cells(
+    pub(in crate::render) fn cells(
         &self,
         raw: &DecodedRaw,
         cancel: Option<&AtomicBool>,

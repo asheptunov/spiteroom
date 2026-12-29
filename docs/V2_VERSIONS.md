@@ -113,7 +113,7 @@ as 2.0, as described at the end of this page.
 
 ## How 2.2 differs from 2.1
 
-2.2 changes four things. Never change what the 2.1 side of each computes.
+2.2 changes five things. Never change what the 2.1 side of each computes.
 
 - Color noise reduction: how different two areas may be in color and still mix.
   `Limit` in `denoise/color_levels/areas.rs` holds both rules and is part of the
@@ -124,6 +124,10 @@ as 2.0, as described at the end of this page.
   and the brightness for reading the look tables (`ToneFit`), the black
   level (`black` or `sensor_black`), and how the points of a creative look are
   joined (`MonotoneSpline` or `NaturalSpline`).
+- Highlights and Shadows: `render/scene_balance.rs` replaces the curve in
+  `scene_tone.rs` and its local guide. `Mapping` in `render/scene_mapping.rs`
+  selects it and also drops the extra roll-off of bright tones. A mask is 1.2
+  times as strong as the global slider.
 - Dehaze: `Kind` in `render/haze.rs` selects `render/haze/scatter.rs` for 2.2.
   Earlier versions use `field.rs`, `mist.rs` and `removal.rs`. The kind is part of
   the cache key.

@@ -187,14 +187,15 @@ fn full_mask_matches_global_tone_color_dehaze_and_grade() {
         a.color_grade.global.hue = 300.;
         global.exposure = a.exposure;
         global.contrast = a.contrast;
-        global.highlights = a.highlights;
-        global.shadows = a.shadows;
+        // Since V2.2 these are 1.2 times as strong in a mask.
+        let tone = if adaptive { 1.2 } else { 1. };
+        global.highlights = a.highlights * tone;
+        global.shadows = a.shadows * tone;
         global.whites = a.whites;
         global.blacks = a.blacks;
         global.saturation = a.saturation;
         global.vibrance = a.vibrance;
-        // Dehaze of V2.2 is 1.2 times as strong in a mask.
-        global.dehaze = a.dehaze * if adaptive { 1.2 } else { 1. };
+        global.dehaze = a.dehaze * tone;
         global.color_grade = a.color_grade;
         local.masks.push(full(a));
         let reference = image(&cpu, &raw, &global);
@@ -470,8 +471,8 @@ fn masked_noise_and_recovery_share_the_global_wide_conversion() {
         ..Default::default()
     });
     for (h, s) in [(0., 0.), (-65., 55.)] {
-        global.highlights = h;
-        global.shadows = s;
+        global.highlights = h * 1.2;
+        global.shadows = s * 1.2;
         mask.adjustments.highlights = h;
         mask.adjustments.shadows = s;
         local.masks = vec![mask.clone()];
@@ -527,8 +528,8 @@ fn a_full_mask_looks_like_the_whole_photo_in_a_new_v2_edit() {
         dehaze: 47.,
         ..Default::default()
     };
-    global.highlights = a.highlights;
-    global.shadows = a.shadows;
+    global.highlights = a.highlights * 1.2;
+    global.shadows = a.shadows * 1.2;
     global.vibrance = a.vibrance;
     global.dehaze = a.dehaze * 1.2;
     local.masks.push(full(a));

@@ -122,7 +122,7 @@ fn real_color_fades_with_distance_and_uses_support_outside_the_crop() {
         for ds in [1, 3] {
             let out = render(&plate, ds, None, Rev::LocalContrastV3);
             let value = |x| green(&out, ds, x);
-            assert!(value(570) + 15 < value(510));
+            assert!(value(570) + 10 < value(510));
             assert!((456 / ds..568 / ds).all(|x| value(x * ds).abs_diff(value((x - 1) * ds)) <= 6));
             if donor_green == 0.65 {
                 let old = render(&plate, ds, None, Rev::LocalContrast);

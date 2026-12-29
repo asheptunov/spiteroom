@@ -16,6 +16,7 @@ SemVer with `vX.Y.Z` Git tags.
 - Develop: On photos switched to V2 in this version, raising Vibrance gives deeper, richer blues and keeps more texture in bright fabric.
 - Develop: On photos switched to V2 in this version, Camera tone with an imported DCP profile gives slightly darker shadows and midtones, and less exaggerated midtone colors.
 - Develop: On photos switched to V2 in this version, negative Dehaze fades backgrounds without turning dark areas gray, and Dehaze in masks is stronger.
+- Develop: On photos switched to V2 in this version, Highlights and Shadows adapt to each photo's brightness, and both are stronger in masks.
 - Performance: In Develop, V2 previews update more often as you drag sliders and show fine detail sooner when you release them.
 - Performance: See fine detail sooner when opening a RAW photo at Fit in Develop after switching it to V2.
 - Performance: Fine detail returns sooner as you pan at 100% in Develop or move back to a previous view.

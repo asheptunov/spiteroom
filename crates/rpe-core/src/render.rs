@@ -96,6 +96,7 @@ mod vibrance_table;
 pub use output::OutputTransform;
 pub use viewport::render_preview_pair;
 pub mod preview_nr;
+mod scene_balance;
 mod scene_mapping;
 pub mod scene_tone;
 pub mod viewport;

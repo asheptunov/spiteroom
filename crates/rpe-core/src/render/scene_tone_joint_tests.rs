@@ -65,6 +65,7 @@ fn new_enable_changes_only_opposing_controls_including_split_mask_edits() {
     });
     let mut saved = DevelopSettings::default();
     plain_v2(&mut saved);
+    saved.v2_minor = crate::V2Minor::V2_1;
     saved.set_adaptive_tone(true);
     saved.adaptive_tone_version = Revision::LocalContrastV3;
     saved.highlights = -100.;
@@ -135,6 +136,7 @@ fn a_backlit_subject_keeps_its_lift_as_file_gain_uses_up_the_headroom() {
     let cpu = CpuRenderer::default();
     let mut edit = DevelopSettings::default();
     plain_v2(&mut edit);
+    edit.v2_minor = crate::V2Minor::V2_1;
     edit.set_adaptive_tone(true);
     assert_eq!(edit.adaptive_tone_version, Revision::LocalContrastV13);
     edit.highlights = -100.;

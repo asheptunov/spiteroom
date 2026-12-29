@@ -233,6 +233,10 @@ global render. V5 and earlier revisions blend each mask’s color difference sep
 Missing or disabled `adaptive_tone` retains the display-domain
 Highlights and Shadows curve.
 
+Since V2.2, `render/scene_balance.rs` computes the gain instead. See
+[how V2.2 differs](../docs/scene-tone.md#how-v22-differs). The reconstruction
+of saturated channels and the summing of masks stay the same.
+
 When both controls brighten or both darken, V7 evaluates the expanding
 ramp at the measured brightness. Only the compressing ramp uses the
 local guide, at the same strength as the isolated adjustment. This

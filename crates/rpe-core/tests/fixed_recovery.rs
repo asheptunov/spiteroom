@@ -227,8 +227,9 @@ fn proportional_mask_edits_match_the_global_controls_in_both_cast_modes() {
                         ..edit.clone()
                     };
                     let global = DevelopSettings {
-                        highlights: h * 0.5,
-                        shadows: s * 0.5,
+                        // A mask is 1.2 times as strong.
+                        highlights: h * 0.6,
+                        shadows: s * 0.6,
                         ..edit.clone()
                     };
                     let expected = cpu.render(&raw, &global, &params).unwrap().image;
@@ -400,7 +401,8 @@ fn repair_is_global_through_mask_feathers_and_cancelling_adjustments() {
             assert!(fixed.set_fixed_recovery(true));
             let base = render(&fixed);
             assert!(base != original);
-            fixed.highlights = -60.;
+            // A mask is 1.2 times as strong.
+            fixed.highlights = -72.;
             let full = render(&fixed);
             fixed.highlights = 0.;
             fixed.masks.push(mask.clone());

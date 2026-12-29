@@ -48,6 +48,8 @@ fn stripes(cfa: &str, columns: usize, pitch: usize, transpose: bool, phase: isiz
 fn adaptive() -> DevelopSettings {
     let mut s = DevelopSettings::default();
     assert!(plain_v2(&mut s));
+    // V2.2 has its own model, tested in `scene_balance/tests.rs`.
+    s.v2_minor = rpe_core::V2Minor::V2_1;
     s.set_profile(Profile::Linear);
     s.set_adaptive_tone(true);
     assert_eq!(s.adaptive_tone_version, Rev::LocalContrastV13);

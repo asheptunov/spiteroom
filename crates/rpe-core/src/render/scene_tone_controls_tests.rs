@@ -71,6 +71,7 @@ fn raising_shadows_leaves_bright_tiles_alone_with_positive_highlights() {
     let cpu = CpuRenderer::default();
     let mut edit = DevelopSettings::default();
     plain_v2(&mut edit);
+    edit.v2_minor = crate::V2Minor::V2_1;
     edit.set_adaptive_tone(true);
     edit.sharpen.amount = 0.;
     edit.color_nr = 0.;
