@@ -42,6 +42,36 @@ fn a_thin_bright_twig_does_not_set_the_haze_color() {
 }
 
 #[test]
+fn a_broad_hazy_patch_outweighs_narrow_sunlit_stripes() {
+    let (width, height) = SIZE;
+    let sky = [0.42, 0.48, 0.56];
+    let mut scene = vec![[0.04; 3]; width * height];
+    for (y, row) in scene.chunks_exact_mut(width).enumerate() {
+        // A four-cell glint survives a 3×3 minimum but is too narrow to
+        // represent a hazy sky.
+        row[20..24].fill([1.2; 3]);
+        if (20..40).contains(&y) {
+            row[50..70].fill(sky);
+        }
+    }
+    let found = fit(&scene, 1.).color;
+    for (actual, expected) in found.into_iter().zip(sky) {
+        assert!((actual - expected).abs() < 1e-5, "{found:?}");
+    }
+}
+
+#[test]
+fn tied_scores_do_not_favor_the_last_scanline() {
+    let (width, height) = SIZE;
+    let mut scene = vec![[0.25; 3]; width * height];
+    scene[..width].fill([1.4; 3]);
+    let top = fit(&scene, 1.).color;
+    scene.reverse();
+    assert_eq!(top, fit(&scene, 1.).color);
+    assert!((top[0] - 0.25).abs() < 0.03, "{top:?}");
+}
+
+#[test]
 fn adding_haze_keeps_near_blacks_dark_and_fades_distance_to_the_haze_color() {
     let scatter = fit(&cells(), 1.);
     let ground = scatter.apply([0.2, 0.97], [0.01; 3], -100.);
