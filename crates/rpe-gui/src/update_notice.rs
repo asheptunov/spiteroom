@@ -26,6 +26,16 @@ pub fn accent(visuals: &egui::Visuals) -> egui::Color32 {
     }
 }
 
+/// Elevated translucent surface fill for the New UI Settings update card so it
+/// separates cleanly from the frosted Settings backdrop in both themes.
+pub fn callout_fill(visuals: &egui::Visuals) -> egui::Color32 {
+    if visuals.dark_mode {
+        egui::Color32::from_rgba_unmultiplied(46, 46, 50, 224)
+    } else {
+        egui::Color32::from_rgba_unmultiplied(248, 248, 250, 224)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -62,6 +72,13 @@ mod tests {
             assert!(
                 ratio >= 4.5,
                 "accent contrast {ratio:.2} is too low (dark_mode = {})",
+                visuals.dark_mode
+            );
+            let card = callout_fill(&visuals);
+            let card_ratio = contrast(accent(&visuals), card);
+            assert!(
+                card_ratio >= 4.5,
+                "callout accent contrast {card_ratio:.2} is too low (dark_mode = {})",
                 visuals.dark_mode
             );
         }
