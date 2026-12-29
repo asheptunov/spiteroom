@@ -69,6 +69,7 @@ pub(crate) fn page(ctx: &egui::Context, title: &str, body: impl FnOnce(&mut Ui))
 pub(super) fn sections(ui: &mut Ui, tab: &mut SettingsTab) -> Ui {
     let rows = [
         (SettingsTab::Interface, "Interface"),
+        (SettingsTab::Performance, "Performance"),
         (SettingsTab::Catalog, "Catalog"),
         (SettingsTab::Keybindings, "Keyboard"),
         (SettingsTab::Updates, "Updates"),

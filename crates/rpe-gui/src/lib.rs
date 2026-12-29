@@ -256,10 +256,11 @@ pub fn run() -> eframe::Result<()> {
             RpeAppState::Open(app) => ui_preview_choice::preferred(app),
             RpeAppState::Recovery(_) => ui_preview_choice::startup(&settings::Settings::load()),
         };
+    let graphics = graphics::Startup::new();
     let options = eframe::NativeOptions {
         // See `platform::renderer` for the cross-platform backend rationale.
         renderer: platform::renderer(gallery),
-        wgpu_options: graphics::options(),
+        wgpu_options: graphics.options(),
         viewport: egui::ViewportBuilder::default()
             .with_inner_size([1280.0, 820.0])
             .with_min_inner_size(MIN_WINDOW)
@@ -271,6 +272,8 @@ pub fn run() -> eframe::Result<()> {
     graphics::loss::run(options, move |cc| {
         configure_egui(&cc.egui_ctx);
         v2::enable(&cc.egui_ctx, gallery);
+        graphics.install(cc);
+        crate::develop_preview::install_gpu(cc);
         if gallery && matches!(&state, RpeAppState::Recovery(_)) {
             settings::appearance::restore_startup(
                 &cc.egui_ctx,

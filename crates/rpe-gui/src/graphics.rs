@@ -7,38 +7,14 @@
 
 #[path = "graphics_loss.rs"]
 pub(crate) mod loss;
+#[path = "graphics_previews.rs"]
+mod previews;
+#[cfg(test)]
+pub(crate) use previews::enable_for_test;
+pub(crate) use previews::Edit;
+pub(crate) use previews::{preview_enabled, report_preview, PreviewStatus, Startup};
 
-use eframe::egui_wgpu::{WgpuConfiguration, WgpuSetup};
-use eframe::wgpu::{Adapter, Backend, DeviceType, PowerPreference, Surface};
-
-pub(crate) fn options() -> WgpuConfiguration {
-    let mut options = WgpuConfiguration::default();
-    if cfg!(target_os = "windows") {
-        if let WgpuSetup::CreateNew(setup) = &mut options.wgpu_setup {
-            let power = setup.power_preference;
-            setup.native_adapter_selector = Some(std::sync::Arc::new(move |adapters, surface| {
-                select(adapters, surface, power)
-            }));
-        }
-    }
-    options
-}
-
-fn select(
-    adapters: &[Adapter],
-    surface: Option<&Surface<'_>>,
-    power: PowerPreference,
-) -> Result<Adapter, String> {
-    adapters
-        .iter()
-        .filter(|a| surface.is_none_or(|s| a.is_surface_supported(s)))
-        .min_by_key(|a| {
-            let info = a.get_info();
-            rank(info.device_type, info.backend, power)
-        })
-        .cloned()
-        .ok_or_else(|| "no graphics adapter can draw to this window".into())
-}
+use eframe::wgpu::{Backend, DeviceType, PowerPreference};
 
 /// Lowest wins. The kind of GPU matters more than the API, so a software
 /// Direct3D 12 adapter never beats a real GPU that only has Vulkan.

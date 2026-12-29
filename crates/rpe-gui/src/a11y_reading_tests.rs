@@ -147,6 +147,7 @@ fn settings_and_export_fit_the_smallest_window() {
     for preview in UIS {
         for tab in [
             SettingsTab::Interface,
+            SettingsTab::Performance,
             SettingsTab::Catalog,
             SettingsTab::Keybindings,
             SettingsTab::Updates,

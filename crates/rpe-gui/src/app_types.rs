@@ -242,6 +242,7 @@ impl ManageTagsOverlay {
 #[derive(Clone)]
 pub struct SettingsOverlay {
     pub(crate) tab: SettingsTab,
+    pub(crate) performance: Option<crate::graphics::Edit>,
     pub(crate) rows: Vec<KeybindingEdit>,
     /// Editable copy of `Settings::auto_check_updates`, applied on Apply/Done
     /// the same way keybinding edits are.
@@ -271,6 +272,7 @@ pub(crate) enum SettingsTab {
     Keybindings,
     Updates,
     Support,
+    Performance,
 }
 
 #[derive(Clone)]
@@ -294,6 +296,7 @@ impl SettingsOverlay {
     pub(crate) fn from_state(keymap: &Keymap, settings: &Settings) -> Self {
         Self {
             tab: SettingsTab::default(),
+            performance: None,
             rows: keymap
                 .entries()
                 .into_iter()
@@ -325,6 +328,10 @@ impl SettingsOverlay {
 
     pub(crate) fn is_dirty(&self) -> bool {
         self.rows.iter().any(|row| row.chord != row.saved_chord)
+            || self
+                .performance
+                .as_ref()
+                .is_some_and(crate::graphics::Edit::dirty)
             || self.auto_check_updates != self.saved_auto_check_updates
             || self.clip_overlay_flash != self.saved_clip_overlay_flash
             || self.scroll_reverse != self.saved_scroll_reverse
