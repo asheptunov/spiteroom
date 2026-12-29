@@ -198,6 +198,54 @@ Bayer and X-Trans samples. These checks exercise the slider without
 requiring independent Lightroom exports of those photos. Keep the
 existing absolute Lightroom parity gate as a separate check.
 
+## Compare every slider with Lightroom
+
+Two scripts measure how closely the V2 sliders follow Lightroom, on private photos (#704). Both use the
+case list in `scripts/lightroom_cases.py`: about 240 cases such as `shadows+100`, `mask-background-dehaze-50`
+or `combo-recovery`. They need Python 3.11+, and scoring also needs numpy, Pillow and scipy.
+
+First list your photos in `PATH_TO_SET/photos.toml`. Each photo needs a full-size Lightroom export at default
+settings in `Exports/default/ID.jpg`, because the scripts read the photo's settings from it:
+
+```toml
+[photos.SR001]
+profile = "Camera Model Adobe Standard.dcp"  # for our render, from Adobe's camera profile folder
+groups = ["mixed", "color", "noise"]         # "mixed": varied light, "color": strong colors, "noise": fine detail
+raw = "elsewhere/photo.ARW"                  # optional, if the file isn't RAW/SR001.*
+settings_from = "SR002"                      # optional, if there is no export. Same camera and defaults.
+```
+
+Every photo is used for the general cases. Mask cases use only `mixed`, color features `color`, and noise and
+sharpening `noise`.
+
+**1. Make the references.** Photoshop's Camera Raw renders each case into `References/CASE/ID.jpg`, so nothing has
+to be exported by hand. A full set of 30 photos takes about 50 GB. Existing files are skipped, so you can stop and
+continue. The macOS path of this script hasn't been run yet.
+
+```sh
+python scripts/render_lightroom_cases.py PATH_TO_SET --case "shadows.*"
+```
+
+**2. Render and score ours.** The camera profiles and Adobe Color come from the folder where Adobe apps install
+them. Without an Adobe app, put them in one folder and pass `--profiles`.
+
+```sh
+cargo build --release -p rpe-cli
+python scripts/score_lightroom_cases.py render PATH_TO_SET RENDERS --rpe target/release/rpe --case "shadows.*"
+python scripts/score_lightroom_cases.py score PATH_TO_SET RENDERS
+```
+
+`slider-error` is the average difference between how much a slider changes the photo in our render and in
+Lightroom's, in CIELAB units (CIE76). Lower is better, and 0 is a match. It compares averages over blocks of
+40 x 40 pixels, so it can't judge noise or fine detail. Use full-size crops for those. The table has no filenames
+and can be posted. With `--per-photo` it lists the photo IDs, so keep that private.
+
+`render` skips features we don't have, and also white balance and color grading: nobody has checked yet that their
+numbers mean the same in both apps.
+
+Use new RENDERS folders for each version of the app, because existing renders are kept. Run the tests with
+`python scripts/test_lightroom_cases.py`.
+
 ## Score open review asks
 
 The owner's repeated points are tracked in #715. The private directory also holds `lr-tracker.toml`,
