@@ -718,3 +718,70 @@ fn a_full_queue_keeps_the_last_accepted_color_and_native_refinement_live() {
     assert!(!preview.is_rendering());
     assert_eq!(preview.rgba_for(1, 1, path).unwrap().2[0], 40);
 }
+
+#[test]
+fn pan_matches_independent_windows_after_diagonal_motion_and_edit() {
+    let (raw, scale) = match std::env::var_os("RPE_PREVIEW_PROBE_RAW") {
+        Some(path) => (
+            Arc::new(rpe_core::decode(std::path::Path::new(&path)).unwrap()),
+            1,
+        ),
+        None => {
+            let mut raw = caches(640, true).decoded.unwrap().2;
+            let r = Arc::get_mut(&mut raw).unwrap();
+            r.height = 448;
+            r.metadata.height = 448;
+            r.samples = (0..r.width * r.height)
+                .map(|i| 1800 + ((i * 37) % 900) as u16)
+                .collect();
+            (raw, 8)
+        }
+    };
+    let mut req = request(DevelopSettings::default());
+    req.settings.upgrade_process();
+    let renderer = CpuRenderer::default();
+    let mut cache = Cache {
+        base: Some(1),
+        ..Default::default()
+    };
+    req.reuse_base = Some(1);
+    for (n, (x, y, width, height)) in [
+        (640, 535, 3616, 2194),
+        (1040, 695, 3616, 2194),
+        (640, 535, 3616, 2194),
+        (1408, 895, 3488, 2194),
+        (1276, 829, 3616, 2194),
+        (1144, 763, 3616, 2194),
+        (880, 631, 3616, 2194),
+        (880, 631, 3616, 2194),
+        (1040, 695, 3616, 2194),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let w = (x / scale, y / scale, width / scale, height / scale);
+        if n == 7 {
+            req.settings.exposure = 1.5;
+            req.reuse_base = None;
+            cache.base = Some(8);
+        }
+        if n == 8 {
+            req.reuse_base = Some(8);
+        }
+        req.window = Some(w);
+        let t = target(&req, &raw, 1, 5).unwrap();
+        let Frame::Patch(actual, _, _, _) =
+            cache.refine(&renderer, &raw, &req, t).unwrap().unwrap()
+        else {
+            panic!()
+        };
+        let Frame::Patch(expected, _, _, _) = Cache::default()
+            .render(&renderer, &raw, &req, t)
+            .unwrap()
+            .unwrap()
+        else {
+            panic!()
+        };
+        assert!(actual == expected, "pan {n} differs");
+    }
+}

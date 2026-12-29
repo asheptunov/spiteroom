@@ -18,6 +18,7 @@ SemVer with `vX.Y.Z` Git tags.
 - Develop: On photos switched to V2 in this version, negative Dehaze fades backgrounds without turning dark areas gray, and Dehaze in masks is stronger.
 - Performance: In Develop, V2 previews update more often as you drag sliders and show fine detail sooner when you release them.
 - Performance: See fine detail sooner when opening a RAW photo at Fit in Develop after switching it to V2.
+- Performance: Fine detail returns sooner as you pan at 100% in Develop or move back to a previous view.
 
 ### Fixed
 

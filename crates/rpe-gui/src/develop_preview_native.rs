@@ -180,6 +180,7 @@ fn overscan(
 
 #[derive(Default)]
 pub(super) struct Cache {
+    recent: pan::Recent,
     head: viewport::NativeHeadCache,
     pub(super) base: Option<u64>,
     // Regrouped pixels can round differently from a direct sensor reduction.
@@ -397,3 +398,6 @@ mod tests;
 #[cfg(test)]
 #[path = "develop_preview_drag_tests.rs"]
 mod drag_tests;
+
+#[path = "develop_preview_pan.rs"]
+mod pan;
