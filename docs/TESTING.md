@@ -106,7 +106,8 @@ The gate works before a PR exists. For a test exception, pass
 `--pr-body-file PATH` or set `PR_BODY` to the same justification you plan
 to include in the PR. For example, run
 `PR_BODY="no-e2e: covered by existing smoke tests" git push` on the first push.
-Once the PR exists, the gate can read that line from GitHub.
+The pre-push hook inherits that variable. It does not update GitHub. Include
+the same line in the GitHub PR description for hosted CI and later pushes.
 
 When hosted CI is **ENABLED** (see `docs/ci-status.md`), iterate with targeted `cargo test -p <crate>`, run `scripts/ci-local.sh gate arch fmt --base origin/main` (plus `parity` for render/color changes, and `lint` for code that only compiles on Windows or macOS) before pushing, and let GitHub Actions run the full suite in parallel. `fmt` is the part of `lint` that compiles nothing; `lint` adds clippy. Full mode (no job args) runs cheap gates first (`gate`, `arch`, `lint`, `deny`, `test`, `parity`, `bench`, `transcripts`), **fails fast** on the first failing job (pass `--keep-going` to run remaining jobs), skips the redundant `quick-test` job because `test` already executes the full workspace test suite, doc tests, and hermetic shell tests, and finishes with a per-job and per-step timing summary table. `ci-local.sh` verifies the RAW fixtures once per run for all selected fixture jobs (`test`, `parity`, `bench`) and skips repeating `cli_trycmd` in `transcripts` when `test` or `quick-test` already passed it in the same invocation. The fast preset is local-only: `gate`, `arch`, `lint`, `deny`, `quick-test`, and `transcripts`. `arch` enforces `arch-budget.toml` (see `docs/architecture-budgets.md`). `quick-test` runs ordinary `cargo test --workspace` without fixture fetching, `RPE_REQUIRE_SAMPLES`, or coverage. The fixture jobs (`test`, `parity`, `bench`) fetch the RAW fixtures via `gh`.
 

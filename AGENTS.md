@@ -143,7 +143,8 @@ to `crates/<crate>/tests/` when only the public API is needed.
 
 ## Release notes
 
-A user-visible change adds `release-notes/fragments/<PR>.json` — **keyed by its own PR
+If a photographer can observe a change in the installed app, installer or updater,
+add `release-notes/fragments/<PR>.json` — **keyed by its own PR
 number, not the shared issue number**, or same-issue lanes collide on one
 filename and a rebase silently keeps just one (that is how PR #265's note was
 lost). Never edit the `CHANGELOG.md` `Unreleased` prose directly; regenerate it in
@@ -247,7 +248,7 @@ run that will never exist is the exact waste this rule prevents.
 
 ### PR gate
 
-PR descriptions are optional. Change tests in each crate where Rust source
+Only a test exception requires a GitHub PR description. Change tests in each crate where Rust source
 changes. If tests genuinely do not apply, explain why on a `no-e2e: <reason>`
 line in the PR body. Before opening the PR, supply the same line via
 `PR_BODY` or `--pr-body-file` for local checks.
