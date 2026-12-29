@@ -414,12 +414,11 @@ fn update_toast_ui_renders_for_an_undismissed_available_outcome() {
     );
     harness.run();
 
-    // The notice headlines the fact, names the version on its own line, and
-    // carries the same primary action as the Updates tab, so an update never
-    // requires a detour through Settings.
-    assert!(harness.query_by_label("Update available").is_some());
+    // The notice headlines the version on one line and carries the same
+    // primary action as the Updates tab, so an update never requires a detour
+    // through Settings.
     assert!(harness
-        .query_by_label(&format!("{} v999.0.0", branding::APP_NAME))
+        .query_by_label("Update available: v999.0.0")
         .is_some());
     assert!(harness.query_by_label("Install update").is_some());
     assert!(harness.query_by_label("View release page").is_some());
@@ -454,7 +453,7 @@ fn update_toast_ui_stays_hidden_once_that_version_is_dismissed() {
     harness.run();
 
     assert!(harness
-        .query_by_label(&format!("{} v999.0.0", branding::APP_NAME))
+        .query_by_label("Update available: v999.0.0")
         .is_none());
 }
 
@@ -482,7 +481,7 @@ fn update_toast_ui_notifies_again_for_a_newer_version_than_the_dismissed_one() {
     harness.run();
 
     assert!(harness
-        .query_by_label(&format!("{} v999.1.0", branding::APP_NAME))
+        .query_by_label("Update available: v999.1.0")
         .is_some());
 }
 
@@ -521,7 +520,7 @@ fn update_toast_ui_stays_up_while_an_install_is_in_flight() {
     harness.run_steps(2);
 
     assert!(harness
-        .query_by_label(&format!("{} v999.0.0", branding::APP_NAME))
+        .query_by_label("Update available: v999.0.0")
         .is_some());
 }
 
@@ -563,7 +562,7 @@ fn a_manual_check_raises_the_toast_and_not_only_the_status_bar() {
     );
     harness.run();
     assert!(harness
-        .query_by_label(&format!("{} v999.0.0", branding::APP_NAME))
+        .query_by_label("Update available: v999.0.0")
         .is_some());
     assert!(harness.query_by_label("Install update").is_some());
 }
@@ -631,7 +630,7 @@ fn update_toast_ui_stands_down_while_the_updates_tab_is_open() {
     harness.run();
 
     assert!(harness
-        .query_by_label(&format!("{} v999.0.0", branding::APP_NAME))
+        .query_by_label("Update available: v999.0.0")
         .is_none());
 
     // A different tab does not suppress it — only the tab that renders the
@@ -639,7 +638,7 @@ fn update_toast_ui_stands_down_while_the_updates_tab_is_open() {
     harness.state_mut().overlays.settings.as_mut().unwrap().tab = SettingsTab::Keybindings;
     harness.run();
     assert!(harness
-        .query_by_label(&format!("{} v999.0.0", branding::APP_NAME))
+        .query_by_label("Update available: v999.0.0")
         .is_some());
 }
 
