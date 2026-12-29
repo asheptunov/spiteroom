@@ -12,6 +12,10 @@ mod drop;
 pub(crate) use drop::drop_files;
 #[path = "ui_import_gallery.rs"]
 mod gallery;
+#[path = "ui_import_groups.rs"]
+pub(crate) mod groups;
+#[path = "ui_organization.rs"]
+mod organization;
 #[path = "ui_import_selection.rs"]
 mod selection;
 #[path = "ui_import_tiles.rs"]
@@ -35,6 +39,7 @@ impl RpeApp {
             }
             return;
         }
+        let catalog = &self.session.catalog;
         let thumbs = &mut self.thumbs;
         let import_busy = self.import_flow.importer.is_busy();
         let renaming = self.overlays.rename.is_busy();
@@ -83,8 +88,9 @@ impl RpeApp {
                 ui.separator();
 
                 // --- file handling (Add vs Copy) ---
-                ui.strong("File handling");
-                crate::v2::dropdown("import_handling")
+                if !organization::show(ui, ov, catalog) {
+                    ui.strong("File handling");
+                    crate::v2::dropdown("import_handling")
                             .selected_text(if ov.copy {
                                 "copy to a folder"
                             } else {
@@ -98,24 +104,25 @@ impl RpeApp {
                             .on_hover_text(
                                 "Choose Add to keep photos in place or Copy to import copies from a new folder.",
                             );
-                if ov.copy {
-                    ui.horizontal_wrapped(|ui| {
-                        if ui.button("Destination…").clicked() {
-                            if let Some(dir) = platform::pick_folder() {
-                                ov.copy_dest = dir.display().to_string();
+                    if ov.copy {
+                        ui.horizontal_wrapped(|ui| {
+                            if ui.button("Destination…").clicked() {
+                                if let Some(dir) = platform::pick_folder() {
+                                    ov.copy_dest = dir.display().to_string();
+                                }
                             }
-                        }
-                    });
-                    ui.add(
-                        crate::v2::field(ui, &mut ov.copy_dest)
-                            .hint_text("copy destination folder"),
-                    );
-                    crate::v2::import_check(ui, &mut ov.dated, "Dated subfolders").on_hover_text(
-                        "Organize copies by capture date in YYYY/YYYY-MM-DD folders",
-                    );
+                        });
+                        ui.add(
+                            crate::v2::field(ui, &mut ov.copy_dest)
+                                .hint_text("copy destination folder"),
+                        );
+                        crate::v2::import_check(ui, &mut ov.dated, "Dated subfolders")
+                            .on_hover_text(
+                                "Organize copies by capture date in YYYY/YYYY-MM-DD folders",
+                            );
+                    }
+                    ui.separator();
                 }
-                ui.separator();
-
                 if ov.extract_frames {
                     ui.small("Separate DNGs need extra space in addition to the original bursts.");
                 }
@@ -153,11 +160,15 @@ impl RpeApp {
                 ui.separator();
 
                 ui.horizontal_wrapped(|ui| {
-                    let needs_dest = ov.copy && ov.copy_dest.trim().is_empty();
+                    let needs_dest = ov.needs_destination();
                     if ui
                         .add_enabled(
                             selected > 0 && !import_busy && !renaming && !needs_dest,
-                            egui::Button::new("Import"),
+                            if ov.move_files {
+                                crate::v2::destructive_button(ui, "Import and move originals")
+                            } else {
+                                egui::Button::new("Import")
+                            },
                         )
                         .on_hover_text(if import_busy {
                             "An import is already running"
@@ -205,7 +216,9 @@ impl RpeApp {
                 egui::Panel::right("import_options")
                     .resizable(false)
                     .default_size(230.)
-                    .show_inside(ui, |ui| options(ui, ov));
+                    .show_inside(ui, |ui| {
+                        egui::ScrollArea::vertical().show(ui, |ui| options(ui, ov));
+                    });
                 egui::CentralPanel::default().show_inside(ui, |ui| grid(ui, ov));
             }
         };

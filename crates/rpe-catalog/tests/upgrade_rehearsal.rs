@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 
 use rpe_catalog::{
     collections, compatibility, list_backups, management, restore_backup, BackupReason, Catalog,
-    CatalogError, MAX_READABLE_SCHEMA, SCHEMA_VERSION,
+    CatalogError, SCHEMA_VERSION,
 };
 use rpe_core::{ProcessVersion, V2Minor};
 use rusqlite::{types::Value, Connection, OpenFlags};
@@ -279,7 +279,7 @@ fn only_a_v2_2_save_moves_format_9_to_10() {
     let mut edit = catalog.get(1).unwrap().unwrap().develop;
     edit.v2_minor = V2Minor::V2_2;
     catalog.update_develop(1, &edit).unwrap();
-    assert_eq!(version(&path), MAX_READABLE_SCHEMA);
+    assert_eq!(version(&path), 10);
     assert!(!compatibility::needs_process_upgrade(&catalog).unwrap());
     let backup = list_backups(&path).unwrap().remove(0);
     assert_eq!(backup.reason, BackupReason::PreMigration);
@@ -290,8 +290,8 @@ fn only_a_v2_2_save_moves_format_9_to_10() {
     v2_edit(&catalog).unwrap();
     drop(catalog);
     drop(Catalog::open(&path).unwrap());
-    assert_eq!(version(&path), MAX_READABLE_SCHEMA);
-    assert_eq!(requirement().0, MAX_READABLE_SCHEMA);
+    assert_eq!(version(&path), 10);
+    assert_eq!(requirement().0, 10);
 }
 
 fn files(dir: &Path) -> BTreeMap<PathBuf, Vec<u8>> {

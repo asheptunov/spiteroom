@@ -42,6 +42,9 @@ pub(super) fn burst(ui: &mut Ui, ov: &mut ImportOverlay) {
         .selected_text(label)
         .show_ui(ui, |ui| {
             for (policy, extract, title, help) in choices {
+                if ov.organization.managed && extract {
+                    continue;
+                }
                 ui.selectable_value(&mut choice, (policy, extract), title)
                     .on_hover_text(help);
             }
@@ -60,7 +63,7 @@ struct Actions {
 #[path = "ui_import_folders.rs"]
 mod tree;
 
-fn folders(ui: &mut Ui, ov: &mut ImportOverlay, a: &mut Actions) {
+fn folders(ui: &mut Ui, ov: &mut ImportOverlay, a: &mut Actions, catalog: &Catalog) {
     v2::section(ui, "Source", true, |ui| {
         let (browse, response) = tree::path_row(ui, &mut ov.dir, "Source folder");
         a.pick = browse;
@@ -68,6 +71,7 @@ fn folders(ui: &mut Ui, ov: &mut ImportOverlay, a: &mut Actions) {
             drop::reset(ui.ctx());
             ov.scanned = false;
             ov.rows.clear();
+            ov.gallery.reset_source();
             ov.error = None;
         }
         a.scan |= response.lost_focus() && !ov.scanned && !ov.dir.trim().is_empty();
@@ -75,40 +79,56 @@ fn folders(ui: &mut Ui, ov: &mut ImportOverlay, a: &mut Actions) {
             && (ov.scanned || !ov.dir.is_empty());
         tree::source(ui, ov, false);
     });
-    v2::section(ui, "Destination", true, |ui| {
-        ui.horizontal(|ui| {
-            ui.label("File handling");
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                v2::dropdown("file handling")
-                    .selected_text(if ov.copy {
-                        "Copy to a folder"
-                    } else {
-                        "Add in place"
-                    })
-                    .show_ui(ui, |ui| {
-                        ui.selectable_value(&mut ov.copy, false, "Add in place")
-                            .on_hover_text("Use the current folder.");
-                        ui.selectable_value(&mut ov.copy, true, "Copy to a folder")
-                            .on_hover_text("Keep the original files and import copies.");
-                    });
-            });
-        });
-
-        if !ov.copy {
-            tree::source(ui, ov, true);
-            return;
-        }
-        if tree::path_row(ui, &mut ov.copy_dest, "Destination folder").0 {
-            if let Some(dir) = platform::pick_folder() {
-                ov.copy_dest = dir.display().to_string();
+    let mut save = false;
+    let enabled = organization::can_save(ov);
+    v2::section_action(
+        ui,
+        "Destination",
+        true,
+        |ui| {
+            save = organization::save_button(ui, enabled);
+        },
+        |ui| {
+            if organization::show(ui, ov, catalog) {
+                return;
             }
-        }
-        v2::toggle(ui, &mut ov.dated, "Dated subfolders");
-        tree::destination(ui, ov);
-    });
+            ui.horizontal(|ui| {
+                ui.label("File handling");
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    v2::dropdown("file handling")
+                        .selected_text(if ov.copy {
+                            "Copy to a folder"
+                        } else {
+                            "Add in place"
+                        })
+                        .show_ui(ui, |ui| {
+                            ui.selectable_value(&mut ov.copy, false, "Add in place")
+                                .on_hover_text("Use the current folder.");
+                            ui.selectable_value(&mut ov.copy, true, "Copy to a folder")
+                                .on_hover_text("Keep the original files and import copies.");
+                        });
+                });
+            });
+
+            if !ov.copy {
+                tree::source(ui, ov, true);
+                return;
+            }
+            if tree::path_row(ui, &mut ov.copy_dest, "Destination folder").0 {
+                if let Some(dir) = platform::pick_folder() {
+                    ov.copy_dest = dir.display().to_string();
+                }
+            }
+            v2::toggle(ui, &mut ov.dated, "Dated subfolders");
+            tree::destination(ui, ov);
+        },
+    );
+    if save {
+        organization::save(ov, catalog);
+    }
 }
 #[path = "ui_import_plan.rs"]
-pub(super) mod plan;
+pub(crate) mod plan;
 fn options(ui: &mut Ui, ov: &mut ImportOverlay) {
     v2::section(ui, "Frames", true, |ui| {
         ui.horizontal(|ui| {
@@ -139,13 +159,20 @@ fn summary(ui: &mut Ui, ov: &ImportOverlay) -> usize {
     selected
 }
 
-fn panel(ui: &mut Ui, side: Side, ov: &mut ImportOverlay, a: &mut Actions, wait: Option<&str>) {
+fn panel(
+    ui: &mut Ui,
+    side: Side,
+    ov: &mut ImportOverlay,
+    a: &mut Actions,
+    wait: Option<&str>,
+    catalog: &Catalog,
+) {
     match side {
-        Side::Left => folders(ui, ov, a),
+        Side::Left => folders(ui, ov, a, catalog),
         Side::Right => options(ui, ov),
         Side::Top => {
+            groups::controls(ui, ov);
             crate::v2_library::grid_keys::slider(ui, true);
-            summary(ui, ov);
             ui.horizontal_wrapped(|ui| {
                 for (label, value) in [("Check all", true), ("Uncheck all", false)] {
                     if ui.button(label).clicked() {
@@ -155,11 +182,24 @@ fn panel(ui: &mut Ui, side: Side, ov: &mut ImportOverlay, a: &mut Actions, wait:
                     }
                 }
             });
-            ui.weak("Drag to highlight photos. Click a highlighted checkbox to change the group.");
         }
         Side::Bottom => {
             let count = summary(ui, ov);
-            if ov.copy {
+            if ov.organization.managed {
+                if ov.needs_destination() {
+                    ui.label("Choose a library folder in Folders.");
+                } else {
+                    ui.label(format!(
+                        "{} to {}",
+                        if ov.move_files {
+                            "Move originals and XMP files on this drive"
+                        } else {
+                            "Copy"
+                        },
+                        ov.organization.destination().display()
+                    ));
+                }
+            } else if ov.copy {
                 if ov.copy_dest.trim().is_empty() {
                     ui.label("Choose a destination in Folders first.");
                 } else {
@@ -169,12 +209,21 @@ fn panel(ui: &mut Ui, side: Side, ov: &mut ImportOverlay, a: &mut Actions, wait:
                 ui.label("Add in place");
             }
             let checked = plan::warning(ui, ov);
-            let ready = checked
+            let ready = !ov.gallery.editing()
+                && (!ov.organization.group || ov.gallery.prefs.valid())
+                && checked
                 && count > 0
                 && wait.is_none()
-                && (!ov.copy || !ov.copy_dest.trim().is_empty());
+                && !ov.needs_destination();
             a.import = ui
-                .add_enabled(ready, egui::Button::new("Import checked photos"))
+                .add_enabled(
+                    ready,
+                    if ov.move_files {
+                        v2::destructive_button(ui, "Import and move originals")
+                    } else {
+                        egui::Button::new("Import checked photos")
+                    },
+                )
                 .clicked();
             if let Some(reason) = wait {
                 ui.small(reason);
@@ -234,7 +283,10 @@ pub(super) fn show(app: &mut RpeApp, ctx: &Context) {
                 })
             });
         } else {
-            let cmd = if pending.is_none() && tiles::owns_keys(ctx) {
+            if let Some(message) = ov.gallery.instruction() {
+                grid.label(message);
+            }
+            let cmd = if pending.is_none() && !ov.gallery.editing() && tiles::owns_keys(ctx) {
                 crate::keymap::grid::read(ctx, &app.settings_flow.keymap)
             } else {
                 None
@@ -254,11 +306,14 @@ pub(super) fn show(app: &mut RpeApp, ctx: &Context) {
             false,
             false,
             [false; 4],
-            |side, ui| panel(ui, side, ov, &mut a, wait),
+            |side, ui| panel(ui, side, ov, &mut a, wait, &app.session.catalog),
         );
     });
     let mut leave = false;
     let mut persist = false;
+    if groups::confirm(ctx, &mut ov.gallery) {
+        return;
+    }
     if let Some(mut skip) = pending {
         let n = ov.rows.iter().filter(|(_, b)| *b).count();
         let mut stay = false;
@@ -286,7 +341,7 @@ pub(super) fn show(app: &mut RpeApp, ctx: &Context) {
             }
         });
     } else if back {
-        if esc && tiles::release(ctx) {
+        if esc && (ov.gallery.cancel_edit() || tiles::release(ctx)) {
             ctx.request_repaint();
             return;
         }

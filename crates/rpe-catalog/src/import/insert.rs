@@ -39,6 +39,11 @@ pub fn insert_probed(
         }
     };
     let added = !landed.imported.is_empty();
+    if added {
+        for sidecar in &file.companions {
+            sidecar.keep();
+        }
+    }
     // Identical photos share a copy, which counts for the first one catalogued.
     report.copied += usize::from(file.copied && landed.files_kept > 0);
     report.rolls_extracted += usize::from(file.extracted && added);
@@ -111,7 +116,16 @@ fn insert_frames(
             None => {
                 let mut new = new.clone();
                 new.import_id = import_id;
-                frames.imported.push(insert_asset_in(&tx, catalog, &new)?);
+                let id = insert_asset_in(&tx, catalog, &new)?;
+                if let (Some(manual),Some(_))=(&file.manual,file.group) {
+                    manual.assign(&tx,id,new.captured_at.as_deref(),import_id)?;
+                } else if let Some(minutes)=file.group {
+                    crate::shoots::assign(&tx, id, new.captured_at.as_deref(),minutes)?;
+                }
+                if let Some(dest) = &file.destination {
+                    dest.record(&tx, id, &new.path)?;
+                }
+                frames.imported.push(id);
                 used.extend(written);
             }
         }

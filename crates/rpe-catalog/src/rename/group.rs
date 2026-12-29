@@ -200,6 +200,7 @@ fn apply(catalog: &Catalog, journal: &Journal, observe: &mut Observer<'_>) -> Re
         return Err(Problem::ChangedMeanwhile(name(&files[0].from)).into());
     }
     let mut at: Vec<_> = files.iter().map(|f| Some(f.from.clone())).collect();
+    super::organize::validate(&tx, files, false)?;
     converge(files, &mut at, Side::New, observe)?;
     write_rows(&tx, files, &at)?;
     observe(Step::BeforeCommit)?;

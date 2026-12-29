@@ -322,6 +322,7 @@ pub(crate) fn show(
         let rect = panel::show(
             &ctx,
             panel::Surface {
+                parent: import.then(|| ui.layer_id()),
                 widget: mode.widget(side),
                 outer,
                 anchor,
