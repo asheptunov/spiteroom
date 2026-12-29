@@ -216,6 +216,26 @@ fn slider_drag_settles_on_latest_edit_at_fit_and_native_zoom() {
     assert!(probe.pixels() == reference);
     probe.settle("return_fit", &edit, fit);
     assert!(probe.preview.shown_rgba == fit_reference);
+    if std::env::var_os("RPE_PREVIEW_PROBE_RAW").is_none() {
+        use rpe_core::Renderer;
+        let mut changed = edit.clone();
+        changed.exposure = 0.35;
+        probe.drag("fit_exposure", &changed, fit, |s, v| s.exposure = v / 50.);
+        let raw = caches(6400, true).decoded.unwrap().2;
+        let expected = CpuRenderer::default()
+            .render(
+                &raw,
+                &changed,
+                &RenderParams {
+                    downsample: 4,
+                    region: None,
+                },
+            )
+            .unwrap()
+            .image;
+        assert!(probe.preview.shown_rgba.as_ref().unwrap().2 == expected.rgba);
+        assert!(probe.preview.shown_rgba != fit_reference);
+    }
     drop(probe);
     worker.join().unwrap();
 }

@@ -35,7 +35,7 @@ struct Key {
     wb: [u32; 4],
     calibration: [u32; 3],
     minor: crate::V2Minor,
-    flags: [bool; 12],
+    flags: [bool; 13],
     global: Option<Global>,
 }
 impl Key {
@@ -57,6 +57,7 @@ impl Key {
                 s.signed_luminance,
                 s.smooth_mottling,
                 s.smooth_bayer_shadows,
+                s.balance_xtrans_guide,
                 s.align_xtrans_color,
                 s.match_xtrans_preview,
                 s.protect_color_fringes,

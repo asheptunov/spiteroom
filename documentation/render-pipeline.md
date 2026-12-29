@@ -721,12 +721,20 @@ wheels. Identity grades allocate no pass and leave output bytes unchanged.
 
 Output is then quantized to 8-bit RGBA.
 
-### Resolution (why previews are fast)
-A 50MP full-res develop takes ~1–2s. An interactive preview doesn't need full
-res, so the GUI requests `RenderParams::for_max_dim(raw, max_dim)`, which picks a
-`downsample` factor so the longer side fits `max_dim`. Recover fine detail
-can take longer on a new resolution. Later slider edits reuse that reconstruction.
-The renderer is parallelized across scanlines with `rayon`.
+### Preview resolution
+
+`RenderParams::for_max_dim` chooses a downsampling factor for the requested
+long edge. Recover fine detail still processes the sensor at full resolution
+the first time. The worker keeps that reconstruction for later slider edits.
+For large Fit images and native windows up to 4,194,304 pixels, it can also
+reuse filtered camera RGB until a noise setting changes. Each eligible
+reconstruction retains at most 48 MiB for this result.
+
+During ordinary V2 slider drags with AI denoise off, the worker finishes one
+small preview at a time and picks up the latest edit on the next repaint.
+These temporary previews use standard reconstruction at up to 480 pixels on
+the long edge. Releasing the pointer or pausing for 100 ms requests the exact
+picture. A cached Fit reconstruction can skip the intermediate preview.
 
 ## Where it's exercised
 - `rpe render <id> [--out preview.png] [--max-dim N]` — develop an asset, print
@@ -735,8 +743,8 @@ The renderer is parallelized across scanlines with `rayon`.
 - The GUI Develop pane live-renders through the same `Renderer` on a background
   thread (`develop_preview.rs`): edits to the working `DevelopSettings` are
   rendered at `for_max_dim` resolution off the UI thread, the decoded RAW is
-  cached per asset, rapid slider drags are coalesced (only the newest settings
-  render), and the camera JPEG is shown until the first render lands. The worker
+  cached per asset, rapid slider drags are coalesced (intermediate edits can be
+  skipped), and the camera JPEG is shown until the first render lands. The worker
   also computes a per-channel + luma histogram (`RenderedImage::histogram`) over
   that output, which the pane draws above the sliders — note this is the
   **display-referred** histogram (reflects every edit), distinct from the

@@ -43,7 +43,7 @@ fn native_exposure_reuses_only_the_current_noise_edit_and_undo_is_exact() {
         };
         let first = draw(&s);
         let mut last = retained(&head);
-        for change in 0..7 {
+        for change in 0..8 {
             match change {
                 0 => s.color_nr = 61.,
                 1 => s.color_detail = 25.,
@@ -51,13 +51,14 @@ fn native_exposure_reuses_only_the_current_noise_edit_and_undo_is_exact() {
                 3 => s.luma_nr = 65.,
                 4 => s.luma_detail = 73.,
                 5 => s.luma_contrast = 21.,
+                6 => s.balance_xtrans_guide = !s.balance_xtrans_guide,
                 _ => s = initial.clone(),
             }
             let image = draw(&s);
             let next = retained(&head);
             assert!(!Arc::ptr_eq(&last, &next));
             assert_eq!(Arc::strong_count(&last), 1);
-            if change == 6 {
+            if change == 7 {
                 assert_eq!(image, first);
             }
             s.exposure += 0.1;
