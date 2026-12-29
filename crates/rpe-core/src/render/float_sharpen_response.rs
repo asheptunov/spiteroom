@@ -38,6 +38,32 @@ const DARK_LIMIT: f32 = 0.0345;
 /// shadows don't sink to black.
 const SHADOW: f32 = 0.46;
 
+#[inline]
+fn detail_factors(detail: f32) -> [f32; 2] {
+    // Both equal 1 at the default Detail of 25.
+    let texture = (2.5 + 2.05 * detail) / (2.5 + 2.05 * 0.25);
+    let room = (0.5 + 2. * detail).powi(2);
+    [texture, room]
+}
+
+/// Parameters for the same response on the GPU. The strength curve
+/// follows the eight scalars in the shader's Look structure.
+pub(super) fn parameters(gain: f32, detail: f32) -> impl Iterator<Item = f32> {
+    let [texture, room] = detail_factors(detail);
+    [
+        gain / REFERENCE,
+        texture,
+        room,
+        LIGHT_LIMIT,
+        DARK_LIMIT,
+        SHADOW,
+        LOCAL_LIMIT * LOCAL_LIMIT,
+        COLOR_SHARE,
+    ]
+    .into_iter()
+    .chain(STRENGTH.into_iter().flat_map(|(x, y)| [x, y]))
+}
+
 fn strength(luma: f32) -> f32 {
     let i = STRENGTH
         .partition_point(|&(x, _)| x < luma)
@@ -56,9 +82,7 @@ pub(super) fn delta(high: f32, around: f32, blurred: f32, gain: f32, detail: f32
     } else {
         DARK_LIMIT * (blurred / SHADOW).clamp(0.05, 1.)
     };
-    // Both equal 1 at the default Detail of 25.
-    let texture = (2.5 + 2.05 * detail) / (2.5 + 2.05 * 0.25);
-    let room = (0.5 + 2. * detail).powi(2);
+    let [texture, room] = detail_factors(detail);
     let square = high * high;
     let over = square / (limit * limit) + square / (LOCAL_LIMIT * LOCAL_LIMIT * around + 1e-9);
     gain / REFERENCE * strength(blurred) * texture * high / (1. + over / room).sqrt()

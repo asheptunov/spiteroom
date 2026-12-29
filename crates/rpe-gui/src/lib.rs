@@ -83,6 +83,7 @@ mod overlays;
 mod panic_recovery;
 mod panic_worker;
 mod platform;
+pub mod preview_compute;
 mod preview_state;
 mod repaint;
 mod settings;

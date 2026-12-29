@@ -57,6 +57,31 @@ fn global(
     resolve(settings.sharpen, sigma_scale(settings), calib, working)
 }
 
+/// Pack the two blur kernels and calibrated response for an unmasked
+/// Precision preview. An absent global pass has zero gain.
+pub(super) fn preview(
+    settings: &DevelopSettings,
+    raw: &DecodedRaw,
+    calib: &Calibration,
+    working: &WorkingImage,
+) -> impl Iterator<Item = f32> {
+    let camera = if raw.metadata.cfa_dims() == (6, 6) {
+        response::XTRANS
+    } else {
+        1.
+    };
+    let (sigma, gain, detail) = global(settings, calib, working).map_or((MIN_SIGMA, 0., 0.), |p| {
+        (p.sigma, p.gain * camera, p.detail)
+    });
+    let inner = blur::kernel(sigma);
+    let outer = blur::kernel(sigma * response::AROUND);
+    [(inner.len() / 2) as f32, (outer.len() / 2) as f32]
+        .into_iter()
+        .chain(response::parameters(gain, detail))
+        .chain(inner)
+        .chain(outer)
+}
+
 pub(super) fn local(
     settings: &DevelopSettings,
     amount: f32,
