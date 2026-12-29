@@ -120,7 +120,7 @@ pub(super) fn controls(ui: &mut Ui, ov: &mut ImportOverlay) {
                     if choice == Mode::Shoots && !ov.organization.group {
                         ui.add_enabled(false, egui::Button::selectable(false, choice.label()))
                             .on_disabled_hover_text(
-                                "Turn on Group into shoots under Folders → Destination.",
+                                "Open Folders and turn on Group into shoots under Destination.",
                             );
                         continue;
                     }
