@@ -128,3 +128,34 @@ impl Cache {
         Some(Ok(Frame::Patch(merged, window, None, None)))
     }
 }
+
+/// Leave a margin on every side. A small drag then changes just the paint
+/// transform, and a longer one can still reuse its whole-photo background.
+pub(super) fn overscan(
+    (x, y, w, h): Window,
+    previous: Option<Window>,
+    (width, height): (usize, usize),
+) -> Option<Window> {
+    let right = x.checked_add(w)?;
+    let bottom = y.checked_add(h)?;
+    if w == 0 || h == 0 || right > width || bottom > height {
+        return None;
+    }
+    if let Some((u, v, a, b)) = previous {
+        if u <= x
+            && v <= y
+            && u + a >= right
+            && v + b >= bottom
+            && u + a <= width
+            && v + b <= height
+        {
+            return previous;
+        }
+    }
+    const PAD: usize = 128;
+    let left = x.saturating_sub(PAD);
+    let top = y.saturating_sub(PAD);
+    let w = (right + PAD).min(width) - left;
+    let h = (bottom + PAD).min(height) - top;
+    (w != width || h != height).then_some((left, top, w, h))
+}
