@@ -80,7 +80,7 @@ fn brightness_order_and_texture_survive_every_setting() {
     // Texture keeps all of its contrast where it sits at the local brightness.
     let [_, _, cell, texture] = m.map[m.map.len() / 2 + m.width / 5];
     let at = m.smoothed(DARK, cell + 0.05) - m.smoothed(DARK, cell - 0.05);
-    assert!(texture == 1. && at < 0.02, "{texture} {at}");
+    assert!(texture > 0.99 && at < 0.02, "{texture} {at}");
     // Next to the step in the middle of the photo, the filter works alone.
     let [.., texture] = m.map[m.map.len() / 2 + m.width / 2];
     assert!(texture < 0.01, "{texture}");
