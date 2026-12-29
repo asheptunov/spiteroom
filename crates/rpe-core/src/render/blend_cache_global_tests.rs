@@ -51,12 +51,22 @@ fn native_exposure_reuses_only_the_current_noise_edit_and_undo_is_exact() {
                 3 => s.luma_nr = 65.,
                 4 => s.luma_detail = 73.,
                 5 => s.luma_contrast = 21.,
+                // On native X-Trans this setting requires a different reconstruction.
+                6 if xtrans => {
+                    let mut other = s.clone();
+                    other.balance_xtrans_guide = !s.balance_xtrans_guide;
+                    assert!(!head.matches_demosaic(&raw, &other));
+                    continue;
+                }
                 6 => s.balance_xtrans_guide = !s.balance_xtrans_guide,
                 _ => s = initial.clone(),
             }
             let image = draw(&s);
             let next = retained(&head);
-            assert!(!Arc::ptr_eq(&last, &next));
+            assert!(
+                !Arc::ptr_eq(&last, &next),
+                "change {change}, X-Trans {xtrans}"
+            );
             assert_eq!(Arc::strong_count(&last), 1);
             if change == 7 {
                 assert_eq!(image, first);
