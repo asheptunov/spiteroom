@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "id": "868-photos",
+  "section": "Changed",
+  "area": "Develop",
+  "surface": "app",
+  "platforms": [
+    "all"
+  ],
+  "summary": "In New UI’s editor, the Photos strip now runs along the bottom with larger default previews, and rating controls are in Info."
+}

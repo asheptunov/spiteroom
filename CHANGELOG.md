@@ -9,6 +9,7 @@ SemVer with `vX.Y.Z` Git tags.
 ### Added
 
 - Compatibility: Drag JPEG or PNG images onto the Send Feedback window to attach them to your report.
+- Develop: In New UI, see a photo’s camera, lens, exposure, date and location in Info while editing, or in Properties in the Gallery.
 - Performance: In Performance settings, choose Auto or a compatible GPU for faster V2 Exposure drags in Develop, or select CPU only.
 
 ### Changed
@@ -19,6 +20,7 @@ SemVer with `vX.Y.Z` Git tags.
 - Develop: On photos switched to V2 in this version, negative Dehaze fades backgrounds without turning dark areas gray, and Dehaze in masks is stronger.
 - Develop: On photos switched to V2 in this version, Highlights and Shadows adapt to each photo's brightness, and both are stronger in masks.
 - Develop: With Camera tone enabled in V2, global Contrast adapts to the brightness of each photo.
+- Develop: In New UI’s editor, the Photos strip now runs along the bottom with larger default previews, and rating controls are in Info.
 - Performance: In Develop, V2 previews update more often as you drag sliders and show fine detail sooner when you release them.
 - Performance: See fine detail sooner when opening a RAW photo at Fit in Develop after switching it to V2.
 - Performance: Fine detail returns sooner as you pan at 100% in Develop or move back to a previous view.
