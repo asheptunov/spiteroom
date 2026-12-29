@@ -305,7 +305,7 @@ pub(in crate::render) fn matching<'a>(
 }
 
 /// Reduce the same camera-RGB samples a native render would produce.
-/// One band per worker bounds scratch memory even when a single fit
+/// One tile or band per worker bounds scratch memory even when a fit
 /// pixel spans more sensor rows than the band. No native head or full
 /// denoise planes are built. Coordinates remain in the whole sensor ROI.
 pub(in crate::render) fn reduce(
@@ -327,6 +327,14 @@ pub(in crate::render) fn reduce(
         |px, py| frame.plane_at(px, py),
         |px, py| frame.signed_at(px, py),
     );
+    if frame.bayer
+        && minor != V2Minor::V2_0
+        && ds <= super::fit::SIDE
+        && width * ds == pitch
+        && cam.len() / width * ds <= ry + rh - y
+    {
+        return super::fit::reduce(frame, raw, (x, y, width), ds, noise, cam, cancel);
+    }
     cam.par_chunks_mut(width * group)
         .enumerate()
         .try_for_each(|(index, out)| {
