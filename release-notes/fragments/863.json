@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "id": "863",
+  "section": "Changed",
+  "area": "Develop",
+  "surface": "app",
+  "platforms": [
+    "all"
+  ],
+  "summary": "With Camera tone enabled in V2, raising Whites brightens dark photos more, while raising Blacks keeps deep shadows from turning gray."
+}
