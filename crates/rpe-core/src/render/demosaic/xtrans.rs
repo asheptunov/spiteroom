@@ -62,34 +62,41 @@ pub(super) fn fill(
             let mut color = vec![[0.; 3]; wide * (bottom - top)];
             let area = (left, top, wide);
             fill_tiled::<6>(frame, raw, area, &mut color, cancel, &phases)?;
-            let root: Vec<f32> = color
-                .iter()
-                .map(|c| {
+            // Pad each line of brightness once. Now a tap reads a contiguous
+            // row without a coordinate lookup for each pixel in the window.
+            let pitch = w + 2 * REACH;
+            let inset = left + REACH - x0;
+            let mut root = vec![0.; pitch * (bottom - top)];
+            for (dst, src) in root.chunks_mut(pitch).zip(color.chunks_exact(wide)) {
+                for (value, c) in dst[inset..].iter_mut().zip(src) {
                     let y = 0.25 * (gains[0] * c[0] + 2. * c[1] + gains[2] * c[2]);
-                    (y + OFFSET).max(0.).sqrt()
-                })
-                .collect();
-            // Repeat the outermost pixels past the edge of the render area.
-            let columns: Vec<usize> = (0..w + 2 * REACH)
-                .map(|u| (x0 + u).clamp(left + REACH, right - 1 + REACH) - left - REACH)
-                .collect();
+                    *value = (y + OFFSET).max(0.).sqrt();
+                }
+                let (first, last) = (dst[inset], dst[inset + wide - 1]);
+                dst[..inset].fill(first);
+                dst[inset + wide..].fill(last);
+            }
+            let mut filtered = vec![0.; w];
             for (v, row) in rows.chunks_mut(w).enumerate() {
                 if is_cancelled(cancel) {
                     return None;
                 }
-                let lines: [&[f32]; SIZE] = std::array::from_fn(|j| {
+                // Apply each tap across the row, preserving the original
+                // accumulation order for every pixel.
+                filtered.fill(0.);
+                for (j, taps) in kernel.iter().enumerate() {
                     let y = (y0 + v + j).clamp(top + REACH, bottom - 1 + REACH) - top - REACH;
-                    &root[y * wide..(y + 1) * wide]
-                });
-                let middle = (y0 + v - top) * wide + x0 - left;
-                for (u, pixel) in row.iter_mut().enumerate() {
-                    let mut filtered = 0.;
-                    for (line, taps) in lines.iter().zip(&kernel) {
-                        for (&x, tap) in columns[u..u + SIZE].iter().zip(taps) {
-                            filtered += tap * line[x];
+                    let line = &root[y * pitch..(y + 1) * pitch];
+                    for (k, tap) in taps.iter().enumerate() {
+                        for (out, value) in filtered.iter_mut().zip(&line[k..]) {
+                            *out += tap * value;
                         }
                     }
-                    let shift = shift(root[middle + u], filtered.max(0.));
+                }
+                let middle = (y0 + v - top) * wide + x0 - left;
+                let center = (y0 + v - top) * pitch + REACH;
+                for (u, pixel) in row.iter_mut().enumerate() {
+                    let shift = shift(root[center + u], filtered[u].max(0.));
                     let original = color[middle + u];
                     *pixel = std::array::from_fn(|c| original[c] - shift / gains[c]);
                 }
@@ -101,6 +108,57 @@ pub(super) fn fill(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn padded_rows_match_clamped_taps_for_tiny_and_offset_crops() {
+        use crate::render::tests::{synth_raw, XTRANS};
+        let (w, h) = (53, BAND + 15);
+        let mut raw = synth_raw(w, h, 4095, [1.6, 1., 1.5, 1.], None, |x, y| {
+            ((x * 709 + y * 29 + x * y) % 3000) as u16
+        });
+        raw.metadata.cfa_pattern = XTRANS.into();
+        raw.metadata.black_levels = vec![64.; 36];
+        let frame = Frame::new(&raw);
+        let mut camera = vec![[0.; 3]; w * h];
+        fill_tiled::<6>(
+            &frame,
+            &raw,
+            (0, 0, w),
+            &mut camera,
+            None,
+            &phases(&frame, w),
+        )
+        .unwrap();
+        let gains = neutral_gains(&raw);
+        let brightness = |x: usize, y: usize| {
+            let [r, g, b] = camera[y * w + x];
+            let luma = 0.25 * (gains[0] * r + 2. * g + gains[2] * b);
+            (luma + OFFSET).max(0.).sqrt()
+        };
+        let taps = kernel();
+        for (x, y, width, height) in [(0, 0, w, h), (1, 2, 1, 1), (9, 8, w - 10, h - 9)] {
+            let mut image = vec![[0.; 3]; width * height];
+            fill(&frame, &raw, (x, y, width), &mut image, None).unwrap();
+            for (k, pixel) in image.iter().enumerate() {
+                let (u, v) = (x + k % width, y + k / width);
+                let mut filtered = 0.;
+                for (j, row) in taps.iter().enumerate() {
+                    for (i, tap) in row.iter().enumerate() {
+                        let at = |p: usize, len: usize| p.saturating_sub(REACH).min(len - 1);
+                        filtered += tap * brightness(at(u + i, w), at(v + j, h));
+                    }
+                }
+                let delta = shift(brightness(u, v), filtered.max(0.));
+                let expected: [f32; 3] =
+                    std::array::from_fn(|c| camera[v * w + u][c] - delta / gains[c]);
+                assert_eq!(
+                    pixel.map(f32::to_bits),
+                    expected.map(f32::to_bits),
+                    "at {u},{v}"
+                );
+            }
+        }
+    }
 
     #[test]
     fn kernel_keeps_flat_areas_and_softens_one_pixel_patterns() {

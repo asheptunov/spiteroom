@@ -203,28 +203,31 @@ pub(super) fn fill(
     cam: &mut [[f32; 3]],
     cancel: Option<&AtomicBool>,
 ) -> Option<()> {
+    fill_rows(frame, raw, (x0, y0, w), noise, cam, cancel, BAND)
+}
+
+pub(super) fn fill_rows(
+    frame: &Frame<'_>,
+    raw: &DecodedRaw,
+    (x0, y0, w): (usize, usize, usize),
+    noise: NoiseModel,
+    cam: &mut [[f32; 3]],
+    cancel: Option<&AtomicBool>,
+    max_rows: usize,
+) -> Option<()> {
     let (rx, ry, rw, rh) = roi(raw);
-    let wb = raw.metadata.wb_coeffs;
-    let gain = |c: usize| {
-        let g = wb[c] / wb[1];
-        if g.is_finite() && g > 0. {
-            g.clamp(0.1, 10.)
-        } else {
-            1.
-        }
-    };
-    let gains = [gain(0), 1., gain(2)];
+    let gains = super::neutral_gains(raw);
     let pitch = w + 2 * PAD;
     let p = pitch as isize;
     let expected = noise.at_most_prior(raw.metadata.iso);
 
-    cam.par_chunks_mut(w * BAND)
+    cam.par_chunks_mut(w * max_rows)
         .enumerate()
         .try_for_each(|(band, rows)| {
             if is_cancelled(cancel) {
                 return None;
             }
-            let by0 = y0 + band * BAND;
+            let by0 = y0 + band * max_rows;
             let bh = rows.len() / w + 2 * PAD;
             let (wide, tall) = (pitch + 2 * LEAD, bh + 2 * LEAD);
             let mut data = vec![OUTSIDE; tall * wide];

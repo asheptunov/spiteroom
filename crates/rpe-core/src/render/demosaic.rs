@@ -7,6 +7,7 @@ use rayon::prelude::*;
 use std::sync::atomic::AtomicBool;
 
 mod bayer;
+mod fit;
 mod flat;
 mod selection;
 mod v2_0;
@@ -60,8 +61,8 @@ pub fn working_image(
     }))
 }
 
-/// Rows per parallel strip. Bayer strips also compute 18 rows on each side, so
-/// short strips repeat much of that work. Output does not depend on this.
+/// Maximum sensor rows per full-width strip. Fit Bayer tiles use their
+/// own height because their width is bounded too.
 const BAND: usize = 96;
 // Every finite sensor value, including -1, can be a real measurement.
 const OUTSIDE: f32 = f32::NEG_INFINITY;
