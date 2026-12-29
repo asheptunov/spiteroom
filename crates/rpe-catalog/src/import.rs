@@ -307,6 +307,7 @@ pub fn split_new_paths(catalog: &Catalog, paths: Vec<PathBuf>) -> Result<(Vec<Pa
 /// pipeline hands to the serial insert stage ([`insert_probed`]). Opaque
 /// beyond the source path: callers shuttle it, they don't interpret it.
 pub struct ProbedFile {
+    manual: Option<crate::shoots::Manual>,
     group: Option<u16>,
     destination: Option<crate::organization::Destination>,
     /// The file this probe came from.
@@ -337,6 +338,7 @@ pub struct ProbedFile {
 /// where the catalog lives; the plan itself needs no catalog, so it can move
 /// to a worker thread.
 pub struct ProbePlan {
+    manual: HashMap<PathBuf, crate::shoots::Manual>,
     pub(crate) group: Option<u16>,
     pub(crate) destination: Option<crate::organization::Destination>,
     options: ImportOptions,
@@ -348,6 +350,10 @@ pub struct ProbePlan {
 }
 
 impl ProbePlan {
+    /// A manual assignment is scoped to one import and the original source path.
+    pub fn set_manual_shoot(&mut self, path: PathBuf, shoot: crate::shoots::Manual) {
+        self.manual.insert(path, shoot);
+    }
     /// An override applies only to this import, including subsequent probes.
     pub fn set_shoot_gap(&mut self, minutes: u16) {
         if self.group.is_some() {
@@ -374,6 +380,7 @@ impl ProbePlan {
             HashSet::new()
         };
         Ok(ProbePlan {
+            manual: HashMap::new(),
             group: None,
             destination: None,
             options,
@@ -387,6 +394,7 @@ impl ProbePlan {
     /// Plan an Add-mode run — needs nothing from the catalog.
     pub fn add(rolls: RollPolicy) -> ProbePlan {
         ProbePlan {
+            manual: HashMap::new(),
             group: None,
             destination: None,
             options: rolls.into(),
@@ -446,6 +454,7 @@ fn probe_file(path: &Path, plan: &ProbePlan, cancel: &AtomicBool) -> Option<Prob
         return None;
     }
     let mut file = ProbedFile {
+        manual: plan.manual.get(path).cloned(),
         group: plan.group,
         destination: plan.destination.clone(),
         path: path.to_path_buf(),

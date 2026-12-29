@@ -126,7 +126,7 @@ impl Preview {
 #[path = "shoot_names.rs"]
 mod names;
 use names::new_range;
-pub use names::suggested;
+pub use names::{suggested, Manual};
 
 fn neighbor(db: &Connection, t: i64, left: bool, minutes: u16) -> Result<Option<(i64, i64)>> {
     let sql = if left {

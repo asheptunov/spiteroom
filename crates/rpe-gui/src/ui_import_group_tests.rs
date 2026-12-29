@@ -102,3 +102,143 @@ fn import_shoot_view_requires_automatic_grouping() {
     ov.organization.group = false;
     assert!(!ov.gallery.by_shoot(&ov));
 }
+#[test]
+fn import_rename_enter_confirms() {
+    let mut ov = sample();
+    assert!(!ov.gallery.by_shoot(&ov));
+    ov.organization.group = true;
+    assert!(ov.gallery.by_shoot(&ov));
+    let mut h = Harness::new_ui_state(
+        |ui, ov: &mut ImportOverlay| {
+            if !v2::enabled(ui.ctx()) {
+                v2::enable(ui.ctx(), true);
+            }
+            ui.set_width(760.);
+            let sections = shots(ov, proposal());
+            ov.gallery.visible = sections.iter().map(|s| s.key).collect();
+            controls(ui, ov);
+            let (rect, _) = ui.allocate_exact_size(egui::vec2(750., 66.), egui::Sense::hover());
+            header(ui, rect, &mut ov.gallery, &sections[0]);
+        },
+        ov,
+    );
+    h.run_steps(5);
+    h.get_by_label("Rename shoot").click();
+    h.run_steps(5);
+    h.state_mut().gallery.editing.as_mut().unwrap().1 = "Morning".into();
+    h.key_press(egui::Key::Enter);
+    h.run_steps(5);
+    let state = h.state();
+    assert_eq!(state.gallery.names[&vec![1, 0]].0, "Morning");
+    assert!(state.rows.iter().all(|(_, checked)| *checked));
+}
+
+#[test]
+fn import_manual_boundaries_and_duplicate_names() {
+    let mut ov = sample();
+    ov.organization.group = true;
+    let build = |ov: &mut ImportOverlay| {
+        let mut summary = plan::Summary::default();
+        plan::cluster(
+            &mut summary,
+            vec![
+                (13000, "2026-07-11T23:10:00", 0),
+                (100, "2026-07-11T19:51:00", 1),
+                (3400, "2026-07-11T20:48:00", 2),
+            ],
+            ov,
+        );
+        shots(ov, summary)
+    };
+    let rows = build(&mut ov);
+    assert_eq!(rows.len(), 2);
+    ov.gallery.rename(&rows[0], "Studio".into());
+    let rows = build(&mut ov);
+    ov.gallery.rename(&rows[1], "Studio".into());
+    let (a, b, name) = ov.gallery.edits.merge.take().unwrap();
+    ov.gallery.join(a, b, name);
+    ov.gap = 30;
+    let rows = build(&mut ov);
+    assert_eq!(rows[0].ids, [1, 2, 0]);
+    assert_eq!(ov.gallery.names[&rows[0].ids].0, "Studio");
+    ov.gallery.split_at(rows[0].key, 1);
+    ov.gap = 240;
+    let rows = build(&mut ov);
+    assert_eq!(rows[0].ids, [1]);
+    assert_eq!(rows[1].ids, [2, 0]);
+    ov.gallery.reset_groups();
+    assert_eq!(build(&mut ov).len(), 1);
+    assert!(ov.rows.iter().all(|(_, on)| *on));
+}
+
+#[test]
+fn import_split_menu_clicks_a_boundary_and_preserves_checks() {
+    let mut ov = sample();
+    ov.organization.group = true;
+    let mut h = Harness::new_ui_state(
+        |ui, ov: &mut ImportOverlay| {
+            if !v2::enabled(ui.ctx()) {
+                v2::enable(ui.ctx(), true);
+            }
+            let sections = shots(ov, proposal());
+            let (r, _) = ui.allocate_exact_size(egui::vec2(700., 40.), egui::Sense::hover());
+            header(ui, r, &mut ov.gallery, &sections[0]);
+            let tile = ui.button("Second capture");
+            ov.gallery.split_tile(ui, 0, &tile);
+        },
+        ov,
+    );
+    h.run_steps(8);
+    h.get_by_label("Edit grouping").click();
+    h.run_steps(8);
+    h.get_by_label("Split before photo").click();
+    h.run_steps(8);
+    assert!(h.state().gallery.editing());
+    h.get_by_label("Second capture").click();
+    h.run_steps(8);
+    assert_eq!(h.state().gallery.edits.groups.len(), 2);
+    assert!(h.state().rows.iter().all(|(_, checked)| *checked));
+}
+
+#[test]
+fn import_merge_from_menu_requires_confirmation() {
+    let mut ov = sample();
+    ov.organization.group = true;
+    let mut h = Harness::new_ui_state(
+        |ui, ov: &mut ImportOverlay| {
+            if !v2::enabled(ui.ctx()) {
+                v2::enable(ui.ctx(), true);
+            }
+            let mut summary = plan::Summary::default();
+            plan::cluster(
+                &mut summary,
+                vec![
+                    (13000, "2026-07-11T23:10:00", 0),
+                    (100, "2026-07-11T19:51:00", 1),
+                    (3400, "2026-07-11T20:48:00", 2),
+                ],
+                ov,
+            );
+            let sections = shots(ov, summary);
+            controls(ui, ov);
+            let (r, _) = ui.allocate_exact_size(egui::vec2(720., 40.), egui::Sense::hover());
+            header(ui, r, &mut ov.gallery, &sections[0]);
+            confirm(ui.ctx(), &mut ov.gallery);
+        },
+        ov,
+    );
+    h.run_steps(8);
+    for action in ["Cancel", "Merge shoots"] {
+        h.get_by_label("Edit grouping").click();
+        h.run_steps(8);
+        h.get_by_label("Merge with next").click();
+        h.run_steps(8);
+        assert!(h.state().gallery.edits.groups.is_empty());
+        h.get_by_label(action).click();
+        h.run_steps(8);
+    }
+    assert_eq!(h.state().gallery.edits.groups.len(), 3);
+    h.get_by_label("Reset grouping").click();
+    h.run_steps(8);
+    assert!(h.state().gallery.edits.groups.is_empty());
+}

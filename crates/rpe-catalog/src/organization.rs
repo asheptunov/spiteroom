@@ -104,7 +104,21 @@ impl Organization {
     pub fn save(&self, c: &Catalog) -> Result<()> {
         self.configure(c).map(|_| ())
     }
+    pub fn load_gap(c: &Catalog) -> Result<u16> {
+        if !c.conn.table_exists(None, "shoot_interval")? {
+            return Ok(crate::shoots::DEFAULT_GAP_MINUTES);
+        }
+        Ok(c.conn
+            .query_row("SELECT minutes FROM shoot_interval", [], |r| r.get(0))?)
+    }
+    pub fn save_defaults(&self, c: &Catalog, minutes: u16) -> Result<()> {
+        self.configure_with_gap(c, Some(minutes.clamp(1, 1440)))
+            .map(|_| ())
+    }
     fn configure(&self, c: &Catalog) -> Result<Option<Destination>> {
+        self.configure_with_gap(c, None)
+    }
+    fn configure_with_gap(&self, c: &Catalog, gap: Option<u16>) -> Result<Option<Destination>> {
         if !self.managed && !self.group && !enabled(&c.conn)? {
             return Ok(None);
         }
@@ -124,6 +138,13 @@ impl Organization {
             "INSERT OR REPLACE INTO import_defaults VALUES(1,?1,?2,?3)",
             params![self.managed, self.group, key],
         )?;
+        if let Some(minutes) = gap {
+            tx.execute_batch("CREATE TABLE IF NOT EXISTS shoot_interval(singleton INTEGER PRIMARY KEY CHECK(singleton=1),minutes INTEGER NOT NULL CHECK(minutes BETWEEN 1 AND 1440))")?;
+            tx.execute(
+                "INSERT OR REPLACE INTO shoot_interval VALUES(1,?)",
+                [minutes],
+            )?;
+        }
         tx.commit()?;
         Ok(dest)
     }

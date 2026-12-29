@@ -126,12 +126,29 @@ pub(crate) fn selected(ui: &egui::Ui, ov: &ImportOverlay) -> Summary {
             None => summary.pending += 1,
         }
     }
+    cluster(&mut summary, times, ov);
+    summary
+}
+pub(in crate::ui_import_overlay) fn cluster(
+    summary: &mut Summary,
+    mut times: Vec<(i64, &str, usize)>,
+    ov: &ImportOverlay,
+) {
     times.sort_unstable();
     let mut last = None;
+    let mut previous = None;
     for (t, ts, i) in times {
         let hovered_time = (ov.gallery.hovered == Some(i)).then(|| ts[11..19].to_owned());
-        let existing = ov.shoots.at(t, ov.gap);
+        let block = ov.gallery.edits.groups.get(&i);
+        let existing = if block.is_none() {
+            ov.shoots.at(t, ov.gap)
+        } else {
+            None
+        };
         if let Some(prev) = summary.shoots.last_mut().filter(|s| {
+            if block.is_some() || previous.is_some() {
+                return block == previous;
+            }
             last.is_some_and(|a| !rpe_catalog::shoots::separated(a, t, ov.gap))
                 && (existing.is_none() || s.existing.is_none() || s.existing.as_deref() == existing)
         }) {
@@ -159,9 +176,9 @@ pub(crate) fn selected(ui: &egui::Ui, ov: &ImportOverlay) -> Summary {
                 count: 1,
             });
         }
+        previous = block;
         last = Some(t);
     }
-    summary
 }
 
 pub(super) fn folders(ui: &mut egui::Ui, ov: &ImportOverlay) {

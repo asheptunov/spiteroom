@@ -21,6 +21,10 @@ impl RpeApp {
                     if settings.managed {
                         ov.extract_frames = false;
                     }
+                    ov.gap =
+                        rpe_catalog::organization::Organization::load_gap(&self.session.catalog)
+                            .unwrap_or(ov.gap);
+                    ov.gallery.prefs.init(&settings, ov.gap);
                     ov.organization = settings;
                     match rpe_catalog::shoots::Preview::load(&self.session.catalog) {
                         Ok(preview) => ov.shoots = preview,
@@ -71,6 +75,7 @@ impl RpeApp {
                         .plan(&self.session.catalog, options, &sources)?
                 };
                 plan.set_shoot_gap(ov.gap);
+                ov.gallery.arrange(ov, &mut plan);
                 let import_id = self.session.catalog.begin_import(
                     (!scanned_dir.as_os_str().is_empty()).then_some(scanned_dir.as_path()),
                 )?;

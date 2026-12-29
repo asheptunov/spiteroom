@@ -11,6 +11,9 @@ use std::{
 #[path = "ui_import_timeline.rs"]
 mod timeline;
 pub(super) use timeline::header;
+#[path = "ui_import_manual.rs"]
+mod manual;
+pub(super) use manual::confirm;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Mode {
@@ -31,6 +34,8 @@ impl Mode {
 #[derive(Default)]
 pub(crate) struct View {
     pub mode: Option<Mode>,
+    pub(super) edits: manual::Edits,
+    pub(crate) prefs: super::organization::Prefs,
     closed: HashSet<egui::Id>,
     visible: Vec<egui::Id>,
     names: HashMap<Vec<usize>, (String, Option<String>)>,
@@ -44,6 +49,7 @@ impl View {
     pub fn reset_source(&mut self) {
         *self = Self {
             mode: self.mode,
+            prefs: std::mem::take(&mut self.prefs),
             ..Default::default()
         };
     }
@@ -61,15 +67,18 @@ impl View {
         self.current(ov) == Mode::Shoots
     }
     pub fn cancel_edit(&mut self) -> bool {
-        self.editing.take().is_some()
+        self.editing.take().is_some() || self.edits.split.take().is_some()
     }
     pub fn editing(&self) -> bool {
-        self.editing.is_some()
+        self.editing.is_some() || self.edits.busy()
     }
     pub fn titles(&self, ov: &ImportOverlay) -> Titles {
         let mut out = Titles::default();
         if ov.organization.group {
             for (members, (title, existing)) in &self.names {
+                if self.edits.groups.contains_key(&members[0]) {
+                    continue;
+                }
                 let n = out.requests.len();
                 for &i in members {
                     out.by_path.insert(ov.rows[i].0.path.clone(), n);
@@ -125,6 +134,17 @@ pub(super) fn controls(ui: &mut Ui, ov: &mut ImportOverlay) {
                 }
             });
         let view = &mut ov.gallery;
+        if mode == Mode::Shoots
+            && !view.edits.groups.is_empty()
+            && ui
+                .button("Reset grouping")
+                .on_hover_text(
+                    "Remove manual splits and merges and regroup by the selected interval.",
+                )
+                .clicked()
+        {
+            view.reset_groups();
+        }
         if mode != Mode::None && !view.visible.is_empty() {
             let all = view.visible.iter().all(|id| view.closed.contains(id));
             if ui
@@ -175,7 +195,7 @@ impl Section {
             .clone()
             .unwrap_or_else(|| rpe_catalog::shoots::suggested(&s.date, &s.start, shared));
         let end = if s.start != s.end {
-            format!("–{}", s.end)
+            format!("–{}", dates::clock(&s.end))
         } else {
             String::new()
         };
@@ -189,8 +209,8 @@ impl Section {
             ids,
             title,
             existing: s.existing,
-            relative: dates::relative(&s.date, &s.start, &s.end, today),
-            detail: format!("{prefix}{}  {}{end}", s.date, s.start),
+            relative: dates::relative(&s.date, today),
+            detail: format!("{prefix}{}  {}{end}", s.date, dates::clock(&s.start)),
             hovered_time: s.hovered_time,
             ticks: vec![],
             editable,
@@ -219,6 +239,9 @@ fn shots(ov: &mut ImportOverlay, summary: plan::Summary) -> Vec<Section> {
             today,
         ));
     }
+    if summary.pending == 0 && ov.organization.group {
+        ov.gallery.capture(&sections, &clock);
+    }
     let axis = timeline::axis(&clock);
     let mut from = 0;
     for section in &mut sections {
@@ -245,7 +268,7 @@ fn shots(ov: &mut ImportOverlay, summary: plan::Summary) -> Vec<Section> {
         rest.into_iter()
             .map(|(title, ids)| Section::plain(title.into(), ids)),
     );
-    if summary.pending == 0 && !ov.gallery.names.is_empty() {
+    if ov.organization.group && summary.pending == 0 && !ov.gallery.names.is_empty() {
         let n = ov.gallery.names.len();
         let valid: HashSet<_> = sections
             .iter()
@@ -289,7 +312,8 @@ impl Layout {
 }
 pub(super) fn layout(ui: &Ui, ov: &mut ImportOverlay, cols: usize, stride: f32) -> Layout {
     let mode = ov.gallery.current(ov);
-    let shots_needed = mode == Mode::Shoots || !ov.gallery.names.is_empty();
+    let shots_needed =
+        mode == Mode::Shoots || !ov.gallery.names.is_empty() || !ov.gallery.edits.groups.is_empty();
     let planned = if shots_needed {
         let summary = plan::selected(ui, ov);
         shots(ov, summary)

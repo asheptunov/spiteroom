@@ -190,13 +190,9 @@ pub(super) fn grid(
                         .max_rect(rect)
                         .layout(egui::Layout::left_to_right(egui::Align::Center)),
                     |ui| {
-                        if let Some((r, start)) = pinned {
-                            let top =
-                                origin.y + pad + start + layout.offsets[r + 1] - layout.offsets[r];
-                            let mut clip = ui.clip_rect();
-                            clip.min.y = clip.min.y.max(top);
-                            ui.set_clip_rect(clip);
-                        }
+                        let covered = pinned.map(|(r, start)| {
+                            origin.y + pad + start + layout.offsets[r + 1] - layout.offsets[r]
+                        });
                         for &i in ids {
                             let (c, checked) = &ov.rows[i];
                             let dup = c.already_imported;
@@ -206,11 +202,21 @@ pub(super) fn grid(
                                 h.picks.set_cursor(Some(i));
                                 ctx.request_repaint();
                             }
-                            let over = ui.rect_contains_pointer(tile.rect);
-                            hit |= over;
-                            if over {
+                            if covered.is_some_and(|bottom| {
+                                ui.ctx().pointer_hover_pos().is_some_and(|p| p.y < bottom)
+                            }) {
+                                continue;
+                            }
+                            // Bridge the visual gutters only for scrubbing. Checkboxes and
+                            // selection keep their original hit targets.
+                            if ui.rect_contains_pointer(tile.rect.expand(gap * 0.5)) {
                                 hovered = Some(i);
                             }
+                            if ov.gallery.split_tile(ui, i, &tile) {
+                                continue;
+                            }
+                            let over = ui.rect_contains_pointer(tile.rect);
+                            hit |= over;
                             if check.clicked() && !dup {
                                 h.toggle(ov, i);
                                 ctx.request_repaint();
@@ -243,6 +249,16 @@ pub(super) fn grid(
                     origin + vec2(0., pad + y),
                     vec2(width, layout.offsets[row + 1] - layout.offsets[row] - gap),
                 );
+                if pinned.is_some_and(|(r, _)| r == row) {
+                    let glass = rect.expand2(vec2(0., gap * 0.5));
+                    ui.interact(
+                        glass,
+                        ui.id().with("sticky shield"),
+                        crate::v2_focus::SURFACE,
+                    );
+                    ui.painter()
+                        .rect_filled(glass, 10., v2::glass_color(ui.ctx(), 229));
+                }
                 groups::header(ui, rect, &mut ov.gallery, &layout.sections[n]);
             }
             crate::v2_library::fade_edges(ui, bounds, pad, layout.height);

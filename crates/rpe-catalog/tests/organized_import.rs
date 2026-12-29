@@ -333,3 +333,61 @@ fn automatic_titles_only_add_times_for_shared_days() {
     shoots::group(&c, &[e]).unwrap();
     assert_eq!(collections::list(&c).unwrap().groups[&id].0, "Evening walk");
 }
+
+#[test]
+fn manual_shoot_import_survives_reopen_and_reversed_file_order() {
+    let Some(paths) = rpe_core::test_support::fixtures_or_skip(&["DSC00121.ARW", "DSC08132.ARW"])
+    else {
+        return;
+    };
+    let root = tempfile::tempdir().unwrap();
+    let db = root.path().join("manual.rpedb");
+    let c = Catalog::open(&db).unwrap();
+    let prefs = Organization {
+        group: true,
+        ..Default::default()
+    };
+    prefs.save_defaults(&c, 185).unwrap();
+    let mut plan = prefs.plan(&c, ImportOptions::default(), &[]).unwrap();
+    let run = c.begin_import(None).unwrap();
+    for path in &paths {
+        plan.set_manual_shoot(
+            path.clone(),
+            shoots::Manual {
+                first: 4,
+                cut: Some(10),
+                existing: None,
+                title: "Studio".into(),
+            },
+        );
+    }
+    let queue = Mutex::new(Vec::new());
+    probe_files(&paths, &plan, &AtomicBool::new(false), &|p| {
+        queue.lock().unwrap().push(p)
+    });
+    let mut files = queue.into_inner().unwrap();
+    files.sort_by(|a, b| b.path.cmp(&a.path));
+    let mut report = ImportReport::default();
+    for (n, p) in files.into_iter().enumerate() {
+        insert_probed(&c, p, Some(run), &mut report).unwrap();
+        let groups = collections::list(&c).unwrap();
+        assert_eq!(groups.shoots.len(), 1);
+        let (title, members) = groups.groups.values().next().unwrap();
+        assert_eq!(title, "Studio");
+        assert_eq!(members.len(), n + 1);
+    }
+    drop(c);
+    let c = Catalog::open(&db).unwrap();
+    assert_eq!(Organization::load_gap(&c).unwrap(), 185);
+    assert_eq!(
+        collections::list(&c)
+            .unwrap()
+            .groups
+            .values()
+            .next()
+            .unwrap()
+            .1
+            .len(),
+        2
+    );
+}

@@ -1,6 +1,107 @@
 use super::*;
 use egui::Ui;
 
+use rpe_catalog::organization::Organization;
+const PRESETS: [u16; 4] = [30, 60, 120, 240];
+#[derive(Default)]
+pub(crate) struct Prefs {
+    saved: Organization,
+    gap: u16,
+    custom: Option<String>,
+}
+impl Prefs {
+    pub(crate) fn init(&mut self, s: &Organization, gap: u16) {
+        self.saved = s.clone();
+        self.gap = gap;
+        self.custom = (!PRESETS.contains(&gap)).then(|| gap.to_string());
+    }
+    pub(super) fn valid(&self) -> bool {
+        self.custom
+            .as_ref()
+            .is_none_or(|s| s.parse::<u16>().is_ok_and(|m| (1..=1440).contains(&m)))
+    }
+}
+pub(super) fn can_save(ov: &ImportOverlay) -> bool {
+    let p = &ov.gallery.prefs;
+    let s = &ov.organization;
+    (!s.managed || !s.root.as_os_str().is_empty())
+        && (!s.group || p.valid())
+        && (p.saved.group != s.group
+            || p.saved.managed != s.managed
+            || (s.managed && p.saved.root != s.root)
+            || (s.group && p.gap != ov.gap))
+}
+pub(super) fn save_button(ui: &mut Ui, enabled: bool) -> bool {
+    let r = ui
+        .add_enabled_ui(enabled, |ui| v2::icon(ui, "Save import defaults", "save"))
+        .inner;
+    v2::help(r,"Save grouping, interval and library settings for this catalog. Choose Move separately each time.").clicked()
+}
+pub(super) fn save(ov: &mut ImportOverlay, c: &Catalog) {
+    if !can_save(ov) {
+        return;
+    }
+    ov.settings_message = match ov.organization.save_defaults(c, ov.gap) {
+        Ok(()) => {
+            ov.gallery.prefs.init(&ov.organization, ov.gap);
+            None
+        }
+        Err(e) => Some(format!("Could not save settings. {e}")),
+    };
+}
+fn duration(m: u16) -> String {
+    match (m / 60, m % 60) {
+        (0, 1) => "1 minute".into(),
+        (0, m) => format!("{m} minutes"),
+        (1, 0) => "1 hour".into(),
+        (h, 0) => format!("{h} hours"),
+        (h, m) => format!("{h} h {m} min"),
+    }
+}
+fn interval(ui: &mut Ui, gap: &mut u16, p: &mut Prefs) {
+    let hint =
+        "Start a new shoot after this much time between photos. Manual groups take priority.";
+    v2::setting_row(ui, "New shoot after", hint, |ui| {
+        let label = if p.custom.is_some() {
+            "Custom".into()
+        } else {
+            duration(*gap)
+        };
+        let r = v2::dropdown("shoot gap presets")
+            .width(110.)
+            .selected_text(label)
+            .show_ui(ui, |ui| {
+                for m in PRESETS {
+                    if ui
+                        .selectable_label(p.custom.is_none() && *gap == m, duration(m))
+                        .clicked()
+                    {
+                        *gap = m;
+                        p.custom = None;
+                    }
+                }
+                if ui.selectable_label(p.custom.is_some(), "Custom").clicked() {
+                    p.custom = Some(gap.to_string());
+                }
+            });
+        v2::help(r.response, hint);
+    });
+    if let Some(text) = &mut p.custom {
+        let hint = "Enter a whole number of minutes from 1 minute to 24 hours.";
+        v2::setting_row(ui, "Minutes", hint, |ui| {
+            let field = v2::field(ui, text).desired_width(64.).char_limit(4);
+            v2::help(ui.add(field), hint);
+            if let Ok(m @ 1..=1440) = text.parse::<u16>() {
+                *gap = m;
+                if m >= 60 {
+                    ui.weak(duration(m));
+                }
+            } else {
+                ui.colored_label(ui.visuals().error_fg_color, "1 min to 24 h");
+            }
+        });
+    }
+}
 pub(super) fn show(ui: &mut Ui, ov: &mut ImportOverlay, catalog: &Catalog) -> bool {
     let settings = &mut ov.organization;
     if v2::toggle(ui, &mut settings.group, "Group into shoots")
@@ -8,32 +109,11 @@ pub(super) fn show(ui: &mut Ui, ov: &mut ImportOverlay, catalog: &Catalog) -> bo
         .changed()
     {
         ov.settings_message = None;
-        ov.gallery.mode=None;
+        ov.gallery.mode = None;
+        ov.gallery.cancel_edit();
     }
     if settings.group {
-        ui.horizontal(|ui| {
-            ui.label("New shoot after");
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                v2::dropdown("shoot gap presets")
-                    .width(24.)
-                    .selected_text("")
-                    .show_ui(ui, |ui| {
-                        for m in [15, 30, 45, 60, 90, 120, 180, 240] {
-                            ui.selectable_value(&mut ov.gap, m, format!("{m} min"));
-                        }
-                    })
-                    .response
-                    .on_hover_text("Choose a preset interval");
-                ui.add(
-                    egui::DragValue::new(&mut ov.gap)
-                        .range(1..=1440)
-                        .suffix(" min")
-                        .speed(1),
-                )
-                .on_hover_text("Click to enter 1 to 1440 minutes, or drag to adjust.");
-            });
-        });
-        ui.weak("Click the number to type minutes or choose a preset.");
+        interval(ui, &mut ov.gap, &mut ov.gallery.prefs);
     }
     if v2::toggle(ui, &mut settings.managed, "Manage folders")
         .on_hover_text("Organize new photos in dated folders under one library folder.")
@@ -46,18 +126,25 @@ pub(super) fn show(ui: &mut Ui, ov: &mut ImportOverlay, catalog: &Catalog) -> bo
         }
     }
     if settings.managed {
-        ui.horizontal(|ui| {
-            ui.label("This import");
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                ui.selectable_value(&mut ov.move_files, true, "Move");
-                ui.selectable_value(&mut ov.move_files, false, "Copy");
-            });
+        let hint="Copy keeps the source files. Move relocates originals and XMP files on this drive. Other catalogs may lose their links.";
+        v2::setting_row(ui, "This import", hint, |ui| {
+            let w = ui.available_width().min(166.);
+            let r = ui.allocate_ui_with_layout(
+                egui::vec2(w, 36.),
+                egui::Layout::top_down(egui::Align::Min),
+                |ui| {
+                    if let Some(m) = v2::segment(
+                        ui,
+                        ui.id().with("transfer"),
+                        ov.move_files,
+                        &[(false, "Copy"), (true, "Move")],
+                    ) {
+                        ov.move_files = m;
+                    }
+                },
+            );
+            v2::help(r.response, hint);
         });
-        if ov.move_files {
-            ui.label("Move originals and XMP files on this drive. Other catalogs may lose track of the files. Check your backup first.");
-        } else {
-            ui.weak("Copy new photos into dated folders and keep the source files.");
-        }
         ui.horizontal(|ui| {
             ui.label("Library folder");
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -69,45 +156,28 @@ pub(super) fn show(ui: &mut Ui, ov: &mut ImportOverlay, catalog: &Catalog) -> bo
                 }
             });
         });
-        if settings.root.as_os_str().is_empty() {
-            ui.weak("Choose a library folder for new photos.");
-        } else {
-            ui.label(format!(
-                "{} into dated folders under {}",
-                if ov.move_files { "Move" } else { "Copy" },
-                settings.destination().display()
-            ));
+        if !settings.root.as_os_str().is_empty() {
+            let dest = settings.destination().display().to_string();
+            ui.add(egui::Label::new(&dest).truncate())
+                .on_hover_text(format!("Organize photos in dated folders under {dest}"));
         }
-    }
-    if !settings.managed {
-        ui.weak("Add photos in place or choose a folder for copies below.");
     }
     if (settings.group || settings.managed)
         && rpe_catalog::organization::needs_upgrade(catalog).unwrap_or(true)
     {
         ui.label("Saving or importing will back up this catalog and upgrade it. Spiteroom 0.6 can only open the backup.");
     }
-    ui.horizontal(|ui| {
-        ui.label("Import defaults");
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if ui
-                .add_enabled(
-                    !settings.managed || !settings.root.as_os_str().is_empty(),
-                    egui::Button::new("Save"),
-                )
-                .on_hover_text("Save grouping and folder preferences. Choose moves separately for each import.")
-                .clicked()
-            {
-                ov.settings_message = Some(match settings.save(catalog) {
-                    Ok(()) => "Saved for this catalog.".into(),
-                    Err(e) => format!("Could not save settings. {e}"),
-                });
-            }
-        });
-    });
+    if !v2::enabled(ui.ctx())
+        && ui
+            .add_enabled(can_save(ov), egui::Button::new("Save import defaults"))
+            .clicked()
+    {
+        save(ov, catalog);
+    }
     if let Some(msg) = &ov.settings_message {
         ui.label(msg);
     }
+    let settings = &ov.organization;
     let managed = settings.managed;
     if !v2::enabled(ui.ctx()) && settings.group && ov.rows.iter().any(|(_, checked)| *checked) {
         let summary = super::gallery::plan::selected(ui, ov);
@@ -191,4 +261,29 @@ fn import_switches_are_independent_in_both_interfaces() {
         assert!(!h.state().needs_destination());
         assert!(h.state().organization.group);
     }
+}
+
+#[test]
+fn import_defaults_track_valid_changes_and_exclude_move() {
+    let mut flow = crate::import_flow::ImportFlow::new();
+    flow.open();
+    let mut ov = flow.overlay.unwrap();
+    let c = Catalog::open_in_memory().unwrap();
+    ov.gallery.prefs.init(&ov.organization, ov.gap);
+    assert!(!can_save(&ov));
+    ov.organization.group = true;
+    assert!(can_save(&ov));
+    save(&mut ov, &c);
+    assert!(!can_save(&ov));
+    ov.gap = 135;
+    ov.gallery.prefs.custom = Some("1441".into());
+    assert!(!can_save(&ov));
+    ov.gallery.prefs.custom = Some("135".into());
+    assert!(can_save(&ov));
+    save(&mut ov, &c);
+    assert_eq!(Organization::load_gap(&c).unwrap(), 135);
+    ov.move_files = true;
+    assert!(!can_save(&ov));
+    assert_eq!(duration(1440), "24 hours");
+    assert_eq!(duration(135), "2 h 15 min");
 }
