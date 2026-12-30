@@ -95,7 +95,7 @@ fn interval(ui: &mut Ui, gap: &mut u16, p: &mut Prefs) {
             if let Ok(m @ 1..=1440) = text.parse::<u16>() {
                 *gap = m;
                 if m >= 60 {
-                    ui.weak(duration(m));
+                    crate::v2::note(ui, duration(m));
                 }
             } else {
                 ui.colored_label(ui.visuals().error_fg_color, "1 min to 24 h");
@@ -213,19 +213,22 @@ pub(super) fn show(ui: &mut Ui, ov: &mut ImportOverlay, catalog: &Catalog) -> bo
             } else {
                 format!("{start}–{end}")
             };
-            ui.weak(format!("{time} · {count} {unit}"));
+            crate::v2::note(ui, format!("{time} · {count} {unit}"));
         }
         if summary.missing > 0 {
-            ui.weak(format!("Could not read {} files.", summary.missing));
+            crate::v2::note(ui, format!("Could not read {} files.", summary.missing));
         }
         if summary.pending > 0 {
-            ui.weak(format!("Reading dates for {} photos…", summary.pending));
+            crate::v2::note(ui, format!("Reading dates for {} photos…", summary.pending));
         }
         if summary.undated > 0 {
-            ui.weak(format!(
-                "{} without a capture time will import ungrouped.",
-                summary.undated
-            ));
+            crate::v2::note(
+                ui,
+                format!(
+                    "{} without a capture time will import ungrouped.",
+                    summary.undated
+                ),
+            );
         }
     }
     managed

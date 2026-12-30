@@ -721,9 +721,7 @@ fn versions_mode_switches_between_history_and_snapshots() {
     assert!(harness.query_by_label("Snapshots").is_some());
     harness.get_by_label("Snapshots").click();
     harness.run();
-    assert!(harness
-        .query_by_label("No Snapshots are available for this Develop version.")
-        .is_some());
+    assert!(harness.query_by_label("No snapshots yet").is_some());
     assert!(harness.query_by_label("Create snapshot").is_some());
 
     harness.state_mut().snapshot_name_input = "Checkpoint".to_string();

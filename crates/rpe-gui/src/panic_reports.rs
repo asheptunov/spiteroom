@@ -3,7 +3,7 @@ impl PanicRecoveryFlow {
     pub(crate) fn reports(&mut self, ui: &mut egui::Ui) {
         let mut command = None;
         if self.pending.is_empty() && self.archive.is_empty() && self.queued == 0 {
-            ui.weak("No crash reports.");
+            crate::v2::note(ui, "No crash reports.");
         }
         if self.queued > 0 {
             ui.label(format!("{} queued for delivery", self.queued));

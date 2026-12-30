@@ -142,7 +142,7 @@ pub(super) fn source(ui: &mut Ui, ov: &mut ImportOverlay, mirror: bool) {
 pub(super) fn destination(ui: &mut Ui, ov: &ImportOverlay) {
     let dest = Path::new(ov.copy_dest.trim());
     if dest.as_os_str().is_empty() {
-        ui.weak("Choose a folder for the copies.");
+        crate::v2::note(ui, "Choose a folder for the copies.");
         return;
     }
     ui.add(egui::Label::new(folder_name(dest)).truncate())

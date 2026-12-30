@@ -175,7 +175,7 @@ impl RpeApp {
             .unwrap_or_default();
         let mut to_remove = None;
         if gallery && tags.is_empty() {
-            ui.weak("No tags on this photo.");
+            crate::v2::note(ui, "No tags on this photo.");
         }
         ui.horizontal_wrapped(|ui| {
             for tag in &tags {

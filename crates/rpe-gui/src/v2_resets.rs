@@ -240,9 +240,10 @@ pub(super) fn confirm(app: &mut RpeApp, ctx: &Context) {
         let closed = dialog::surface(ctx, title, |ui| {
             ui.label(description);
             if p.side == Some(Side::Left) {
-                ui.weak("To undo this change, return to the gallery and choose Undo.");
-            } else {
-                ui.weak("You can undo this change.");
+                crate::v2::note(
+                    ui,
+                    "To undo this change, return to the gallery and choose Undo.",
+                );
             }
             v2::toggle(ui, &mut skip, "Don’t ask again for this reset");
             ui.add_space(12.);
