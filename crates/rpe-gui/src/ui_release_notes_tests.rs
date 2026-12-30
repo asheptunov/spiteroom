@@ -69,16 +69,32 @@ fn notes_are_readable_as_headings_and_text_in_both_interfaces() {
     for preview in UIS {
         for settings in [false, true] {
             let mut h = found(SHORT, preview);
+            let at = format!("{} settings={settings}", name(preview));
             if settings {
                 open_updates(&mut h);
+            } else {
+                // Toast starts collapsed with just the header and action buttons.
+                assert!(
+                    h.query_by_role_and_label(Role::Document, TITLE).is_none(),
+                    "{at}"
+                );
+                assert!(on_screen(&h, "Install update"), "{at}");
+                assert!(on_screen(&h, "View release page"), "{at}");
+                click(&mut h, "Show what’s new");
             }
-            let at = format!("{} settings={settings}", name(preview));
             h.get_by_role_and_label(Role::Heading, "Fixed");
             let item = "Library: Thumbnails show your edits, see the guide.";
             assert_eq!(area_text(&h), format!("Fixed\n{item}"), "{at}");
             assert!(h.query_by_label("Spiteroom 999.0.0").is_none(), "{at}");
             assert!(h.query_by_role(Role::Link).is_none(), "{at}");
             assert!(on_screen(&h, "Install update"), "{at}");
+            if !settings {
+                click(&mut h, "Hide what’s new");
+                assert!(
+                    h.query_by_role_and_label(Role::Document, TITLE).is_none(),
+                    "{at}"
+                );
+            }
         }
     }
 }
@@ -90,6 +106,8 @@ fn long_notes_leave_the_actions_on_screen() {
             let mut h = found(&long(), preview);
             if settings {
                 open_updates(&mut h);
+            } else {
+                click(&mut h, "Show what’s new");
             }
             let at = format!("{} settings={settings}", name(preview));
             let area = h.get_by_role_and_label(Role::Document, TITLE).rect();
@@ -108,6 +126,8 @@ fn the_keyboard_reaches_and_scrolls_the_notes() {
             let mut h = found(&long(), preview);
             if settings {
                 open_updates(&mut h);
+            } else {
+                click(&mut h, "Show what’s new");
             }
             let at = format!("{} settings={settings}", name(preview));
             let photo = h.state().session.active_id();
@@ -152,6 +172,11 @@ fn a_release_without_notes_shows_no_box() {
                     open_updates(&mut h);
                 }
                 assert!(h.query_by_label(TITLE).is_none(), "{}", name(preview));
+                assert!(
+                    h.query_by_label("Show what’s new").is_none(),
+                    "{}",
+                    name(preview)
+                );
                 assert!(on_screen(&h, "Install update"), "{}", name(preview));
             }
         }
@@ -185,6 +210,17 @@ fn update_callout_stays_compact_and_single_row_in_settings() {
         assert!(
             install.right() < release.left(),
             "{at}: install {install:?} should sit left of release {release:?}"
+        );
+        // Check now sits directly beside the last-checked status, not pushed to the far right edge.
+        let status = h
+            .query_by_label("No recent check")
+            .or_else(|| h.query_by_label("Last checked <1m ago"))
+            .expect("last-checked status")
+            .rect();
+        let refresh = h.get_by_role_and_label(Role::Button, "Check now").rect();
+        assert!(
+            (refresh.left() - status.right()).abs() < 40.0,
+            "{at}: Check now {refresh:?} should sit next to status {status:?}"
         );
     }
 }
