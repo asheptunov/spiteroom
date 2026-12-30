@@ -69,6 +69,7 @@ enum ZoomMode {
 }
 
 /// Fit-vs-zoom state of the develop preview.
+#[derive(Clone)]
 pub struct PreviewZoom {
     mode: ZoomMode,
     /// Image point (normalized 0..=1 per axis) pinned to the viewport center.
@@ -328,6 +329,32 @@ impl PreviewZoom {
             };
         }
     }
+}
+
+/// Cache B as the canonical input frame, with the fitted photo as its pan
+/// bounds. Never clamp a stored point merely because the split axis changed.
+/// A shares its normalized center and magnification, even across rotations.
+pub(crate) fn linked(
+    zoom: &mut PreviewZoom,
+    rooms: [Rect; 2],
+    full: [Vec2; 2],
+    ppp: f32,
+) -> [Rect; 2] {
+    let fit = [fit_rect(rooms[0], full[0]), fit_rect(rooms[1], full[1])];
+    let frame = Frame {
+        viewport: fit[1],
+        window: rooms[1],
+        fit_bounds: rooms[1].size(),
+        full: full[1],
+        ppp,
+    };
+    zoom.frame = Some(frame);
+    let b = zoom.display_rect(frame);
+    let size = fit[0].size() * (b.width() / fit[1].width());
+    [
+        Rect::from_min_size(fit[0].center() - zoom.center * size, size),
+        b,
+    ]
 }
 
 fn fit_device_scale(frame: Frame) -> f32 {

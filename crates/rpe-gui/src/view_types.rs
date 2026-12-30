@@ -35,6 +35,8 @@ pub(crate) enum DisplayImage {
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub(crate) struct BeforeAfter {
     pub(crate) shell: ComparisonShell,
+    /// New UI Overlay can show After while comparison still owns clicks.
+    pub(crate) overlay: bool,
     pub(crate) toggled_before: bool,
     pub(crate) holding_before: bool,
     pub(crate) wipe: f32,
@@ -44,6 +46,7 @@ impl Default for BeforeAfter {
     fn default() -> Self {
         Self {
             shell: ComparisonShell::Single,
+            overlay: false,
             toggled_before: false,
             holding_before: false,
             wipe: 0.5,
@@ -88,6 +91,7 @@ impl BeforeAfter {
 
     pub(crate) fn set_shell(&mut self, shell: ComparisonShell) {
         self.shell = shell;
+        self.overlay = false;
         if shell != ComparisonShell::Single {
             self.toggled_before = false;
         }

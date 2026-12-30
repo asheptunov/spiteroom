@@ -20,6 +20,7 @@ impl RpeApp {
             self.preview_state.agent_pair = None;
         }
         if !gallery {
+            crate::version_compare::close(self);
             self.review.grid = Default::default();
         }
         if gallery {
@@ -66,6 +67,8 @@ impl RpeApp {
                             self.exit_mask_mode();
                             true
                         })
+                    || (self.session.module() == Module::Library
+                        && self.review.pair.take().is_some())
                     || (self.session.module() == Module::Library && {
                         v2_library::deselect(self);
                         true

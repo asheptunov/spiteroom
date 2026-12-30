@@ -38,12 +38,21 @@ const VERSIONS: usize = 144;
 pub(crate) enum Size {
     Tile = 320,
     Compare = 1600,
+    // Independent queue so a slow decode cannot hold up the other photo.
+    CompareRight,
 }
+
+const BANKS: [usize; 4] = [
+    VERSIONS,
+    Size::Tile as usize,
+    Size::Compare as usize,
+    Size::CompareRight as usize,
+];
 
 /// Edited previews queued or rendering, for the stress harness.
 #[cfg(feature = "stress-harness")]
 pub(crate) fn pending(ctx: &Context) -> usize {
-    [VERSIONS, Size::Tile as usize, Size::Compare as usize]
+    BANKS
         .into_iter()
         .filter_map(|limit| ctx.data(|d| d.get_temp::<Shared>(bank_id(limit))))
         .filter_map(|bank| bank.lock().ok().map(|b| b.pending.len()))
@@ -54,7 +63,7 @@ pub(super) fn invalidate(ctx: &Context) {
     // The worker holds a weak reference. Replacing the bank also prevents
     // late failures from repopulating the new cache after registration.
     ctx.data_mut(|d| {
-        for limit in [VERSIONS, Size::Tile as usize, Size::Compare as usize] {
+        for limit in BANKS {
             d.remove::<Shared>(bank_id(limit));
         }
     });
@@ -291,7 +300,7 @@ fn request(
         path: path.to_owned(),
         recipe: Arc::new(recipe.clone()),
         frame,
-        limit,
+        limit: limit.min(Size::Compare as usize),
     };
     let weak = Arc::downgrade(&bank);
     let tx = b.jobs.get_or_insert_with(|| worker(&weak));

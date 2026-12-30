@@ -2,7 +2,7 @@
 //! photos cannot count as opening the second one.
 use super::*;
 use crate::ui_versions::thumbs::Size;
-use egui::{Color32, Id, Rect, Response, Ui};
+use egui::{Id, Rect, Response, Ui};
 
 pub(crate) fn selected(app: &RpeApp) -> usize {
     app.session.selection_len()
@@ -68,7 +68,7 @@ pub(crate) fn compare_button(app: &mut RpeApp, ui: &mut Ui) {
         if !comparing(app)
             && ui
                 .button("Compare")
-                .on_hover_text("Compare two edited photos side by side")
+                .on_hover_text("Compare the two selected photos")
                 .clicked()
         {
             app.review.pair = Some([*a, *b]);
@@ -181,106 +181,62 @@ fn preview_with(
 }
 
 pub(super) fn compare(app: &mut RpeApp, ui: &mut Ui, pair: [AssetId; 2]) {
-    let bounds = ui.max_rect();
-    let split = bounds.width() > bounds.height();
-    let before = !ui.ctx().text_edit_focused()
+    use crate::ui_preview::comparison;
+    let id = Id::new(("gallery comparison", pair));
+    let compare = comparison::mode(ui.ctx(), id);
+    let original = compare.shell == ComparisonShell::Split
+        && !ui.ctx().text_edit_focused()
+        && !crate::input_owner::dialog_open(app, ui.ctx())
         && ui.input(|i| {
             app.settings_flow
                 .keymap
                 .action_active(InputContext::Develop, i, Action::HoldBefore)
         });
-    let toggle = ui.id().with(("comparison before", pair));
-    let pinned = ui.data(|d| d.get_temp::<bool>(toggle).unwrap_or(false));
-    let pressed = !ui.ctx().text_edit_focused()
-        && ui.input(|i| {
-            app.settings_flow
-                .keymap
-                .actions(InputContext::Develop, i)
-                .contains(&Action::ToggleBeforeAfter)
-        });
-    if pressed {
-        ui.data_mut(|d| d.insert_temp(toggle, !pinned));
-    }
-    let before = before || (pinned ^ pressed);
-    for (index, id) in pair.into_iter().enumerate() {
-        let Some(asset) = app.asset(id) else {
-            continue;
-        };
-        let original;
-        let developed;
-        let texture = if before {
-            original = preview(ui, index, asset.path.clone(), asset.frame_index);
-            original.get()
+    let sides = [0, 1].map(|index| {
+        let asset = app
+            .asset(pair[index])
+            .expect("gallery validated both photos");
+        let image = if original {
+            preview(ui, index, asset.path.clone(), asset.frame_index)
+                .get()
+                .cloned()
         } else {
-            developed = crate::ui_versions::thumbs::edited(ui, app, asset, Size::Compare, true);
-            developed.as_ref()
-        };
-        let mut rect = bounds;
-        if split {
-            if index == 0 {
-                rect.max.x = bounds.center().x - 6.;
+            let size = if index == 0 {
+                Size::Compare
             } else {
-                rect.min.x = bounds.center().x + 6.;
+                Size::CompareRight
+            };
+            crate::ui_versions::thumbs::edited(ui, app, asset, size, true)
+        };
+        let error = matches!(image, Some(None)).then(|| {
+            if original {
+                "Original preview unavailable".into()
+            } else {
+                crate::edited_thumb::UNAVAILABLE.into()
             }
-        } else if index == 0 {
-            rect.max.y = bounds.center().y - 6.;
-        } else {
-            rect.min.y = bounds.center().y + 6.;
-        }
-        let paint = ui.painter_at(rect);
-        let name = asset.display_name();
-        paint.text(
-            rect.center_bottom(),
-            egui::Align2::CENTER_BOTTOM,
-            &name,
-            egui::FontId::proportional(15.),
-            Color32::LIGHT_GRAY,
-        );
-        rect.max.y -= 28.;
-        let mut shown = rect;
-        if let Some(Some(tex)) = texture {
-            let size = tex.size_vec2() * zoom::fit_scale(tex.size_vec2(), rect.size());
-            shown = Rect::from_center_size(rect.center(), size);
-            paint.image(
-                tex.id(),
-                shown,
-                Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1., 1.)),
-                Color32::WHITE,
-            );
-        } else {
-            paint.text(
-                rect.center(),
-                egui::Align2::CENTER_CENTER,
-                match texture {
-                    Some(_) if before => "Original preview unavailable",
-                    Some(_) => crate::edited_thumb::UNAVAILABLE,
-                    None => "Loading…",
-                },
-                egui::FontId::proportional(15.),
-                Color32::LIGHT_GRAY,
-            );
-        }
-        if before {
-            crate::widgets_misc::comparison_badge(ui, shown.left_top(), "Before");
-        }
-        let response = ui.interact(rect, ui.id().with(("comparison", id)), egui::Sense::click());
-        response.widget_info(|| {
-            egui::WidgetInfo::labeled(
-                egui::WidgetType::Button,
-                ui.is_enabled(),
-                if before {
-                    format!("Open {name}, showing before")
-                } else {
-                    format!("Open {name}")
-                },
-            )
         });
-        if response.clicked() {
-            ui.data_mut(|d| d.insert_temp(Id::new("gallery activation rect"), response.rect));
-            app.session.select_single(id);
-            app.review.pair = None;
-            app.session.enter_module(Module::Develop);
+        let texture = image.flatten();
+        let full = texture.as_ref().map_or_else(
+            || asset_preview_full_size(asset),
+            egui::TextureHandle::size_vec2,
+        );
+        let label = if original {
+            format!("{} · Before", asset.display_name())
+        } else {
+            asset.display_name()
+        };
+        comparison::Side {
+            label,
+            texture,
+            full,
+            error,
         }
+    });
+    if let Some(index) = comparison::pair(app, ui, id, sides, false) {
+        ui.data_mut(|d| d.insert_temp(Id::new("gallery activation rect"), ui.max_rect()));
+        app.session.select_single(pair[index]);
+        app.review.pair = None;
+        app.session.enter_module(Module::Develop);
     }
 }
 

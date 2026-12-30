@@ -72,6 +72,7 @@ pub struct PreviewState {
     /// `shell` or `toggled_before` left behind here cannot reach the renderer
     /// while a crop or mask session owns the canvas.
     before_after: BeforeAfter,
+    pub(crate) versions: Option<crate::version_compare::Pair>,
     /// Develop preview zoom/pan — pure view state, never part of the edit.
     zoom: PreviewZoom,
     /// The highlight/shadow clipping overlay's triggers, resolution and cache.
