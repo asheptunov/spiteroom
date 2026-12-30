@@ -81,7 +81,7 @@ pub fn list() -> Value {
             "app_command",
             "Use a control in the app",
             "Press one of the app's controls. open_panel and close_panel need a panel. With a photo open the panels are \
-             photos, histogram, adjust, rate, versions and detail. In the grid they are browse, filter, properties and review. \
+             info (rating and photo details), photos, histogram, adjust, versions and detail. In the grid they are browse, filter, properties and review. \
              before_after, zoom_toggle, fullscreen and clipping_warnings each switch between on and off. \
              undo and redo step through the user's own history. copy_edits asks the user what to copy, and paste_edits pastes it onto the open or selected photos.",
             true,
@@ -93,7 +93,7 @@ pub fn list() -> Value {
                         "rotate_left", "rotate_right", "mirror_horizontal", "mirror_vertical"
                     ]},
                     "panel": {"type": "string", "enum": [
-                        "photos", "histogram", "adjust", "rate", "versions", "detail", "browse", "filter", "properties", "review"
+                        "info", "photos", "histogram", "adjust", "versions", "detail", "browse", "filter", "properties", "review"
                     ]},
                 }),
                 &["command"],
