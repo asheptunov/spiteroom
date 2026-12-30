@@ -13,8 +13,8 @@ pub(crate) const PREVIEWS: &str = "Let your AI agent see photo previews";
 pub(crate) fn page(app: &mut RpeApp, ui: &mut egui::Ui) {
     let allowed = crate::agent_watch::presence::allowed(app);
     let mut on = allowed;
-    v2::toggle(ui, &mut on, ALLOW);
-    ui.label("Ask an agent such as Claude to find, rate and edit photos or control the app.");
+    let hint = "Ask an agent such as Claude to find, rate and edit photos or control the app.";
+    v2::preview::toggle(ui, &mut on, ALLOW, v2::preview::Feature::Agents, hint);
     // What is sent sits beside the switch, because it is what the user agrees to.
     ui.label(
         "The agent sends file names, folders, tags, dates, camera settings, edits and measurements to its AI service.",
@@ -35,8 +35,6 @@ pub(crate) fn page(app: &mut RpeApp, ui: &mut egui::Ui) {
         }
         None => drop(ui.label("This catalog is in memory.")),
     }
-    ui.add_space(12.);
-    ui.weak("Changes on this page save automatically.");
 }
 
 fn previews(ui: &mut egui::Ui, catalog: &Path, allowed: bool) -> Result<(), String> {

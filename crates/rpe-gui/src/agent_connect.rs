@@ -3,6 +3,7 @@
 //! Each agent app has a command that adds a server to its own settings. Running
 //! that command leaves the format of those settings to the app that owns them.
 //! Spiteroom only reads them, to show whether it is connected.
+use crate::v2;
 use egui::{Context, Id, Ui};
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -38,6 +39,14 @@ impl Agent {
             Agent::Claude => ("claude", "Claude Code"),
             Agent::ChatGpt => ("codex", "Codex"),
             Agent::Antigravity => ("agy", "Antigravity's command-line tool"),
+        }
+    }
+    /// Where to get that command.
+    fn download(self) -> &'static str {
+        match self {
+            Agent::Claude => "https://code.claude.com/docs/en/setup",
+            Agent::ChatGpt => "https://developers.openai.com/codex/cli",
+            Agent::Antigravity => "https://antigravity.google/docs/cli",
         }
     }
     fn remove(self) -> Vec<OsString> {
@@ -165,6 +174,7 @@ struct Connections {
     states: [State; 3],
     read: Option<Instant>,
     busy: bool,
+    /// How the last change went, when there is more to say than its row shows.
     said: Option<Result<String, String>>,
 }
 type Shared = Arc<Mutex<Connections>>;
@@ -223,8 +233,15 @@ pub(super) fn rows(ui: &mut Ui) -> bool {
     for (agent, state) in AGENTS.into_iter().zip(now.states) {
         row(ui, agent.name(), |ui| match state {
             State::Missing => {
-                let why = format!("Install {} to connect.", agent.program().1);
-                ui.weak("Not installed").on_hover_text(why);
+                let product = agent.program().1;
+                let button = ui.button(format!("Get {product}"));
+                let why = format!("Open the {product} download page in your browser.");
+                if v2::help(button, &why).clicked() {
+                    if let Err(e) = crate::platform::open_url(agent.download()) {
+                        now.said = Some(Err(e));
+                    }
+                }
+                ui.weak("Not installed");
             }
             State::Off => {
                 let button = egui::Button::new("Connect");
@@ -235,35 +252,22 @@ pub(super) fn rows(ui: &mut Ui) -> bool {
                 }
             }
             State::On => {
-                let button = egui::Button::new("Disconnect");
-                let button = ui.add_enabled(!now.busy, button);
-                name(&button, &format!("Disconnect {}", agent.name()));
-                if button.clicked() {
+                if disconnect(ui, agent, !now.busy) {
                     chosen = Some((agent, false));
                 }
-                ui.weak("Connected");
+                connected(ui);
             }
         });
     }
-    row(ui, "Another agent", |ui| {
-        let button = ui.button("Copy setup");
-        if button
-            .on_hover_text("Copy settings for an agent that supports MCP servers.")
-            .clicked()
-        {
-            let setup = serde_json::json!({"mcpServers": {NAME: {"command": server}}});
-            ui.ctx().copy_text(format!("{setup:#}"));
-            now.said = Some(Ok("Copied. Paste into your agent's MCP settings.".into()));
-        }
-    });
+    setup(ui, &server);
     if now.busy {
         ui.horizontal(|ui| {
             ui.spinner();
-            ui.weak("Updating your agent's settings…");
+            v2::note(ui, "Updating your agent's settings…");
         });
     }
     match &now.said {
-        Some(Ok(message)) => drop(ui.label(message)),
+        Some(Ok(message)) => drop(v2::note(ui, message)),
         Some(Err(e)) => drop(ui.colored_label(ui.visuals().error_fg_color, e)),
         None => {}
     }
@@ -281,7 +285,7 @@ pub(super) fn rows(ui: &mut Ui) -> bool {
         if let Some(Ok(mut now)) = shared.as_ref().map(|s| s.lock()) {
             now.busy = false;
             now.read = None;
-            now.said = Some(said);
+            now.said = said.transpose();
         }
         ctx.request_repaint();
     });
@@ -296,6 +300,66 @@ fn row(ui: &mut Ui, label: &str, value: impl FnOnce(&mut Ui)) {
     });
 }
 
+/// Red, because it ends something that works.
+fn disconnect(ui: &mut Ui, agent: Agent, enabled: bool) -> bool {
+    let red = ui.visuals().error_fg_color;
+    let id = Id::new("disconnect agent").with(agent.name());
+    let mut button = egui::Button::new(egui::RichText::new("Disconnect").color(red));
+    // A fixed outline would hide the one that shows keyboard focus.
+    if ui.data(|d| d.get_temp(id)) != Some(true) {
+        button = button.stroke((1., red));
+    }
+    let button = ui.add_enabled(enabled, button);
+    ui.data_mut(|d| d.insert_temp(id, button.has_focus()));
+    name(&button, &format!("Disconnect {}", agent.name()));
+    button.clicked()
+}
+
+fn connected(ui: &mut Ui) {
+    let green = crate::update_notice::accent(ui.visuals());
+    ui.colored_label(green, "Connected");
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(16., 16.), egui::Sense::hover());
+    let points = [(-6., 0.), (-2., 4.), (6., -5.)].map(|(x, y)| rect.center() + egui::vec2(x, y));
+    let stroke = egui::epaint::PathStroke::new(2., green);
+    ui.painter().add(egui::Shape::line(points.into(), stroke));
+}
+
+/// The settings for any other agent, shown so people see what they copy.
+fn setup(ui: &mut Ui, server: &Path) {
+    let text = format!(
+        "{:#}",
+        serde_json::json!({"mcpServers": {NAME: {"command": server}}})
+    );
+    ui.label("Another agent");
+    v2::note(ui, "Add this to the agent's MCP settings.");
+    let copied = Id::new("agent setup copied");
+    egui::Frame::group(ui.style())
+        .fill(ui.visuals().extreme_bg_color)
+        .corner_radius(v2::rounding(ui.ctx(), 10))
+        .inner_margin(10)
+        .show(ui, |ui| {
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
+                let now = ui.input(|i| i.time);
+                let at: Option<f64> = ui.data(|d| d.get_temp(copied));
+                let recent = at.is_some_and(|at| now - at < 2.);
+                let (label, glyph) = if recent {
+                    ui.ctx().request_repaint_after(Duration::from_millis(500));
+                    ("Copied", "check")
+                } else {
+                    ("Copy setup", "copy")
+                };
+                if v2::icon(ui, label, glyph).clicked() {
+                    ui.ctx().copy_text(text.clone());
+                    ui.data_mut(|d| d.insert_temp(copied, now));
+                }
+                ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
+                    let code = egui::RichText::new(&text).monospace();
+                    ui.add(egui::Label::new(code).wrap().selectable(true));
+                });
+            });
+        });
+}
+
 /// Three buttons with the same word need different names for a screen reader.
 fn name(button: &egui::Response, label: &str) {
     let enabled = button.enabled();
@@ -308,7 +372,7 @@ fn change(
     program: Option<&Path>,
     home: &Path,
     server: &Path,
-) -> Result<String, String> {
+) -> Result<Option<String>, String> {
     let (_, product) = agent.program();
     let program = program.ok_or_else(|| format!("{product} is no longer installed."))?;
     let removed = run(program, &agent.remove());
@@ -326,11 +390,7 @@ fn change(
             "Couldn't {failed} {who}. Its settings didn't change."
         ));
     }
-    Ok(if on {
-        format!("Connected. Start a new session in {who} and ask about your photos.")
-    } else {
-        format!("Disconnected from {who}.")
-    })
+    Ok(on.then(|| format!("Start a new session in {who} and ask about your photos.")))
 }
 
 fn run(program: &Path, args: &[OsString]) -> Result<(), String> {

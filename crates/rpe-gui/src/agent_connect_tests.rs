@@ -103,13 +103,19 @@ fn one_click_connects_and_another_disconnects() {
     );
     h.run_steps(2);
     assert_eq!(h.query_all_by_label("Not installed").count(), 2);
+    for (agent, shown) in [("Claude", true), ("ChatGPT", false), ("Antigravity", false)] {
+        let connect = h.query_by_label(&format!("Connect {agent}"));
+        assert_eq!(connect.is_some(), shown, "{agent}");
+    }
+    h.get_by_label("Get Codex");
+    h.get_by_label("Get Antigravity's command-line tool");
     for (press, then) in [
-        ("Connect Claude", "Start a new session in Claude"),
-        ("Disconnect Claude", "Disconnected from Claude"),
+        ("Connect Claude", "Start a new session in Claude and ask about your photos."),
+        ("Disconnect Claude", "Connect Claude"),
     ] {
         h.get_by_label(press).click();
         let limit = Instant::now() + Duration::from_secs(30);
-        while h.query_by_label_contains(then).is_none() {
+        while h.query_by_label(then).is_none() {
             assert!(Instant::now() < limit, "{press}");
             std::thread::sleep(Duration::from_millis(20));
             h.run_steps(1);
@@ -129,4 +135,33 @@ fn a_failure_says_which_agent_and_why() {
     let gone = home.path().join("codex");
     let error = change(Agent::ChatGpt, true, Some(&gone), home.path(), &server).unwrap_err();
     assert!(error.starts_with("Couldn't connect to ChatGPT."), "{error}");
+}
+
+#[test]
+fn another_agent_sees_what_it_copies() {
+    for new in crate::a11y_harness::UIS {
+        let home = tempfile::tempdir().unwrap();
+        let mut h = Harness::new_ui(|ui| drop(rows(ui)));
+        v2::enable(&h.ctx, new);
+        let places = Places {
+            home: home.path().into(),
+            programs: Vec::new(),
+            server: Some(home.path().join("rpe-mcp")),
+        };
+        install(&h.ctx, places);
+        h.run_steps(2);
+        assert_eq!(h.query_all_by_label("Not installed").count(), 3);
+        let shown = h.get_by_label_contains("mcpServers");
+        let shown = shown.accesskit_node().label().or(shown.accesskit_node().value());
+        h.get_by_label("Copy setup").click();
+        h.step();
+        let copied = h.output().commands.iter().find_map(|c| match c {
+            egui::OutputCommand::CopyText(text) => Some(text.clone()),
+            _ => None,
+        });
+        assert_eq!(copied, shown);
+        assert!(copied.is_some());
+        h.run_steps(1);
+        h.get_by_label("Copied");
+    }
 }
