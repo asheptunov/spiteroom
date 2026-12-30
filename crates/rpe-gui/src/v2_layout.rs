@@ -71,6 +71,10 @@ impl Layout {
         });
     }
 }
+/// Take the pins from the saved layout on the next frame.
+pub(super) fn reload(ctx: &Context) {
+    ctx.data_mut(|d| d.remove::<bool>(key().with("mode")));
+}
 pub(super) fn enter(ctx: &Context, photo: bool, s: &mut Reveal) {
     let mode = key().with("mode");
     let changed = ctx.data_mut(|d| {
