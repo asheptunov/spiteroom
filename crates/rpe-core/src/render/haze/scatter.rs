@@ -217,10 +217,17 @@ impl Scatter {
         }
         let strength = (amount.abs() * 0.01).min(1.);
         let [slope, offset, slope_delta, offset_delta] = self.at(uv);
-        let weight = if amount < 0. { strength * strength } else { 0. };
-        let (slope, offset) = (slope + weight * slope_delta, offset + weight * offset_delta);
         let light = (luminance(rgb, self.weights) * self.inverse_luma).clamp(0., 1.5);
-        let map = (slope * light.sqrt() + offset).clamp(0., 1.5);
+        let guide = light.sqrt();
+        let base = slope * guide + offset;
+        // Only increase the veil on the dark side. Reducing it on the
+        // bright side could reverse a glint near -100 or in a mask feather.
+        let map = if amount < 0. {
+            base + strength * strength * (slope_delta * guide + offset_delta).max(0.)
+        } else {
+            base
+        }
+        .clamp(0., 1.5);
         let map = map * map;
         // Clearing only affects channels below the haze color. When
         // adding haze under a dim sky, also lower brighter channels so

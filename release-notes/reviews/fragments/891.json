@@ -1,0 +1,15 @@
+{
+  "schema_version": 1,
+  "rubric_version": 1,
+  "subject": {
+    "kind": "fragment",
+    "id": "891",
+    "sha256": "fd993d28ac31d98592143ed76cb21fec5aabb53518670c780ade9d819d1b770f",
+    "context_sha256": "267d3e52157c091d9e14613e8015c61cd7005e55134ac825ae698c767231c2f1"
+  },
+  "reviewed_entries": [
+    "891"
+  ],
+  "verdict": "pass",
+  "findings": []
+}
