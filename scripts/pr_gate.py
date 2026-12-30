@@ -11,6 +11,7 @@ import re
 import sys
 from pathlib import Path
 
+import mcp_coverage
 import release_metadata
 import release_notes
 
@@ -160,6 +161,13 @@ def main() -> int:
         failures.append(
             "Release-note pipeline failed:\n"
             + "".join(f"      {error}\n" for error in note_errors)
+        )
+
+    coverage_errors = mcp_coverage.validate(Path.cwd(), changed)
+    if coverage_errors:
+        failures.append(
+            "MCP coverage failed:\n"
+            + "".join(f"      {error}\n" for error in coverage_errors)
         )
 
     if failures:
