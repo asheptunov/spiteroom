@@ -163,7 +163,7 @@ pub(crate) fn help(response: egui::Response, text: &str) -> egui::Response {
 
 /// A short comment on the interface. Every such string uses this one style, so
 /// it never competes with labels and values. Prefer a tooltip or no string.
-/// Warnings, errors and what gets sent are not notes.
+/// Warnings, errors and questions that ask for consent are not notes.
 pub(crate) fn note(ui: &mut Ui, text: impl Into<String>) -> egui::Response {
     ui.add(egui::Label::new(egui::RichText::new(text).small().weak()).wrap())
 }
