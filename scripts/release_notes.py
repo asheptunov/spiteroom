@@ -338,6 +338,22 @@ def audit_entries(entries: list[Entry], changelog: Changelog, config: dict[str, 
     return findings
 
 
+MCP_DECLARATION_HINT = (
+    'Declare "mcp": {"tool": "<tool name>", "test": "<path>::<test_name>"} '
+    'or "mcp": {"reason": "<specific reason MCP access is inappropriate>"} '
+    "in the release-note fragment."
+)
+
+
+def valid_mcp_declaration(coverage: object) -> bool:
+    """Optional fragment metadata uses one of two mutually exclusive forms."""
+    return (
+        isinstance(coverage, dict)
+        and set(coverage) in ({"tool", "test"}, {"reason"})
+        and all(isinstance(value, str) and value.strip() for value in coverage.values())
+    )
+
+
 def load_fragments(root: Path, config: dict[str, Any]) -> tuple[list[Fragment], list[str]]:
     fragments: list[Fragment] = []
     errors: list[str] = []
@@ -348,7 +364,7 @@ def load_fragments(root: Path, config: dict[str, Any]) -> tuple[list[Fragment], 
         try:
             raw = load_json(path)
             required = {"schema_version", "id", "section", "area", "surface", "platforms", "summary"}
-            unknown = sorted(raw.keys() - required)
+            unknown = sorted(raw.keys() - required - {"mcp"})
             missing = sorted(required - raw.keys())
             if missing or unknown:
                 pieces = []
@@ -357,6 +373,8 @@ def load_fragments(root: Path, config: dict[str, Any]) -> tuple[list[Fragment], 
                 if unknown:
                     pieces.append(f"unknown {', '.join(unknown)}")
                 raise ValueError("; ".join(pieces))
+            if "mcp" in raw and not valid_mcp_declaration(raw["mcp"]):
+                raise ValueError(MCP_DECLARATION_HINT)
             fragment_id = str(raw["id"])
             if path.stem != fragment_id:
                 raise ValueError(f"id '{fragment_id}' must match filename '{path.stem}.json'")

@@ -142,6 +142,7 @@ with tempfile.TemporaryDirectory() as fixture_dir:
             "surface": "app",
             "platforms": ["all"],
             "summary": "Crop a photo to a chosen aspect ratio while keeping it centered.",
+            "mcp": {"reason": "Fixture exercise for fragment metadata."},
         },
         {
             "schema_version": 1,
@@ -169,6 +170,22 @@ with tempfile.TemporaryDirectory() as fixture_dir:
     check(
         "fragment packet binds release context",
         bool(packet["review_schema"]["subject"]["context_sha256"]),
+    )
+
+    check(
+        "MCP metadata survives in review packet",
+        packet["fragment"]["mcp"] == fixture_fragments[0]["mcp"],
+    )
+    check(
+        "MCP metadata does not leak into rendered prose",
+        "Fixture exercise" not in release_notes.render_unreleased(fixtures, fixture_config),
+    )
+    without_mcp = dict(fixtures[0].raw)
+    without_mcp.pop("mcp")
+    check(
+        "MCP metadata is bound to semantic review digest",
+        release_notes.fragment_digest(fixtures[0].raw)
+        != release_notes.fragment_digest(without_mcp),
     )
 
     target = fixtures[0]

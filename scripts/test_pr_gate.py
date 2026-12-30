@@ -5,6 +5,7 @@ Run with python3 scripts/test_pr_gate.py.
 """
 from __future__ import annotations
 
+import json
 import sys
 import tempfile
 from contextlib import redirect_stdout
@@ -13,6 +14,7 @@ from unittest.mock import patch
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import mcp_coverage  # noqa: E402
 import pr_gate  # noqa: E402
 import release_metadata  # noqa: E402
 
@@ -80,6 +82,52 @@ check(
     "docs-only demands nothing",
     pr_gate.crates_missing_tests(["README.md", "docs/TESTING.md"], {}) == [],
 )
+
+# --- MCP coverage across new capabilities ---------------------------------
+
+with tempfile.TemporaryDirectory() as d:
+    root = Path(d)
+    for source, content in (
+        (mcp_coverage.LISTING, 'tool("edit_photos", ...); tool("listed_only", ...);'),
+        (mcp_coverage.DISPATCH, '    "edit_photos" => run(),\n    "dispatch_only" => run(),'),
+        (mcp_coverage.ACTIONS, 'Action::FineAdjust => Covered("edit_photos"),'),
+        (Path("crates/rpe-agent/src/tools_tests.rs"), '#[test]\nfn edits() {}\nfn helper() {}\n'),
+    ):
+        path = root / source
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(content, encoding="utf-8")
+
+    fragment_path = Path("release-notes/fragments/123.json")
+    path = root / fragment_path
+    path.parent.mkdir(parents=True)
+    fragment = {"section": "Added"}
+    path.write_text(json.dumps(fragment), encoding="utf-8")
+    changed = [fragment_path.as_posix()]
+    check("existing fragments are grandfathered", mcp_coverage.validate(root, []) == [])
+    check("new Added capability requires MCP declaration", bool(mcp_coverage.validate(root, changed)))
+
+    for name, declaration, valid in (
+        ("named tool and test", {"tool": "edit_photos", "test": "crates/rpe-agent/src/tools_tests.rs::edits"}, True),
+        ("explicit exclusion", {"reason": "Transient pointer feedback."}, True),
+        ("empty exclusion", {"reason": "  "}, False),
+        ("mixed forms", {"tool": "edit_photos", "reason": "Reason."}, False),
+        ("advertised only", {"tool": "listed_only", "test": "crates/rpe-agent/src/tools_tests.rs::edits"}, False),
+        ("dispatched only", {"tool": "dispatch_only", "test": "crates/rpe-agent/src/tools_tests.rs::edits"}, False),
+        ("non-test helper", {"tool": "edit_photos", "test": "crates/rpe-agent/src/tools_tests.rs::helper"}, False),
+        ("missing test", {"tool": "edit_photos", "test": "crates/rpe-agent/src/tools_tests.rs::missing"}, False),
+        ("outside repository", {"tool": "edit_photos", "test": "../outside.rs::test"}, False),
+    ):
+        fragment["mcp"] = declaration
+        path.write_text(json.dumps(fragment), encoding="utf-8")
+        check(f"MCP declaration: {name}", (mcp_coverage.validate(root, changed) == []) == valid)
+
+    path.write_text('{"section": "Fixed"}', encoding="utf-8")
+    check("ordinary fix needs no declaration", mcp_coverage.validate(root, changed) == [])
+    path.unlink()
+    check("archived or removed note needs no declaration", mcp_coverage.validate(root, changed) == [])
+    (root / mcp_coverage.ACTIONS).write_text('Action::FineAdjust => Covered("bogus-tool"),')
+    check("action mapping requires a real tool name", bool(mcp_coverage.validate(root, [])))
+
 
 # --- test_hits parsing -----------------------------------------------------
 
