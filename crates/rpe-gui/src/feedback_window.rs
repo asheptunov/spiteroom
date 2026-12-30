@@ -111,9 +111,9 @@ pub(super) fn show(flow: &mut FeedbackFlow, ctx: &Context) {
                         );
                     }
                     Phase::Sent(receipt) => {
-                        sent(ui, receipt.as_deref());
+                        sent(ui, flow.draft.kind, flow.draft.contact, receipt.as_deref());
                         if let Some(news) = &flow.images.news {
-                            ui.label(news);
+                            ui.colored_label(ui.visuals().warn_fg_color, news);
                         }
                     }
                 }
@@ -153,7 +153,11 @@ fn form(flow: &mut FeedbackFlow, ui: &mut Ui) {
         full: title_full,
     };
     let field = ui
-        .add(v2::field(ui, &mut title).desired_width(f32::INFINITY))
+        .add(
+            v2::field(ui, &mut title)
+                .desired_width(f32::INFINITY)
+                .hint_text(kind.title_hint()),
+        )
         .labelled_by(label.id);
     if std::mem::take(&mut flow.focus) {
         field.request_focus();
@@ -193,14 +197,21 @@ fn form(flow: &mut FeedbackFlow, ui: &mut Ui) {
     )
     .on_hover_text("Share an email address for questions about this report.");
     if flow.draft.contact {
-        let label = ui.label("Email");
-        let mut email = Limited {
-            text: &mut flow.draft.email,
-            max: EMAIL_BYTES,
-            full: email_full,
-        };
-        ui.add(v2::field(ui, &mut email).desired_width(f32::INFINITY))
+        ui.horizontal(|ui| {
+            let label = ui.label("Email");
+            let mut email = Limited {
+                text: &mut flow.draft.email,
+                max: EMAIL_BYTES,
+                full: email_full,
+            };
+            let width = ui.available_width().max(30.);
+            ui.add(
+                v2::field(ui, &mut email)
+                    .desired_width(width)
+                    .hint_text("name@example.com"),
+            )
             .labelled_by(label.id);
+        });
         room(
             ui,
             "email address",
@@ -279,14 +290,20 @@ fn shared(flow: &FeedbackFlow, log: Option<&str>, ui: &mut Ui) {
     ui.label("The report is deleted after 30 days. Backup copies expire later.");
 }
 
-fn sent(ui: &mut Ui, receipt: Option<&str>) {
-    ui.label("Sent. Thank you.");
-    let Some(receipt) = receipt else { return };
-    ui.label("Receipt ID");
-    ui.add(egui::Label::new(RichText::new(receipt).monospace()).wrap());
-    if ui.button("Copy receipt ID").clicked() {
-        ui.ctx().copy_text(receipt.to_owned());
+fn sent(ui: &mut Ui, kind: Kind, contact: bool, receipt: Option<&str>) {
+    ui.add(egui::Label::new(kind.received()).wrap());
+    if contact {
+        ui.add(egui::Label::new("The developer team may reach out if they have questions.").wrap());
     }
+    let Some(receipt) = receipt else { return };
+    ui.add_space(6.);
+    ui.horizontal_wrapped(|ui| {
+        ui.weak("Receipt ID");
+        ui.add(egui::Label::new(RichText::new(receipt).monospace()).wrap());
+        if v2::icon(ui, "Copy receipt ID", "copy").clicked() {
+            ui.ctx().copy_text(receipt.to_owned());
+        }
+    });
 }
 
 /// The fixed row under the body. Returns whether to close.
