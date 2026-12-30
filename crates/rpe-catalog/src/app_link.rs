@@ -19,6 +19,11 @@ const STALE: Duration = Duration::from_secs(10);
 pub enum Request {
     /// Say what is showing and change nothing.
     State,
+    Export {
+        ids: Vec<AssetId>,
+        folder: Option<PathBuf>,
+        subfolder: Option<String>,
+    },
     Open(AssetId),
     Next,
     Previous,
@@ -38,6 +43,25 @@ pub enum Request {
     Command(String),
 }
 
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ExportState {
+    AwaitingApproval,
+    Exporting,
+    Finished,
+    Canceled,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ExportReport {
+    pub export_id: String,
+    pub state: ExportState,
+    pub exported: usize,
+    pub failed: usize,
+    pub files: Vec<PathBuf>,
+    pub errors: Vec<String>,
+}
+
 /// A description of the workspace without pixels or text from user inputs.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Screen {
@@ -54,6 +78,8 @@ pub struct Screen {
 /// What the app shows after a request.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Showing {
+    #[serde(default)]
+    pub export: Option<ExportReport>,
     #[serde(default)]
     pub screen: Option<Screen>,
     /// The photo that fills the window. None in the grid.
@@ -173,5 +199,17 @@ mod tests {
             serde_json::from_str(r#"{"open":null,"selected":[2],"on_screen":[2,1]}"#).unwrap();
         assert_eq!(shown.screen, None);
         assert_eq!(shown.on_screen, [2, 1]);
+    }
+
+    #[test]
+    fn export_request_keeps_the_photo_order_and_destination() {
+        let request = Request::Export {
+            ids: vec![4, 2],
+            folder: None,
+            subfolder: Some("Prints".into()),
+        };
+        let value = serde_json::to_value(&request).unwrap();
+        assert_eq!(value["export"]["ids"], serde_json::json!([4, 2]));
+        assert_eq!(serde_json::from_value::<Request>(value).unwrap(), request);
     }
 }

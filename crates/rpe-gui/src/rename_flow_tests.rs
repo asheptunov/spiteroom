@@ -653,7 +653,7 @@ fn export_and_import_dialogs_wait_for_a_rename() {
             .is_disabled()
     };
     harness.get_by_label(BUSY);
-    assert!(disabled(&harness, "Export…"));
+    assert!(disabled(&harness, "Export"));
     harness.state_mut().export_flow.dialog = None;
     harness.state_mut().import_flow.overlay = Some(import);
     steps(&mut harness);

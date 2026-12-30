@@ -15,6 +15,7 @@ pub(crate) fn carry_out(app: &mut RpeApp, ctx: &egui::Context, request: Request)
     let screen = describe(app, ctx);
     let grid = screen.view == "grid" && screen.dialog.is_none() && screen.new_ui;
     Showing {
+        export: app.export_flow.agent.clone(),
         screen: Some(screen),
         open: app.session.active_id().filter(|_| develop),
         selected: app.session.selection().to_vec(),
@@ -84,6 +85,11 @@ fn describe(app: &RpeApp, ctx: &egui::Context) -> rpe_catalog::app_link::Screen 
 fn act(app: &mut RpeApp, ctx: &egui::Context, request: Request) -> Result<(), String> {
     match request {
         Request::State => {}
+        Request::Export {
+            ids,
+            folder,
+            subfolder,
+        } => return export_destination::request(app, ctx, ids, folder, subfolder),
         Request::Open(id) => {
             if app.asset(id).is_none() {
                 return Err("The app doesn't have that photo".into());

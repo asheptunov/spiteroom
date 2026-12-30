@@ -41,7 +41,10 @@ fn relies_on_earlier(tool: &str, args: &Value) -> bool {
     fn names_something(value: &Value) -> bool {
         match value {
             Value::Object(fields) => fields.iter().any(|(key, value)| {
-                matches!(key.as_str(), "id" | "ids" | "plan_id" | "batch") || names_something(value)
+                matches!(
+                    key.as_str(),
+                    "id" | "ids" | "plan_id" | "batch" | "export_id"
+                ) || names_something(value)
             }),
             Value::Array(items) => items.iter().any(names_something),
             _ => false,

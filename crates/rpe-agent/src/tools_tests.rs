@@ -349,3 +349,150 @@ fn an_answer_without_photos_is_passed_on_as_it_is() {
     let text = served["content"][0]["text"].as_str().unwrap();
     assert_eq!(serde_json::from_str::<Value>(text).unwrap(), direct);
 }
+
+#[test]
+fn planned_previews_are_read_only_and_show_each_version() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut agent, id) = one_real_photo(dir.path());
+    let before = agent.catalog.get(id).unwrap().unwrap();
+    let original = agent.call("view_photos", json!({"ids": [id]})).unwrap();
+    let plan = agent
+        .call(
+            "plan_edits",
+            json!({"edits": [
+                {"ids": [id], "name": "Dark", "sliders": {"exposure": -2}},
+                {"ids": [id], "name": "Light", "sliders": {"exposure": 2}}
+            ]}),
+        )
+        .unwrap();
+    let args = json!({"ids": [id], "plan_id": plan["plan_id"]});
+    let proposed = agent.call("view_photos", args.clone()).unwrap();
+    assert_eq!(proposed["plan_id"], plan["plan_id"]);
+    let photos = proposed["photos"].as_array().unwrap();
+    assert_eq!(photos.len(), 2);
+    assert_eq!(photos[0]["goes_into"], "new version: Dark");
+    assert_eq!(photos[1]["goes_into"], "new version: Light");
+    assert_ne!(photos[0]["jpeg"], original["photos"][0]["jpeg"]);
+    assert_ne!(photos[0]["jpeg"], photos[1]["jpeg"]);
+    assert!(photos.iter().all(|p| p["jpeg"].is_string()));
+    let served = request(&mut agent, "view_photos", args);
+    assert!(served["content"][1]["text"]
+        .as_str()
+        .unwrap()
+        .contains("Dark"));
+    assert_eq!(served["content"][2]["type"], "image");
+    assert!(served["content"][3]["text"]
+        .as_str()
+        .unwrap()
+        .contains("Light"));
+    assert_eq!(served["content"][4]["type"], "image");
+    let after = agent.catalog.get(id).unwrap().unwrap();
+    assert_eq!(after.develop, before.develop);
+    assert_eq!(
+        after.versions.active_version_id,
+        before.versions.active_version_id
+    );
+    assert_eq!(agent.catalog.develop_versions(id).unwrap().len(), 1);
+    assert!(!agent.folder.join("backups").exists());
+    assert_eq!(
+        agent.call("list_batches", json!({})).unwrap()["batches"]["shown"],
+        json!([])
+    );
+    assert_eq!(
+        agent
+            .call("apply_plan", json!({"plan_id": plan["plan_id"]}))
+            .unwrap()["changed"],
+        2
+    );
+    let versions = agent.catalog.develop_versions(id).unwrap();
+    assert_eq!(versions.len(), 3);
+    for (version, preview) in versions[1..].iter().zip(photos) {
+        agent
+            .catalog
+            .select_develop_version(id, version.id)
+            .unwrap();
+        let saved = agent.call("view_photos", json!({"ids": [id]})).unwrap();
+        assert_eq!(preview["jpeg"], saved["photos"][0]["jpeg"]);
+    }
+    assert!(agent
+        .call(
+            "view_photos",
+            json!({"ids": [id], "plan_id": plan["plan_id"]})
+        )
+        .is_err());
+}
+
+#[test]
+fn planned_previews_respect_consent_and_stale_versions() {
+    use rpe_catalog::agent_sharing::{save, Sharing};
+    let dir = tempfile::tempdir().unwrap();
+    let (mut agent, id) = one_real_photo(dir.path());
+    let plan = agent
+        .call(
+            "plan_edits",
+            json!({"edits": [
+                {"ids": [id], "name": "Dark", "sliders": {"exposure": -2}}
+            ]}),
+        )
+        .unwrap();
+    let args = json!({"ids": [id], "plan_id": plan["plan_id"]});
+    let path = dir.path().join("photos.rpedb");
+    save(&path, Sharing { previews: false }).unwrap();
+    assert!(agent
+        .call("view_photos", args.clone())
+        .unwrap_err()
+        .to_string()
+        .contains("turned on photo previews"));
+    save(&path, Sharing { previews: true }).unwrap();
+    let current = agent.call("view_photos", args.clone()).unwrap();
+    assert!(current["photos"][0]["jpeg"].is_string());
+    let mut updated = agent.catalog.get(id).unwrap().unwrap().develop;
+    let original = updated.clone();
+    updated.exposure = 0.5;
+    agent.catalog.update_develop(id, &updated).unwrap();
+    let stale_edit = agent.call("view_photos", args.clone()).unwrap();
+    assert!(stale_edit["photos"][0]["jpeg"].is_null());
+    agent.catalog.update_develop(id, &original).unwrap();
+    agent.catalog.create_develop_version(id).unwrap();
+    let stale = agent.call("view_photos", args).unwrap();
+    assert!(stale["photos"][0]["jpeg"].is_null());
+    assert!(stale["photos"][0]["problem"]
+        .as_str()
+        .unwrap()
+        .contains("changed since this was planned"));
+}
+
+#[test]
+fn planned_previews_reject_other_photos_non_edit_plans_and_too_many_variants() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut agent, id) = one_real_photo(dir.path());
+    let other = testing::add(&agent.catalog, "other.CR3", "2026-05-01T10:00:00");
+    let edit = json!({"ids": [id], "name": "Dark", "sliders": {"exposure": -2}});
+    let plan = agent
+        .call("plan_edits", json!({"edits": [edit.clone()]}))
+        .unwrap();
+    assert!(agent
+        .call(
+            "view_photos",
+            json!({"ids": [other], "plan_id": plan["plan_id"]})
+        )
+        .is_err());
+    let plan = agent
+        .call("plan_organize", json!({"photos": {}, "rating": 4}))
+        .unwrap();
+    assert!(agent
+        .call(
+            "view_photos",
+            json!({"ids": [id], "plan_id": plan["plan_id"]})
+        )
+        .is_err());
+    let plan = agent
+        .call("plan_edits", json!({"edits": vec![edit; 7]}))
+        .unwrap();
+    assert!(agent
+        .call(
+            "view_photos",
+            json!({"ids": [id], "plan_id": plan["plan_id"]})
+        )
+        .is_err());
+}

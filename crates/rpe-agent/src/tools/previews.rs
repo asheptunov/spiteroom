@@ -14,6 +14,7 @@ use std::path::Path;
 
 use super::Agent;
 use crate::measure::Measurements;
+use crate::plan::Change;
 use crate::select::Selection;
 
 /// Most pictures in one answer.
@@ -36,6 +37,7 @@ const NOT_ALLOWED: &str = "The user hasn't turned on photo previews. Carry on wi
 pub(super) struct View {
     #[serde(default)]
     ids: Vec<i64>,
+    plan_id: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -108,9 +110,15 @@ fn shrink(p: &PreviewImage, long_side: usize) -> RenderedImage {
 fn show(
     photos: &[Asset],
     measurements: &Measurements,
-    make: impl Fn(&Asset) -> Result<Vec<u8>> + Sync,
+    make: impl Fn(usize, &Asset) -> Result<Vec<u8>> + Sync,
 ) -> Value {
-    let pictures: Vec<_> = measurements.run(|| photos.par_iter().map(&make).collect());
+    let pictures: Vec<_> = measurements.run(|| {
+        photos
+            .par_iter()
+            .enumerate()
+            .map(|(i, a)| make(i, a))
+            .collect()
+    });
     let mut shown = Vec::new();
     for (asset, made) in photos.iter().zip(pictures) {
         let mut row = json!({"id": asset.id, "name": asset.display_name()});
@@ -138,9 +146,59 @@ pub(super) fn view_photos(agent: &mut Agent, mut args: View) -> Result<Value> {
         .iter()
         .map(|id| agent.photo(*id))
         .collect::<Result<Vec<_>>>()?;
+    if let Some(id) = args.plan_id {
+        return planned_photos(agent, &id, &photos);
+    }
     let long_side = if photos.len() > 2 { SMALL } else { LARGE };
-    let make = |a: &Asset| picture(catalog, a, long_side);
+    let make = |_, a: &Asset| picture(catalog, a, long_side);
     Ok(show(&photos, &agent.measurements, make))
+}
+
+/// Render planned settings from memory, without consuming the plan or saving edits.
+fn planned_photos(agent: &Agent, id: &str, photos: &[Asset]) -> Result<Value> {
+    let plan = agent
+        .plans
+        .get(id)
+        .ok_or_else(|| anyhow!("There is no plan \"{id}\". Plan it again"))?;
+    let catalog = agent.catalog.path().context("the catalog has no file")?;
+    let (mut proposed, mut labels, mut stale) = (Vec::new(), Vec::new(), Vec::new());
+    for asset in photos {
+        let before = proposed.len();
+        for item in plan.items.iter().filter(|item| item.id == asset.id) {
+            let settings = match &item.change {
+                Change::Edit { settings } | Change::Version { settings, .. } => settings,
+                _ => continue,
+            };
+            if proposed.len() == AT_ONCE {
+                return Err(anyhow!("Look at up to {AT_ONCE} planned edits at a time"));
+            }
+            let mut photo = asset.clone();
+            photo.develop = (**settings).clone();
+            proposed.push(photo);
+            labels.push(super::edits::place(asset, &item.change));
+            stale.push(!item.edit_is_current(asset));
+        }
+        if proposed.len() == before {
+            return Err(anyhow!(
+                "Photo {} has no planned Develop edit in {id}",
+                asset.id
+            ));
+        }
+    }
+    let long_side = if proposed.len() > 2 { SMALL } else { LARGE };
+    let mut out = show(&proposed, &agent.measurements, |i, asset| {
+        if stale[i] {
+            return Err(anyhow!(
+                "Edit changed since this was planned. Plan it again"
+            ));
+        }
+        picture(catalog, asset, long_side)
+    });
+    for (row, label) in out["photos"].as_array_mut().unwrap().iter_mut().zip(labels) {
+        row["goes_into"] = json!(label);
+    }
+    out["plan_id"] = json!(id);
+    Ok(out)
 }
 
 /// Many small pictures at once, for finding something by how it looks.
@@ -151,7 +209,7 @@ pub(super) fn browse_photos(agent: &mut Agent, args: Browse) -> Result<Value> {
     }
     let found = args.photos.photos(&agent.catalog)?;
     let page: Vec<_> = found.iter().skip(args.offset).take(PAGE).cloned().collect();
-    let mut out = show(&page, &agent.measurements, |a| glimpse(catalog, a));
+    let mut out = show(&page, &agent.measurements, |_, a| glimpse(catalog, a));
     out["found"] = json!(found.len());
     let next = args.offset + page.len();
     if next < found.len() {
@@ -188,7 +246,7 @@ pub(super) fn view_grid(agent: &mut Agent, args: Grid) -> Result<Value> {
         .take(PAGE)
         .map(|&id| agent.photo(id))
         .collect::<Result<Vec<_>>>()?;
-    let mut out = show(&page, &agent.measurements, |a| glimpse(catalog, a));
+    let mut out = show(&page, &agent.measurements, |_, a| glimpse(catalog, a));
     if !agent_sharing::read(catalog).previews {
         return Err(anyhow!(NOT_ALLOWED));
     }

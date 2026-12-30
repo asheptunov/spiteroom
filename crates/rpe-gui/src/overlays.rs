@@ -12,6 +12,7 @@ use rpe_catalog::AssetId;
 /// Configuration for a pending export, shown as a modal overlay (File →
 /// Export). Quality and output color apply to this batch only.
 pub struct ExportDialog {
+    pub(crate) destination: crate::export_destination::Choice,
     /// The assets to export, snapshotted when the overlay opens (the whole
     /// multi-selection, or the active photo alone) so a later selection change
     /// can't retarget the export mid-dialog.
@@ -51,6 +52,7 @@ pub struct HideFolderPrompt {
 /// encoder it hands jobs to.
 #[derive(Default)]
 pub struct ExportFlow {
+    pub(crate) agent: Option<rpe_catalog::app_link::ExportReport>,
     /// Full-resolution export of the active image (encodes on a background thread).
     pub exporter: crate::export::Exporter,
     /// Open export-configuration overlay (File → Export), if any.

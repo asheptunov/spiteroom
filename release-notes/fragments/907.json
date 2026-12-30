@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "id": "907",
+  "section": "Added",
+  "area": "Export",
+  "surface": "app",
+  "platforms": [
+    "all"
+  ],
+  "summary": "Save JPEGs beside each original or in a remembered folder, and let an agent preview proposed edits and export to an approved destination."
+}
