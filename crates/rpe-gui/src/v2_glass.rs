@@ -362,12 +362,9 @@ pub(crate) fn show(
             }
         }
     }
-    if let Some(side) = ctx.data_mut(|d| {
-        let k = key().with("dismiss");
-        let v = d.get_temp::<Side>(k);
-        d.remove::<Side>(k);
-        v
-    }) {
+    let dismissed = key().with("dismiss");
+    if let Some(side) = ctx.data(|d| d.get_temp::<Side>(dismissed)) {
+        ctx.data_mut(|d| d.remove::<Side>(dismissed));
         s.dismiss(side);
     }
     if ctx.data_mut(|d| d.remove_temp::<bool>(key().with("reset")).unwrap_or(false)) {
