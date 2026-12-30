@@ -81,34 +81,40 @@ pub(super) fn show(flow: &mut FeedbackFlow, ctx: &Context) {
         // Both bounds, or the window grows a few points a frame after a
         // shorter view and its buttons move under the pointer.
         let height = (bounds.height() - 190.).max(80.);
+        ui.spacing_mut().scroll.floating_allocated_width = 0.;
         egui::ScrollArea::vertical()
             .auto_shrink([false, true])
             .min_scrolled_height(height)
             .max_height(height)
-            .show(ui, |ui| match flow.phase.clone() {
-                Phase::Editing => form(flow, ui),
-                Phase::Sending(_) => {
-                    ui.horizontal(|ui| {
-                        ui.spinner();
-                        ui.label("Sending…");
-                    });
-                    ui.label("You can close this window.");
+            .show(ui, |ui| {
+                if v2::enabled(ui.ctx()) {
+                    v2::scroll_inset(ui);
                 }
-                Phase::Saved(_) if flow.images.text_arrived => {
-                    ui.label("Your report was sent. Some images haven't been sent yet.");
-                    ui.label("Spiteroom will keep trying for up to an hour.");
-                }
-                Phase::Saved(_) => {
-                    ui.label("Saved on this computer. Not sent yet.");
-                    ui.label(
-                        "Spiteroom will try again while it's open and each time it starts, \
-                         for up to 30 days.",
-                    );
-                }
-                Phase::Sent(receipt) => {
-                    sent(ui, receipt.as_deref());
-                    if let Some(news) = &flow.images.news {
-                        ui.label(news);
+                match flow.phase.clone() {
+                    Phase::Editing => form(flow, ui),
+                    Phase::Sending(_) => {
+                        ui.horizontal(|ui| {
+                            ui.spinner();
+                            ui.label("Sending…");
+                        });
+                        ui.label("You can close this window.");
+                    }
+                    Phase::Saved(_) if flow.images.text_arrived => {
+                        ui.label("Your report was sent. Some images haven't been sent yet.");
+                        ui.label("Spiteroom will keep trying for up to an hour.");
+                    }
+                    Phase::Saved(_) => {
+                        ui.label("Saved on this computer. Not sent yet.");
+                        ui.label(
+                            "Spiteroom will try again while it's open and each time it starts, \
+                             for up to 30 days.",
+                        );
+                    }
+                    Phase::Sent(receipt) => {
+                        sent(ui, receipt.as_deref());
+                        if let Some(news) = &flow.images.news {
+                            ui.label(news);
+                        }
                     }
                 }
             });
@@ -160,18 +166,15 @@ fn form(flow: &mut FeedbackFlow, ui: &mut Ui) {
         max: DESCRIPTION_BYTES,
         full: description_full,
     };
-    egui::ScrollArea::vertical()
-        .id_salt("feedback description")
-        .max_height(160.)
-        .show(ui, |ui| {
-            ui.add(
-                v2::text_area(ui, &mut description)
-                    .desired_rows(6)
-                    .desired_width(f32::INFINITY)
-                    .hint_text(kind.hint()),
-            )
-            .labelled_by(label.id);
-        });
+    v2::scrollable_text_area(
+        ui,
+        "feedback description",
+        6,
+        160.,
+        &mut description,
+        |edit| edit.hint_text(kind.hint()),
+    )
+    .labelled_by(label.id);
     room(
         ui,
         "description",
@@ -264,17 +267,10 @@ fn shared(flow: &FeedbackFlow, log: Option<&str>, ui: &mut Ui) {
         });
     if let Some(mut text) = log {
         let label = ui.label("App log");
-        egui::ScrollArea::vertical()
-            .id_salt("feedback log")
-            .max_height(160.)
-            .show(ui, |ui| {
-                ui.add(
-                    v2::text_area(ui, &mut text)
-                        .font(egui::TextStyle::Monospace)
-                        .desired_width(f32::INFINITY),
-                )
-                .labelled_by(label.id);
-            });
+        v2::scrollable_text_area(ui, "feedback log", 8, 160., &mut text, |edit| {
+            edit.font(egui::TextStyle::Monospace)
+        })
+        .labelled_by(label.id);
         ui.label(
             "Photo names, folder names, email addresses and your user name are removed \
              from the log.",
