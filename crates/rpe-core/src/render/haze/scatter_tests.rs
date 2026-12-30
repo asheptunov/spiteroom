@@ -217,3 +217,20 @@ fn a_glint_near_a_dark_edge_fades_monotonically() {
     }
     assert!(last < glint[0]);
 }
+
+#[test]
+fn scene_variation_changes_only_clearing() {
+    let flat = fit(&vec![[0.4; 3]; SIZE.0 * SIZE.1], 1.);
+    let mut varied = fit(&cells(), 1.);
+    assert!(flat.clear_bias < 0.);
+    assert!(varied.clear_bias > flat.clear_bias);
+    // Keep the pixel, air color and depth map identical while changing
+    // only the scene statistic. A flat scene needs less clearing.
+    let pixel = [0.32; 3];
+    let apply = |s: &Scatter, amount| s.apply([0.3, 0.35], pixel, amount);
+    let cleared = apply(&varied, 50.);
+    let hazed = apply(&varied, -100.);
+    varied.clear_bias = flat.clear_bias;
+    assert!(apply(&varied, 50.)[0] > cleared[0]);
+    assert_eq!(apply(&varied, -100.), hazed);
+}
