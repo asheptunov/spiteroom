@@ -4,7 +4,7 @@
 //! needs no open port, and works only for someone who can already write beside
 //! the catalog.
 
-use crate::{external::agent_folder, AssetId};
+use crate::{external::agent_folder, AssetId, DevelopVersionId};
 use serde::{Deserialize, Serialize};
 use std::io;
 use std::path::{Path, PathBuf};
@@ -42,6 +42,28 @@ pub enum Request {
     },
     /// Run one of the app's own commands by name.
     Command(String),
+    /// Display two versions of the same photo without selecting either edit.
+    CompareVersions {
+        id: AssetId,
+        versions: [DevelopVersionId; 2],
+        mode: Option<VersionComparisonMode>,
+    },
+    CloseVersionComparison,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum VersionComparisonMode {
+    Overlay,
+    Wipe,
+    Split,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct VersionComparison {
+    pub id: AssetId,
+    pub versions: [DevelopVersionId; 2],
+    pub mode: VersionComparisonMode,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -103,6 +125,8 @@ pub struct Screen {
     pub dialog: Option<String>,
     pub comparison: Option<String>,
     pub comparing_photos: Option<[AssetId; 2]>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub comparing_versions: Option<VersionComparison>,
     pub reviewing: bool,
 }
 
@@ -242,6 +266,28 @@ mod tests {
         let value = serde_json::to_value(&request).unwrap();
         assert_eq!(value["export"]["ids"], serde_json::json!([4, 2]));
         assert_eq!(serde_json::from_value::<Request>(value).unwrap(), request);
+    }
+
+    #[test]
+    fn version_comparison_preserves_pair_order_and_mode() {
+        let request = Request::CompareVersions {
+            id: 3,
+            versions: [8, 5],
+            mode: Some(VersionComparisonMode::Split),
+        };
+        let encoded = serde_json::json!({
+            "compare_versions": {"id": 3, "versions": [8, 5], "mode": "split"}
+        });
+        assert_eq!(serde_json::to_value(&request).unwrap(), encoded);
+        assert_eq!(serde_json::from_value::<Request>(encoded).unwrap(), request);
+        assert_eq!(
+            serde_json::to_value(Request::CloseVersionComparison).unwrap(),
+            serde_json::json!("close_version_comparison")
+        );
+        let old = Screen::default();
+        let encoded = serde_json::to_value(&old).unwrap();
+        assert!(encoded.get("comparing_versions").is_none());
+        assert_eq!(serde_json::from_value::<Screen>(encoded).unwrap(), old);
     }
 
     #[test]

@@ -173,9 +173,21 @@ pub fn list() -> Value {
             "show_version",
             "Choose a version",
             "List a photo's versions, or switch it to one by name. Leave id out for the photo open in the app. \
-             Switch back and forth to compare two versions on screen.",
+             Use compare_versions to display two versions together.",
             true,
             object(json!({"id": {"type": "integer"}, "name": {"type": "string"}}), &[]),
+        ),
+        tool(
+            "compare_versions",
+            "Compare two versions",
+            "Open two different Develop versions of the same photo in the New UI. Use version IDs from inspect_photos or show_version. Set mode to overlay, wipe or split, or omit it to use the app's default. Repeat open with the same photo and versions to change mode. Close returns to the previous view. The active edit remains selected throughout.",
+            false,
+            object(json!({
+                "action":{"type":"string","enum":["open","close"]},
+                "id":{"type":"integer","description":"Photo ID, required when opening"},
+                "versions":{"type":"array","items":{"type":"integer"},"minItems":2,"maxItems":2,"uniqueItems":true,"description":"Two version IDs, required when opening"},
+                "mode":{"type":"string","enum":["overlay","wipe","split"]}
+            }), &["action"]),
         ),
         tool(
             "use_v2",
@@ -239,7 +251,7 @@ pub fn list() -> Value {
         tool(
             "inspect_photos",
             "Inspect photos",
-            "Camera settings, current edits and measured sharpness and brightness for up to 40 photos.",
+            "Camera settings, current edits, version_details (IDs and names), and measured sharpness and brightness for up to 40 photos.",
             false,
             object(json!({"ids": ids}), &["ids"]),
         ),
