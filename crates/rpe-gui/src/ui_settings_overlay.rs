@@ -44,6 +44,7 @@ impl RpeApp {
                     for (tab, label) in [
                         (SettingsTab::Interface, "Interface"),
                         (SettingsTab::Performance, "Performance"),
+                        (SettingsTab::Agents, "AI agents"),
                         (SettingsTab::Keybindings, "Keybindings"),
                         (SettingsTab::Updates, "Updates"),
                         (SettingsTab::Support, "Support"),
@@ -71,6 +72,7 @@ impl RpeApp {
                             SettingsTab::Interface => "Interface",
                             SettingsTab::Performance => "Performance",
                             SettingsTab::Catalog => "Catalog",
+                            SettingsTab::Agents => "AI agents",
                             SettingsTab::Updates => "Updates",
                             SettingsTab::Support => "Support",
                             SettingsTab::Keybindings => "Keyboard",
@@ -87,7 +89,6 @@ impl RpeApp {
                             full::heading(ui, "Appearance");
                             v2::appearance(ui);
                             v2::interface_size(ui);
-                            ui.weak("Appearance and size changes save automatically.");
                             ui.add_space(12.);
                             v2::lens_settings(ui, |ui| {
                                 full::clipping(ui, &mut overlay.clip_overlay_flash)
@@ -96,6 +97,7 @@ impl RpeApp {
                         scrolling::controls(ui, &mut overlay);
                     }
                     SettingsTab::Catalog => self.catalog_preferences(ui),
+                    SettingsTab::Agents => crate::ui_agents::page(self, ui),
                     SettingsTab::Performance => {
                         crate::graphics::Edit::show(ui, &mut overlay.performance)
                     }

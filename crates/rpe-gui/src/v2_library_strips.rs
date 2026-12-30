@@ -71,12 +71,12 @@ pub(super) fn show(app: &mut RpeApp, side: Side, ui: &mut egui::Ui) {
         return;
     }
     if app.crop_edit().is_some() {
-        ui.weak("Select this tool to finish cropping.");
+        crate::v2::note(ui, "Select this tool to finish cropping.");
         return;
     }
     if side == Side::Versions {
         if app.mask_edit().is_some() {
-            ui.weak("Select Versions to finish masking.");
+            crate::v2::note(ui, "Select Versions to finish masking.");
             return;
         }
         app.versions_controls(ui);

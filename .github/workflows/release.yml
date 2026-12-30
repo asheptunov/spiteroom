@@ -108,7 +108,7 @@ jobs:
         shell: pwsh
         run: |
           if ("${{ github.event_name }}" -eq "push") { $env:RPE_OFFICIAL_TAG = "$env:GITHUB_REF_NAME" }
-          cargo build -p rpe-gui --release
+          cargo build -p rpe-gui -p rpe-agent --release
       - name: Verify embedded git SHA
         shell: pwsh
         run: |
@@ -129,6 +129,7 @@ jobs:
           $sourceExe = Join-Path $targetDir "release\rpe-gui.exe"
           New-Item -ItemType Directory -Force "target\wix" | Out-Null
           $runtimeDir = Join-Path $targetDir "release"
+          if (!(Test-Path (Join-Path $runtimeDir "rpe-mcp.exe"))) { throw "Missing packaged agent connection" }
           if (!(Test-Path (Join-Path $runtimeDir "DirectML.dll"))) { throw "Missing packaged DirectML runtime" }
           if (!(Test-Path (Join-Path $runtimeDir "scunet-fp16.onnx"))) { throw "Missing packaged SCUNet FP16 graph" }
           wix build -acceptEula wix7 -arch x64 `
@@ -187,7 +188,7 @@ jobs:
         id: gui
         run: |
           if [[ "$GITHUB_EVENT_NAME" == push ]]; then export RPE_OFFICIAL_TAG="$GITHUB_REF_NAME"; fi
-          cargo build -p rpe-gui --release --target aarch64-apple-darwin
+          cargo build -p rpe-gui -p rpe-agent --release --target aarch64-apple-darwin
           target_dir="$(cargo metadata --no-deps --format-version 1 | python3 -c 'import json,sys; print(json.load(sys.stdin)["target_directory"])')"
           binary="$target_dir/aarch64-apple-darwin/release/rpe-gui"
           lipo -archs "$binary"

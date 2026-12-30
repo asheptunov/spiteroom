@@ -29,7 +29,6 @@ impl RpeApp {
                 }
             }
         });
-        ui.small("Edits live-render immediately and save when each action settles.");
 
         if self.tool_mode() == DevelopToolMode::Versions {
             self.versions_controls(ui);

@@ -101,12 +101,8 @@ impl RpeApp {
                 ));
                 ui.add_space(6.0);
                 ui.label(
-                    egui::RichText::new(
-                        "This only hides the folder from the library — develop edits are \
-                         kept and original files are never touched. Restore it anytime from \
-                         Hidden in the sidebar, or re-import the folder to bring it back.",
-                    )
-                    .weak(),
+                    "Hide this folder from the library. To bring it back, use Hidden in the \
+                     sidebar or import the folder again.",
                 );
                 ui.add_space(10.0);
                 ui.horizontal(|ui| {

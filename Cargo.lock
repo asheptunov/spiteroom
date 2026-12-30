@@ -3987,6 +3987,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "rpe-agent"
+version = "0.6.1"
+dependencies = [
+ "anyhow",
+ "base64",
+ "chrono",
+ "rayon",
+ "rpe-catalog",
+ "rpe-core",
+ "serde",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
 name = "rpe-ai"
 version = "0.6.1"
 dependencies = [

@@ -301,6 +301,15 @@ pub(crate) fn strip_escape(app: &mut RpeApp, ctx: &Context) -> bool {
     true
 }
 
+/// Tell agents which photos these rows show.
+pub(super) fn seen(ui: &Ui, rows: &[super::tiles::Row]) {
+    let photos = rows.iter().filter_map(|row| match row {
+        super::tiles::Row::Tiles(ids) => Some(ids.iter().copied()),
+        super::tiles::Row::Header(..) => None,
+    });
+    crate::agent_requests::commands::drawn(ui, photos.flatten());
+}
+
 pub(crate) fn is_mark(action: Action) -> bool {
     matches!(action, Action::Rate(_) | Action::Flag(_) | Action::Label(_))
 }

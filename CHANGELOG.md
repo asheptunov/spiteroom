@@ -12,6 +12,7 @@ SemVer with `vX.Y.Z` Git tags.
 - Develop: In New UI, see a photo’s camera, lens, exposure, date, and location in Info while editing, or in Properties in the Library.
 - Import: Group photos into shoots across memory cards and choose whether to copy or move originals into dated folders.
 - Library: When you reopen a catalog on a drive with a new location, Spiteroom reconnects verified managed originals and returns to the same photo.
+- Library: In preview, connect Claude, ChatGPT, or Antigravity in Settings > AI agents to find, rate, and edit photos; file names and photo details go to its AI service.
 - Performance: In Performance settings, choose Auto or a compatible GPU for faster V2 Exposure drags in Develop, or select CPU only.
 
 ### Changed
@@ -29,6 +30,7 @@ SemVer with `vX.Y.Z` Git tags.
 - Develop: Lowering Highlights in V2 now darkens small bright subjects more against dark backgrounds.
 - Develop: In V2, strong negative Dehaze softens dark silhouettes and fades bright details such as sunlit branches against a dim sky.
 - Library: Choose V2 image processing once per catalog for new photos and photos without edits, while edited photos keep their look until you switch them.
+- Library: Screens are less cluttered: repeated hints are removed or moved to tooltips, and remaining helper text is smaller and more subtle.
 - Performance: In Develop, V2 previews update more often as you drag sliders and show fine detail sooner when you release them.
 - Performance: See fine detail sooner when opening a RAW photo at Fit in Develop after switching it to V2.
 - Performance: Fine detail returns sooner as you pan at 100% in Develop or move back to a previous view.

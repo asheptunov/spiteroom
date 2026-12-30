@@ -60,9 +60,23 @@ fn updates_tab_toggle_applies_and_persists_on_done() {
         "Done persists the toggle to the injected settings path"
     );
     assert!(
-        keymap_path.is_file(),
-        "Done persists keybindings to the injected path"
+        !keymap_path.exists() && !harness.state().status.contains("bindings"),
+        "unchanged key bindings are neither saved nor mentioned"
     );
+}
+
+#[test]
+fn a_changed_key_binding_is_saved() {
+    let config = tempfile::tempdir().unwrap();
+    let path = config.path().join("keybindings.txt");
+    let (mut app, _ids) = app_with_photos(1);
+    app.settings_flow.keymap_path = Some(path.clone());
+    app.open_settings_overlay();
+    let rows = &mut app.overlays.settings.as_mut().unwrap().rows;
+    let row = rows.iter_mut().find(|r| r.id == "develop.zoom-in").unwrap();
+    row.chord = "F9".into();
+    assert!(app.apply_settings_overlay());
+    assert!(std::fs::read_to_string(&path).unwrap().contains("F9"));
 }
 
 #[test]

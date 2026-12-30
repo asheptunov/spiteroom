@@ -105,7 +105,7 @@ pub(crate) fn relink_choice(app: &mut RpeApp, ctx: &egui::Context) {
             "{} is in more than one place. The files are identical. Select the file to use for this photo.",
             asset.filename
         ));
-        ui.weak(format!("Last location: {}", old.display()));
+        crate::v2::note(ui, format!("Last location: {}", old.display()));
         ui.add_space(5.);
         scroll(ctx, ui, |ui| {
             for path in &paths {

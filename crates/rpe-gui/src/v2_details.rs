@@ -17,7 +17,7 @@ pub(crate) fn show(app: &mut RpeApp, ui: &mut Ui, id: AssetId) {
     let rows = rows(&asset.metadata);
     let place = place(&asset.metadata);
     if rows.is_empty() && place.is_none() {
-        ui.weak("This file has no photo details.");
+        crate::v2::note(ui, "This file has no photo details.");
         return;
     }
     for (name, value) in rows {

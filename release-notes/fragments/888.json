@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "id": "888",
+  "section": "Added",
+  "area": "Library",
+  "surface": "app",
+  "platforms": [
+    "all"
+  ],
+  "summary": "In preview, connect Claude, ChatGPT, or Antigravity in Settings > AI agents to find, rate, and edit photos; file names and photo details go to its AI service."
+}

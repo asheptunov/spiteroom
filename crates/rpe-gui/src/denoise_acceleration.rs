@@ -5,9 +5,9 @@ use std::sync::Arc;
 
 pub(crate) fn controls(ui: &mut egui::Ui, gate: &Arc<DenoiseGate>, status: &DenoiseStatus) {
     if let DenoiseStatus::Processing { provider, .. } = status {
-        ui.small(format!("Denoising with {provider}"));
+        crate::v2::note(ui, format!("Denoising with {provider}"));
     } else if let Some(provider) = gate.last_provider.lock().ok().and_then(|p| p.clone()) {
-        ui.small(format!("Last denoise used {provider}"));
+        crate::v2::note(ui, format!("Last denoise used {provider}"));
     }
     #[cfg(windows)]
     if rpe_ai::rtx_store::eligible() {
@@ -173,12 +173,15 @@ mod runtime {
                 ui.collapsing("Download details", |ui| ui.label(reason));
             }
             Phase::Idle if present => {
-                ui.small("NVIDIA acceleration installed");
+                crate::v2::note(ui, "NVIDIA acceleration installed");
                 return;
             }
             Phase::Idle => {}
         }
-        ui.small("Download the optional NVIDIA runtime (120 MB) to speed up noise reduction.");
+        crate::v2::note(
+            ui,
+            "Download the optional NVIDIA runtime (120 MB) to speed up noise reduction.",
+        );
         ui.hyperlink_to(
             "NVIDIA runtime terms",
             "https://docs.nvidia.com/deeplearning/tensorrt-rtx/latest/reference/sla.html",

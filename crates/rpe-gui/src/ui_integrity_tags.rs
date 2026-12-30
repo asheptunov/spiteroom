@@ -98,7 +98,7 @@ impl RpeApp {
                     ui.add_space(4.0);
                 }
                 if overlay.rows.is_empty() {
-                    ui.weak("No tags yet.");
+                    crate::v2::note(ui, "No tags yet.");
                 }
                 egui::ScrollArea::vertical().show(ui, |ui| {
                     for (name, count) in overlay.rows.clone() {

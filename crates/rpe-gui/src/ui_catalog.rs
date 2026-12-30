@@ -15,7 +15,7 @@ impl RpeApp {
         ui.menu_button("Open Recent", |ui| {
             v2::menu(ui);
             if self.catalog_flow.preferences.recent.is_empty() {
-                ui.weak("No recent catalogs");
+                crate::v2::note(ui, "No recent catalogs");
             }
             for path in &self.catalog_flow.preferences.recent {
                 let current = self.session.catalog.path() == Some(path.as_path());
@@ -138,7 +138,7 @@ impl RpeApp {
         });
         crate::ui_settings_overlay::heading(ui, "Backups");
         if self.catalog_flow.backups.is_empty() {
-            ui.weak("No backups yet. Choose Back Up Now to create one.");
+            crate::v2::note(ui, "No backups yet. Choose Back Up Now to create one.");
         }
         egui::ScrollArea::vertical()
             .max_height(250.0)
@@ -148,7 +148,7 @@ impl RpeApp {
                         ui.label(format!(
                             "{} ({}) · {}",
                             backup.created_at_display(),
-                            relative(chrono::Utc::now().naive_utc() - backup.created_at),
+                            relative(chrono::Local::now().naive_local() - backup.created_at),
                             backup.reason.as_str()
                         ));
                         if right(ui, "Restore…") {
@@ -276,23 +276,29 @@ pub(super) fn updates(ui: &mut egui::Ui, busy: bool, last: Option<&str>, current
     let gallery = v2::enabled(ui.ctx());
     ui.horizontal_wrapped(|ui| {
         ui.label(format!("Version {}", env!("CARGO_PKG_VERSION")));
-        ui.weak(crate::catalog_upgrade::build_label());
+        crate::v2::note(ui, crate::catalog_upgrade::build_label());
     });
     if rpe_catalog::compatibility::KIND == "development" {
-        ui.weak("This development build may create catalogs that older releases can’t open.");
+        crate::v2::note(
+            ui,
+            "This development build may create catalogs that older releases can’t open.",
+        );
     }
     ui.horizontal(|ui| {
         if busy {
             ui.add(egui::Spinner::new().size(if gallery { 16.0 } else { 14.0 }));
-            ui.weak("Checking for updates…");
+            crate::v2::note(ui, "Checking for updates…");
         } else {
             if current && age.is_some_and(|d| d.num_hours() < 24) {
                 ui.strong("Up to date");
             }
-            ui.weak(age.map_or_else(
-                || "No recent check".into(),
-                |d| format!("Last checked {}", crate::ui_catalog::relative(d)),
-            ));
+            crate::v2::note(
+                ui,
+                age.map_or_else(
+                    || "No recent check".into(),
+                    |d| format!("Last checked {}", crate::ui_catalog::relative(d)),
+                ),
+            );
         }
         ui.add_enabled_ui(!busy, |ui| v2::icon(ui, "Check now", "refresh").clicked())
             .inner

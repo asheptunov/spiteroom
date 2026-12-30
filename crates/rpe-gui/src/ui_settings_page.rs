@@ -71,6 +71,7 @@ pub(super) fn sections(ui: &mut Ui, tab: &mut SettingsTab) -> Ui {
         (SettingsTab::Interface, "Interface"),
         (SettingsTab::Performance, "Performance"),
         (SettingsTab::Catalog, "Catalog"),
+        (SettingsTab::Agents, "AI agents"),
         (SettingsTab::Keybindings, "Keyboard"),
         (SettingsTab::Updates, "Updates"),
         (SettingsTab::Support, "Support"),

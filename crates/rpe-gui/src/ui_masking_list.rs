@@ -65,7 +65,6 @@ impl RpeApp {
         if self.mask_edit().is_none() {
             return;
         }
-        ui.small("Brush masks paint on drag; gradient masks drag their handles. Ctrl+wheel zooms.");
 
         let has_active_mask = self
             .mask_edit()
@@ -126,9 +125,9 @@ impl RpeApp {
                     &mut mask_action,
                 );
             } else if !list {
-                ui.small("Use the left panel to add a mask.");
+                crate::v2::note(ui, "Use the left panel to add a mask.");
             } else if !gallery {
-                ui.small("No mask yet — add a Brush, Linear, or Radial mask above.");
+                crate::v2::note(ui, "Add a Brush, Linear or Radial mask.");
             }
         }
         if gallery
@@ -172,9 +171,6 @@ impl RpeApp {
         subject_busy: bool,
         mask_action: &mut Option<MaskAction>,
     ) {
-        if count > 1 {
-            ui.small("Masks apply top-to-bottom; a lower row paints over the ones above it where they overlap.");
-        }
         for i in 0..count {
             ui.horizontal(|ui| {
                 let kind = mask_kind_label(&self.develop.working().masks[i]);

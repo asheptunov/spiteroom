@@ -62,7 +62,7 @@ impl RpeApp {
     /// and a same-photo version switch differ in what else must reset (a photo
     /// switch resets the edit history, a version switch's caller does that
     /// itself, for instance).
-    fn load_version_state(&mut self, asset_id: AssetId, version: DevelopVersion) {
+    pub(crate) fn load_version_state(&mut self, asset_id: AssetId, version: DevelopVersion) {
         self.develop
             .replace_working(version.develop, &mut self.canvas);
         self.develop.working_version = Some(version.id);

@@ -75,7 +75,7 @@ pub(super) fn section(images: &mut Images, ui: &mut Ui) {
         .iter()
         .any(|p| p.image.role == ImageRole::Screenshot)
     {
-        ui.weak("A screenshot can show photos and names.");
+        ui.label("A screenshot can show photos and names.");
     }
     for error in &images.errors {
         ui.colored_label(ui.visuals().warn_fg_color, error);
@@ -147,7 +147,7 @@ fn drop_box(images: &mut Images, max_count: usize, ui: &mut Ui) {
                 }
                 if room {
                     ui.add_space(4.);
-                    ui.weak("Or drop JPEG or PNG files here.");
+                    crate::v2::note(ui, "Or drop JPEG or PNG files here.");
                 } else if !images.busy() {
                     // The button that had the keyboard is off: go to the newest image.
                     if let (Some((Target::TakeScreenshot, frames)), Some(last)) =
@@ -156,7 +156,7 @@ fn drop_box(images: &mut Images, max_count: usize, ui: &mut Ui) {
                         images.focus = Some((Target::Picture(last.id), frames));
                     }
                     ui.add_space(4.);
-                    ui.weak(format!("You can send up to {}.", count(max_count)));
+                    crate::v2::note(ui, format!("You can send up to {}.", count(max_count)));
                 }
             });
         });

@@ -152,6 +152,7 @@ fn settings_and_export_fit_the_smallest_window() {
             SettingsTab::Keybindings,
             SettingsTab::Updates,
             SettingsTab::Support,
+            SettingsTab::Agents,
         ] {
             let mut h = launch(app_in_develop().0, preview);
             h.set_size(crate::MIN_WINDOW.into());
