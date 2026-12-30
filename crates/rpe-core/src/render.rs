@@ -50,9 +50,7 @@ use serde::{Deserialize, Serialize};
 use crate::calibration::{Calibration, MonotoneSpline, BASE_CURVE_XS};
 use crate::color;
 use crate::denoise;
-use crate::develop::{
-    ColorGrade, DevelopSettings, GradeWheel, Mask, ProcessVersion, Profile, WhiteBalance,
-};
+use crate::develop::{DevelopSettings, Mask, ProcessVersion, Profile, WhiteBalance};
 use crate::error::{CoreError, Result};
 use crate::mask::{rasterize_coverage, rasterize_with_range, CoverageFrame, FrameSpace};
 use crate::raw::DecodedRaw;
@@ -78,6 +76,8 @@ fn smooth_low_bit_edges(settings: &DevelopSettings, raw: &DecodedRaw) -> bool {
 }
 
 pub mod exposure_preview;
+mod grade;
+use grade::GradePass;
 mod haze;
 pub mod highlight_recovery;
 mod linear;
@@ -1479,11 +1479,6 @@ fn resolve_mask_coverage(
 /// was measured.
 const LOCAL_TEMP_GAIN: f32 = 0.30;
 const LOCAL_TINT_GAIN: f32 = 0.20;
-/// By-eye display-space chroma push at saturation 100 and full band weight.
-const GRADE_TINT_GAIN: f32 = 0.20;
-/// By-eye lightness shift at luminance ±100 and full band weight.
-const GRADE_LUMA_GAIN: f32 = 0.25;
-
 /// Slider → linear-light RGB gains for a mask's Temp/Tint.
 ///
 /// Deliberately *not* the global white balance ([`effective_wb`]): that is a
@@ -1516,91 +1511,6 @@ fn local_wb_gains(temp: f32, tint: f32) -> [f32; 3] {
 #[inline]
 fn display_luma(rgb: [f32; 3]) -> f32 {
     0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2]
-}
-
-#[derive(Clone, Copy, PartialEq)]
-struct PreparedGradeWheel {
-    tint: [f32; 3],
-    luma: f32,
-}
-
-impl PreparedGradeWheel {
-    fn new(wheel: GradeWheel) -> Self {
-        let mut tint = color::hsv_to_rgb(wheel.hue, 1.0, 1.0);
-        let tint_luma = display_luma(tint);
-        let strength = wheel.sat.clamp(0.0, 100.0) / 100.0 * GRADE_TINT_GAIN;
-        for channel in &mut tint {
-            *channel = (*channel - tint_luma) * strength;
-        }
-        PreparedGradeWheel {
-            tint,
-            luma: wheel.luma.clamp(-100.0, 100.0) / 100.0 * GRADE_LUMA_GAIN,
-        }
-    }
-}
-
-/// Display-referred Color Grading compiled into per-wheel tint vectors,
-/// luminance shifts, and tonal crossover edges.
-#[derive(Clone, PartialEq)]
-struct GradePass {
-    shadows: PreparedGradeWheel,
-    midtones: PreparedGradeWheel,
-    highlights: PreparedGradeWheel,
-    global: PreparedGradeWheel,
-    edges: [f32; 4],
-}
-
-impl GradePass {
-    fn from_grade(grade: &ColorGrade) -> Option<Self> {
-        if grade.is_identity() {
-            return None;
-        }
-        let balance = grade.balance.clamp(-100.0, 100.0) / 100.0;
-        let blending = grade.blending.clamp(0.0, 100.0) / 100.0;
-        let low_center = 0.25 - 0.25 * balance;
-        let high_center = 0.75 - 0.25 * balance;
-        let half_width = 0.05 + 0.30 * blending;
-        Some(GradePass {
-            shadows: PreparedGradeWheel::new(grade.shadows),
-            midtones: PreparedGradeWheel::new(grade.midtones),
-            highlights: PreparedGradeWheel::new(grade.highlights),
-            global: PreparedGradeWheel::new(grade.global),
-            edges: [
-                low_center - half_width,
-                low_center + half_width,
-                high_center - half_width,
-                high_center + half_width,
-            ],
-        })
-    }
-
-    #[inline]
-    fn apply(&self, display: [f32; 3]) -> [f32; 3] {
-        let y = display_luma(display);
-        let shadow_weight = 1.0 - smoothstep(self.edges[0], self.edges[1], y);
-        let highlight_weight = smoothstep(self.edges[2], self.edges[3], y);
-        let midtone_weight = (1.0 - shadow_weight - highlight_weight).max(0.0);
-        let guard = (4.0 * y * (1.0 - y)).clamp(0.0, 1.0);
-
-        let mut out = std::array::from_fn(|channel| {
-            display[channel]
-                + (self.shadows.tint[channel] * shadow_weight
-                    + self.midtones.tint[channel] * midtone_weight
-                    + self.highlights.tint[channel] * highlight_weight
-                    + self.global.tint[channel])
-                    * guard
-        });
-        let delta_luma = (self.shadows.luma * shadow_weight
-            + self.midtones.luma * midtone_weight
-            + self.highlights.luma * highlight_weight
-            + self.global.luma)
-            * guard;
-        if delta_luma != 0.0 {
-            let scale = (y + delta_luma).max(0.0) / y.max(1e-4);
-            out = out.map(|channel| channel * scale);
-        }
-        out.map(|channel| channel.clamp(0.0, 1.0))
-    }
 }
 
 /// One local-adjustment mask resolved against a specific render: rasterized
@@ -1782,7 +1692,7 @@ impl<'a> LocalPass<'a> {
             noise_opacity,
             hue: (a.hue != 0.0).then(|| a.hue / 100.0 * 180.0),
             color,
-            grade: GradePass::from_grade(&a.color_grade),
+            grade: GradePass::prepare(&a.color_grade, settings),
         })
     }
 
@@ -2760,7 +2670,7 @@ impl<'a> DisplayPipeline<'a> {
             profile_tone,
             tone_lut,
             color_adjust,
-            grade: GradePass::from_grade(&settings.color_grade),
+            grade: GradePass::prepare(&settings.color_grade, settings),
         })
     }
 
