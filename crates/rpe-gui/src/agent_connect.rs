@@ -231,7 +231,7 @@ pub(super) fn rows(ui: &mut Ui) -> bool {
     now.refresh();
     let mut chosen = None;
     for (agent, state) in AGENTS.into_iter().zip(now.states) {
-        row(ui, agent.name(), |ui| match state {
+        row(ui, agent, state, |ui| match state {
             State::Missing => {
                 let product = agent.program().1;
                 let button = ui.button(format!("Get {product}"));
@@ -241,7 +241,6 @@ pub(super) fn rows(ui: &mut Ui) -> bool {
                         now.said = Some(Err(e));
                     }
                 }
-                ui.weak("Not installed");
             }
             State::Off => {
                 let button = egui::Button::new("Connect");
@@ -255,7 +254,6 @@ pub(super) fn rows(ui: &mut Ui) -> bool {
                 if disconnect(ui, agent, !now.busy) {
                     chosen = Some((agent, false));
                 }
-                connected(ui);
             }
         });
     }
@@ -352,7 +350,7 @@ fn run(program: &Path, args: &[OsString]) -> Result<(), String> {
 
 #[path = "agent_connect_parts.rs"]
 mod parts;
-use parts::{connected, disconnect, name, row, setup};
+use parts::{disconnect, name, row, setup};
 
 #[cfg(test)]
 #[path = "agent_connect_tests.rs"]
