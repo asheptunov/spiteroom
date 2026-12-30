@@ -139,7 +139,10 @@ impl UpdateInstaller {
                     } else {
                         ui.label("Downloading update…");
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            crate::v2::note(ui, format!("{done_mb:.1} / {total_mb:.1} MB · {pct}%"));
+                            crate::v2::note(
+                                ui,
+                                format!("{done_mb:.1} / {total_mb:.1} MB · {pct}%"),
+                            );
                         });
                     }
                 });

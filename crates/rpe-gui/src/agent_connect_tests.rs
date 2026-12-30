@@ -1,5 +1,6 @@
 use super::*;
-use egui_kittest::{kittest::Queryable, Harness};
+use egui_kittest::kittest::{NodeT, Queryable};
+use egui_kittest::Harness;
 
 #[test]
 fn each_agent_gets_its_own_commands() {
@@ -104,13 +105,17 @@ fn one_click_connects_and_another_disconnects() {
     h.run_steps(2);
     assert_eq!(h.query_all_by_label("Not installed").count(), 2);
     for (agent, shown) in [("Claude", true), ("ChatGPT", false), ("Antigravity", false)] {
-        let connect = h.query_by_label(&format!("Connect {agent}"));
+        let label = format!("Connect {agent}");
+        let connect = h.query_by_label(&label);
         assert_eq!(connect.is_some(), shown, "{agent}");
     }
     h.get_by_label("Get Codex");
     h.get_by_label("Get Antigravity's command-line tool");
     for (press, then) in [
-        ("Connect Claude", "Start a new session in Claude and ask about your photos."),
+        (
+            "Connect Claude",
+            "Start a new session in Claude and ask about your photos.",
+        ),
         ("Disconnect Claude", "Connect Claude"),
     ] {
         h.get_by_label(press).click();
@@ -152,10 +157,13 @@ fn another_agent_sees_what_it_copies() {
         h.run_steps(2);
         assert_eq!(h.query_all_by_label("Not installed").count(), 3);
         let shown = h.get_by_label_contains("mcpServers");
-        let shown = shown.accesskit_node().label().or(shown.accesskit_node().value());
+        let shown = shown
+            .accesskit_node()
+            .label()
+            .or(shown.accesskit_node().value());
         h.get_by_label("Copy setup").click();
         h.step();
-        let copied = h.output().commands.iter().find_map(|c| match c {
+        let copied = h.output().platform_output.commands.iter().find_map(|c| match c {
             egui::OutputCommand::CopyText(text) => Some(text.clone()),
             _ => None,
         });

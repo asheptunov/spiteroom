@@ -89,7 +89,10 @@ pub(super) fn section(images: &mut Images, ui: &mut Ui) {
             {
                 images.focus = Some((Target::Picture(last.id), frames));
             }
-            crate::v2::note(ui, format!("You can send up to {}.", count(limits.max_count)));
+            crate::v2::note(
+                ui,
+                format!("You can send up to {}.", count(limits.max_count)),
+            );
         }
     }
     if images.busy() {

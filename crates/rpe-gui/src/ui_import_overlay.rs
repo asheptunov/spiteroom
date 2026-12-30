@@ -124,7 +124,10 @@ impl RpeApp {
                     ui.separator();
                 }
                 if ov.extract_frames {
-                    crate::v2::note(ui, "Separate DNGs need extra space in addition to the original bursts.");
+                    crate::v2::note(
+                        ui,
+                        "Separate DNGs need extra space in addition to the original bursts.",
+                    );
                 }
                 // --- selection summary + bulk toggles ---
                 let total = ov.rows.len();

@@ -222,10 +222,13 @@ pub(super) fn show(ui: &mut Ui, ov: &mut ImportOverlay, catalog: &Catalog) -> bo
             crate::v2::note(ui, format!("Reading dates for {} photos…", summary.pending));
         }
         if summary.undated > 0 {
-            crate::v2::note(ui, format!(
-                "{} without a capture time will import ungrouped.",
-                summary.undated
-            ));
+            crate::v2::note(
+                ui,
+                format!(
+                    "{} without a capture time will import ungrouped.",
+                    summary.undated
+                ),
+            );
         }
     }
     managed
