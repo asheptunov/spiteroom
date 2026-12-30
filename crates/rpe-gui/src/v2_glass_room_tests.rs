@@ -94,29 +94,50 @@ fn panels_on_every_side_stay_clear_of_the_photo_and_of_each_other() {
 }
 
 #[test]
-fn neighbors_move_to_either_end_of_the_panel_that_replaced_a_lens() {
+fn neighbors_keep_to_their_own_side_of_the_panel_that_replaced_a_lens() {
     let outer = Rect::from_min_size(Pos2::ZERO, WINDOW);
+    let (masks, info, versions) = (Side::Masks, Side::Left, Side::Versions);
+    let (crop, adjust, detail) = (Side::Crop, Side::Right, Side::Detail);
+    // Crop closes itself unless the crop tool is active.
     for (open, above, below) in [
-        (Side::Left, Side::Masks, Side::Versions),
-        (Side::Masks, Side::Left, Side::Versions),
-        (Side::Detail, Side::Crop, Side::Right),
+        (info, vec![masks], vec![versions]),
+        (masks, vec![], vec![info, versions]),
+        (versions, vec![masks, info], vec![]),
+        (adjust, vec![crop], vec![detail]),
+        (detail, vec![crop, adjust], vec![]),
     ] {
         let (ctx, _, _) = opened(Mode::Photo, WINDOW, &[open]);
         let panel = outline(&ctx, Mode::Photo, open).unwrap();
-        let at = |s| state(&ctx).location(&ctx, s, outer, inset(outer, true), true);
+        let at = |s: Side| state(&ctx).location(&ctx, s, outer, inset(outer, true), true);
         let radius = 23.;
-        assert!(at(above).y + radius < panel.top(), "{open:?}");
-        assert!(at(below).y - radius > panel.bottom(), "{open:?}");
-        assert!(
-            at(above).y - radius > 59.,
-            "{open:?} {:?} {panel:?}",
-            at(above)
-        );
-        assert!(at(below).y + radius < outer.bottom());
-        assert!(!panel.contains(at(above)) && !panel.contains(at(below)));
+        for (row, up) in [(&above, true), (&below, false)] {
+            for &side in row {
+                let lens = Rect::from_center_size(at(side), Vec2::splat(2. * radius));
+                assert!(!lens.intersects(panel), "{open:?} {side:?}");
+                assert_eq!(lens.center().y < panel.center().y, up, "{open:?} {side:?}");
+                assert!(lens.top() > 59. && outer.contains_rect(lens), "{lens:?}");
+                assert!(lens.left() > panel.left() - 20. && lens.right() < panel.right() + 20.);
+            }
+            // Two at one end read left to right, on one line.
+            if let [first, second] = row[..] {
+                assert_eq!(at(first).y, at(second).y);
+                assert!(at(second).x - at(first).x > 2. * radius);
+            }
+        }
         // The panel took over the column that the lens stood in.
         assert!((panel.left() - 8.).abs() < 1. || (panel.right() - 1272.).abs() < 1.);
     }
+}
+
+#[test]
+fn review_keeps_add_and_delete_to_its_right() {
+    let (ctx, _, _) = opened(Mode::Gallery, WINDOW, &[Side::Bottom]);
+    let outer = Rect::from_min_size(Pos2::ZERO, WINDOW);
+    let panel = outline(&ctx, Mode::Gallery, Side::Bottom).unwrap();
+    let [add, delete] = [Side::Add, Side::Next]
+        .map(|s| state(&ctx).location(&ctx, s, outer, inset(outer, true), false));
+    assert!(add.x - 23. > panel.right() && add.x == delete.x);
+    assert!(delete.y - add.y > 46., "{add:?} {delete:?}");
 }
 
 #[test]
@@ -208,6 +229,92 @@ fn a_panel_opened_from_a_displaced_lens_waits_for_the_pointer() {
     assert!(state(&ctx).open(Side::Masks));
     frame(Event::PointerMoved(outer.center()));
     assert!(!state(&ctx).open(Side::Masks));
+}
+
+/// One frame at a time, so that a press can land halfway through a move.
+fn step(ctx: &Context, time: &mut f64, events: Vec<Event>) -> Rect {
+    *time += 0.016;
+    let mut canvas = Rect::NOTHING;
+    let input = RawInput {
+        screen_rect: Some(Rect::from_min_size(Pos2::ZERO, WINDOW)),
+        time: Some(*time),
+        events,
+        ..Default::default()
+    };
+    let _ = ctx.run_ui(input, |ui| {
+        canvas = canvas_inset(ctx, ui.max_rect(), true);
+        let labels = ["Info", "Scopes", "Adjust", "Photos"];
+        show(ui, true, labels, false, false, [true; 4], |_, ui| {
+            ui.add_space(900.);
+        });
+    });
+    canvas
+}
+
+fn button(pos: Pos2, pressed: bool) -> Event {
+    Event::PointerButton {
+        pos,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: Default::default(),
+    }
+}
+
+#[test]
+fn a_press_while_the_photo_is_moving_freezes_it_in_one_place() {
+    for opening in [false, true] {
+        let ctx = Context::default();
+        let mut time = 0.;
+        let mut s = Reveal {
+            direct: true,
+            ..Default::default()
+        };
+        s.pinned[Side::Versions as usize] = !opening;
+        let start = {
+            store(&ctx, s.clone());
+            ctx.data_mut(|d| d.insert_temp(key().with("mode"), true));
+            draw(&ctx, Mode::Photo, WINDOW, &mut time, vec![])
+        };
+        s.pinned[Side::Versions as usize] = opening;
+        store(&ctx, s);
+        for _ in 0..5 {
+            step(&ctx, &mut time, vec![]);
+        }
+        let pos = pos2(700., 400.);
+        let press = vec![Event::PointerMoved(pos), button(pos, true)];
+        let held = step(&ctx, &mut time, press);
+        assert_ne!(held, start, "caught on its way, opening: {opening}");
+        for i in 0..20 {
+            let to = pos + vec2(i as f32 * 3., 0.);
+            let next = step(&ctx, &mut time, vec![Event::PointerMoved(to)]);
+            assert_eq!(next, held, "frame {i}, opening: {opening}");
+        }
+        step(&ctx, &mut time, vec![button(pos, false)]);
+        let end = draw(&ctx, Mode::Photo, WINDOW, &mut time, vec![]);
+        assert_ne!(end, held, "and goes on after the press");
+    }
+}
+
+#[test]
+fn the_photo_follows_a_dragged_panel_edge_both_ways() {
+    let (ctx, _, _) = opened(Mode::Photo, WINDOW, &[Side::Left]);
+    let mut time = 10.;
+    draw(&ctx, Mode::Photo, WINDOW, &mut time, vec![]);
+    let panel = || outline(&ctx, Mode::Photo, Side::Left).unwrap();
+    let mut at = pos2(panel().right() - 5., panel().center().y);
+    step(&ctx, &mut time, vec![Event::PointerMoved(at)]);
+    step(&ctx, &mut time, vec![button(at, true)]);
+    for dx in [12., -12.] {
+        let before = step(&ctx, &mut time, vec![]);
+        for _ in 0..8 {
+            at.x += dx;
+            step(&ctx, &mut time, vec![Event::PointerMoved(at)]);
+        }
+        step(&ctx, &mut time, vec![]);
+        let after = step(&ctx, &mut time, vec![]);
+        assert!((after.left() - before.left()).signum() == dx.signum());
+        assert!((after.left() - panel().right() - GAP).abs() < 0.1);
+    }
 }
 
 #[test]

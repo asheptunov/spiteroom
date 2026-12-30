@@ -305,6 +305,7 @@ fn resize(
             ui.ctx().request_repaint();
         }
         if r.dragged() {
+            room::resizing(ui.ctx(), side);
             let mut next = previous.unwrap_or(actual);
             if horizontal {
                 let max_width = (ui.ctx().content_rect().width() - 200.).clamp(320., 860.);
