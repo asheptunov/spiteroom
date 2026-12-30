@@ -41,6 +41,7 @@ pub mod session;
 pub mod shoots;
 pub mod store;
 pub mod trash;
+pub mod v2_choice;
 pub mod volume;
 
 pub use backup::{list_backups, prune_backups, restore_backup, BackupInfo, BackupReason};
