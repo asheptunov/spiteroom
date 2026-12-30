@@ -179,7 +179,10 @@ fn finish(ctx: &Context) {
                             }
                             let panel = r.corner_radius.nw > 0
                                 && surface::outer(rect, area, shadow.is_some())
-                                && ((transient && rect.width() > 48.)
+                                // A shadow marks a panel that floats over the page,
+                                // even one painted in the page's own layer.
+                                && (shadow.is_some()
+                                    || (transient && rect.width() > 48.)
                                     || (layer.order == Order::Middle
                                         && rect.height() > 55.
                                         && rect.width() > 105.));

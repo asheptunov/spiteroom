@@ -6,7 +6,7 @@ CSV files, measurements and any visual checks outside the checkout.
 
 ## Check the controls in Develop
 
-Choose **Use V2…** on the version you want to test. Inspect a flat shadow,
+Choose **Upgrade to V2…** on the version you want to test. Inspect a flat shadow,
 fine texture and a color boundary at 1:1. Turn off AI denoising and sharpening
 for this comparison. Set the corresponding noise reduction amount above zero
 before judging each pair of controls.
@@ -173,7 +173,7 @@ Keep the existing CI baselines unchanged.
 
 ## Color noise and small lights
 
-After choosing **Use V2** on a V1 photo, check a dark subject against
+After choosing **Upgrade to V2** on a V1 photo, check a dark subject against
 a bright background at 1:1. Compare **Color** at 25, 60 and 100. At higher
 settings, the filter reduces color spreading into the darker side of the
 edge. It can also mute real color close to a bright boundary. Check small
@@ -230,7 +230,7 @@ These are synthetic checks, independent of Lightroom pixel comparisons.
 
 ## Color and Luminance in deep shadows
 
-At 1:1 on a high-ISO RAW, choose Use V2, set Color to 25,
+At 1:1 on a high-ISO RAW, choose Upgrade to V2, set Color to 25,
 and sweep Luminance from 0 to 100. Repeat at +2 EV, with sharpening off
 and then at 40. Check for bright speckles, dark areas losing tonal steps
 and changes to narrow colored edges. Compare fine grain separately from

@@ -33,10 +33,13 @@ pub(super) fn focus_hint(r: &egui::Response, text: &str) {
     let bounds = egui::Rect::from_min_size(egui::pos2(rect.left(), next), size);
     let bounds = bounds.translate((view.max - bounds.max).min(Vec2::ZERO));
     let bounds = bounds.translate((view.min - bounds.min).max(Vec2::ZERO));
+    let blurred = crate::v2_glass::frost::backdrop(ctx, bounds, 12, 1.);
+    let opacity = if blurred.is_some() { 215 } else { 244 };
+    p.extend(blurred);
     p.rect(
         bounds,
         super::rounding(ctx, 12),
-        super::glass_color(ctx, 244),
+        super::glass_color(ctx, opacity),
         style.visuals.window_stroke,
         egui::StrokeKind::Inside,
     );
