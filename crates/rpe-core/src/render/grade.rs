@@ -13,10 +13,10 @@ struct PreparedGradeWheel {
 }
 
 impl PreparedGradeWheel {
-    fn new(wheel: GradeWheel, gain: f32) -> Self {
+    fn new(wheel: GradeWheel, gain: f32, tint_gain: f32) -> Self {
         let mut tint = color::hsv_to_rgb(wheel.hue, 1.0, 1.0);
         let tint_luma = display_luma(tint);
-        let strength = wheel.sat.clamp(0.0, 100.0) / 100.0 * GRADE_TINT_GAIN;
+        let strength = wheel.sat.clamp(0.0, 100.0) / 100.0 * tint_gain;
         for channel in &mut tint {
             *channel = (*channel - tint_luma) * strength;
         }
@@ -36,6 +36,7 @@ pub(super) struct GradePass {
     highlights: PreparedGradeWheel,
     global: PreparedGradeWheel,
     edges: [f32; 4],
+    tint_edges: Option<[f32; 4]>,
 }
 
 impl GradePass {
@@ -63,11 +64,34 @@ impl GradePass {
         // at ±50 need about 30% of the original display shift. Shadows
         // and Highlights have different responses and keep their gain.
         let broad_gain = if calibrated { 0.075 } else { GRADE_LUMA_GAIN };
+        // Shadow and highlight tints overlap through the middle of the
+        // range. Their luminance controls keep the narrower bands above.
+        let tint_gain = if calibrated {
+            0.35 + 0.30 * (blending - 0.5).max(0.)
+        } else {
+            GRADE_TINT_GAIN
+        };
+        let tint_edges = (calibrated && (grade.shadows.sat > 0. || grade.highlights.sat > 0.))
+            .then(|| {
+                // Use the same Balance travel as the luminance bands.
+                // At default Blending the warm/cool ramp crosses over
+                // from 0 to 0.8 for shadows and 0.2 to 1 for highlights.
+                let shift = 0.25 * balance;
+                let center = 0.3 + 0.4 * blending * blending;
+                let width = 0.25 + 0.3 * blending;
+                [
+                    center - shift - width,
+                    center - shift + width,
+                    1. - center - shift - width,
+                    1. - center - shift + width,
+                ]
+            });
         Some(GradePass {
-            shadows: PreparedGradeWheel::new(grade.shadows, GRADE_LUMA_GAIN),
-            midtones: PreparedGradeWheel::new(grade.midtones, broad_gain),
-            highlights: PreparedGradeWheel::new(grade.highlights, GRADE_LUMA_GAIN),
-            global: PreparedGradeWheel::new(grade.global, broad_gain),
+            tint_edges,
+            shadows: PreparedGradeWheel::new(grade.shadows, GRADE_LUMA_GAIN, tint_gain),
+            midtones: PreparedGradeWheel::new(grade.midtones, broad_gain, GRADE_TINT_GAIN),
+            highlights: PreparedGradeWheel::new(grade.highlights, GRADE_LUMA_GAIN, tint_gain),
+            global: PreparedGradeWheel::new(grade.global, broad_gain, GRADE_TINT_GAIN),
             edges: [
                 low_center - half_width,
                 low_center + half_width,
@@ -85,11 +109,24 @@ impl GradePass {
         let midtone_weight = (1.0 - shadow_weight - highlight_weight).max(0.0);
         let guard = (4.0 * y * (1.0 - y)).clamp(0.0, 1.0);
 
+        let (shadow_tint, highlight_tint) = match self.tint_edges {
+            Some([a, b, c, d]) => {
+                // Limit the extra tint on colors already near the gamut boundary.
+                let [red, green, blue] = display;
+                let span = (red.max(green).max(blue) - red.min(green).min(blue)).min(1.);
+                let chroma_guard = 1. - span * span;
+                (
+                    (1. - smoothstep(a, b, y)) * chroma_guard,
+                    smoothstep(c, d, y) * chroma_guard,
+                )
+            }
+            None => (shadow_weight, highlight_weight),
+        };
         let mut out = std::array::from_fn(|channel| {
             display[channel]
-                + (self.shadows.tint[channel] * shadow_weight
+                + (self.shadows.tint[channel] * shadow_tint
                     + self.midtones.tint[channel] * midtone_weight
-                    + self.highlights.tint[channel] * highlight_weight
+                    + self.highlights.tint[channel] * highlight_tint
                     + self.global.tint[channel])
                     * guard
         });
@@ -109,6 +146,111 @@ impl GradePass {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn split_tint(grade: &ColorGrade, gray: f32) -> [f32; 3] {
+        let settings = DevelopSettings {
+            process_version: ProcessVersion::V2,
+            v2_minor: V2Minor::V2_2,
+            ..Default::default()
+        };
+        GradePass::prepare(grade, &settings)
+            .unwrap()
+            .apply([gray; 3])
+    }
+
+    #[test]
+    fn v2_2_shadow_and_highlight_tints_reach_across_middle_gray() {
+        let warm = GradeWheel {
+            hue: 30.,
+            sat: 60.,
+            luma: 0.,
+        };
+        let shadows = ColorGrade {
+            shadows: warm,
+            ..Default::default()
+        };
+        let highlights = ColorGrade {
+            highlights: warm,
+            ..Default::default()
+        };
+        for grade in [shadows, highlights] {
+            let mid = split_tint(&grade, 0.5);
+            // The neutral Adobe ramp has about 15 levels of warm tint here.
+            assert!((0.04..0.09).contains(&(mid[0] - mid[2])));
+            assert!((display_luma(mid) - 0.5).abs() < 1e-6);
+            assert_eq!(split_tint(&grade, 0.), [0.; 3]);
+            assert_eq!(split_tint(&grade, 1.), [1.; 3]);
+            for (version, minor) in [
+                (ProcessVersion::V1, V2Minor::V2_2),
+                (ProcessVersion::V2, V2Minor::V2_0),
+                (ProcessVersion::V2, V2Minor::V2_1),
+            ] {
+                let settings = DevelopSettings {
+                    process_version: version,
+                    v2_minor: minor,
+                    ..Default::default()
+                };
+                let old = GradePass::prepare(&grade, &settings).unwrap();
+                assert_eq!(old.apply([0.5; 3]), [0.5; 3]);
+            }
+        }
+    }
+
+    #[test]
+    fn balance_favors_one_tint_and_blending_widens_the_overlap() {
+        let mut grade = ColorGrade {
+            highlights: GradeWheel {
+                hue: 30.,
+                sat: 60.,
+                luma: 0.,
+            },
+            shadows: GradeWheel {
+                hue: 210.,
+                sat: 60.,
+                luma: 0.,
+            },
+            balance: 50.,
+            ..Default::default()
+        };
+        let warm = split_tint(&grade, 0.5);
+        grade.balance = -50.;
+        let cool = split_tint(&grade, 0.5);
+        assert!(warm[0] > warm[2] && cool[0] < cool[2]);
+        grade.balance = 0.;
+        grade.shadows.sat = 0.;
+        let mut previous = 0.;
+        for blending in [0., 25., 50., 75., 100.] {
+            grade.blending = blending;
+            let mid = split_tint(&grade, 0.5);
+            let tint = mid[0] - mid[2];
+            assert!(tint > previous);
+            previous = tint;
+        }
+    }
+
+    #[test]
+    fn fully_saturated_colors_resist_split_tints() {
+        let settings = DevelopSettings {
+            process_version: ProcessVersion::V2,
+            v2_minor: V2Minor::V2_2,
+            ..Default::default()
+        };
+        let wheel = GradeWheel {
+            hue: 210.,
+            sat: 100.,
+            luma: 0.,
+        };
+        let grade = ColorGrade {
+            shadows: wheel,
+            highlights: wheel,
+            ..Default::default()
+        };
+        let pass = GradePass::prepare(&grade, &settings).unwrap();
+        let red = [1., 0., 0.];
+        assert_eq!(pass.apply(red), red);
+        let muted = [0.8, 0.2, 0.2];
+        assert!(pass.apply(muted)[0] < muted[0]);
+    }
 
     #[test]
     fn broad_wheels_keep_legacy_strength_before_v2_2() {
