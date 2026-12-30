@@ -80,8 +80,13 @@ pub(crate) fn panel(app: &mut RpeApp, side: Side, ui: &mut Ui) {
 }
 
 pub(crate) fn leave_comparison(app: &mut RpeApp) -> bool {
+    if crate::version_compare::close(app) {
+        return true;
+    }
     if app.session.module() != Module::Develop
-        || (app.comparison().shell == ComparisonShell::Single && !app.comparison().toggled_before)
+        || (app.comparison().shell == ComparisonShell::Single
+            && !app.comparison().toggled_before
+            && !app.comparison().overlay)
     {
         return false;
     }
@@ -91,48 +96,10 @@ pub(crate) fn leave_comparison(app: &mut RpeApp) -> bool {
 }
 
 pub(crate) fn comparison_controls(app: &mut RpeApp, ui: &mut Ui) {
-    if let Some(shell) = v2::segment_icons(
-        ui,
-        ui.id().with("compare"),
-        app.comparison().shell,
-        &[
-            (
-                ComparisonShell::Single,
-                if app.comparison().toggled_before {
-                    "After"
-                } else {
-                    "Before"
-                },
-            ),
-            (ComparisonShell::Wipe, "Wipe"),
-            (ComparisonShell::Split, "Split"),
-        ],
-        Some(|ui, c, shell| {
-            let p = ui.painter();
-            let stroke = egui::Stroke::new(1.2, ui.visuals().text_color());
-            let frame = |x, w| {
-                p.rect_stroke(
-                    egui::Rect::from_center_size(c + egui::vec2(x, 0.), egui::vec2(w, 12.)),
-                    2,
-                    stroke,
-                    egui::StrokeKind::Inside,
-                )
-            };
-            if shell == ComparisonShell::Split {
-                frame(-5.5, 7.);
-                frame(5.5, 7.);
-            } else {
-                frame(0., 18.);
-            }
-            if shell != ComparisonShell::Single {
-                for y in [-6., -2., 2.] {
-                    p.line_segment([c + egui::vec2(0., y), c + egui::vec2(0., y + 2.)], stroke);
-                }
-            }
-        }),
-    ) {
+    if let Some(shell) = crate::ui_preview::comparison::selector(ui, app.comparison().shell, None) {
         app.set_comparison_shell(shell);
         if shell == ComparisonShell::Single {
+            app.preview_state.before_after_mut().overlay = true;
             app.toggle_before();
         }
     }

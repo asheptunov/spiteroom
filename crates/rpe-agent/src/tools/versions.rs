@@ -1,6 +1,7 @@
 //! Seeing a photo's versions and choosing which one it shows.
 
 use anyhow::{anyhow, Result};
+use rpe_catalog::app_link::{Request, VersionComparisonMode};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
@@ -33,7 +34,49 @@ pub(super) fn show_version(agent: &mut Agent, args: Show) -> Result<Value> {
     }
     let rows: Vec<_> = all
         .iter()
-        .map(|v| json!({"name": v.name, "shown": v.id == now}))
+        .map(|v| json!({"id": v.id, "name": v.name, "shown": v.id == now}))
         .collect();
     Ok(json!({"id": id, "versions": rows}))
 }
+
+#[derive(Deserialize)]
+#[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
+pub(super) enum Compare {
+    Open {
+        id: i64,
+        versions: [i64; 2],
+        mode: Option<VersionComparisonMode>,
+    },
+    Close,
+}
+
+pub(super) fn compare_versions(agent: &mut Agent, args: Compare) -> Result<Value> {
+    let request = match args {
+        Compare::Open { id, versions, mode } => {
+            agent.photo(id)?;
+            if versions[0] == versions[1] {
+                return Err(anyhow!("Choose two different versions"));
+            }
+            let available = agent.catalog.develop_versions(id)?;
+            for version in versions {
+                if !available.iter().any(|v| v.id == version) {
+                    return Err(anyhow!("Version {version} does not belong to photo {id}"));
+                }
+            }
+            Request::CompareVersions { id, versions, mode }
+        }
+        Compare::Close => Request::CloseVersionComparison,
+    };
+    let showing = agent.ask_app(&request)?;
+    if let Some(problem) = showing.problem {
+        return Err(anyhow!(problem));
+    }
+    let screen = showing
+        .screen
+        .ok_or_else(|| anyhow!("The app did not report its screen state"))?;
+    Ok(json!({"comparing_versions": screen.comparing_versions}))
+}
+
+#[cfg(test)]
+#[path = "versions_tests.rs"]
+mod tests;

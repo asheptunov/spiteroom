@@ -56,6 +56,7 @@ pub struct PreviewState {
     preview: LivePreview,
     /// Separate render lane for comparison views that need the unedited source.
     before_preview: LivePreview,
+    pub(crate) agent_pair: Option<Box<crate::agent_requests::versions::View>>,
     /// View-only before/after comparison shell state.
     ///
     /// This stays a separate field rather than folding into [`crate::CanvasMode`]
@@ -71,6 +72,7 @@ pub struct PreviewState {
     /// `shell` or `toggled_before` left behind here cannot reach the renderer
     /// while a crop or mask session owns the canvas.
     before_after: BeforeAfter,
+    pub(crate) versions: Option<crate::version_compare::Pair>,
     /// Develop preview zoom/pan — pure view state, never part of the edit.
     zoom: PreviewZoom,
     /// The highlight/shadow clipping overlay's triggers, resolution and cache.

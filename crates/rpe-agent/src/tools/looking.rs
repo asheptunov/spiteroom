@@ -150,8 +150,16 @@ pub(super) fn inspect_photos(agent: &mut Agent, args: Inspect) -> Result<Value> 
         let mut row = details(asset, &measured);
         let versions = agent.catalog.develop_versions(asset.id)?;
         if versions.len() > 1 {
-            row["versions"] = versions.into_iter().map(|v| json!(v.name)).collect();
+            row["versions"] = versions.iter().map(|v| json!(v.name)).collect();
         }
+        row["version_details"] = versions
+            .iter()
+            .map(|v| {
+                json!({
+                    "id": v.id, "name": v.name, "shown": v.id == asset.versions.active_version_id,
+                })
+            })
+            .collect();
         rows.push(row);
     }
     Ok(json!({

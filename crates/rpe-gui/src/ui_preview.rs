@@ -5,6 +5,8 @@
 //! architecture budgets.
 
 use super::*;
+#[path = "comparison.rs"]
+pub(crate) mod comparison;
 use crate::develop_preview::native;
 #[path = "ui_preview_framing.rs"]
 pub(crate) mod framing;
@@ -137,7 +139,7 @@ impl RpeApp {
             }
         }
 
-        // Split always shows both photos whole, so there is nothing to move.
+        // Classic Split shows both photos whole. New UI comparisons use comparison::editor.
         if !popup && compare.shell != ComparisonShell::Split {
             let single = compare.shell == ComparisonShell::Single;
             let turning = single && !picking && !tool_owns_pointer;
@@ -301,11 +303,6 @@ impl RpeApp {
                     );
                     let left_rect = zoom::fit_rect(left_area, full);
                     let right_rect = zoom::fit_rect(right_area, full);
-                    if gallery {
-                        crate::v2_glass::frost::split(ctx, left_rect, right_rect);
-                        framing::shadow(ui, left_rect);
-                        framing::shadow(ui, right_rect);
-                    }
                     egui::Image::new(SizedTexture::new(before.id(), left_rect.size()))
                         .paint_at(ui, left_rect);
                     egui::Image::new(SizedTexture::new(after_tex.id(), right_rect.size()))

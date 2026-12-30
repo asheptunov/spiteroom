@@ -13,12 +13,14 @@ impl RpeApp {
         self.sync_working();
         crate::agent_watch::poll(self, &ctx);
         let gallery = v2::enabled(&ctx);
-        if !gallery {
-            self.review.grid = Default::default();
+        if crate::agent_requests::versions::show(self, ui) {
+            return;
         }
         if gallery {
             crate::ui_develop_sliders::denoise::settle(self, &ctx);
             crate::ui_import_overlay::drop_files(self, &ctx);
+        } else {
+            self.review.grid = Default::default();
         }
         crate::diagnostics::feedback::step_aside(self);
         let screen =
@@ -60,10 +62,7 @@ impl RpeApp {
                             self.exit_mask_mode();
                             true
                         })
-                    || (self.session.module() == Module::Library && {
-                        v2_library::deselect(self);
-                        true
-                    })))
+                    || v2_library::escape(self)))
         {
             self.handle_keys(&ctx);
         }

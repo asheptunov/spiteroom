@@ -62,6 +62,14 @@ agents can be open at the same time.
 For development, `rpe-mcp <path>/copy.rpedb` stays on one catalog whether or not an
 app has it open. It ignores the "Let AI agents work with Spiteroom" switch.
 
+## Comparing versions
+
+In New UI, try “Compare the two versions of this photo side by side” or
+“Show me a wipe between Original and Portrait”. Ask to close the comparison
+to return. An agent can use `show_version` to find both IDs, then
+`compare_versions` to open the pair. Put the edit already open in Develop
+second to keep adjusting it. Other pairs open read-only.
+
 ## Exporting JPEGs
 
 Ask for “Export this photo” or “Export my picks into a Proofs subfolder”.
