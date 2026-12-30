@@ -1,0 +1,15 @@
+{
+  "schema_version": 1,
+  "id": "917",
+  "section": "Added",
+  "area": "Develop",
+  "surface": "app",
+  "platforms": [
+    "all"
+  ],
+  "summary": "Ask an AI agent to preview camera looks, crop and straighten photos, or refine a subject mask with a brush.",
+  "mcp": {
+    "tool": "plan_edits",
+    "test": "crates/rpe-agent/src/tools/subject_tests.rs::preview_and_undo_a_crop_with_masks_over_a_camera_look"
+  }
+}
