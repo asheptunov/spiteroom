@@ -1,0 +1,15 @@
+{
+  "schema_version": 1,
+  "rubric_version": 1,
+  "subject": {
+    "kind": "fragment",
+    "id": "868-photos",
+    "sha256": "0bb6985be342e66219f803e1be828e824245ddfa033a0c677466d2030111f4d6",
+    "context_sha256": "f1f70df19c6b71f96b8f8d87f3ba0b74109fc8c83526ee6d2d529ffb52e89661"
+  },
+  "reviewed_entries": [
+    "868-photos"
+  ],
+  "verdict": "pass",
+  "findings": []
+}

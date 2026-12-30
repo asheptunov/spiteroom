@@ -104,6 +104,7 @@ impl RpeApp {
             }
         });
         crate::catalog_lifecycle::schedule::row(ui, self, &path, "deep", "Deep integrity check");
+        crate::ui_process::setting(self, ui);
         crate::ui_settings_overlay::heading(ui, "Scheduled backups");
         crate::catalog_lifecycle::schedule::row(ui, self, &path, "backup", "Backup frequency");
         let directory = rpe_catalog::backup::backups_dir(&path);
@@ -293,11 +294,8 @@ pub(super) fn updates(ui: &mut egui::Ui, busy: bool, last: Option<&str>, current
                 |d| format!("Last checked {}", crate::ui_catalog::relative(d)),
             ));
         }
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            ui.add_enabled_ui(!busy, |ui| v2::icon(ui, "Check now", "refresh").clicked())
-                .inner
-        })
-        .inner
+        ui.add_enabled_ui(!busy, |ui| v2::icon(ui, "Check now", "refresh").clicked())
+            .inner
     })
     .inner
 }

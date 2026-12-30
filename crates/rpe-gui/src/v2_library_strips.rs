@@ -42,11 +42,26 @@ pub(crate) fn photo_action(app: &mut RpeApp, side: Side) {
         Side::Masks if app.crop_edit().is_some() => {
             app.set_develop_tool_mode(DevelopToolMode::Mask)
         }
-        Side::Left if app.crop_edit().is_some() || app.mask_edit().is_some() => {
+        Side::Bottom if app.crop_edit().is_some() || app.mask_edit().is_some() => {
             app.set_develop_tool_mode(DevelopToolMode::Edit)
         }
         Side::Versions => app.set_develop_tool_mode(DevelopToolMode::Versions),
         _ => {}
+    }
+}
+
+/// Ratings and what the camera recorded. Neither depends on the current tool.
+pub(super) fn info(app: &mut RpeApp, ui: &mut egui::Ui) {
+    ui.scope(|ui| review::evaluate(app, ui));
+    ui.add_space(6.);
+    details(app, ui);
+}
+
+pub(super) fn details(app: &mut RpeApp, ui: &mut egui::Ui) {
+    if let Some(id) = cursor::photo(app) {
+        crate::v2::section(ui, "Details", true, |ui| {
+            crate::v2_details::show(app, ui, id)
+        });
     }
 }
 

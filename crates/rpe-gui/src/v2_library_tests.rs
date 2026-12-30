@@ -110,7 +110,7 @@ fn rating_lens_persists_stars_flags_and_label_membership() {
     let mut app = RpeApp::new(cat);
     app.session.select_single(id);
     app.session.enter_module(Module::Develop);
-    let mut h = surface(app, Side::Bottom);
+    let mut h = surface(app, Side::Left);
     for n in 1..=5 {
         click(&mut h, &format!("{n}★"));
         assert_eq!(h.state().asset(id).unwrap().cull.rating, n);
@@ -350,7 +350,9 @@ fn gallery_sweeps_select_and_remove_inclusive_ranges() {
 #[test]
 fn rating_groups_have_larger_gaps_than_adjacent_stars() {
     let (app, _) = app_with_photos(1);
-    let h = surface(app, Side::Bottom);
+    let mut h = surface(app, Side::Left);
+    h.set_size(egui::vec2(520., 680.));
+    h.run();
     let rect = |name: &str| h.get_by_label(name).rect();
     let gap = rect("2★").left() - rect("1★").right();
     assert!(rect("Pick").left() - rect("5★").right() > gap + 8.);
@@ -404,7 +406,7 @@ fn explicit_tool_changes_keep_crop_and_allow_undo() {
         Side::Detail,
         Side::Masks,
         Side::Versions,
-        Side::Left,
+        Side::Bottom,
     ] {
         let (mut app, _) = app_with_photos(1);
         app.set_develop_tool_mode(DevelopToolMode::Crop);

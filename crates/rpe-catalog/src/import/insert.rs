@@ -74,6 +74,7 @@ fn insert_frames(
     file: &ProbedFile,
     import_id: Option<ImportId>,
 ) -> Result<Frames> {
+    let v2 = crate::v2_choice::ready_for_import(catalog)?;
     let tx = Transaction::new_unchecked(&catalog.conn, TransactionBehavior::Immediate)?;
     let mut frames = Frames::default();
     let mut used = Vec::new();
@@ -116,6 +117,9 @@ fn insert_frames(
             None => {
                 let mut new = new.clone();
                 new.import_id = import_id;
+                if v2 {
+                    new.develop.upgrade_process();
+                }
                 let id = insert_asset_in(&tx, catalog, &new)?;
                 if let (Some(manual),Some(_))=(&file.manual,file.group) {
                     manual.assign(&tx,id,new.captured_at.as_deref(),import_id)?;
