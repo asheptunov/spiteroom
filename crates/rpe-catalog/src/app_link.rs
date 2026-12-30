@@ -28,6 +28,7 @@ pub enum Request {
     Next,
     Previous,
     Grid,
+    ConfigureGrid(GridOptions),
     Select(Vec<AssetId>),
     /// Step through just these photos.
     Review(Vec<AssetId>),
@@ -62,9 +63,39 @@ pub struct ExportReport {
     pub errors: Vec<String>,
 }
 
+/// Omitted sections retain the user's choices. An empty filter clears it.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct GridOptions {
+    pub filter: Option<GridFilter>,
+    pub sort_by: Option<String>,
+    pub order: Option<String>,
+    pub group_by: Option<String>,
+    pub group_order: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct GridFilter {
+    pub stars: Option<u8>,
+    pub comparison: Option<String>,
+    pub flag: Option<String>,
+    pub label: Option<String>,
+    pub tag: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct GridState {
+    pub options: GridOptions,
+    pub matching: usize,
+    pub scope: String,
+}
+
 /// A description of the workspace without pixels or text from user inputs.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Screen {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub grid: Option<GridState>,
     pub view: String,
     pub new_ui: bool,
     pub tool: Option<String>,
@@ -211,5 +242,29 @@ mod tests {
         let value = serde_json::to_value(&request).unwrap();
         assert_eq!(value["export"]["ids"], serde_json::json!([4, 2]));
         assert_eq!(serde_json::from_value::<Request>(value).unwrap(), request);
+    }
+
+    #[test]
+    fn grid_requests_distinguish_omitted_filters_from_clear() {
+        for (input, filter) in [
+            (r#"{"configure_grid":{"order":"asc"}}"#, None),
+            (
+                r#"{"configure_grid":{"order":"asc","filter":{}}}"#,
+                Some(GridFilter::default()),
+            ),
+        ] {
+            let request: Request = serde_json::from_str(input).unwrap();
+            let expected = Request::ConfigureGrid(GridOptions {
+                filter,
+                order: Some("asc".into()),
+                ..Default::default()
+            });
+            assert_eq!(request, expected);
+            let encoded = serde_json::to_vec(&request).unwrap();
+            assert_eq!(
+                serde_json::from_slice::<Request>(&encoded).unwrap(),
+                expected
+            );
+        }
     }
 }

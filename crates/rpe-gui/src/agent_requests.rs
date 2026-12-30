@@ -5,6 +5,8 @@ use rpe_catalog::app_link::{Request, Showing};
 
 #[path = "agent_commands.rs"]
 pub(crate) mod commands;
+#[path = "agent_grid.rs"]
+mod grid;
 
 pub(crate) fn carry_out(app: &mut RpeApp, ctx: &egui::Context, request: Request) -> Showing {
     // Anything else may move the grid, which shows only in the next frame.
@@ -59,6 +61,7 @@ fn describe(app: &RpeApp, ctx: &egui::Context) -> rpe_catalog::app_link::Screen 
         ComparisonShell::Single => None,
     };
     rpe_catalog::app_link::Screen {
+        grid: (new_ui && view == "grid" && dialog.is_none()).then(|| grid::state(app)),
         view: view.into(),
         new_ui,
         dialog: dialog.map(String::from),
@@ -109,6 +112,12 @@ fn act(app: &mut RpeApp, ctx: &egui::Context, request: Request) -> Result<(), St
             }
         }
         Request::Grid => to_grid(app),
+        Request::ConfigureGrid(options) => {
+            if describe(app, ctx).grid.is_none() {
+                return Err("Open the New UI grid first".into());
+            }
+            return grid::apply(app, options);
+        }
         Request::Select(ids) => {
             let (found, hidden) = shown(app, &ids);
             to_grid(app);

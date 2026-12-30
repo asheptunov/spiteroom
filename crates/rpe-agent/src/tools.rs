@@ -84,6 +84,7 @@ impl Agent {
             "plan_baseline_edits" => self.plan_baseline_edits(read(args)?),
             "plan_edits" => self.plan_edits(read(args)?),
             "edit_photos" => self.edit_photos(read(args)?),
+            "configure_grid" => app::configure_grid(self, read(args)?),
             "show_in_app" => app::show_in_app(self, read(args)?),
             "mark_photos" => marks::mark_photos(self, read(args)?),
             "use_v2" => process::use_v2(self, read(args)?),

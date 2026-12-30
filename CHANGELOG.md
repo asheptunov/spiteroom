@@ -15,6 +15,7 @@ SemVer with `vX.Y.Z` Git tags.
 - Library: When you reopen a catalog on a drive with a new location, Spiteroom reconnects verified managed originals and returns to the same photo.
 - Library: In preview, connect Claude, ChatGPT, or Antigravity in Settings > AI agents to find, rate, and edit photos; file names and photo details go to its AI service.
 - Library: Ask your agent what’s open in New UI or, with photo previews enabled, find a photo among the thumbnails on screen.
+- Library: Ask an AI agent to filter, sort or group photos in the New UI grid without leaving the current folder or album.
 - Performance: In Performance settings, choose Auto or a compatible GPU for faster V2 Exposure drags in Develop, or select CPU only.
 
 ### Changed

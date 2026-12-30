@@ -298,3 +298,58 @@ fn grid_previews_follow_the_visible_order_and_never_fall_back_to_the_catalog() {
     assert!(agent.call("view_grid", json!({})).is_err());
     app.join().unwrap();
 }
+
+#[test]
+fn configure_grid_reads_replaces_and_clears_filters() {
+    use rpe_catalog::app_link::{GridOptions, GridState, Screen};
+    let dir = tempfile::tempdir().unwrap();
+    let (mut agent, catalog, _) = two_photos(dir.path());
+    let path = catalog.path().unwrap().to_owned();
+    let app = std::thread::spawn(move || {
+        let start = std::time::Instant::now();
+        let mut asked = Vec::new();
+        while asked.len() < 3 {
+            for (to, request) in app_link::take(&path) {
+                let options = match &request {
+                    Request::State => GridOptions::default(),
+                    Request::ConfigureGrid(options) => options.clone(),
+                    _ => panic!("unexpected request"),
+                };
+                let grid = GridState {
+                    options,
+                    matching: 0,
+                    scope: "album".into(),
+                };
+                let reply = Showing {
+                    screen: Some(Screen {
+                        grid: Some(grid),
+                        ..Default::default()
+                    }),
+                    ..Default::default()
+                };
+                app_link::answer(&to, &reply).unwrap();
+                asked.push(request);
+            }
+            assert!(start.elapsed().as_secs() < 12);
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        asked
+    });
+    assert_eq!(
+        agent.call("configure_grid", json!({})).unwrap()["scope"],
+        "album"
+    );
+    let set = json!({"filter":{"stars":4,"flag":"pick"},"order":"desc"});
+    let state = agent.call("configure_grid", set).unwrap();
+    assert_eq!(state["options"]["filter"]["stars"], 4);
+    assert_eq!(state["options"]["order"], "desc");
+    agent.call("configure_grid", json!({"filter":{}})).unwrap();
+    let requests = app.join().unwrap();
+    assert_eq!(requests[0], Request::State);
+    assert!(
+        matches!(&requests[2], Request::ConfigureGrid(o) if o.filter==Some(Default::default()))
+    );
+    assert!(agent
+        .call("configure_grid", json!({"filter":{"typo":1}}))
+        .is_err());
+}
