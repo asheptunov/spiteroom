@@ -18,3 +18,17 @@ fn cli_transcripts() {
         .register_bin("rpe", trycmd::cargo::cargo_bin("rpe"))
         .case("tests/cmd/*.trycmd");
 }
+
+#[test]
+fn cli_help_uses_brand_display_name() {
+    let out = std::process::Command::new(env!("CARGO_BIN_EXE_rpe"))
+        .arg("--help")
+        .output()
+        .unwrap();
+    assert!(out.status.success());
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        stdout.contains(rpe_core::brand::DISPLAY_NAME),
+        "expected CLI help to contain brand display name, got:\n{stdout}"
+    );
+}

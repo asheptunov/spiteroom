@@ -8,6 +8,10 @@
 //! Persistence, cataloguing, and culling live in the `rpe-catalog` crate, which
 //! depends on this one.
 
+pub mod brand {
+    //! Application brand constants compiled from `brand.toml`.
+    include!(concat!(env!("OUT_DIR"), "/brand.rs"));
+}
 pub mod calibration;
 pub mod color;
 pub mod dcp;

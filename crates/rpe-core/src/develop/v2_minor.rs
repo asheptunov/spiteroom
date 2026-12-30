@@ -49,7 +49,8 @@ impl TryFrom<u8> for V2Minor {
             1 => Ok(Self::V2_1),
             2 => Ok(Self::V2_2),
             _ => Err(format!(
-                "this edit uses V2.{minor}, which needs a newer version of Spiteroom"
+                "this edit uses V2.{minor}, which needs a newer version of {}",
+                crate::brand::DISPLAY_NAME
             )),
         }
     }

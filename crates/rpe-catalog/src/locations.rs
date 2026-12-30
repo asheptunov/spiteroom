@@ -72,7 +72,7 @@ impl Locator for Mount<'_> {
         let Location::Managed { root, relative } = location else {
             return Ok(None);
         };
-        let folder = self.0.join("Spiteroom");
+        let folder = self.0.join(rpe_core::brand::MANAGED_LIBRARY_DIR);
         let dest = Destination {
             home: folder.canonicalize()?,
             base: folder.join("Originals"),
@@ -106,7 +106,9 @@ pub(crate) fn relink_verified(c: &Catalog, id: AssetId, path: &Path) -> Result<(
         ref relative,
     } = location
     {
-        let suffix = Path::new("Spiteroom/Originals").join(relative);
+        let suffix = Path::new(rpe_core::brand::MANAGED_LIBRARY_DIR)
+            .join("Originals")
+            .join(relative);
         if !path.ends_with(&suffix) {
             return Ok(());
         }

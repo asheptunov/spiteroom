@@ -110,7 +110,9 @@ impl Organization {
         Ok(stored.unwrap_or_default())
     }
     pub fn destination(&self) -> PathBuf {
-        self.root.join("Spiteroom").join("Originals")
+        self.root
+            .join(rpe_core::brand::MANAGED_LIBRARY_DIR)
+            .join("Originals")
     }
     /// Save only after explicit confirmation. Existing bindings must prove
     /// identity again even if a drive letter now points to an empty volume.
@@ -169,7 +171,7 @@ impl Organization {
         let binding = root
             .to_str()
             .ok_or_else(|| invalid("Choose a folder with a readable name."))?;
-        let home = root.join("Spiteroom");
+        let home = root.join(rpe_core::brand::MANAGED_LIBRARY_DIR);
         let marker = home.join(".library-id");
         let known: Option<String> = db
             .query_row(
@@ -187,7 +189,8 @@ impl Organization {
                 io::Error::new(
                     e.kind(),
                     format!(
-                        "Choose a writable folder without an existing Spiteroom directory. {e}"
+                        "Choose a writable folder without an existing {} directory. {e}",
+                        rpe_core::brand::MANAGED_LIBRARY_DIR
                     ),
                 )
             })?;
@@ -232,7 +235,7 @@ impl Organization {
         if self.managed {
             let base = self.destination();
             let root = self.root.canonicalize()?;
-            let home = root.join("Spiteroom");
+            let home = root.join(rpe_core::brand::MANAGED_LIBRARY_DIR);
             for source in sources {
                 let path = source.canonicalize()?;
                 if path.starts_with(&home) || home.starts_with(&path) {

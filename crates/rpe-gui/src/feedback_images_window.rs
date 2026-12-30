@@ -119,10 +119,14 @@ fn drop_box(images: &mut Images, max_count: usize, ui: &mut Ui) {
                     + button_width(ui, choose_label);
                 let available = ui.available_width();
                 let mut buttons = |ui: &mut Ui| {
-                    let shot = ui.add_enabled(room, Button::new(take_label)).on_hover_text(
-                        "Takes a picture of Spiteroom without this window or Settings. \
-                             The picture can show photos and names.",
-                    );
+                    let shot =
+                        ui.add_enabled(room, Button::new(take_label))
+                            .on_hover_text(concat!(
+                                "Takes a picture of ",
+                                env!("RPE_BRAND_DISPLAY_NAME"),
+                                " without this window or Settings. \
+                             The picture can show photos and names."
+                            ));
                     keyboard(images, Target::TakeScreenshot, &shot);
                     if shot.clicked() {
                         images.request = Some(Request::Screenshot);

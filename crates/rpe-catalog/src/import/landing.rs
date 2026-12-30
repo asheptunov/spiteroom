@@ -24,7 +24,10 @@ type Outcome<T> = std::result::Result<T, String>;
 /// one left by a crash can hold half a photo. Folders with this prefix were used
 /// before files got private names of their own.
 pub(crate) fn is_private(name: &OsStr) -> bool {
-    is_partial_name(name) || name.to_string_lossy().starts_with(".spiteroom-import-")
+    is_partial_name(name)
+        || name
+            .to_string_lossy()
+            .starts_with(concat!(env!("RPE_BRAND_PRIVATE_PREFIX"), "import-"))
 }
 
 /// Files an import wrote, does not need and could not remove, with the reason.

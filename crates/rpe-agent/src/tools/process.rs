@@ -12,10 +12,14 @@ use crate::journal::Ours;
 use crate::plan::{Item, Plan};
 use crate::select::Selection;
 
-const NEEDS_OK: &str = "Nothing has changed yet. The first V2 photo updates the whole catalog, and older \
-    versions of Spiteroom can't open it afterwards, even if the photo goes back to V1. A backup is made first. \
+const NEEDS_OK: &str = concat!(
+    "Nothing has changed yet. The first V2 photo updates the whole catalog, and older \
+    versions of ",
+    env!("RPE_BRAND_DISPLAY_NAME"),
+    " can't open it afterwards, even if the photo goes back to V1. A backup is made first. \
     After a yes, new photos and photos without edits use V2 too, and edited photos keep their look until someone switches them. \
-    Ask the user in one short sentence whether that is all right, then call this again with upgrade_catalog.";
+    Ask the user in one short sentence whether that is all right, then call this again with upgrade_catalog."
+);
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]

@@ -247,7 +247,9 @@ fn bullet(text: &str) -> Option<&str> {
 /// "Spiteroom 0.6.0", "## v0.6.0", "[0.6.0] - 2026-12-26" and the like.
 fn is_title(text: &str, version: &str) -> bool {
     let text = text.trim_start_matches('#').trim_start();
-    let text = text.strip_prefix("Spiteroom ").unwrap_or(text);
+    let text = text
+        .strip_prefix(concat!(env!("RPE_BRAND_DISPLAY_NAME"), " "))
+        .unwrap_or(text);
     let text = text.trim_start_matches(['[', 'v']);
     !version.is_empty()
         && text.strip_prefix(version).is_some_and(|rest| {

@@ -245,6 +245,17 @@ fn endpoint_validation_parses_authority_and_scheme_structurally() {
 
 #[test]
 fn production_default_is_the_hosted_intake_endpoint() {
-    assert_eq!(DEFAULT_ENDPOINT, "https://spiteroom-intake.shepta.dev");
+    assert_eq!(DEFAULT_ENDPOINT, env!("RPE_BRAND_INTAKE_ENDPOINT"));
     assert!(UreqTransport::production().is_ok());
+}
+
+#[test]
+fn diagnostics_media_type_serializes_and_deserializes_from_brand() {
+    let media = rpe_intake::MediaType::SpiteRoomDiagnosticsZip;
+    let expected = env!("RPE_BRAND_INTAKE_DIAGNOSTICS_MEDIA_TYPE");
+    assert_eq!(media.as_str(), expected);
+    let encoded = serde_json::to_string(&media).unwrap();
+    assert_eq!(encoded, format!("{expected:?}"));
+    let decoded: rpe_intake::MediaType = serde_json::from_str(&encoded).unwrap();
+    assert_eq!(decoded, media);
 }

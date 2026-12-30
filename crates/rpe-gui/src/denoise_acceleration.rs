@@ -60,7 +60,7 @@ fn setup() -> eframe::Result<()> {
         ..Default::default()
     };
     eframe::run_native(
-        "Spiteroom NVIDIA setup",
+        concat!(env!("RPE_BRAND_DISPLAY_NAME"), " NVIDIA setup"),
         options,
         Box::new(|_| {
             Ok(Box::new(Setup(

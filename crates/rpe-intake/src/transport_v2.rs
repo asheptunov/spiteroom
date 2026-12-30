@@ -8,7 +8,11 @@ use crate::contract::SubmissionId;
 use crate::contract_v2::{sha256_hex, ImageLimits, ImageMediaType, ImageReceipt, UploadToken};
 use crate::transport::{map_ureq_error, SubmissionTransport, TransportError, UreqTransport};
 
-const USER_AGENT: &str = concat!("spiteroom-intake/", env!("CARGO_PKG_VERSION"));
+const USER_AGENT: &str = concat!(
+    env!("RPE_BRAND_INTAKE_USER_AGENT_PREFIX"),
+    "/",
+    env!("CARGO_PKG_VERSION")
+);
 const MAX_RESPONSE_BYTES: u64 = 64 * 1024;
 
 /// A v2 request that did not succeed, and whether to try it again.
@@ -164,7 +168,7 @@ impl ImageTransport for UreqTransport {
             .header("User-Agent", USER_AGENT)
             .header("Content-Type", media_type.as_str())
             .header("Content-Length", bytes.len().to_string())
-            .header("x-spiteroom-upload-token", token.expose())
+            .header(env!("RPE_BRAND_INTAKE_UPLOAD_HEADER"), token.expose())
             .config()
             .max_redirects(0)
             .max_redirects_will_error(false)

@@ -3,13 +3,13 @@
 <plist version="1.0">
 <dict>
 	<key>CFBundleIdentifier</key>
-	<string>io.github.asheptunov.Spiteroom</string>
+	<string>__MACOS_BUNDLE_ID__</string>
 	<key>CFBundleName</key>
-	<string>Spiteroom</string>
+	<string>__DISPLAY_NAME__</string>
 	<key>CFBundleDisplayName</key>
-	<string>Spiteroom</string>
+	<string>__DISPLAY_NAME__</string>
 	<key>CFBundleExecutable</key>
-	<string>rpe-gui</string>
+	<string>__EXECUTABLE_NAME__</string>
 	<key>CFBundleShortVersionString</key>
 	<string>__PRODUCT_VERSION__</string>
 	<key>CFBundleVersion</key>
@@ -17,7 +17,7 @@
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleIconFile</key>
-	<string>Spiteroom</string>
+	<string>__MACOS_ICON_STEM__</string>
 	<key>NSHighResolutionCapable</key>
 	<true/>
 	<key>LSApplicationCategoryType</key>

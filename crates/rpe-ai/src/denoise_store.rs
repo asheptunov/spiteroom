@@ -16,15 +16,19 @@ pub fn models_dir() -> PathBuf {
     )
 }
 pub fn models_dir_from(local: Option<OsString>, home: Option<OsString>, windows: bool) -> PathBuf {
+    let app_dir = env!("RPE_BRAND_APP_DIR");
     if windows {
         local
             .map(PathBuf::from)
             .unwrap_or_else(|| PathBuf::from("."))
-            .join("Spiteroom/models")
+            .join(app_dir)
+            .join("models")
     } else {
         home.map(PathBuf::from)
             .unwrap_or_else(|| PathBuf::from("."))
-            .join("Library/Application Support/Spiteroom/models")
+            .join("Library/Application Support")
+            .join(app_dir)
+            .join("models")
     }
 }
 // Bundled files are read-only. User downloads and the optional runtime
@@ -126,6 +130,20 @@ mod tests {
         assert_eq!(
             models_dir_from(None, Some("/Users/photo".into()), false),
             PathBuf::from("/Users/photo/Library/Application Support/Spiteroom/models")
+        );
+    }
+    #[test]
+    fn model_locations_follow_brand_app_dir() {
+        let dir = env!("RPE_BRAND_APP_DIR");
+        assert_eq!(
+            models_dir_from(Some("C:/Local".into()), None, true),
+            PathBuf::from("C:/Local").join(dir).join("models")
+        );
+        assert_eq!(
+            models_dir_from(None, Some("/Users/photo".into()), false),
+            PathBuf::from("/Users/photo/Library/Application Support")
+                .join(dir)
+                .join("models")
         );
     }
     #[test]

@@ -29,7 +29,11 @@ static REOPEN: Mutex<Vec<OsString>> = Mutex::new(Vec::new());
 /// Set on the process that replaces this one: when it started, in Unix seconds.
 const REOPENED_AT: &str = "RPE_GRAPHICS_REOPENED_AT";
 /// Worded as a problem, so that `notices` shows it at startup.
-const REOPENED: &str = "The graphics driver failed, so Spiteroom reopened.";
+const REOPENED: &str = concat!(
+    "The graphics driver failed, so ",
+    env!("RPE_BRAND_DISPLAY_NAME"),
+    " reopened."
+);
 /// Another loss within this long means that reopening does not help.
 const SETTLED_SECONDS: u64 = 60;
 
@@ -132,11 +136,14 @@ fn give_up() {
     rfd::MessageDialog::new()
         .set_level(rfd::MessageLevel::Error)
         .set_title(crate::branding::APP_NAME)
-        .set_description(
-            "Spiteroom closed because the graphics driver failed.\n\n\
-             Restart your computer, then open Spiteroom again. If this keeps \
-             happening, update the graphics driver.",
-        )
+        .set_description(concat!(
+            env!("RPE_BRAND_DISPLAY_NAME"),
+            " closed because the graphics driver failed.\n\n\
+             Restart your computer, then open ",
+            env!("RPE_BRAND_DISPLAY_NAME"),
+            " again. If this keeps \
+             happening, update the graphics driver."
+        ))
         .show();
 }
 

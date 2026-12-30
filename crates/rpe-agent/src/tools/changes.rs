@@ -362,7 +362,10 @@ impl Agent {
         });
         if undone.versions_kept > 0 {
             out["versions_kept"] = json!(undone.versions_kept);
-            out["note"] = json!("Agent versions stay in each photo's version list. Delete them in Spiteroom if you don't want them.");
+            out["note"] = json!(format!(
+                "Agent versions stay in each photo's version list. Delete them in {} if you don't want them.",
+                rpe_core::brand::DISPLAY_NAME
+            ));
         }
         Ok(out)
     }

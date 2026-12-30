@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "id": "916",
+  "section": "Fixed",
+  "area": "Installation",
+  "surface": "installer",
+  "platforms": [
+    "all"
+  ],
+  "summary": "Installed apps now show Spiteroom in the macOS application menu and in Windows Task Manager and file properties instead of an internal program name."
+}

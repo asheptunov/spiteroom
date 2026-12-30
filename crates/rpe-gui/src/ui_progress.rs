@@ -8,8 +8,11 @@ use crate::{
 use egui::{Context, Ui};
 
 pub(crate) fn mask_menu(ui: &mut Ui, body: impl FnOnce(&mut Ui)) {
-    ui.horizontal(|ui|{
-        const HELP: &str = "Spiteroom downloads a model on first use to select areas of your photo on this computer.";
+    ui.horizontal(|ui| {
+        const HELP: &str = concat!(
+            env!("RPE_BRAND_DISPLAY_NAME"),
+            " downloads a model on first use to select areas of your photo on this computer."
+        );
         if v2::enabled(ui.ctx()) {
             ui.menu_button("AI Select", body);
             v2::info(ui, HELP);

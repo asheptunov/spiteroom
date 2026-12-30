@@ -1,4 +1,8 @@
+#[path = "../brand_build.rs"]
+mod brand_build;
+
 fn main() {
+    brand_build::emit();
     // Windows' UAC "installer detection" heuristic elevates any binary whose
     // filename contains a keyword like "update" unless the exe carries an
     // explicit manifest with a requestedExecutionLevel. Without this, every

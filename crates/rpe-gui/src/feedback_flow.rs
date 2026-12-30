@@ -158,10 +158,12 @@ impl FeedbackFlow {
     fn blocker(&self) -> Option<&'static str> {
         match &self.config {
             None => Some("Sending isn't available."),
-            Some(config) if !report::usable_build(&config.build_sha) => Some(
-                "This copy of Spiteroom has no build ID, so it can't send feedback. \
-                 Install the latest release and try again.",
-            ),
+            Some(config) if !report::usable_build(&config.build_sha) => Some(concat!(
+                "This copy of ",
+                env!("RPE_BRAND_DISPLAY_NAME"),
+                " has no build ID, so it can't send feedback. \
+                 Install the latest release and try again."
+            )),
             Some(_) if self.images.busy() => Some("Adding images…"),
             Some(_) => self.draft.missing(),
         }
@@ -277,7 +279,12 @@ impl FeedbackFlow {
                     if text_arrived {
                         "Feedback sent. Some images are still waiting to send.".into()
                     } else {
-                        "Feedback saved. Spiteroom will try to send it again.".into()
+                        concat!(
+                            "Feedback saved. ",
+                            env!("RPE_BRAND_DISPLAY_NAME"),
+                            " will try to send it again."
+                        )
+                        .into()
                     }
                 })
             }

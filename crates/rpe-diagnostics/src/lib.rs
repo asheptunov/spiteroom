@@ -486,7 +486,7 @@ pub fn write_bundle(path: &Path, bytes: &[u8]) -> Result<(), WriteBundleError> {
         source,
     })?;
     let mut temporary = TempFileBuilder::new()
-        .prefix(".spiteroom-diagnostics-")
+        .prefix(concat!(env!("RPE_BRAND_PRIVATE_PREFIX"), "diagnostics-"))
         .suffix(".tmp")
         .tempfile_in(parent)
         .map_err(|source| WriteBundleError::CreateTemporary {

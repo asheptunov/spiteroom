@@ -37,9 +37,11 @@
 # extension also needs adding to FORMATS below if it's new.
 set -euo pipefail
 
-REPO="${GITHUB_REPOSITORY:-asheptunov/spiteroom}"
-RELEASE_TAG="test-fixtures"
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+DEFAULT_REPO="$(python3 "$REPO_ROOT/scripts/brand.py" --get services.github_owner 2>/dev/null || true)/$(python3 "$REPO_ROOT/scripts/brand.py" --get services.github_repo 2>/dev/null || true)"
+[[ "$DEFAULT_REPO" != "/" ]] || DEFAULT_REPO="asheptunov/spiteroom"
+REPO="${GITHUB_REPOSITORY:-$DEFAULT_REPO}"
+RELEASE_TAG="test-fixtures"
 DEST_DIR="$REPO_ROOT/samples"
 MANIFEST="$REPO_ROOT/scripts/fixture-checksums.sha256"
 JOBS="${RPE_FIXTURE_JOBS:-8}"

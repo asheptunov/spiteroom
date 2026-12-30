@@ -64,19 +64,56 @@ pub enum Architecture {
     Aarch64,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MediaType {
-    #[serde(rename = "application/json")]
     ApplicationJson,
-    #[serde(rename = "application/x-minidump")]
     Minidump,
-    #[serde(rename = "application/x-spiteroom-diagnostics+zip")]
     SpiteRoomDiagnosticsZip,
-    #[serde(rename = "application/zip")]
     Zip,
-    #[serde(rename = "text/plain")]
     TextPlain,
+}
+
+impl MediaType {
+    const DIAGNOSTICS_MEDIA_TYPE: &'static str = env!("RPE_BRAND_INTAKE_DIAGNOSTICS_MEDIA_TYPE");
+
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::ApplicationJson => "application/json",
+            Self::Minidump => "application/x-minidump",
+            Self::SpiteRoomDiagnosticsZip => Self::DIAGNOSTICS_MEDIA_TYPE,
+            Self::Zip => "application/zip",
+            Self::TextPlain => "text/plain",
+        }
+    }
+}
+
+impl Serialize for MediaType {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(self.as_str())
+    }
+}
+
+impl<'de> Deserialize<'de> for MediaType {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = String::deserialize(deserializer)?;
+        match value.as_str() {
+            "application/json" => Ok(Self::ApplicationJson),
+            "application/x-minidump" => Ok(Self::Minidump),
+            v if v == Self::DIAGNOSTICS_MEDIA_TYPE => Ok(Self::SpiteRoomDiagnosticsZip),
+            "application/zip" => Ok(Self::Zip),
+            "text/plain" => Ok(Self::TextPlain),
+            other => Err(serde::de::Error::unknown_variant(
+                other,
+                &[
+                    "application/json",
+                    "application/x-minidump",
+                    Self::DIAGNOSTICS_MEDIA_TYPE,
+                    "application/zip",
+                    "text/plain",
+                ],
+            )),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]

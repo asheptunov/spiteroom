@@ -1,30 +1,49 @@
 <Wix xmlns="http://wixtoolset.org/schemas/v4/wxs" xmlns:ui="http://wixtoolset.org/schemas/v4/wxs/ui">
-  <?define Manufacturer = "Spiteroom" ?>
-  <?define ProductName = "Spiteroom" ?>
+  <?ifndef Manufacturer ?>
+    <?define Manufacturer = "Spiteroom" ?>
+  <?endif?>
+  <?ifndef ProductName ?>
+    <?define ProductName = "Spiteroom" ?>
+  <?endif?>
+  <?ifndef ExecutableName ?>
+    <?define ExecutableName = "Spiteroom" ?>
+  <?endif?>
+  <?ifndef AppDir ?>
+    <?define AppDir = "Spiteroom" ?>
+  <?endif?>
+  <?ifndef WindowsIconFile ?>
+    <?define WindowsIconFile = "spiteroom.ico" ?>
+  <?endif?>
+  <?ifndef WindowsRegistryKey ?>
+    <?define WindowsRegistryKey = "Software\Spiteroom\Spiteroom" ?>
+  <?endif?>
+  <?ifndef UpgradeCode ?>
+    <?define UpgradeCode = "{9F852E2B-0F46-4D28-A4D4-109A7C639693}" ?>
+  <?endif?>
 
   <Package
     Name="$(var.ProductName)"
     Language="1033"
     Version="$(var.ProductVersion)"
     Manufacturer="$(var.Manufacturer)"
-    UpgradeCode="{9F852E2B-0F46-4D28-A4D4-109A7C639693}">
-    <SummaryInformation Description="Spiteroom Windows installer" Manufacturer="$(var.Manufacturer)" />
+    UpgradeCode="$(var.UpgradeCode)">
+    <SummaryInformation Description="$(var.ProductName) Windows installer" Manufacturer="$(var.Manufacturer)" />
 
     <MajorUpgrade
       AllowSameVersionUpgrades="yes"
-      DowngradeErrorMessage="A newer version of Spiteroom is already installed." />
+      DowngradeErrorMessage="A newer version of $(var.ProductName) is already installed." />
     <MediaTemplate EmbedCab="yes" />
 
-    <Property Id="ARPPRODUCTICON" Value="SpiteroomIcon" />
+    <Property Id="ARPPRODUCTICON" Value="AppIcon" />
     <!-- The brand mark, so Add/Remove Programs and the shell show the cat
          rather than the bare executable's default icon. -->
-    <Icon Id="SpiteroomIcon" SourceFile="assets\brand\spiteroom.ico" />
+    <Icon Id="AppIcon" SourceFile="assets\brand\$(var.WindowsIconFile)" />
 
     <ui:WixUI Id="WixUI_Minimal" />
     <!-- Interactive finish only. The setup window requires separate consent
          and downloads from upstream under the signed-in user's profile. -->
     <Property Id="WIXUI_EXITDIALOGOPTIONALCHECKBOXTEXT" Value="Open optional NVIDIA acceleration setup" />
-    <CustomAction Id="OpenNvidiaSetup" FileRef="SpiteroomExe" ExeCommand="--setup-nvidia"
+    <CustomAction Id="OpenNvidiaSetup" FileRef="AppExe" ExeCommand="--setup-nvidia"
                   Execute="immediate" Return="asyncNoWait" Impersonate="yes" />
     <UI>
       <Publish Dialog="ExitDialog" Control="Finish" Event="DoAction" Value="OpenNvidiaSetup"
@@ -32,35 +51,35 @@
     </UI>
     <WixVariable Id="WixUILicenseRtf" Value="wix\License.rtf" />
 
-    <Feature Id="MainFeature" Title="Spiteroom" Level="1">
+    <Feature Id="MainFeature" Title="$(var.ProductName)" Level="1">
       <ComponentGroupRef Id="ApplicationComponents" />
     </Feature>
   </Package>
 
   <Fragment>
     <StandardDirectory Id="ProgramFiles64Folder">
-      <Directory Id="INSTALLFOLDER" Name="Spiteroom" />
+      <Directory Id="INSTALLFOLDER" Name="$(var.AppDir)" />
     </StandardDirectory>
     <StandardDirectory Id="ProgramMenuFolder">
-      <Directory Id="ApplicationProgramsFolder" Name="Spiteroom" />
+      <Directory Id="ApplicationProgramsFolder" Name="$(var.ProductName)" />
     </StandardDirectory>
   </Fragment>
 
   <Fragment>
     <ComponentGroup Id="ApplicationComponents" Directory="INSTALLFOLDER">
       <Component Id="GuiExecutable" Guid="{19F99F57-2BBD-4D51-A040-F1BFCE190F22}" Bitness="always64">
-        <File Id="SpiteroomExe" Source="$(var.SourceExe)" KeyPath="yes" />
+        <File Id="AppExe" Name="$(var.ExecutableName).exe" Source="$(var.SourceExe)" KeyPath="yes" />
         <Shortcut
           Id="StartMenuShortcut"
           Directory="ApplicationProgramsFolder"
-          Name="Spiteroom"
-          Description="Launch Spiteroom"
-          Target="[#SpiteroomExe]"
+          Name="$(var.ProductName)"
+          Description="Launch $(var.ProductName)"
+          Target="[#AppExe]"
           WorkingDirectory="INSTALLFOLDER" />
         <RemoveFolder Id="RemoveStartMenuFolder" Directory="ApplicationProgramsFolder" On="uninstall" />
         <RegistryValue
           Root="HKLM"
-          Key="Software\Spiteroom\Spiteroom"
+          Key="$(var.WindowsRegistryKey)"
           Name="installed"
           Type="integer"
           Value="1" />

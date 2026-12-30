@@ -13,6 +13,7 @@
 set -uo pipefail
 
 GITHUB_REPO="asheptunov/spiteroom"
+DISPLAY_NAME="Spiteroom"
 
 version=""
 
@@ -72,6 +73,13 @@ if [[ -z "$python_bin" ]]; then
 	done
 fi
 
+if [[ -n "$python_bin" && -n "$_probe_root" && -r "$_probe_root/scripts/brand.py" ]]; then
+	_brand_repo="$("$python_bin" "$_probe_root/scripts/brand.py" --get services.github_owner 2>/dev/null || true)/$("$python_bin" "$_probe_root/scripts/brand.py" --get services.github_repo 2>/dev/null || true)"
+	[[ "$_brand_repo" != "/" ]] && GITHUB_REPO="$_brand_repo"
+	_brand_name="$("$python_bin" "$_probe_root/scripts/brand.py" --get app.display_name 2>/dev/null || true)"
+	[[ -n "$_brand_name" ]] && DISPLAY_NAME="$_brand_name"
+fi
+
 pass() { printf '  PASS  %s\n' "$*"; }
 warn() { printf '  WARN  %s\n' "$*"; }
 info() { printf '  ..    %s\n' "$*"; }
@@ -81,7 +89,7 @@ fail() {
 }
 section() { printf '\n== %s\n' "$*"; }
 
-printf 'Spiteroom release check — %s\n' "$tag"
+printf '%s release check — %s\n' "$DISPLAY_NAME" "$tag"
 
 # ---------------------------------------------------------------- tools/auth
 section "Tooling and authentication"

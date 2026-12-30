@@ -30,7 +30,11 @@ pub fn now() -> u64 {
 pub fn folder() -> Option<PathBuf> {
     let home = if cfg!(windows) { "USERPROFILE" } else { "HOME" };
     let home = std::env::var_os(home).filter(|h| !h.is_empty())?;
-    Some(PathBuf::from(home).join(".spiteroom").join("open"))
+    Some(
+        PathBuf::from(home)
+            .join(rpe_core::brand::HOME_DOTDIR)
+            .join("open"),
+    )
 }
 
 /// One running app's entry. Dropping it takes the entry away.
@@ -149,5 +153,16 @@ mod tests {
         std::fs::write(dir.path().join("2-1.json"), &left).unwrap();
         assert!(list(dir.path()).is_empty());
         assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn shared_folder_uses_brand_home_dotdir() {
+        if let Some(path) = folder() {
+            assert!(
+                path.ends_with(Path::new(rpe_core::brand::HOME_DOTDIR).join("open")),
+                "unexpected open_apps folder: {}",
+                path.display()
+            );
+        }
     }
 }

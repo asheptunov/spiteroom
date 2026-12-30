@@ -61,7 +61,7 @@ pub(super) fn describe(summary: Option<BackupSummary>) -> String {
             };
             format!("{photos}, format {format}")
         }
-        Some(BackupSummary::Newer) => "Needs a newer Spiteroom".to_owned(),
+        Some(BackupSummary::Newer) => format!("Needs a newer {}", crate::branding::APP_NAME),
         Some(BackupSummary::Unusable) => "Can’t be opened".to_owned(),
     }
 }
