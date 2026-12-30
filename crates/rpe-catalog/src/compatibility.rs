@@ -139,6 +139,16 @@ pub(crate) fn require_process(
     path: Option<&Path>,
     edit: &DevelopSettings,
 ) -> Result<()> {
+    require_process_with(tx, path, edit, None)
+}
+
+/// [`require_process`] that reports how far the backup is.
+pub(crate) fn require_process_with(
+    tx: &rusqlite::Transaction<'_>,
+    path: Option<&Path>,
+    edit: &DevelopSettings,
+    report: Option<backup::Report<'_>>,
+) -> Result<()> {
     let Some((needed, minimum)) = required(edit) else {
         return Ok(());
     };
@@ -153,7 +163,8 @@ pub(crate) fn require_process(
         return Ok(());
     }
     if let Some(path) = path {
-        backup::perform_backup(tx, path, BackupReason::PreMigration)?;
+        let reason = BackupReason::PreMigration;
+        backup::perform_backup_with(tx, path, reason, |_| Ok(()), report)?;
     }
     tx.pragma_update(None, "user_version", needed)?;
     tx.execute(

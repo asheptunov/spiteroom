@@ -173,3 +173,38 @@ fn switching_an_edited_photo_keeps_the_edited_version() {
     ));
     assert_eq!(process(&catalog, plain), [V2]);
 }
+
+#[test]
+fn a_second_connection_upgrades_while_the_app_has_it_open() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("a.rpedb");
+    let app = Catalog::open(&path).unwrap();
+    let ids: Vec<_> = (0..250).map(|n| add(&app, n)).collect();
+    // Enough pages for more than one step of the backup.
+    app.conn
+        .execute_batch(
+            "CREATE TABLE filler(b BLOB);
+             INSERT INTO filler VALUES(randomblob(9000000));",
+        )
+        .unwrap();
+    let mut seen = Vec::new();
+    let worker = connect(&path).unwrap();
+    let count = turn_on_with(&worker, &mut |now| seen.push(now)).unwrap();
+    assert_eq!(count, 250);
+    assert_eq!(process(&app, ids[249]), [V2]);
+    assert_eq!(read(&app).unwrap(), Some(true));
+
+    let reading = seen.iter().position(|p| *p == Progress::Reading).unwrap();
+    let backup = &seen[..reading];
+    assert!(backup.len() > 1, "{seen:?}");
+    assert!(backup
+        .iter()
+        .all(|p| matches!(p, Progress::Backup(done, total) if done <= total)));
+    let photos = [0, 100, 200, 250].map(|n| Progress::Photos(n, 250));
+    assert_eq!(seen[reading + 1..], photos);
+    // A copy made in steps is complete.
+    let copy = crate::list_backups(&path).unwrap().remove(0).path;
+    let copy = Catalog::open(copy).unwrap();
+    assert!(copy.check_deep().unwrap().is_clean());
+    assert_eq!(copy.count().unwrap(), 250);
+}

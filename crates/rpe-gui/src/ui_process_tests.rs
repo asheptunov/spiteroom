@@ -37,9 +37,9 @@ fn cancel_when_opener_lens_has_closed() {
         app,
     );
     h.run();
-    h.get_by_label("Use V2…").click();
+    h.get_by_label("Upgrade to V2…").click();
     h.run();
-    assert!(h.query_by_label("Use V2…").is_none());
+    assert!(h.query_by_label("Upgrade to V2…").is_none());
     h.get_by_label("Cancel").click();
     h.run();
     assert!(h.state().develop.process_prompt.is_none());
@@ -199,7 +199,7 @@ fn keyboard_open_cancel_and_escape_leave_history_untouched() {
     let mut h = harness(app);
     let count = h.state().develop.develop_history.len();
     for key in [egui::Key::Escape, egui::Key::Enter] {
-        h.get_by_label("Use V2…").focus();
+        h.get_by_label("Upgrade to V2…").focus();
         h.run();
         h.key_press(egui::Key::Enter);
         h.run();
@@ -223,7 +223,7 @@ fn process(h: &Harness<'static, RpeApp>, id: crate::AssetId) -> ProcessVersion {
 }
 
 fn ask(h: &mut Harness<'static, RpeApp>, answer: &str) {
-    h.get_by_label("Use V2…").click();
+    h.get_by_label("Upgrade to V2…").click();
     h.run();
     h.get_by_label(answer).click();
     h.run();
@@ -238,7 +238,7 @@ fn only_this_photo_keeps_its_edits_beside_a_new_version() {
     let mut h = harness(app);
     ask(&mut h, PHOTO);
     assert!(h.query_by_label("V2").is_some());
-    assert!(h.query_by_label("Use V2…").is_none());
+    assert!(h.query_by_label("Upgrade to V2…").is_none());
     let after = h.state().develop.working().clone();
     assert_eq!(after.process_version, ProcessVersion::V2);
     assert_eq!(after.shadows, 48.);
@@ -253,7 +253,7 @@ fn only_this_photo_keeps_its_edits_beside_a_new_version() {
     h.run();
     assert_eq!(h.state().develop.working(), &before);
     // The catalog has not been asked about, but its format is new already.
-    h.get_by_label("Use V2…").click();
+    h.get_by_label("Upgrade to V2…").click();
     h.run();
     assert!(h.query_by_label(CLOSE_OLDER).is_none());
 }
@@ -266,7 +266,7 @@ fn a_photo_without_edits_switches_in_place_and_can_be_undone() {
     assert_eq!(process(&h, ids[0]), ProcessVersion::V2);
     assert_eq!(process(&h, ids[1]), ProcessVersion::V1);
     assert_eq!(h.state().develop.develop_versions.len(), 1);
-    assert!(h.state().status.starts_with("Switched 1 photo to V2."));
+    assert!(h.state().status.starts_with("Upgraded 1 photo to V2."));
     h.state_mut().undo();
     h.run();
     assert_eq!(process(&h, ids[0]), ProcessVersion::V1);
@@ -297,7 +297,7 @@ fn one_answer_covers_the_catalog_and_edited_photos_wait() {
             ProcessVersion::V1
         ]
     );
-    assert!(h.state().status.starts_with("Switched 2 photos to V2."));
+    assert!(h.state().status.starts_with("Upgraded 2 photos to V2."));
     // The open photo's editor holds the new settings, so an edit keeps them.
     h.state_mut().develop.working_mut().contrast = 10.;
     h.run();
@@ -308,7 +308,7 @@ fn one_answer_covers_the_catalog_and_edited_photos_wait() {
     h.state_mut().sync_working();
     h.run();
     assert_eq!(h.state().develop.working(), &edited);
-    h.get_by_label("Use V2").click();
+    h.get_by_label("Upgrade to V2").click();
     h.run();
     assert!(h.state().develop.process_prompt.is_none());
     assert_eq!(process(&h, ids[2]), ProcessVersion::V2);
@@ -369,7 +369,7 @@ fn catalog_settings_show_and_change_the_choice() {
 fn photo_switch_discards_confirmation() {
     let (app, ids) = app_with_photos(2);
     let mut h = harness(app);
-    h.get_by_label("Use V2…").click();
+    h.get_by_label("Upgrade to V2…").click();
     h.run();
     assert!(h.state().develop.process_prompt.is_some());
     h.state_mut().session.set_active(ids[1]);

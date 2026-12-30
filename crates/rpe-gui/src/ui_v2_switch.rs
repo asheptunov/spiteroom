@@ -1,9 +1,10 @@
 //! Switching a photo or the catalog to V2, and showing the result.
+use super::upgrade::Done;
 use crate::RpeApp;
 use rpe_catalog::{
     compatibility::needs_process_upgrade,
     v2_choice::{self, Switched},
-    Result,
+    AssetId, Result,
 };
 
 /// Short enough for the Classic UI status line at the default window size.
@@ -20,13 +21,33 @@ pub(super) fn agreed(app: &RpeApp) -> bool {
 
 /// Switch the open photo. Edits stay in their version, beside a new one.
 pub(super) fn photo(app: &mut RpeApp) -> Result<()> {
-    let Some(id) = app.develop.working_id else {
-        return Ok(());
-    };
-    match v2_choice::switch(&app.session.catalog, id)? {
+    if let Some(id) = app.develop.working_id {
+        let switched = v2_choice::switch(&app.session.catalog, id)?;
+        show_photo(app, id, switched);
+    }
+    Ok(())
+}
+
+/// Show what an upgrade changed in the catalog.
+pub(super) fn finish(app: &mut RpeApp, done: Done) {
+    match done {
+        Done::Catalog {
+            switched,
+            and_photo,
+        } => show_catalog(app, switched, and_photo),
+        Done::Photo(id, switched) if app.develop.working_id == Some(id) => {
+            show_photo(app, id, switched);
+        }
+        // An agent opened another photo in the meantime.
+        Done::Photo(..) => app.reload_assets(),
+    }
+}
+
+fn show_photo(app: &mut RpeApp, id: AssetId, switched: Switched) {
+    match switched {
         Switched::InPlace(entry) => {
             app.accept_saved_edit(entry);
-            app.status = format!("Switched 1 photo to V2. {FEEDBACK}");
+            app.status = format!("Upgraded 1 photo to V2. {FEEDBACK}");
         }
         Switched::NewVersion(version) => {
             let name = version.name.clone();
@@ -37,13 +58,9 @@ pub(super) fn photo(app: &mut RpeApp) -> Result<()> {
             app.status = "This photo already uses V2. Reopen it to refresh the preview.".into();
         }
     }
-    Ok(())
 }
 
-/// Use V2 for the catalog and, with `and_photo`, for the open photo.
-pub(super) fn catalog(app: &mut RpeApp, and_photo: bool) -> Result<()> {
-    app.commit_edit();
-    let switched = v2_choice::turn_on(&app.session.catalog)?;
+fn show_catalog(app: &mut RpeApp, switched: usize, and_photo: bool) {
     let open = app.develop.working_id;
     let version = open.and_then(|id| app.session.catalog.active_develop_version(id).ok());
     match (open, version) {
@@ -54,13 +71,12 @@ pub(super) fn catalog(app: &mut RpeApp, and_photo: bool) -> Result<()> {
         _ => app.reload_assets(),
     }
     let photos = if switched == 1 { "photo" } else { "photos" };
-    let done = format!("Switched {switched} {photos} to V2. {FEEDBACK}");
+    let done = format!("Upgraded {switched} {photos} to V2. {FEEDBACK}");
     if and_photo && super::target(app).is_some() {
         if let Err(error) = photo(app) {
-            app.status = format!("{done} Couldn’t switch this photo. {error}");
+            app.status = format!("{done} Couldn’t upgrade this photo. {error}");
         }
-        return Ok(());
+        return;
     }
     app.status = done;
-    Ok(())
 }

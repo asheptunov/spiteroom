@@ -1,6 +1,6 @@
 # Compare scene-relative tone response (#492)
 
-**Use V2** turns on Adaptive tone and Reduce highlight casts, and new V2
+**Upgrade to V2** turns on Adaptive tone and Reduce highlight casts, and new V2
 edits have no switch for either. The switches described below appear on photos
 edited in 0.6.0. For newer edits, use the `rpe develop set` options.
 
@@ -61,7 +61,7 @@ its brightest channel at white and fade the others toward white gradually.
 This avoids sudden color changes from small Exposure or Highlights steps.
 It can also leave bright colors more saturated than in earlier edits.
 
-Choosing **Use V2** on a V1 photo selects this behavior for that version,
+Choosing **Upgrade to V2** on a V1 photo selects this behavior for that version,
 including after a reset. On earlier V2 photos, turning **Adaptive tone** on
 selects the new transition while the switch is on. Turning it off restores
 the previous Camera handling on those photos. This applies even when
@@ -71,7 +71,7 @@ again. Linear, Monochrome and local profiles retain their own handling.
 
 ### Linear highlights
 
-Choose **Use V2** on a V1 photo, then select **Linear** with the sRGB
+Choose **Upgrade to V2** on a V1 photo, then select **Linear** with the sRGB
 working space. Inspect a bright colored light at 1:1. With **Adaptive
 tone** enabled, move Highlights slowly above zero. The brightest channel
 stays at white as the other channels approach it gradually. The same
@@ -86,7 +86,7 @@ photo’s transition. ProPhoto has its own handling of bright colors.
 
 ### Checking dark edges
 
-After **Use V2**, standard sharpening protects detail near black and white.
+After **Upgrade to V2**, standard sharpening protects detail near black and white.
 Both global sharpening and local Sharpness limit the change to what all
 three color channels can accept. A dark edge can look a little softer,
 especially if one channel is already black. A channel that was clipped

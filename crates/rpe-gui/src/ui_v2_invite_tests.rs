@@ -5,6 +5,7 @@ use crate::Module;
 use egui::{accesskit::Role, Key};
 use egui_kittest::kittest::{NodeT, Queryable};
 
+const YES: &str = "Upgrade catalog";
 const OLDER: &str = "Close older versions of Spiteroom first.";
 
 /// Like `smoke_helpers::app_with_photos`, with originals on disk: the
@@ -79,7 +80,7 @@ fn answer(h: &App) -> Option<bool> {
     rpe_catalog::v2_choice::read(&h.state().session.catalog).unwrap()
 }
 
-/// 0.6.1 stopped asking after one photo, and saved that like KEEP.
+/// 0.6.1 stopped asking after one photo, and saved that like "Not now".
 #[test]
 fn a_catalog_with_one_v2_photo_is_still_asked() {
     for preview in UIS {
@@ -119,25 +120,15 @@ fn the_new_ui_invitation_goes_first() {
 }
 
 #[test]
-fn not_now_hides_it_until_the_next_start() {
-    for preview in UIS {
-        let why = name(preview);
-        let (mut h, _) = develop(preview);
-        click(&mut h, "Not now");
-        assert!(!shown(&h), "{why}");
-        assert_eq!(answer(&h), None, "{why}");
-        assert!(shown(&develop(preview).0), "{why}: next start");
-    }
-}
-
-#[test]
-fn keep_v1_is_remembered_in_the_catalog() {
+fn not_now_is_remembered_in_the_catalog() {
     for preview in UIS {
         let why = name(preview);
         let (mut h, ids) = develop(preview);
-        click(&mut h, KEEP);
+        click(&mut h, "Not now");
         assert!(!shown(&h), "{why}");
         assert_eq!(answer(&h), Some(false), "{why}");
+        let later = "To upgrade to V2 later, open the catalog settings.";
+        assert_eq!(h.state().status, later, "{why}");
         assert_eq!(version(&h), ProcessVersion::V1, "{why}");
         h.state_mut().session.set_active(ids[1]);
         settle(&mut h);
@@ -152,11 +143,11 @@ fn a_yes_asks_first_and_covers_the_catalog() {
     for preview in UIS {
         let why = name(preview);
         let (mut h, ids) = develop(preview);
-        click(&mut h, USE);
+        click(&mut h, UPGRADE);
         assert_eq!(version(&h), ProcessVersion::V1, "{why}");
         assert!(h.query_by_label(OLDER).is_some(), "{why}: warning");
         assert!(!shown(&h), "{why}: behind the dialog");
-        click(&mut h, USE);
+        click(&mut h, YES);
         assert_eq!(version(&h), ProcessVersion::V2, "{why}");
         for id in ids {
             let photo = h.state().session.catalog.get(id).unwrap().unwrap();
@@ -164,7 +155,7 @@ fn a_yes_asks_first_and_covers_the_catalog() {
             assert!(!photo.is_edited(), "{why}");
         }
         assert_eq!(answer(&h), Some(true), "{why}");
-        assert!(h.state().status.contains("Switched 2 photos to V2"));
+        assert!(h.state().status.contains("Upgraded 2 photos to V2"));
     }
 }
 
@@ -175,8 +166,8 @@ fn a_yes_leaves_the_open_photo_alone_if_it_has_edits() {
     h.state_mut().develop.working_mut().exposure = 1.;
     h.state_mut().commit_edit();
     settle(&mut h);
-    click(&mut h, USE);
-    click(&mut h, USE);
+    click(&mut h, UPGRADE);
+    click(&mut h, YES);
     assert_eq!(answer(&h), Some(true));
     assert_eq!(version(&h), ProcessVersion::V1);
     assert_eq!(h.state().develop.develop_versions.len(), 1);
@@ -188,7 +179,7 @@ fn accepting_then_cancelling_asks_again_only_after_a_restart() {
     for preview in UIS {
         let why = name(preview);
         let (mut h, _) = develop(preview);
-        click(&mut h, USE);
+        click(&mut h, UPGRADE);
         click(&mut h, "Cancel");
         assert_eq!(version(&h), ProcessVersion::V1, "{why}");
         assert!(!shown(&h), "{why}");
@@ -202,8 +193,8 @@ fn the_route_named_after_switching_exists_in_that_interface() {
     for preview in UIS {
         let why = name(preview);
         let (mut h, _) = develop(preview);
-        click(&mut h, USE);
-        click(&mut h, USE);
+        click(&mut h, UPGRADE);
+        click(&mut h, YES);
         let said = "use File > Send Feedback.";
         assert!(h.state().status.ends_with(said), "{why}: {said}");
         click(&mut h, "File");
@@ -251,10 +242,10 @@ fn keyboard_and_screen_reader_can_use_it_without_losing_shortcuts() {
         let rated = h.state().session.active_id().unwrap();
         assert_eq!(h.state().asset(rated).unwrap().cull.rating, 3, "{why}");
 
-        focus(&mut h, Role::Button, "Not now");
+        focus(&mut h, Role::Button, UPGRADE);
         press(&mut h, Key::Tab);
-        assert!(h.get_by_label(KEEP).accesskit_node().is_focused());
-        focus(&mut h, Role::Button, USE);
+        assert!(h.get_by_label("Not now").accesskit_node().is_focused());
+        focus(&mut h, Role::Button, UPGRADE);
         press(&mut h, Key::Enter);
         assert!(h.query_by_label(OLDER).is_some(), "{why}");
         press(&mut h, Key::Escape);
@@ -276,7 +267,7 @@ fn stays_over_the_photo_and_leaves_small_windows_alone() {
                 assert!(narrow, "{at}");
                 continue;
             }
-            let card = [TITLE, USE, "Not now", KEEP]
+            let card = [TITLE, UPGRADE, "Not now"]
                 .map(|label| h.get_by_label(label).rect())
                 .into_iter()
                 .reduce(|a, b| a.union(b))

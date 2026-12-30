@@ -23,7 +23,7 @@ Check compatibility before using a profile. Never infer compatibility from the f
 
 ## Choose a profile in Develop
 
-Open a RAW photo in a saved catalog. Select **Use V2…** if the active version
+Open a RAW photo in a saved catalog. Select **Upgrade to V2…** if the active version
 still uses V1. Review the catalog compatibility warning before confirming.
 Select **Import DCP…** and choose a standalone camera profile that matches
 the RAW. This applies it to the current version and saves a local copy.

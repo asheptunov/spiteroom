@@ -46,3 +46,22 @@ fn dropdown_highlight_is_never_the_backdrop() {
         }
     }
 }
+
+/// The V2 question is painted into the page itself, not into an Area.
+#[test]
+fn a_panel_in_the_page_gets_glass() {
+    let mut h = egui_kittest::Harness::new_ui(|ui| {
+        egui::Frame::popup(ui.style()).show(ui, |ui| ui.label("Card"));
+    });
+    for (gallery, blur) in [(true, true), (true, false), (false, true)] {
+        crate::v2::enable(&h.ctx, gallery);
+        super::frost::set_enabled(&h.ctx, blur);
+        h.run_steps(3);
+        let glass = super::glass_color(&h.ctx, 215);
+        let found = h.output().shapes.iter().any(|s| {
+            matches!(&s.shape, Shape::Vec(v) if v.iter().any(
+                |s| matches!(s, Shape::Rect(r) if r.fill == glass)))
+        });
+        assert_eq!(found, gallery && blur, "{gallery} {blur}");
+    }
+}
