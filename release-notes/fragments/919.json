@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "id": "919",
+  "section": "Changed",
+  "area": "Develop",
+  "surface": "app",
+  "platforms": [
+    "all"
+  ],
+  "summary": "In V2 Color Grading, the Global wheel gives warm and cool tints a stronger effect, especially in the midtones."
+}

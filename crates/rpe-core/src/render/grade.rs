@@ -27,6 +27,45 @@ impl PreparedGradeWheel {
     }
 }
 
+/// On a neutral ramp, opposite Global hues produce nearly equal and
+/// opposite shifts in the square root of linear ProPhoto channels.
+/// A display-space tint misses the stronger red response of cool hues.
+#[derive(Clone, PartialEq)]
+struct GlobalTint {
+    from_srgb: [[f32; 3]; 3],
+    direction: [f32; 3],
+}
+
+impl GlobalTint {
+    fn new(wheel: GradeWheel) -> Self {
+        let amount = wheel.sat.clamp(0., 100.) / 100.;
+        let direction = color::hsv_to_rgb(wheel.hue, 1., 1.).map(|v| (2. * v - 1.) * amount);
+        Self {
+            from_srgb: color::invert3(&color::WorkingSpace::LinearProPhoto.to_linear_srgb_matrix())
+                .expect("fixed ProPhoto primaries"),
+            direction,
+        }
+    }
+
+    #[inline]
+    fn apply(&self, display: [f32; 3]) -> [f32; 3] {
+        if display == [0.; 3] || display == [1.; 3] {
+            return display;
+        }
+        let wide = color::mat3_apply(&self.from_srgb, display.map(color::srgb_linearize));
+        let tinted = std::array::from_fn(|i| {
+            let v = wide[i].clamp(0., 1.).sqrt();
+            // Fit to neutral steps at 25, 60 and 100 saturation. Taper
+            // at both endpoints, with a little more reach above midgray.
+            let shifted = v + self.direction[i] * v * (1. - v) * (0.32 + 0.16 * v);
+            shifted * shifted
+        });
+        color::WorkingSpace::LinearProPhoto
+            .to_linear_srgb(tinted)
+            .map(color::srgb_gamma)
+    }
+}
+
 /// Display-referred Color Grading compiled into per-wheel tint vectors,
 /// luminance shifts, and tonal crossover edges.
 #[derive(Clone, PartialEq)]
@@ -35,6 +74,7 @@ pub(super) struct GradePass {
     midtones: PreparedGradeWheel,
     highlights: PreparedGradeWheel,
     global: PreparedGradeWheel,
+    global_tint: Option<GlobalTint>,
     edges: [f32; 4],
     tint_edges: Option<[f32; 4]>,
 }
@@ -86,12 +126,19 @@ impl GradePass {
                     1. - center - shift + width,
                 ]
             });
+        let global_tint =
+            (calibrated && grade.global.sat > 0.).then(|| GlobalTint::new(grade.global));
+        let mut global = PreparedGradeWheel::new(grade.global, broad_gain, GRADE_TINT_GAIN);
+        if global_tint.is_some() {
+            global.tint = [0.; 3];
+        }
         Some(GradePass {
             tint_edges,
             shadows: PreparedGradeWheel::new(grade.shadows, GRADE_LUMA_GAIN, tint_gain),
             midtones: PreparedGradeWheel::new(grade.midtones, broad_gain, GRADE_TINT_GAIN),
             highlights: PreparedGradeWheel::new(grade.highlights, GRADE_LUMA_GAIN, tint_gain),
-            global: PreparedGradeWheel::new(grade.global, broad_gain, GRADE_TINT_GAIN),
+            global,
+            global_tint,
             edges: [
                 low_center - half_width,
                 low_center + half_width,
@@ -122,8 +169,13 @@ impl GradePass {
             }
             None => (shadow_weight, highlight_weight),
         };
+        // Keep the band and luminance weights tied to the original pixel.
+        let base = self
+            .global_tint
+            .as_ref()
+            .map_or(display, |tint| tint.apply(display));
         let mut out = std::array::from_fn(|channel| {
-            display[channel]
+            base[channel]
                 + (self.shadows.tint[channel] * shadow_tint
                     + self.midtones.tint[channel] * midtone_weight
                     + self.highlights.tint[channel] * highlight_tint
@@ -156,6 +208,38 @@ mod tests {
         GradePass::prepare(grade, &settings)
             .unwrap()
             .apply([gray; 3])
+    }
+
+    #[test]
+    fn global_tint_tracks_opposite_hues_on_the_adobe_gray_ramp() {
+        for (hue, expected) in [(30., [177., 138., 123.]), (210., [99., 146., 161.])] {
+            let grade = ColorGrade {
+                global: GradeWheel {
+                    hue,
+                    sat: 60.,
+                    luma: 0.,
+                },
+                ..Default::default()
+            };
+            let mid = split_tint(&grade, 142. / 255.);
+            for (v, reference) in mid.into_iter().zip(expected) {
+                assert!((v * 255. - reference).abs() < 6., "{mid:?}");
+            }
+            assert_eq!(split_tint(&grade, 0.), [0.; 3]);
+            assert_eq!(split_tint(&grade, 1.), [1.; 3]);
+            for (version, minor) in [
+                (ProcessVersion::V1, V2Minor::V2_2),
+                (ProcessVersion::V2, V2Minor::V2_0),
+                (ProcessVersion::V2, V2Minor::V2_1),
+            ] {
+                let settings = DevelopSettings {
+                    process_version: version,
+                    v2_minor: minor,
+                    ..Default::default()
+                };
+                assert!(GradePass::prepare(&grade, &settings) == GradePass::from_grade(&grade));
+            }
+        }
     }
 
     #[test]
