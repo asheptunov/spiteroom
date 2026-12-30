@@ -73,6 +73,7 @@ impl Agent {
         match tool {
             "library_overview" => looking::library_overview(self),
             "find_photos" => looking::find_photos(self, read(args)?),
+            "view_grid" => previews::view_grid(self, read(args)?),
             "browse_photos" => previews::browse_photos(self, read(args)?),
             "inspect_photos" => looking::inspect_photos(self, read(args)?),
             "view_photos" => previews::view_photos(self, read(args)?),
