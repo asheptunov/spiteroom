@@ -243,4 +243,28 @@ mod tests {
         assert_eq!(value["export"]["ids"], serde_json::json!([4, 2]));
         assert_eq!(serde_json::from_value::<Request>(value).unwrap(), request);
     }
+
+    #[test]
+    fn grid_requests_distinguish_omitted_filters_from_clear() {
+        for (input, filter) in [
+            (r#"{"configure_grid":{"order":"asc"}}"#, None),
+            (
+                r#"{"configure_grid":{"order":"asc","filter":{}}}"#,
+                Some(GridFilter::default()),
+            ),
+        ] {
+            let request: Request = serde_json::from_str(input).unwrap();
+            let expected = Request::ConfigureGrid(GridOptions {
+                filter,
+                order: Some("asc".into()),
+                ..Default::default()
+            });
+            assert_eq!(request, expected);
+            let encoded = serde_json::to_vec(&request).unwrap();
+            assert_eq!(
+                serde_json::from_slice::<Request>(&encoded).unwrap(),
+                expected
+            );
+        }
+    }
 }
