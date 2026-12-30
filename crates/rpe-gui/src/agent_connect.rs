@@ -11,6 +11,7 @@ use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+const HOMEBREW: [&str; 2] = ["/opt/homebrew/bin", "/usr/local/bin"];
 const NAME: &str = "spiteroom";
 /// How long an agent app may take to change its settings.
 const PATIENCE: Duration = Duration::from_secs(60);
@@ -134,7 +135,7 @@ impl Places {
         .iter()
         .map(|p| home.join(p))
         .collect();
-        programs.extend(["/opt/homebrew/bin", "/usr/local/bin"].map(PathBuf::from));
+        programs.extend(HOMEBREW.map(PathBuf::from));
         programs.extend(std::env::split_paths(
             &std::env::var_os("PATH").unwrap_or_default(),
         ));
@@ -317,8 +318,27 @@ fn change(
     Ok(on.then(|| format!("Start a new session in {who} and ask about your photos.")))
 }
 
+// Finder omits Homebrew from PATH. Even with an absolute path to the
+// launcher, its #!/usr/bin/env node needs to find the interpreter.
+#[cfg(target_os = "macos")]
+fn launcher_path(program: &Path, inherited: &std::ffi::OsStr) -> Result<OsString, String> {
+    let system = std::env::split_paths(inherited).filter(|p| p.is_absolute());
+    let brew = HOMEBREW.map(PathBuf::from);
+    std::env::join_paths(
+        system
+            .chain(program.parent().map(Path::to_owned))
+            .chain(brew),
+    )
+    .map_err(|e| e.to_string())
+}
+
 fn run(program: &Path, args: &[OsString]) -> Result<(), String> {
     let mut command = Command::new(program);
+    #[cfg(target_os = "macos")]
+    command.env(
+        "PATH",
+        launcher_path(program, &std::env::var_os("PATH").unwrap_or_default())?,
+    );
     command
         .args(args)
         .stdin(Stdio::null())

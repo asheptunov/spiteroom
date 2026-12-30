@@ -184,3 +184,25 @@ fn another_agent_sees_what_it_copies() {
         h.get_by_label("Copied");
     }
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn finder_launch_keeps_system_tools_and_finds_node() {
+    let path = launcher_path(
+        Path::new("/Users/test/.local/bin/codex"),
+        std::ffi::OsStr::new("/usr/bin:/bin"),
+    )
+    .unwrap();
+    let dirs: Vec<_> = std::env::split_paths(&path).collect();
+    assert_eq!(
+        dirs,
+        [
+            "/usr/bin",
+            "/bin",
+            "/Users/test/.local/bin",
+            "/opt/homebrew/bin",
+            "/usr/local/bin"
+        ]
+        .map(PathBuf::from)
+    );
+}
