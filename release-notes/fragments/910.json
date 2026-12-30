@@ -1,0 +1,15 @@
+{
+  "schema_version": 1,
+  "id": "910",
+  "section": "Added",
+  "area": "Library",
+  "surface": "app",
+  "platforms": [
+    "all"
+  ],
+  "summary": "Ask an AI agent to filter, sort or group photos in the New UI grid without leaving the current folder or album.",
+  "mcp": {
+    "tool": "configure_grid",
+    "test": "crates/rpe-gui/src/agent_commands_tests.rs::grid_filters_and_sort_follow_the_view_without_selecting_matches"
+  }
+}
