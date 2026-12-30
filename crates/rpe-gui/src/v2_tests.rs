@@ -437,18 +437,24 @@ fn arcs_enter_crop_directly_from_masking() {
         }
         h.run_steps(24);
     };
-    click(&mut h, pos2(60., 343.));
+    // Lenses move aside for an open panel, so look for them by name.
+    let lens = |h: &mut Harness<'static, RpeApp>, name: &str| {
+        let at = h.get_by_role_and_label(egui::accesskit::Role::Button, name);
+        let at = at.rect().center();
+        click(h, at);
+    };
+    lens(&mut h, "Masks");
     assert!(h.state().mask_edit().is_none());
     h.get_by_label("Add mask");
     h.state_mut().enter_mask_mode();
     h.run_steps(5);
-    click(&mut h, pos2(1225., 410.));
+    lens(&mut h, "Adjust");
     assert!(h.state().mask_edit().is_some());
-    click(&mut h, pos2(1221., 343.));
+    lens(&mut h, "Crop & Rotate · Whole image");
     assert!(h.state().crop_edit().is_some());
     assert!(h.state().mask_edit().is_none());
     h.state_mut().crop_edit_mut().unwrap().crop.width = 0.68;
-    click(&mut h, pos2(1225., 410.));
+    lens(&mut h, "Adjust");
     assert!(h.state().crop_edit().is_none());
     assert_eq!(h.state().develop.working().crop.unwrap().width, 0.68);
 }

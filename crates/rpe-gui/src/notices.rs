@@ -94,10 +94,15 @@ pub(crate) fn show(app: &mut RpeApp, ctx: &Context) {
         return;
     }
     let top = below(ctx, 74., &["update_toast", "background work"]);
+    let corner = if v2::enabled(ctx) {
+        crate::v2_glass::notice_corner(ctx, top)
+    } else {
+        [-20., top]
+    };
     let window = ctx.content_rect();
     let mut dismissed = false;
     let area = egui::Area::new(Id::new(AREA))
-        .anchor(Align2::RIGHT_TOP, [-20., top])
+        .anchor(Align2::RIGHT_TOP, corner)
         .order(Order::Foreground)
         .show(ctx, |ui| {
             egui::Frame::popup(ui.style())

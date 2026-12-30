@@ -50,6 +50,14 @@ pub(crate) fn photo_action(app: &mut RpeApp, side: Side) {
     }
 }
 
+/// An open panel has no lens to click, so it offers the lens's way out of the
+/// tool that is in its way.
+pub(crate) fn finish_tool(app: &mut RpeApp, side: Side, ui: &mut egui::Ui, label: &str) {
+    if ui.button(label).clicked() {
+        photo_action(app, side);
+    }
+}
+
 /// Ratings and what the camera recorded. Neither depends on the current tool.
 pub(super) fn info(app: &mut RpeApp, ui: &mut egui::Ui) {
     ui.scope(|ui| review::evaluate(app, ui));
@@ -71,12 +79,12 @@ pub(super) fn show(app: &mut RpeApp, side: Side, ui: &mut egui::Ui) {
         return;
     }
     if app.crop_edit().is_some() {
-        crate::v2::note(ui, "Select this tool to finish cropping.");
+        finish_tool(app, side, ui, "Finish cropping");
         return;
     }
     if side == Side::Versions {
         if app.mask_edit().is_some() {
-            crate::v2::note(ui, "Select Versions to finish masking.");
+            finish_tool(app, side, ui, "Finish masking");
             return;
         }
         app.versions_controls(ui);

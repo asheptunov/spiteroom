@@ -154,3 +154,26 @@ fn a_far_photo_scrolls_into_view_and_keeps_focus() {
     let page = highlights(&h).0.unwrap();
     assert!(page > 5 && on(&h, page));
 }
+
+#[test]
+fn a_panel_kept_open_narrows_the_grid_without_losing_the_place() {
+    let mut h = import(300, &[]);
+    let top = |h: &App| {
+        let all = h.ctx.data(|d| d.get_temp::<Highlights>(key()));
+        all.unwrap_or_default().top
+    };
+    for _ in 0..4 {
+        press(&mut h, Key::PageDown);
+    }
+    settle(&mut h);
+    let (cols, first, _) = top(&h);
+    assert!(first > cols * 3, "{cols} {first}");
+    click(&mut h, "Folders");
+    settle(&mut h);
+    assert_eq!(top(&h).1, first, "a quick look moves nothing");
+    click(&mut h, "Keep open");
+    settle(&mut h);
+    let (fewer, now, _) = top(&h);
+    assert!(fewer < cols);
+    assert!(now.abs_diff(first) <= cols, "{first} became {now}");
+}
