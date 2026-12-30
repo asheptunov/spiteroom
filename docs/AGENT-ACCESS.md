@@ -58,20 +58,29 @@ app has it open. It ignores the "Let AI agents work with Spiteroom" switch.
 - Delete, move, rename, export or write any photo file. No such tool exists.
   Rejecting a photo only sets its flag.
 - Change many photos without a plan. For culls and edits to more than 10 photos,
-  the planning tools return a plan, and only `apply_plan` carries one out. The
-  agent is told to ask you first, but it is the agent's own approval settings
-  that enforce this. Edits you ask for on up to 10 photos are made right away.
+  Spiteroom returns a plan and changes nothing until the agent calls
+  `apply_plan`. Spiteroom can't tell whether you saw the plan. The agent is told
+  to ask you first, and an agent that asks before each tool call lets you stop
+  `apply_plan` there. If yours never asks, it could apply a plan on its own.
+  Edits you ask for on up to 10 photos are made right away.
 - Replace your edits unasked. If you have edited a photo, the agent makes one new
   version and carries on in it. An unedited photo is edited as it is. Ask for the
   current version or a new one to choose yourself.
 - Replace a flag, rating or label you set, unless you ask for that photo. A burst where you flagged or rated
   any frame is left alone.
 - Overwrite newer work. A photo you changed after the plan was made is skipped.
-- Upgrade a catalog's format unasked. The first V2 photo needs that, and older
-  versions of Spiteroom can't open the catalog afterwards. `use_v2` changes nothing until the
-  agent says you agreed. After that, new photos and photos without edits use V2
-  too, as they do when you agree in the app. Undo doesn't reverse that part.
-- Scroll, open panels or copy edits in Classic UI.
+- Turn on V2, Spiteroom's newer image processing, before you agree. The first V2 photo
+  upgrades the catalog, and older versions of Spiteroom can't open it afterwards.
+  When you ask for V2, the agent asks you in the chat whether that is all right. If
+  you say no, nothing changes. If you say yes, new photos and photos without edits
+  use V2 too, as they do when you agree in the app. Undo doesn't reverse that part.
+- Scroll, open panels or copy edits in Classic UI, the older of Spiteroom's two
+  interfaces.
+
+To undo, ask the agent ("Undo the last thing you did"), or use Undo or Versions in
+Develop for the photo on screen. To stop an agent, select "Disconnect" next to it in
+Settings > AI agents. To stop all of them at once, turn off "Let AI agents work with
+Spiteroom" there. The next request is refused.
 
 The catalog is backed up to `<catalog>.agent/backups` before the first change in
 each session, and the last three are kept. Every edit and applied plan can be
@@ -124,6 +133,6 @@ Culling and baseline plans use measurements.
 | `~/.spiteroom/open/` | One small file for each open app |
 | `<catalog>.agent/` | Measurements and applied plans for one catalog |
 
-The open app looks for outside changes only when the `<catalog>.agent` folder
-exists. It waits while you are dragging, typing, cropping or have an unsaved edit.
+An agent's first use of a catalog creates the `<catalog>.agent` folder next to it.
+The open app looks for outside changes only when that folder exists. It waits while you are dragging, typing, cropping or have an unsaved edit.
 A change to the version on screen can be undone there like your own edits.
