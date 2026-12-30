@@ -61,6 +61,7 @@ impl RpeApp {
         };
         v2_library::albums::initialize(&mut app);
         catalog_flow::restore_library(&mut app);
+        crate::catalog_reconnect::prepare(&mut app);
         app
     }
 

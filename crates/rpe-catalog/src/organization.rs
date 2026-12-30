@@ -253,6 +253,8 @@ impl Organization {
 
 #[path = "locations.rs"]
 pub mod locations;
+#[path = "reconnect.rs"]
+pub mod reconnect;
 pub use locations::resolve_at;
 
 pub(crate) fn directory(path: &Path) -> io::Result<()> {

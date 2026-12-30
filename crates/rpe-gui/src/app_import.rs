@@ -195,6 +195,10 @@ pub(crate) fn startup_preview(app: &mut RpeApp) {
         .skip(1)
         .find_map(|s| s.strip_prefix(SOURCE).map(str::to_owned))
     {
-        preview_folder(app, dir);
+        if let Some(flow) = &mut app.catalog_flow.reconnect {
+            flow.startup_source = Some(dir);
+        } else {
+            preview_folder(app, dir);
+        }
     }
 }
