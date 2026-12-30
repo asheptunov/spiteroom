@@ -66,7 +66,14 @@ pub(super) fn bounds(
         area.max.y -= strip::height(ctx, outer) + EDGE;
     }
     let slot = f32::from(crate::v2::lenses::options(ctx).size) + 16.;
-    let apart = area.shrink2(vec2(0., slot));
+    // Neighbors stay on their own side, so an end lens leaves one end free.
+    let mut apart = area;
+    if side.rank() > 0 {
+        apart.min.y += slot;
+    }
+    if side.rank() < 2 {
+        apart.max.y -= slot;
+    }
     if apart.height() < SHORT {
         (area, false)
     } else {
@@ -88,6 +95,67 @@ fn duration(ctx: &Context) -> f32 {
     }
 }
 
+/// A panel's edge is being dragged, so what it moves must follow exactly.
+pub(super) fn resizing(ctx: &Context, side: Side) {
+    ctx.data_mut(|d| d.insert_temp(key().with("resizing"), side.direction()));
+}
+fn dragged_edge(ctx: &Context) -> Option<Side> {
+    let id = key().with("resizing");
+    if ctx.input(|i| i.pointer.any_down()) {
+        return ctx.data(|d| d.get_temp(id));
+    }
+    ctx.data_mut(|d| d.remove::<Side>(id));
+    None
+}
+
+enum Move {
+    Glide(f32),
+    Jump(f32),
+    Hold,
+}
+
+/// A value on its way somewhere. egui's own `animate_value_with_time` answers
+/// with its previous target when the time is zero, so holding a value halfway
+/// with it flips between two places on every frame.
+#[derive(Clone, Copy)]
+struct Travel {
+    from: f32,
+    to: f32,
+    start: f64,
+    shown: f32,
+}
+fn travel(ctx: &Context, id: Id, step: Move) -> f32 {
+    let (now, frame) = ctx.input(|i| (i.time, i.predicted_dt));
+    let fixed = |at| Travel {
+        from: at,
+        to: at,
+        start: now,
+        shown: at,
+    };
+    let last = ctx.data(|d| d.get_temp::<Travel>(id));
+    let next = match (step, last) {
+        (Move::Jump(to), _) | (Move::Glide(to), None) => fixed(to),
+        (Move::Hold, last) => fixed(last.map_or(0., |v| v.shown)),
+        (Move::Glide(to), Some(mut v)) => {
+            if v.to != to {
+                v = Travel {
+                    to,
+                    ..fixed(v.shown)
+                };
+            }
+            let passed = (now - v.start) as f32 + frame * 0.5;
+            let t = passed / duration(ctx).max(f32::EPSILON);
+            v.shown = egui::lerp(v.from..=v.to, t.min(1.));
+            v
+        }
+    };
+    ctx.data_mut(|d| d.insert_temp(id, next));
+    if next.shown != next.to {
+        ctx.request_repaint();
+    }
+    next.shown
+}
+
 impl Side {
     /// Its panel opens at the left or right of the photos.
     pub(super) fn beside(self) -> bool {
@@ -103,7 +171,8 @@ impl Side {
 }
 
 impl Reveal {
-    /// The lenses next to an open side panel move to either end of it.
+    /// The lenses next to an open side panel move to the ends of it, each to
+    /// the end it was nearest. Two at the same end stand in a row.
     pub(super) fn make_way(
         &self,
         ctx: &Context,
@@ -130,22 +199,37 @@ impl Reveal {
                 } else {
                     panel.left() - gap - at.x
                 };
-            } else if side.rank() < 3 - side.rank() - peer.rank() {
-                shift.y = panel.top() - gap - at.y;
             } else {
-                shift.y = panel.bottom() + gap - at.y;
+                let above = side.rank() < peer.rank();
+                shift.y = if above {
+                    panel.top() - gap - at.y
+                } else {
+                    panel.bottom() + gap - at.y
+                };
+                if peer.rank() != 1 {
+                    // The lens at the window's edge keeps to its column.
+                    let column = side.direction().anchor(outer, inset(outer, true)).x;
+                    let first = side.rank() == usize::from(!above);
+                    let inward = match side.direction() {
+                        Side::Left if !first => 2. * gap,
+                        Side::Right if first => -2. * gap,
+                        _ => 0.,
+                    };
+                    shift.x = column + inward - at.x;
+                }
             }
         }
-        // Follow the panel's edge exactly while it is dragged.
-        let time = if ctx.input(|i| i.pointer.primary_down()) {
-            0.
-        } else {
-            duration(ctx)
+        let step = |v| {
+            if dragged_edge(ctx).is_some() {
+                Move::Jump(v)
+            } else {
+                Move::Glide(v)
+            }
         };
         let id = side.id().with("make way");
         at + vec2(
-            ctx.animate_value_with_time(id.with("x"), shift.x, time),
-            ctx.animate_value_with_time(id.with("y"), shift.y, time),
+            travel(ctx, id.with("x"), step(shift.x)),
+            travel(ctx, id.with("y"), step(shift.y)),
         )
     }
 }
@@ -187,7 +271,10 @@ pub(crate) fn canvas_inset(ctx: &Context, outer: Rect, mode: impl Into<Mode>) ->
     bottom = bottom.min(spare.y.max(0.));
     top = top.min((spare.y - bottom).max(0.));
 
-    let held = ctx.input(|i| i.pointer.primary_down());
+    // A press can close or open a panel. Hold the photo still until it ends,
+    // or a brush stroke, a crop edge or the wipe line would slide with it.
+    let held = ctx.input(|i| i.pointer.any_down());
+    let edge = dragged_edge(ctx);
     let [left, right, top, bottom] = [
         (Side::Left, left),
         (Side::Right, right),
@@ -195,17 +282,14 @@ pub(crate) fn canvas_inset(ctx: &Context, outer: Rect, mode: impl Into<Mode>) ->
         (Side::Bottom, bottom),
     ]
     .map(|(dir, target)| {
-        let id = mode.widget(dir).with(("room", photo));
-        let last = ctx.data(|d| d.get_temp::<f32>(id)).unwrap_or(target);
-        // Pressing on the photo closes a panel that isn't pinned. Hold the
-        // photo still until the press ends, or a brush stroke would smear.
-        let value = if held && target <= last {
-            ctx.animate_value_with_time(id, last, 0.)
+        let step = if edge == Some(dir) {
+            Move::Jump(target)
+        } else if held {
+            Move::Hold
         } else {
-            ctx.animate_value_with_time(id, target, duration(ctx))
+            Move::Glide(target)
         };
-        ctx.data_mut(|d| d.insert_temp(id, value));
-        value
+        travel(ctx, mode.widget(dir).with(("room", photo)), step)
     });
     // With a panel on one side, the other margin only has to clear its lenses.
     let lens = f32::from(crate::v2::lenses::options(ctx).size) * 0.5 + 8.;

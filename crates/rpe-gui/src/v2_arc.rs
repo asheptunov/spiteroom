@@ -204,7 +204,13 @@ impl Reveal {
                     width.map_or(delta.x.abs(), |w| w * 0.5 + 16. + o.size as f32 * 0.5 + 18.);
                 let limit = (outer.width() * 0.5 - 30.).max(0.);
                 let duration = if crate::v2::motion(ctx) { 0.18 } else { 0. };
-                let target = if side == Side::Next { edge } else { -edge };
+                // Add stands to the right of Review, so it stays on that side.
+                let stacked = side == Side::Add && self.open(Side::Bottom);
+                let target = if side == Side::Next || stacked {
+                    edge
+                } else {
+                    -edge
+                };
                 let x = ctx.animate_value_with_time(
                     side.id().with("gallery spread"),
                     target.clamp(-limit, limit),
@@ -215,6 +221,12 @@ impl Reveal {
                     * ctx.animate_bool_with_time(
                         side.id().with("gallery lift"),
                         width.is_some() && edge > limit,
+                        duration,
+                    );
+                at.y -= (o.size as f32 + 20.)
+                    * ctx.animate_bool_with_time(
+                        side.id().with("gallery stack"),
+                        stacked,
                         duration,
                     );
                 return at;

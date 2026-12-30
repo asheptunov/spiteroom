@@ -4,8 +4,10 @@ use super::*;
 pub(super) const MARGIN: i8 = 10;
 /// Room at each end for the Previous and Next lenses.
 pub(super) const ENDS: f32 = 84.;
-/// Previews about 100 points tall, a line for the name and the scroll bar.
-const HEIGHT: f32 = 136.;
+/// Previews about 100 points tall and a line for the name.
+const HEIGHT: f32 = 127.;
+/// The scroll bar stands in the margin below the names.
+pub(super) const BAR: f32 = 9.;
 /// Room for the two buttons, one above the other.
 pub(super) const LEAST: f32 = 84.;
 const BUTTONS: f32 = 40.;
@@ -47,7 +49,7 @@ pub(super) fn show(
     let full = ui.available_rect_before_wrap();
     let split = full.right() - BUTTONS;
     let buttons = Rect::from_min_max(pos2(split, full.top()), full.max);
-    let photos = Rect::from_min_max(full.min, pos2(split - 6., full.bottom()));
+    let photos = Rect::from_min_max(full.min, pos2(split - 6., full.bottom() + BAR));
     let layout = egui::Layout::top_down(egui::Align::Max);
     let place = egui::UiBuilder::new().max_rect(buttons).layout(layout);
     ui.scope_builder(place, |ui| header.buttons(ui, s));
@@ -74,6 +76,6 @@ fn the_strip_gives_its_height_to_the_photos() {
             photos = ui.available_height();
         });
     });
-    assert_eq!(photos, full, "no title above the photos");
+    assert_eq!(photos, full + BAR, "no title above the photos");
     const { assert!(LEAST >= 2. * 34. + 8., "both buttons fit") };
 }
