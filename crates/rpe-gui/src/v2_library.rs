@@ -6,6 +6,8 @@ use crate::v2_glass::{close, Side};
 pub(crate) mod albums;
 #[path = "v2_library_history.rs"]
 mod history;
+#[path = "v2_library_shoots.rs"]
+pub(crate) mod shoots;
 use history::record_collection;
 pub(crate) use history::{
     change_photos, clear_redo, gallery_action, gallery_actions, mark_photos, newest_mark,

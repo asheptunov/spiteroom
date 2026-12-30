@@ -214,6 +214,7 @@ impl RpeApp {
             crate::transfer::menu(self, ui, id);
             crate::v2_library::albums::menu(self, ui, &targets);
         }
+        crate::v2_library::shoots::photos(self, ui, &targets);
         let copy = egui::Button::new("Copy to folder...");
         let renaming = self.overlays.rename.is_busy();
         if ui

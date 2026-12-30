@@ -41,7 +41,7 @@ pub(crate) fn drop_files(app: &mut RpeApp, ctx: &Context) {
     if paths.is_empty() {
         return;
     }
-    app.import_flow.open();
+    app.open_import_overlay();
     let Some(ov) = app.import_flow.overlay.as_mut() else {
         return;
     };
@@ -61,6 +61,7 @@ pub(super) fn rescan(ctx: &Context, catalog: &Catalog, ov: &mut ImportOverlay) -
     let Some(paths) = ctx.data(|d| d.get_temp::<Vec<PathBuf>>(key())) else {
         return false;
     };
+    ov.gallery.reset_source();
     ov.rows.clear();
     ov.error = None;
     ov.scanned = true;

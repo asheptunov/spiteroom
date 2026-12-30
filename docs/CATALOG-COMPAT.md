@@ -72,8 +72,15 @@ rejects attempts to replace it through commit, history or snapshot restore.
 The table schema remains at 8. A catalog containing V2 edits requires
 reader format 9 because older format 8 builds could silently drop an
 unfamiliar field when rewriting an edit. V2.2 edits require format 10
-(`MAX_READABLE_SCHEMA`), because 0.6.0 and 0.6.1 can't load them. Catalogs
-with only V2.0 and V2.1 edits stay at 9, so those versions can still open them.
+because 0.6.0 and 0.6.1 can't load them. With organization off, catalogs
+with only V2.0 and V2.1 edits use format 9.
+
+Enabling shoots or managed folders adds stable identities, shoot membership
+and managed file locations in format 11 (`MAX_READABLE_SCHEMA`). The first
+save or import backs up the catalog before upgrading it. The 0.7 trial also
+used format 10 for organization. On open, only format 10 catalogs with the
+trial's `import_defaults` table take the backed-up upgrade to 11. Subsequent
+edits and changes to import defaults preserve the higher format.
 
 The first save that needs a higher format takes a pre-migration backup of the on-disk catalog,
 then advances `user_version` and the reader requirement in the same

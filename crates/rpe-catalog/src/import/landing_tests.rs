@@ -101,7 +101,7 @@ fn a_write_protected_photo_copies_and_cleans_up() {
 #[test]
 fn unfinished_files_and_folders_are_recognised() {
     let tmp = tempfile::tempdir().unwrap();
-    let pending = start(tmp.path()).unwrap();
+    let pending = start(tmp.path(), &ProbePlan::add(crate::RollPolicy::First)).unwrap();
     assert!(is_private(pending.path().file_name().unwrap()));
     assert!(is_private(OsStr::new(".spiteroom-import-1-0")));
     assert!(!is_private(OsStr::new("spiteroom.arw")));

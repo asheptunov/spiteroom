@@ -163,6 +163,23 @@ mod tests {
         h.get_by_label("Folders").click();
         h.run_steps(8);
         h.get_by_label("Include subfolders");
+        for _ in 0..2 {
+            h.get_by_label("Group into shoots").click();
+            h.run_steps(12);
+            h.get_by_label("Selection");
+        }
+        h.get_by_label("Selection").click();
+        h.run_steps(16);
+        h.get_by_label("Group by");
+        h.get_by_label("Keep open").click();
+        h.run_steps(15);
+        h.get_by_label("Folders").click();
+        h.run_steps(16);
+        h.get_by_label("Group into shoots").click();
+        h.run_steps(16);
+        h.get_by_label("Uncheck all").click();
+        h.run_steps(5);
+        h.get_by_label("Group by");
         h.get_by_label("Back").click();
         h.run_steps(3);
         assert!(h.state().import_flow.overlay.is_none());
