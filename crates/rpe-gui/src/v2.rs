@@ -19,7 +19,7 @@ pub(crate) use sections::{
 };
 #[path = "v2_field.rs"]
 mod fields;
-pub(crate) use fields::{field, text_area};
+pub(crate) use fields::{field, scrollable_text_area, text_area};
 #[path = "v2_info.rs"]
 mod help_marker;
 #[path = "v2_lenses.rs"]
