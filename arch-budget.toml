@@ -204,11 +204,6 @@ issue = 400
 note = "768 lines / 600"
 
 [[debt]]
-id = "file-total-lines:crates/rpe-gui/src/crop.rs"
-issue = 400
-note = "750 lines / 600"
-
-[[debt]]
 id = "file-total-lines:crates/rpe-gui/src/keymap.rs"
 issue = 400
 note = "1143 lines / 600"

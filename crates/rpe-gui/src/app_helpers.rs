@@ -83,24 +83,8 @@ pub(crate) fn import_row_label(info: &ImportInfo) -> String {
 }
 
 pub(crate) fn asset_preview_full_size(asset: &Asset) -> egui::Vec2 {
-    let meta = &asset.metadata;
-    let (w, h) = [meta.crop_area, meta.active_area]
-        .into_iter()
-        .flatten()
-        .find(|&[x, y, w, h]| {
-            w > 0
-                && h > 0
-                && x.saturating_add(w) <= meta.width
-                && y.saturating_add(h) <= meta.height
-        })
-        .map(|[_, _, w, h]| (w, h))
-        .unwrap_or((meta.width, meta.height));
-    let size = egui::vec2(w as f32, h as f32);
-    if meta.orientation.swaps_dimensions() {
-        egui::vec2(size.y, size.x)
-    } else {
-        size
-    }
+    let (w, h) = rpe_core::crop::oriented_size(&asset.metadata, None);
+    egui::vec2(w as f32, h as f32)
 }
 
 pub(crate) fn wheel_step_from_lines(delta_y: f32) -> isize {

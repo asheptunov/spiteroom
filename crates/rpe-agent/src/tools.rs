@@ -2,6 +2,7 @@
 
 mod app;
 mod changes;
+mod crop;
 mod drafts;
 mod edits;
 mod export;

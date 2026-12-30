@@ -46,6 +46,7 @@ pub(super) struct Edit {
     adjust_by: BTreeMap<String, f32>,
     #[serde(default)]
     masks: Vec<MaskEdit>,
+    crop: Option<super::crop::CropEdit>,
     #[serde(default)]
     version: Target,
     #[serde(default)]
@@ -104,8 +105,10 @@ impl Edit {
 
     fn settings(&self, asset: &Asset) -> Result<DevelopSettings> {
         let nothing = self.sliders.is_empty() && self.adjust_by.is_empty() && self.masks.is_empty();
-        if nothing && !self.start_fresh {
-            return Err(anyhow!("Say what to change: sliders, adjust_by or masks"));
+        if nothing && self.crop.is_none() && !self.start_fresh {
+            return Err(anyhow!(
+                "Say what to change: sliders, adjust_by, crop or masks"
+            ));
         }
         let mut out = asset.develop.clone();
         if self.start_fresh {
@@ -116,7 +119,10 @@ impl Edit {
             }
         }
         let out = sliders::set(&out, &self.sliders)?;
-        let out = sliders::adjust(&out, &self.adjust_by)?;
+        let mut out = sliders::adjust(&out, &self.adjust_by)?;
+        if let Some(crop) = &self.crop {
+            crop.apply(&asset.metadata, &mut out)?;
+        }
         masks::set(&out, &self.masks)
     }
 }
@@ -143,6 +149,7 @@ impl Agent {
             for id in &edit.ids {
                 let asset = self.photo(*id)?;
                 let settings = edit.settings(&asset)?;
+                let crop = settings.crop.unwrap_or_default();
                 let sliders = difference(&asset.develop, &settings);
                 // Several edits of one photo are choices, so each gets a
                 // version and none is chosen.
@@ -160,6 +167,7 @@ impl Agent {
                     "name": asset.display_name(),
                     "goes_into": place(&asset, &change),
                     "sliders": sliders,
+                    "crop": crop,
                 }));
                 items.push(Item::new(&asset, change, name));
             }
@@ -188,6 +196,7 @@ impl Agent {
         for id in &edit.ids {
             let asset = self.photo(*id)?;
             let settings = edit.settings(&asset)?;
+            let crop = settings.crop.unwrap_or_default();
             let sliders = difference(&asset.develop, &settings);
             let change = change(&asset, &ours, edit.version, name, settings);
             shown.push(json!({
@@ -195,6 +204,7 @@ impl Agent {
                 "name": asset.display_name(),
                 "went_into": place(&asset, &change),
                 "sliders": sliders,
+                "crop": crop,
             }));
             items.push(Item::new(&asset, change, name));
         }
