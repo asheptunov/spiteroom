@@ -46,6 +46,7 @@ SemVer with `vX.Y.Z` Git tags.
 - Develop: Color noise reduction on photos switched to V2 in this version no longer bleeds a background’s color into an equally bright subject’s outline.
 - Develop: Switching from a zoomed-in photo to a smaller or cropped photo in Develop now keeps the view zoomed in instead of zooming out.
 - Develop: In the New UI, panels set to Keep open now reappear when you open another photo from the Library, and after a restart.
+- Library: In the New UI, Catalog settings start with General instead of the catalog name, and long Settings sidebar labels shorten to fit narrow windows.
 - Updates: In the New UI, update notices, checks, and downloads now match the interface layout and show a progress bar.
 
 ## 0.6.1 - 2026-12-27
