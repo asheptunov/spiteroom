@@ -14,6 +14,7 @@ impl RpeApp {
         crate::agent_watch::poll(self, &ctx);
         let gallery = v2::enabled(&ctx);
         if !gallery {
+            crate::version_compare::close(self);
             self.review.grid = Default::default();
         }
         if gallery {

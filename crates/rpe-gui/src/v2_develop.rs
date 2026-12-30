@@ -80,6 +80,9 @@ pub(crate) fn panel(app: &mut RpeApp, side: Side, ui: &mut Ui) {
 }
 
 pub(crate) fn leave_comparison(app: &mut RpeApp) -> bool {
+    if crate::version_compare::close(app) {
+        return true;
+    }
     if app.session.module() != Module::Develop
         || (app.comparison().shell == ComparisonShell::Single && !app.comparison().toggled_before)
     {

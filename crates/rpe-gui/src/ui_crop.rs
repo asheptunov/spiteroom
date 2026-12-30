@@ -229,6 +229,7 @@ impl RpeApp {
         if matches!(self.canvas, CanvasMode::Crop(_)) {
             return;
         }
+        crate::version_compare::close(self);
         self.canvas = CanvasMode::Crop(CropEdit {
             crop: self.develop.working().crop.unwrap_or_default(),
             entered: self.develop.working().crop,

@@ -13,6 +13,7 @@ impl RpeApp {
     /// alternative, #276) — restoring per-photo version selection on a photo
     /// switch the same way it survives a file-backed catalog reopen.
     pub(crate) fn sync_working(&mut self) {
+        crate::version_compare::reconcile(self);
         let active = self.session.active_id();
         if active != self.develop.working_id {
             // Nothing pending may be left behind with the old photo.
@@ -87,6 +88,7 @@ impl RpeApp {
                     format!("Couldn't load Develop versions: {error}. Switch photos to retry.");
             }
         }
+        crate::version_compare::reconcile(self);
     }
 
     /// Resolve any canvas-owning Crop/Mask session and commit any settled but
@@ -129,6 +131,7 @@ impl RpeApp {
 
     /// [`Self::finish_version_change`] when the photo list is up to date.
     pub(crate) fn open_version(&mut self, asset_id: AssetId, version: DevelopVersion) {
+        crate::version_compare::close(self);
         self.develop.clear_version_selection();
         self.load_version_state(asset_id, version);
         self.develop.reset_edit_history();
@@ -286,6 +289,9 @@ impl RpeApp {
             .delete_develop_version(asset_id, version_id)
         {
             Ok(()) => {
+                if crate::version_compare::active(self) == Some(version_id) {
+                    crate::version_compare::close(self);
+                }
                 if was_active {
                     match self.session.catalog.active_develop_version(asset_id) {
                         Ok(version) => self.finish_version_change(asset_id, version),

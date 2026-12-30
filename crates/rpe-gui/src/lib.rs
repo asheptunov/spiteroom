@@ -36,6 +36,7 @@ mod graphics;
 mod recovery_screen;
 mod rename_flow;
 mod ui_agents;
+mod version_compare;
 use recovery_screen::{restore_and_reopen, RecoveryOutcome, RecoveryScreen};
 mod app_shell;
 #[cfg(test)]

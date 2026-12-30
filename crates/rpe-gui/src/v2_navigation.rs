@@ -80,6 +80,9 @@ pub(super) fn can_forward(app: &RpeApp, ctx: &Context) -> bool {
 }
 
 fn travel(app: &mut RpeApp, ctx: &Context, forward: bool) {
+    if !forward && crate::version_compare::close(app) {
+        return;
+    }
     let k = key(app);
     let mut trail = ctx
         .data_mut(|d| d.remove_temp::<Trail>(k))
