@@ -1,0 +1,74 @@
+# Single source of truth for the application's public name, packaging
+# identifiers, on-disk locations, and external service references.
+#
+# Read at build time by Rust crates (`crates/brand_build.rs`) and by packaging,
+# installer, test, and CI tooling (`scripts/brand.py`).
+#
+# Display/packaging fields are intentionally separated from storage and service
+# fields inside this single manifest: renaming the app updates every surface
+# from one file while keeping data migration and external service cutovers
+# explicit and visible.
+
+[app]
+# Human-visible product name shown in UI, window titles, menus, and installers.
+display_name = "Spiteroom"
+# Lowercase URL/CLI/MCP/filename slug.
+slug = "spiteroom"
+# Installed executable basename (`.exe` is appended on Windows).
+executable_name = "Spiteroom"
+# macOS `.app` bundle directory name (inside DMG and `/Applications`).
+bundle_name = "Spiteroom.app"
+# macOS DMG volume label.
+dmg_volume_name = "Spiteroom"
+# Brand icon filenames under `assets/brand/`.
+macos_icon_stem = "Spiteroom"
+windows_icon_file = "spiteroom.ico"
+# Manufacturer / publisher name in installers and executable metadata.
+manufacturer = "Spiteroom"
+# Software tag written to exported DNGs.
+dng_software = "Spiteroom"
+
+[storage]
+# Per-user data/config directory name on Windows and macOS.
+app_dir = "Spiteroom"
+# Per-user data/config directory name on Linux/Unix.
+unix_app_dir = "spiteroom"
+# Pre-rename directory names migrated automatically on first launch.
+legacy_app_dirs = ["RawPhotoEditor"]
+legacy_unix_app_dirs = ["raw-photo-editor"]
+# Managed photo library root directory name (contains `Originals/`).
+managed_library_dir = "Spiteroom"
+# Home-directory dotfolder shared by open GUI instances and the MCP server.
+home_dotdir = ".spiteroom"
+# Private temporary/internal file prefix inside user-visible directories.
+private_prefix = ".spiteroom-"
+# Diagnostic archive filename suffix and default filename.
+diagnostics_suffix = ".spiteroom-diagnostics.zip"
+diagnostics_default_name = "support.spiteroom-diagnostics.zip"
+# Named OS mutex / runtime session identifiers.
+windows_denoise_mutex = "Local\\Spiteroom.AiDenoise"
+windows_denoise_test_mutex_prefix = "Local\\Spiteroom.Test"
+rtx_session_name = "spiteroom-denoise"
+
+[platform]
+# macOS CFBundleIdentifier.
+macos_bundle_id = "io.github.asheptunov.Spiteroom"
+# Windows HKLM install-marker registry key.
+windows_registry_key = "Software\\Spiteroom\\Spiteroom"
+# Windows WiX UpgradeCode GUID (preserve across renames so upgrades replace prior installs).
+windows_upgrade_code = "{9F852E2B-0F46-4D28-A4D4-109A7C639693}"
+
+[services]
+# GitHub repository for releases, update checks, and test fixture downloads.
+github_owner = "asheptunov"
+github_repo = "spiteroom"
+# Hosted feedback/diagnostics intake service configuration.
+intake_endpoint = "https://spiteroom-intake.shepta.dev"
+intake_upload_header = "x-spiteroom-upload-token"
+intake_diagnostics_media_type = "application/x-spiteroom-diagnostics+zip"
+# HTTP User-Agent strings / prefixes.
+update_user_agent = "spiteroom-update-check"
+ai_fetch_user_agent = "spiteroom-ai-model-fetch"
+intake_user_agent_prefix = "spiteroom-intake"
+# MCP server name registered in AI agent configs (`claude`, `codex`, `agy`).
+mcp_server_name = "spiteroom"

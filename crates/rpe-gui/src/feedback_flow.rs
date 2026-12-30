@@ -158,10 +158,12 @@ impl FeedbackFlow {
     fn blocker(&self) -> Option<&'static str> {
         match &self.config {
             None => Some("Sending isn't available."),
-            Some(config) if !report::usable_build(&config.build_sha) => Some(
-                "This copy of Spiteroom has no build ID, so it can't send feedback. \
-                 Install the latest release and try again.",
-            ),
+            Some(config) if !report::usable_build(&config.build_sha) => Some(concat!(
+                "This copy of ",
+                env!("RPE_BRAND_DISPLAY_NAME"),
+                " has no build ID, so it can't send feedback. \
+                 Install the latest release and try again."
+            )),
             Some(_) if self.images.busy() => Some("Adding images…"),
             Some(_) => self.draft.missing(),
         }
@@ -184,6 +186,7 @@ impl FeedbackFlow {
             Ok(id) => {
                 self.phase = Phase::Sending(id);
                 self.notice = None;
+                self.delivered = None;
                 if let Some(worker) = &self.worker {
                     worker.wake();
                 }
@@ -246,6 +249,8 @@ impl FeedbackFlow {
             Event::Delivered(id, receipt, pictures) => {
                 self.waiting.remove(&id);
                 let arrived = pictures.map(|(sent, total)| images_window::arrival(sent, total));
+                let missing =
+                    pictures.and_then(|(sent, total)| images_window::missing(sent, total));
                 let mut news = match &receipt {
                     Some(receipt) => format!("Feedback sent. Receipt ID: {receipt}"),
                     None => "Feedback sent.".into(),
@@ -258,7 +263,7 @@ impl FeedbackFlow {
                     self.phase = Phase::Sent(receipt);
                     self.notice = None;
                     self.drop_images();
-                    self.images.news = arrived;
+                    self.images.news = missing;
                 } else {
                     self.delivered = Some(news.clone());
                 }
@@ -274,7 +279,12 @@ impl FeedbackFlow {
                     if text_arrived {
                         "Feedback sent. Some images are still waiting to send.".into()
                     } else {
-                        "Feedback saved. Spiteroom will try to send it again.".into()
+                        concat!(
+                            "Feedback saved. ",
+                            env!("RPE_BRAND_DISPLAY_NAME"),
+                            " will try to send it again."
+                        )
+                        .into()
                     }
                 })
             }

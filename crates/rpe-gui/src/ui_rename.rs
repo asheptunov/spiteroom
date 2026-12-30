@@ -141,7 +141,10 @@ fn unfinished(app: &mut RpeApp, ctx: &Context) {
         ctx,
         "Unfinished rename",
         |ui| {
-            ui.label("Spiteroom could not finish renaming these files. It tries again each time you open this catalog.");
+            ui.label(concat!(
+                env!("RPE_BRAND_DISPLAY_NAME"),
+                " could not finish renaming these files. It tries again each time you open this catalog."
+            ));
             ui.label("Select “Stop trying” to leave the files with the names they have now.");
             if let Some(reason) = &blocked {
                 ui.label(reason);

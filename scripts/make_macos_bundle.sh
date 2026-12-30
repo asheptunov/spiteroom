@@ -99,14 +99,15 @@ case ${#arch_slices[@]} in
 	;;
 esac
 
-# Resolve the plist template relative to this script so the script works from
-# any working directory.
+# Resolve the plist template and brand manifest relative to this script so it
+# works from any working directory.
 script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 plist_template="$script_dir/../macos/Info.plist"
 if [[ ! -f "$plist_template" ]]; then
 	echo "plist template not found: $plist_template" >&2
 	exit 2
 fi
+eval "$(python3 "$script_dir/brand.py" --sh)"
 
 mkdir -p "$out_dir"
 # Stage the DMG contents (the .app plus the /Applications symlink) in their own
@@ -115,20 +116,19 @@ stage="$out_dir/dmg-stage"
 rm -rf "$stage"
 mkdir -p "$stage"
 
-app="$stage/Spiteroom.app"
+app="$stage/$BRAND_BUNDLE_NAME"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 
-sed "s/__PRODUCT_VERSION__/$version/g" "$plist_template" >"$app/Contents/Info.plist"
-
-# Fail loudly if any placeholder survived substitution (e.g. template drift).
-if grep -q "__PRODUCT_VERSION__" "$app/Contents/Info.plist"; then
-	echo "unsubstituted __PRODUCT_VERSION__ remains in Info.plist" >&2
-	exit 1
-fi
+python3 "$script_dir/brand.py" \
+	--render-plist "$plist_template" \
+	--version "$version" \
+	--out "$app/Contents/Info.plist"
 
 # install preserves the executable bit; a non-executable binary makes the app
-# silently fail to launch.
-install -m 0755 "$binary" "$app/Contents/MacOS/rpe-gui"
+# silently fail to launch. Naming the executable for the product sets macOS's
+# NSProcessInfo.processName so winit's Application menu reads "About/Hide/Quit
+# <display_name>" instead of "rpe-gui".
+install -m 0755 "$binary" "$app/Contents/MacOS/$BRAND_EXECUTABLE_NAME"
 install -m 0755 "$agent" "$app/Contents/MacOS/rpe-mcp"
 if [[ -n "$models" ]]; then
 	for file in scunet_color_real_psnr.onnx scunet_color_real_psnr.onnx.data; do
@@ -141,16 +141,16 @@ fi
 
 # The icon Info.plist's CFBundleIconFile names. Without it the app shows the
 # generic blank-document icon in Finder and the Dock.
-icon="$script_dir/../assets/brand/Spiteroom.icns"
+icon="$script_dir/../assets/brand/$BRAND_MACOS_ICON_STEM.icns"
 if [[ ! -f "$icon" ]]; then
 	echo "brand icon not found: $icon" >&2
 	exit 2
 fi
-install -m 0644 "$icon" "$app/Contents/Resources/Spiteroom.icns"
+install -m 0644 "$icon" "$app/Contents/Resources/$BRAND_MACOS_ICON_STEM.icns"
 
 # Sign LAST: any modification to the bundle after signing invalidates it. Not
 # --deep: sign the inner program first, then the bundle root, which covers
-# rpe-gui.
+# CFBundleExecutable.
 codesign --force --sign - "$app/Contents/MacOS/rpe-mcp"
 codesign --force --sign - "$app"
 codesign --verify --strict --verbose=2 "$app"
@@ -159,7 +159,7 @@ ln -sf /Applications "$stage/Applications"
 
 # Stage hidden Finder styling assets: a combined 1x/2x HiDPI background TIFF
 # and a custom volume icon. Both live in dot-prefixed paths so Finder hides
-# them while keeping the volume root clean (Spiteroom.app + Applications).
+# them while keeping the volume root clean (app bundle + Applications).
 dmg_bg_1x="$script_dir/../assets/brand/dmg-background.png"
 dmg_bg_2x="$script_dir/../assets/brand/dmg-background@2x.png"
 if [[ ! -f "$dmg_bg_1x" || ! -f "$dmg_bg_2x" ]]; then
@@ -170,9 +170,9 @@ mkdir -p "$stage/.background"
 tiffutil -cathidpicheck "$dmg_bg_1x" "$dmg_bg_2x" -out "$stage/.background/background.tiff" >/dev/null
 install -m 0644 "$icon" "$stage/.VolumeIcon.icns"
 
-dmg="$out_dir/Spiteroom-$version-$arch_suffix.dmg"
-rw_dmg="$out_dir/.Spiteroom-$version-$arch_suffix-rw.dmg"
-mount_dir="$(mktemp -d "${TMPDIR:-/tmp}/spiteroom-dmg-mount.XXXXXX")"
+dmg="$out_dir/$BRAND_DISPLAY_NAME-$version-$arch_suffix.dmg"
+rw_dmg="$out_dir/.$BRAND_DISPLAY_NAME-$version-$arch_suffix-rw.dmg"
+mount_dir="$(mktemp -d "${TMPDIR:-/tmp}/${BRAND_SLUG}-dmg-mount.XXXXXX")"
 mounted=0
 cleanup_dmg() {
 	if [[ "$mounted" -eq 1 ]]; then
@@ -193,7 +193,7 @@ attempt=1
 max_attempts=3
 until hdiutil create \
 	-fs HFS+ \
-	-volname Spiteroom \
+	-volname "$BRAND_DMG_VOLUME_NAME" \
 	-srcfolder "$stage" \
 	-ov \
 	-format UDRW \
@@ -212,7 +212,8 @@ mounted=1
 
 python3 "$script_dir/style_macos_dmg.py" \
 	--mount "$mount_dir" \
-	--volname Spiteroom \
+	--volname "$BRAND_DMG_VOLUME_NAME" \
+	--app-name "$BRAND_BUNDLE_NAME" \
 	--background ".background/background.tiff"
 
 sync

@@ -8,15 +8,15 @@
 use std::{ffi::OsString, path::Path, path::PathBuf};
 
 #[cfg(any(target_os = "windows", target_os = "macos"))]
-const APP_DIR: &str = "Spiteroom";
+const APP_DIR: &str = rpe_core::brand::APP_DIR;
 #[cfg(all(not(target_os = "windows"), not(target_os = "macos")))]
-const UNIX_APP_DIR: &str = "spiteroom";
+const UNIX_APP_DIR: &str = rpe_core::brand::UNIX_APP_DIR;
 
-/// Pre-rename directory names, checked only to migrate away from them.
+/// Pre-rename directory names, checked in order to migrate away from them.
 #[cfg(any(target_os = "windows", target_os = "macos"))]
-const LEGACY_APP_DIR: &str = "RawPhotoEditor";
+const LEGACY_APP_DIRS: &[&str] = rpe_core::brand::LEGACY_APP_DIRS;
 #[cfg(all(not(target_os = "windows"), not(target_os = "macos")))]
-const LEGACY_UNIX_APP_DIR: &str = "raw-photo-editor";
+const LEGACY_UNIX_APP_DIRS: &[&str] = rpe_core::brand::LEGACY_UNIX_APP_DIRS;
 
 /// Tests get a throwaway folder per thread. The app builds, loads and saves
 /// through these paths, so a test run must never see a real profile.
@@ -112,41 +112,43 @@ pub fn data_dir_from(
     PathBuf::from(".")
 }
 
-/// The pre-rename data directory for the same inputs, or `None` on platforms
-/// where no old location applies.
+/// All pre-rename data directories for the same inputs, ordered newest-first.
 #[allow(unused_variables)]
-pub fn legacy_data_dir_from(
+pub fn legacy_data_dirs_from(
     local_app_data: Option<OsString>,
     xdg_data_home: Option<OsString>,
     home: Option<OsString>,
-) -> Option<PathBuf> {
+) -> Vec<PathBuf> {
     #[cfg(target_os = "windows")]
     {
-        local_app_data.map(|base| PathBuf::from(base).join(LEGACY_APP_DIR))
+        local_app_data
+            .map(|base| {
+                let base = PathBuf::from(base);
+                LEGACY_APP_DIRS.iter().map(|d| base.join(d)).collect()
+            })
+            .unwrap_or_default()
     }
 
     #[cfg(target_os = "macos")]
     {
         home.map(|home| {
-            PathBuf::from(home)
+            let base = PathBuf::from(home)
                 .join("Library")
-                .join("Application Support")
-                .join(LEGACY_APP_DIR)
+                .join("Application Support");
+            LEGACY_APP_DIRS.iter().map(|d| base.join(d)).collect()
         })
+        .unwrap_or_default()
     }
 
     #[cfg(all(not(target_os = "windows"), not(target_os = "macos")))]
     {
-        if let Some(base) = xdg_data_home {
-            Some(PathBuf::from(base).join(LEGACY_UNIX_APP_DIR))
+        let base = if let Some(base) = xdg_data_home {
+            Some(PathBuf::from(base))
         } else {
-            home.map(|home| {
-                PathBuf::from(home)
-                    .join(".local")
-                    .join("share")
-                    .join(LEGACY_UNIX_APP_DIR)
-            })
-        }
+            home.map(|home| PathBuf::from(home).join(".local").join("share"))
+        };
+        base.map(|base| LEGACY_UNIX_APP_DIRS.iter().map(|d| base.join(d)).collect())
+            .unwrap_or_default()
     }
 }
 
@@ -180,24 +182,31 @@ pub fn migrate_legacy_dir(legacy: &Path, current: &Path) -> std::io::Result<bool
 /// with an empty catalog beats refusing to launch. See [`migrate_legacy_dir`]
 /// for why it cannot clobber live data.
 pub fn migrate_legacy_app_dir() -> Option<String> {
-    let legacy = legacy_data_dir_from(
+    let candidates = legacy_data_dirs_from(
         std::env::var_os("LOCALAPPDATA"),
         std::env::var_os("XDG_DATA_HOME"),
         std::env::var_os("HOME"),
-    )?;
+    );
     let current = data_dir();
-    match migrate_legacy_dir(&legacy, &current) {
-        Ok(true) => Some(format!(
-            "migrated existing data from {} to {}",
-            legacy.display(),
-            current.display()
-        )),
-        Ok(false) => None,
-        Err(e) => Some(format!(
-            "could not migrate existing data from {}: {e}",
-            legacy.display()
-        )),
+    for legacy in candidates {
+        match migrate_legacy_dir(&legacy, &current) {
+            Ok(true) => {
+                return Some(format!(
+                    "migrated existing data from {} to {}",
+                    legacy.display(),
+                    current.display()
+                ))
+            }
+            Ok(false) => continue,
+            Err(e) => {
+                return Some(format!(
+                    "could not migrate existing data from {}: {e}",
+                    legacy.display()
+                ))
+            }
+        }
     }
+    None
 }
 
 #[allow(unused_variables)]
@@ -311,15 +320,28 @@ mod tests {
     #[cfg(target_os = "windows")]
     #[test]
     fn legacy_dir_is_the_pre_rename_location() {
-        let legacy = legacy_data_dir_from(
+        let legacy = legacy_data_dirs_from(
             Some(OsString::from(r"C:\Users\me\AppData\Local")),
             None,
             None,
         );
         assert_eq!(
-            legacy,
-            Some(PathBuf::from(r"C:\Users\me\AppData\Local\RawPhotoEditor"))
+            legacy.first(),
+            Some(&PathBuf::from(r"C:\Users\me\AppData\Local\RawPhotoEditor"))
         );
+    }
+
+    #[test]
+    fn legacy_dirs_match_brand_manifest() {
+        let dirs = legacy_data_dirs_from(
+            Some(OsString::from("/local")),
+            Some(OsString::from("/xdg")),
+            Some(OsString::from("/home")),
+        );
+        assert!(!dirs.is_empty());
+        assert!(dirs
+            .iter()
+            .any(|p| p.ends_with("RawPhotoEditor") || p.ends_with("raw-photo-editor")));
     }
 
     #[test]

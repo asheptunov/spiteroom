@@ -57,7 +57,8 @@ impl Agent {
         if !(SCHEMA_VERSION..=rpe_catalog::MAX_READABLE_SCHEMA).contains(&found) {
             return Err(anyhow!(
                 "This catalog uses format {found}, and this build works with format {SCHEMA_VERSION}. \
-                 Open it in a matching version of Spiteroom first, or use a copy."
+                 Open it in a matching version of {} first, or use a copy.",
+                rpe_core::brand::DISPLAY_NAME
             ));
         }
         let (catalog, _) = rpe_catalog::management::open_existing(path)?;

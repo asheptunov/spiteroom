@@ -92,7 +92,8 @@ Each directory is separate from the crash report spool, `<data>/intake/spool`,
 because the crash worker drains its whole spool and ignores entries it does not
 know.
 
-- Accepted: the window shows the receipt ID, and whether the images arrived.
+- Accepted: the window shows the receipt ID, and notes if any images did not
+  arrive.
 - No connection, a timeout or a server fault: the report is retried with backoff
   while the app is open, and again at each start, for up to 30 days.
 - Images still to go after the text arrived: they are retried for up to an hour.

@@ -39,9 +39,13 @@ pub struct Verified {
 
 fn destination(root: &Path, token: &str) -> io::Result<Destination> {
     if !root.is_absolute() || root.to_str().is_none() {
-        return Err(invalid("Choose the folder containing Spiteroom."));
+        return Err(invalid(concat!(
+            "Choose the folder containing ",
+            env!("RPE_BRAND_MANAGED_LIBRARY_DIR"),
+            "."
+        )));
     }
-    let folder = root.join("Spiteroom");
+    let folder = root.join(rpe_core::brand::MANAGED_LIBRARY_DIR);
     let dest = Destination {
         home: folder.canonicalize()?,
         base: folder.join("Originals"),
@@ -168,7 +172,13 @@ impl Plan {
                 }
             }
         }
-        found.ok_or_else(|| invalid("Connect the drive or choose the folder containing Spiteroom."))
+        found.ok_or_else(|| {
+            invalid(concat!(
+                "Connect the drive or choose the folder containing ",
+                env!("RPE_BRAND_MANAGED_LIBRARY_DIR"),
+                "."
+            ))
+        })
     }
 
     /// Run on a worker. Returning false from progress cancels before the next file.
@@ -178,10 +188,14 @@ impl Plan {
         mut progress: impl FnMut(usize) -> bool,
     ) -> io::Result<Verified> {
         let root = match chosen {
-            Some(path) if path.ends_with("Spiteroom") && path.join(".library-id").is_file() => path
-                .parent()
-                .ok_or_else(|| invalid("Choose the library folder."))?
-                .to_owned(),
+            Some(path)
+                if path.ends_with(rpe_core::brand::MANAGED_LIBRARY_DIR)
+                    && path.join(".library-id").is_file() =>
+            {
+                path.parent()
+                    .ok_or_else(|| invalid("Choose the library folder."))?
+                    .to_owned()
+            }
             Some(path) => path.to_owned(),
             None => self.nearby()?,
         };

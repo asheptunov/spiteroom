@@ -51,7 +51,15 @@ fn server_follows_access_changes_over_stdio() {
         "protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"test","version":"1"}
     }});
     writeln!(input, "{init}").unwrap();
-    assert_eq!(reply(1)["serverInfo"]["name"], "spiteroom");
+    let init_reply = reply(1);
+    assert_eq!(
+        init_reply["serverInfo"]["name"],
+        rpe_core::brand::MCP_SERVER_NAME
+    );
+    assert_eq!(
+        init_reply["serverInfo"]["title"],
+        rpe_core::brand::DISPLAY_NAME
+    );
     writeln!(
         input,
         "{}",
@@ -79,4 +87,10 @@ fn server_follows_access_changes_over_stdio() {
     assert!(child.wait().unwrap().success());
     reader.join().unwrap();
     assert!(rx.try_recv().is_err());
+}
+
+#[test]
+fn open_app_folder_uses_brand_dotdir() {
+    let dir = rpe_catalog::open_apps::folder().expect("open apps folder");
+    assert!(dir.ends_with(std::path::Path::new(rpe_core::brand::HOME_DOTDIR).join("open")));
 }

@@ -173,6 +173,11 @@ fn a_report_is_sent_and_shows_its_receipt() {
     fill(&mut h, "  Crop jumps ", "It moved.\n");
     press(&mut h, "Send");
     until(&mut h, "sent", sent);
+    h.get_by_label("We received your report. Thank you.");
+    assert!(h.query_by_label("Sent. Thank you.").is_none());
+    assert!(h
+        .query_by_label("The developer team may reach out if they have questions.")
+        .is_none());
     h.get_by_label(RECEIPT);
     h.get_by_label("Copy receipt ID").click();
     h.step();
@@ -480,6 +485,8 @@ fn an_email_address_goes_only_when_contact_is_allowed() {
     h.run_steps(3);
     press(&mut h, "Send");
     until(&mut h, "sent", sent);
+    h.get_by_label("We received your report. Thank you.");
+    h.get_by_label("The developer team may reach out if they have questions.");
     // Each report asks again, and changing your mind leaves the address out.
     press(&mut h, "Write More Feedback");
     assert!(!h.state().draft.contact && h.state().draft.email.is_empty());
@@ -487,6 +494,9 @@ fn an_email_address_goes_only_when_contact_is_allowed() {
     h.state_mut().draft.email = "me@example.com".into();
     press(&mut h, "Send");
     until(&mut h, "sent", sent);
+    assert!(h
+        .query_by_label("The developer team may reach out if they have questions.")
+        .is_none());
     let words: Vec<_> = server
         .received()
         .iter()
@@ -764,4 +774,118 @@ fn description_box_keeps_width_and_concentric_focus_ring_when_overflowing() {
         long_ring.rect
     );
     assert_eq!(long_ring.corner_radius, egui::CornerRadius::same(20));
+}
+
+#[test]
+fn sent_screen_uses_inline_copy_icon_and_kind_specific_confirmation() {
+    for preview in UIS {
+        let why = app_harness::name(preview);
+        let (dir, server) = (tempfile::tempdir().unwrap(), Server::start(ACCEPT));
+        let mut h = app(preview, dir.path(), &server);
+        app_harness::click(&mut h, "File");
+        app_harness::click(&mut h, "Send Feedback…");
+        app_harness::click(&mut h, "Suggestion");
+        let title = h.get_by_role_and_label(Role::TextInput, "Title");
+        assert_eq!(
+            title.accesskit_node().placeholder(),
+            Some("Short summary of the suggestion"),
+            "{why}"
+        );
+        app_harness::click(&mut h, "Problem");
+        let title = h.get_by_role_and_label(Role::TextInput, "Title");
+        assert_eq!(
+            title.accesskit_node().placeholder(),
+            Some("Short summary of the problem"),
+            "{why}"
+        );
+        app_harness::click(&mut h, "Suggestion");
+        app_harness::click(&mut h, "Allow contacting me about this");
+
+        let email_label = h.get_by_role_and_label(Role::Label, "Email").rect();
+        let email_input = h.get_by_role_and_label(Role::TextInput, "Email");
+        assert_eq!(
+            email_input.accesskit_node().placeholder(),
+            Some("name@example.com"),
+            "{why}"
+        );
+        let email_rect = email_input.rect();
+        assert!(
+            email_rect.min.x > email_label.max.x
+                && (email_rect.center().y - email_label.center().y).abs() < 6.,
+            "{why}: email label {email_label:?} and input {email_rect:?} should share one row"
+        );
+
+        let flow = &mut h.state_mut().support_flow.feedback;
+        flow.draft.title = "Idea".into();
+        flow.draft.description = "Add this".into();
+        flow.draft.email = "me@example.com".into();
+        app_harness::settle(&mut h);
+        app_harness::click(&mut h, "Send");
+        let end = Instant::now() + Duration::from_secs(20);
+        while h.query_by_label(RECEIPT).is_none() {
+            assert!(Instant::now() < end, "{why}: never sent");
+            std::thread::sleep(Duration::from_millis(10));
+            h.step();
+        }
+        app_harness::settle(&mut h);
+
+        h.get_by_label("We received your feedback. Thank you.");
+        h.get_by_label("The developer team may reach out if they have questions.");
+        let label_rect = h.get_by_label("Receipt ID").rect();
+        let id_rect = h.get_by_label(RECEIPT).rect();
+        let copy_rect = h.get_by_label("Copy receipt ID").rect();
+        assert!(
+            id_rect.min.x >= label_rect.max.x
+                && copy_rect.min.x >= id_rect.max.x
+                && (copy_rect.center().y - id_rect.center().y).abs() < 6.,
+            "{why}: receipt row should be inline: label={label_rect:?} id={id_rect:?} copy={copy_rect:?}"
+        );
+        if preview {
+            assert!(
+                (copy_rect.width() - 32.).abs() < 1. && (copy_rect.height() - 32.).abs() < 1.,
+                "{why}: expected 32x32 circle icon button, got {copy_rect:?}"
+            );
+        }
+
+        tab_to(&mut h, "Copy receipt ID");
+        let mut copied = false;
+        for pressed in [true, false] {
+            h.event(Event::Key {
+                key: Key::Enter,
+                physical_key: None,
+                pressed,
+                repeat: false,
+                modifiers: Default::default(),
+            });
+            h.step();
+            copied |= h
+                .output()
+                .platform_output
+                .commands
+                .iter()
+                .any(|c| matches!(c, egui::OutputCommand::CopyText(t) if t == RECEIPT));
+        }
+        assert!(
+            copied,
+            "{why}: Enter on Copy receipt ID should copy the receipt"
+        );
+
+        // Narrow window and light appearance stay within the viewport.
+        h.ctx.set_visuals(egui::Visuals::light());
+        h.set_size(egui::vec2(420., 420.));
+        app_harness::settle(&mut h);
+        let view = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(420., 420.));
+        for label in [
+            "We received your feedback. Thank you.",
+            "The developer team may reach out if they have questions.",
+            "Copy receipt ID",
+            "Close",
+        ] {
+            let rect = h.get_by_label(label).rect();
+            assert!(
+                view.contains_rect(rect),
+                "{why} narrow: {label} at {rect:?}"
+            );
+        }
+    }
 }

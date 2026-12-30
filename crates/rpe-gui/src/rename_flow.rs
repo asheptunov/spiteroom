@@ -236,7 +236,12 @@ pub(crate) fn pump(app: &mut RpeApp) {
             Err(TryRecvError::Empty) => return,
             Err(TryRecvError::Disconnected) => {
                 break Event::Batch(Err(Problem::Failed(
-                    "The rename stopped unexpectedly. Restart Spiteroom to finish it.".into(),
+                    concat!(
+                        "The rename stopped unexpectedly. Restart ",
+                        env!("RPE_BRAND_DISPLAY_NAME"),
+                        " to finish it."
+                    )
+                    .into(),
                 )))
             }
         }

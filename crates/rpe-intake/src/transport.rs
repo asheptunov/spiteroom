@@ -5,7 +5,7 @@ use ureq::http::Uri;
 
 use crate::contract::{ApiError, Receipt, RouteClass};
 
-const HOSTED_ENDPOINT: &str = "https://spiteroom-intake.shepta.dev";
+const HOSTED_ENDPOINT: &str = env!("RPE_BRAND_INTAKE_ENDPOINT");
 
 pub const DEFAULT_ENDPOINT: &str = match option_env!("RPE_INTAKE_ENDPOINT") {
     Some(value) => value,
@@ -97,7 +97,11 @@ impl SubmissionTransport for UreqTransport {
             .post(self.url(route))
             .header(
                 "User-Agent",
-                concat!("spiteroom-intake/", env!("CARGO_PKG_VERSION")),
+                concat!(
+                    env!("RPE_BRAND_INTAKE_USER_AGENT_PREFIX"),
+                    "/",
+                    env!("CARGO_PKG_VERSION")
+                ),
             )
             .header("Content-Type", "application/json")
             .send(request_body)

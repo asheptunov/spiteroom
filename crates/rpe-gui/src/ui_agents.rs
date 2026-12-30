@@ -6,7 +6,7 @@ use rpe_catalog::agent_sharing::{self, Sharing};
 #[path = "agent_connect.rs"]
 pub(crate) mod connect;
 
-pub(crate) const ALLOW: &str = "Let AI agents work with Spiteroom";
+pub(crate) const ALLOW: &str = concat!("Let AI agents work with ", env!("RPE_BRAND_DISPLAY_NAME"));
 pub(crate) const PREVIEWS: &str = "Let your AI agent see photo previews";
 
 /// Every choice here takes effect at once.

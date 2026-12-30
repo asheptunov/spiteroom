@@ -36,7 +36,14 @@ pub(super) fn show(app: &mut RpeApp, ui: &mut egui::Ui, fine: bool) -> (DenoiseS
                 if installed {
                     crate::v2::info(ui,"AI Denoise runs on this computer. Adjust Amount without running the model again.");
                 } else {
-                    crate::v2::info(ui,&format!("Spiteroom downloads a model ({} MB) on first use to reduce noise on this computer.", bytes.div_ceil(1_000_000)));
+                    crate::v2::info(
+                        ui,
+                        &format!(
+                            "{} downloads a model ({} MB) on first use to reduce noise on this computer.",
+                            crate::branding::APP_NAME,
+                            bytes.div_ceil(1_000_000)
+                        ),
+                    );
                 }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui|{
                     crate::v2::switch(ui,&mut enabled,"Denoise")

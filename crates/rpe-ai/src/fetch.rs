@@ -99,7 +99,7 @@ pub fn fetch_model_cancellable(
         })?;
         let response = agent
             .get(spec.url)
-            .header("User-Agent", "spiteroom-ai-model-fetch")
+            .header("User-Agent", env!("RPE_BRAND_AI_FETCH_USER_AGENT"))
             .call()
             .map_err(|e| FetchError::Download {
                 name: spec.name.to_string(),

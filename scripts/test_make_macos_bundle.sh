@@ -14,6 +14,7 @@ set -uo pipefail
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
 script="$repo_root/scripts/make_macos_bundle.sh"
+eval "$(python3 "$repo_root/scripts/brand.py" --sh)"
 tmp="$(mktemp -d "${RPE_TEST_TMPDIR:-/tmp}/rpe-macos-bundle-tests.XXXXXX")" || exit 1
 failures=0
 trap 'rm -rf "$tmp"' EXIT HUP INT TERM
@@ -123,23 +124,37 @@ run_bundle() {
 # --- a single-slice binary is named for that slice -------------------------
 run_bundle arm64 arm64
 expect_status "arm64 build succeeds" 0
-resources="$OUT_DIR/dmg-stage/Spiteroom.app/Contents/Resources"
+bundle="$OUT_DIR/dmg-stage/$BRAND_BUNDLE_NAME"
+resources="$bundle/Contents/Resources"
 for file in scunet_color_real_psnr.onnx scunet_color_real_psnr.onnx.data SCUNet-Apache-2.0.txt SCUNet-NOTICE.txt; do
 	[[ -s "$resources/$file" ]] || fail "missing model or notice: $file"
 done
+[[ -x "$bundle/Contents/MacOS/$BRAND_EXECUTABLE_NAME" ]] ||
+	fail "bundled executable must be named $BRAND_EXECUTABLE_NAME"
+[[ ! -e "$bundle/Contents/MacOS/rpe-gui" ]] ||
+	fail "internal rpe-gui executable name must not ship inside the .app bundle"
+plist="$bundle/Contents/Info.plist"
+grep -q "<string>$BRAND_EXECUTABLE_NAME</string>" "$plist" ||
+	fail "Info.plist missing CFBundleExecutable $BRAND_EXECUTABLE_NAME"
+grep -q "<string>$BRAND_DISPLAY_NAME</string>" "$plist" ||
+	fail "Info.plist missing CFBundleName/DisplayName $BRAND_DISPLAY_NAME"
+grep -q "<string>$BRAND_MACOS_BUNDLE_ID</string>" "$plist" ||
+	fail "Info.plist missing CFBundleIdentifier $BRAND_MACOS_BUNDLE_ID"
+! grep -qE '__[A-Z0-9_]+__' "$plist" ||
+	fail "Info.plist contains unsubstituted placeholders"
 [[ -s "$OUT_DIR/dmg-stage/.background/background.tiff" ]] ||
 	fail "missing staged DMG background TIFF"
 [[ -s "$OUT_DIR/dmg-stage/.VolumeIcon.icns" ]] ||
 	fail "missing staged DMG volume icon"
-[[ -f "$OUT_DIR/Spiteroom-9.9.9-arm64.dmg" ]] ||
+[[ -f "$OUT_DIR/$BRAND_DISPLAY_NAME-9.9.9-arm64.dmg" ]] ||
 	fail "arm64 binary must produce -arm64.dmg, got: $(ls "$OUT_DIR" 2>&1)"
 
 run_bundle x86_64 x86_64
 expect_status "x86_64 build succeeds" 0
-[[ -f "$OUT_DIR/Spiteroom-9.9.9-x86_64.dmg" ]] ||
+[[ -f "$OUT_DIR/$BRAND_DISPLAY_NAME-9.9.9-x86_64.dmg" ]] ||
 	fail "x86_64 binary must produce -x86_64.dmg, got: $(ls "$OUT_DIR" 2>&1)"
 
-[[ -f "$OUT_DIR/dmg-stage/Spiteroom.app/Contents/MacOS/rpe-mcp" ]] ||
+[[ -f "$OUT_DIR/dmg-stage/$BRAND_BUNDLE_NAME/Contents/MacOS/rpe-mcp" ]] ||
 	fail "the app must include the agent connection"
 
 NO_AGENT=1 run_bundle noagent arm64
@@ -149,7 +164,7 @@ expect_contains "a missing agent connection explains itself" "$LAST_OUTPUT" "age
 # --- a fat binary keeps the "universal" name -------------------------------
 run_bundle fat "x86_64 arm64"
 expect_status "fat build succeeds" 0
-[[ -f "$OUT_DIR/Spiteroom-9.9.9-universal.dmg" ]] ||
+[[ -f "$OUT_DIR/$BRAND_DISPLAY_NAME-9.9.9-universal.dmg" ]] ||
 	fail "multi-slice binary must produce -universal.dmg, got: $(ls "$OUT_DIR" 2>&1)"
 
 # --- an unreadable binary fails before any bundling work -------------------
@@ -168,7 +183,11 @@ run_bundle noarchs "" 0
 expect_status "empty arch list is a usage error" 2
 expect_contains "empty arch list explains itself" "$LAST_OUTPUT" "no architectures"
 
-# --- DMG .DS_Store / Alias v2 unit tests -----------------------------------
+# --- Brand manifest and DMG .DS_Store / Alias v2 unit tests ----------------
+if ! python3 "$repo_root/scripts/test_brand.py" >/dev/null 2>&1; then
+	python3 "$repo_root/scripts/test_brand.py" >&2 || true
+	fail "test_brand.py failed"
+fi
 if ! python3 "$repo_root/scripts/test_style_macos_dmg.py" >/dev/null 2>&1; then
 	python3 "$repo_root/scripts/test_style_macos_dmg.py" >&2 || true
 	fail "test_style_macos_dmg.py failed"

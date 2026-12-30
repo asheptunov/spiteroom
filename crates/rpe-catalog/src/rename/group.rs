@@ -171,7 +171,7 @@ fn identify(group: Group, options: Options) -> Result<Vec<File>, Problem> {
             _ => {}
         }
         // Without a photo extension, an import running now skips this name.
-        let aside = format!(".spiteroom-rename-{tag:016x}-{i}");
+        let aside = format!("{}rename-{tag:016x}-{i}", rpe_core::brand::PRIVATE_PREFIX);
         files.push(File {
             aside: planned.from.with_file_name(aside),
             from: planned.from,

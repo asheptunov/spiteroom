@@ -7,6 +7,7 @@ import re
 import sys
 from pathlib import Path
 
+import brand
 import release_notes
 
 
@@ -71,7 +72,8 @@ def validate(root: Path, version: str | None) -> tuple[str, str]:
 
 
 def format_release_notes(version: str, body: str) -> str:
-    return f"Spiteroom {version}\n\n{body}\n"
+    display_name = brand.get(brand.load(), "app.display_name")
+    return f"{display_name} {version}\n\n{body}\n"
 
 
 def main() -> int:

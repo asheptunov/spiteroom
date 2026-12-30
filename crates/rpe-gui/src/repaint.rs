@@ -10,8 +10,9 @@ pub(crate) fn sync_title(app: &RpeApp, ctx: &egui::Context) {
         return;
     };
     let title = format!(
-        "{} — Spiteroom",
-        path.file_stem().unwrap_or_default().to_string_lossy()
+        "{} — {}",
+        path.file_stem().unwrap_or_default().to_string_lossy(),
+        crate::branding::APP_NAME
     );
     let id = egui::Id::new("window title");
     if ctx.data(|d| d.get_temp::<String>(id)).as_ref() == Some(&title) {

@@ -55,7 +55,9 @@ impl Native {
         unsafe {
             let status = (api.CreateEnv)(
                 OrtLoggingLevel::ORT_LOGGING_LEVEL_ERROR,
-                c"spiteroom-denoise".as_ptr(),
+                concat!(env!("RPE_BRAND_RTX_SESSION_NAME"), "\0")
+                    .as_ptr()
+                    .cast(),
                 &mut state.env,
             );
             state.check(status)?;

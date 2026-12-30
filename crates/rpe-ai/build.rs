@@ -1,8 +1,12 @@
+#[path = "../brand_build.rs"]
+mod brand_build;
+
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::{env, fs, io};
 
 fn main() {
+    brand_build::emit();
     match env::var("CARGO_CFG_TARGET_OS").as_deref() {
         Ok("macos") => build_coreml_bridge(),
         Ok("windows") => copy_onnx_runtime(),

@@ -85,6 +85,7 @@ jobs:
           }
 
           python scripts/release_metadata.py --version $version
+          python scripts/brand.py --github-env >> $env:GITHUB_ENV
           "version=$version" >> $env:GITHUB_OUTPUT
       - name: Install Rust
         run: rustup toolchain install --profile minimal # honors rust-toolchain.toml (pinned; see #440)
@@ -134,10 +135,17 @@ jobs:
           if (!(Test-Path (Join-Path $runtimeDir "scunet-fp16.onnx"))) { throw "Missing packaged SCUNet FP16 graph" }
           wix build -acceptEula wix7 -arch x64 `
             -d ProductVersion=$version `
+            -d ProductName="$env:BRAND_DISPLAY_NAME" `
+            -d Manufacturer="$env:BRAND_MANUFACTURER" `
+            -d ExecutableName="$env:BRAND_EXECUTABLE_NAME" `
+            -d AppDir="$env:BRAND_APP_DIR" `
+            -d WindowsIconFile="$env:BRAND_WINDOWS_ICON_FILE" `
+            -d WindowsRegistryKey="$env:BRAND_WINDOWS_REGISTRY_KEY" `
+            -d UpgradeCode="$env:BRAND_WINDOWS_UPGRADE_CODE" `
             -d SourceExe=$sourceExe `
             -d SourceRuntimeDir=$runtimeDir `
             -ext WixToolset.UI.wixext `
-            -out "target\wix\Spiteroom-$version-x64.msi" `
+            -out "target\wix\$env:BRAND_DISPLAY_NAME-$version-x64.msi" `
             "wix\Spiteroom.wxs"
       - name: Upload MSI artifact
         uses: actions/upload-artifact@v7
@@ -172,6 +180,7 @@ jobs:
             fi
           fi
           python3 scripts/release_metadata.py --version "$version"
+          python3 scripts/brand.py --github-env >> "$GITHUB_ENV"
           echo "version=$version" >> "$GITHUB_OUTPUT"
       - name: Install Rust
         run: |
@@ -235,6 +244,15 @@ jobs:
       NEW: ${{ needs.windows-msi.outputs.version }}
       SUFFIX: ${{ matrix.suffix }}
     steps:
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: |
+            brand.toml
+            scripts/brand.py
+          sparse-checkout-cone-mode: false
+      - name: Load brand metadata
+        shell: bash
+        run: python3 scripts/brand.py --github-env >> "$GITHUB_ENV"
       # The highest published version below the new one, so that a manual run for
       # a version that is already out also tests an upgrade.
       - name: Download the previous published version
@@ -250,7 +268,7 @@ jobs:
           if [ -z "$old" ]; then echo "No published version below $NEW" >&2; exit 1; fi
           echo "Upgrading from $old to $NEW"
           echo "OLD=$old" >> "$GITHUB_ENV"
-          file="Spiteroom-$old-$SUFFIX"
+          file="${BRAND_DISPLAY_NAME}-$old-$SUFFIX"
           gh release download "v$old" --repo "$GITHUB_REPOSITORY" --dir "$old" --pattern "$file" --pattern SHA256SUMS
           cd "$old"
           tr -d '\r' < SHA256SUMS | awk -v file="$file" '$2 == file {print; n++} END {exit n != 1}' > expected.sha256
@@ -290,29 +308,35 @@ jobs:
           $env:PATH = "C:/msys64/ucrt64/bin;" + $env:PATH
           $env:GALLIUM_DRIVER = 'llvmpipe'
           $python = (Get-Command python).Source
-          $catalog = "$env:LOCALAPPDATA/Spiteroom/catalog.rpedb"
-          $log = "$env:LOCALAPPDATA/Spiteroom/logs/app.log"
-          $settings = "$env:APPDATA/Spiteroom/kept.txt"
+          $catalog = "$env:LOCALAPPDATA/$env:BRAND_APP_DIR/catalog.rpedb"
+          $log = "$env:LOCALAPPDATA/$env:BRAND_APP_DIR/logs/app.log"
+          $settings = "$env:APPDATA/$env:BRAND_APP_DIR/kept.txt"
           foreach ($version in $env:OLD, $env:NEW) {
-            $msi = (Resolve-Path "$version/Spiteroom-$version-$env:SUFFIX").Path
+            $msi = (Resolve-Path "$version/$env:BRAND_DISPLAY_NAME-$version-$env:SUFFIX").Path
             Get-FileHash $msi | Format-List
             $setup = Start-Process msiexec -ArgumentList @('/i', ('"' + $msi + '"'), '/qn', '/norestart') -Wait -PassThru
             if ($setup.ExitCode -ne 0) { throw "Installer returned $($setup.ExitCode)" }
-            $products = @(Get-ItemProperty 'HKLM:/Software/Microsoft/Windows/CurrentVersion/Uninstall/*' | Where-Object DisplayName -eq 'Spiteroom')
+            $products = @(Get-ItemProperty 'HKLM:/Software/Microsoft/Windows/CurrentVersion/Uninstall/*' | Where-Object DisplayName -eq $env:BRAND_DISPLAY_NAME)
             if ($products.Count -ne 1 -or $products[0].DisplayVersion -ne $version) { throw "Expected only $version to be installed, found: $($products.DisplayVersion)" }
-            Copy-Item C:/msys64/ucrt64/bin/opengl32.dll "$env:ProgramFiles/Spiteroom/opengl32.dll" -Force
+            $installDir = "$env:ProgramFiles/$env:BRAND_APP_DIR"
+            Copy-Item C:/msys64/ucrt64/bin/opengl32.dll "$installDir/opengl32.dll" -Force
 
-            $app = Start-Process "$env:ProgramFiles/Spiteroom/rpe-gui.exe" -PassThru
+            $exePath = "$installDir/$env:BRAND_EXECUTABLE_NAME.exe"
+            if ($version -eq $env:OLD -and !(Test-Path $exePath)) {
+              $exePath = "$installDir/rpe-gui.exe"
+            }
+            if (!(Test-Path $exePath)) { throw "Installed executable not found at $exePath" }
+            $app = Start-Process $exePath -PassThru
             $deadline = (Get-Date).AddSeconds(60)
             do {
               Start-Sleep 1
               $app.Refresh()
               if ($app.HasExited) { throw "$version exited on launch with code $($app.ExitCode)" }
-            } until (($app.MainWindowTitle -like '*Spiteroom' -and $app.Responding) -or (Get-Date) -gt $deadline)
+            } until (($app.MainWindowTitle -like "*$env:BRAND_DISPLAY_NAME" -and $app.Responding) -or (Get-Date) -gt $deadline)
             Start-Sleep 5 # catch a crash right after the window opens
             $app.Refresh()
             if ($app.HasExited) { throw "$version exited after opening with code $($app.ExitCode)" }
-            if ($app.MainWindowTitle -notlike '*Spiteroom' -or !$app.Responding) { throw "$version has no responding window: $($app.MainWindowTitle)" }
+            if ($app.MainWindowTitle -notlike "*$env:BRAND_DISPLAY_NAME" -or !$app.Responding) { throw "$version has no responding window: $($app.MainWindowTitle)" }
             Write-Host "$version opens a responding window: $($app.MainWindowTitle)"
             [void]$app.CloseMainWindow()
             if (!$app.WaitForExit(15000)) { throw "$version does not close" }
@@ -339,8 +363,8 @@ jobs:
         run: |
           set -euo pipefail
           test "$(uname -m)" = arm64
-          app=/Applications/Spiteroom.app
-          data="$HOME/Library/Application Support/Spiteroom"
+          app="/Applications/$BRAND_BUNDLE_NAME"
+          data="$HOME/Library/Application Support/$BRAND_APP_DIR"
           log="$data/logs/app.log"
           mount="$(mktemp -d)"
           cat > open_and_close.swift <<'SWIFT'
@@ -348,7 +372,7 @@ jobs:
           import CoreGraphics
           import Foundation
 
-          let path = "/Applications/Spiteroom.app"
+          let path = ProcessInfo.processInfo.environment["BRAND_APP_PATH"]!
           func fail(_ message: String) -> Never {
               print(message)
               exit(1)
@@ -374,19 +398,23 @@ jobs:
           guard app.isTerminated else { fail("The app does not quit") }
           SWIFT
           for version in "$OLD" "$NEW"; do
-            dmg="$version/Spiteroom-$version-$SUFFIX"
+            dmg="$version/${BRAND_DISPLAY_NAME}-$version-$SUFFIX"
             shasum -a 256 "$dmg"
             hdiutil verify -quiet "$dmg"
             hdiutil attach "$dmg" -readonly -nobrowse -mountpoint "$mount"
             test -L "$mount/Applications"
-            if [ -d "$app" ]; then mv "$app" "$RUNNER_TEMP/previous-Spiteroom.app"; fi
-            ditto "$mount/Spiteroom.app" "$app"
+            if [ -d "$app" ]; then mv "$app" "$RUNNER_TEMP/previous-$BRAND_BUNDLE_NAME"; fi
+            ditto "$mount/$BRAND_BUNDLE_NAME" "$app"
             hdiutil detach "$mount"
             codesign --verify --strict "$app"
             test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app/Contents/Info.plist")" = "$version"
+            if [ "$version" = "$NEW" ]; then
+              test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$app/Contents/Info.plist")" = "$BRAND_EXECUTABLE_NAME"
+              test -x "$app/Contents/MacOS/$BRAND_EXECUTABLE_NAME"
+            fi
 
             open "$app"
-            swift open_and_close.swift
+            BRAND_APP_PATH="$app" swift open_and_close.swift
             echo "$version opens a window"
 
             echo "Log of $version:"

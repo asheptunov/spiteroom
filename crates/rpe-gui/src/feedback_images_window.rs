@@ -119,10 +119,14 @@ fn drop_box(images: &mut Images, max_count: usize, ui: &mut Ui) {
                     + button_width(ui, choose_label);
                 let available = ui.available_width();
                 let mut buttons = |ui: &mut Ui| {
-                    let shot = ui.add_enabled(room, Button::new(take_label)).on_hover_text(
-                        "Takes a picture of Spiteroom without this window or Settings. \
-                             The picture can show photos and names.",
-                    );
+                    let shot =
+                        ui.add_enabled(room, Button::new(take_label))
+                            .on_hover_text(concat!(
+                                "Takes a picture of ",
+                                env!("RPE_BRAND_DISPLAY_NAME"),
+                                " without this window or Settings. \
+                             The picture can show photos and names."
+                            ));
                     keyboard(images, Target::TakeScreenshot, &shot);
                     if shot.clicked() {
                         images.request = Some(Request::Screenshot);
@@ -320,12 +324,23 @@ pub(super) fn count(count: usize) -> String {
     }
 }
 
+/// What to say in the sent window when some images did not arrive.
+pub(super) fn missing(sent: usize, total: usize) -> Option<String> {
+    match total.saturating_sub(sent) {
+        0 => None,
+        _ if total == 1 => Some("The image didn't arrive.".into()),
+        missing => Some(format!("{missing} of {total} images didn't arrive.")),
+    }
+}
+
 /// What to say about the images of a report that has gone.
 pub(super) fn arrival(sent: usize, total: usize) -> String {
-    match total.saturating_sub(sent) {
-        0 if total == 1 => "The image was received.".into(),
-        0 => format!("All {total} images were received."),
-        _ if total == 1 => "The image didn't arrive.".into(),
-        missing => format!("{missing} of {total} images didn't arrive."),
+    if let Some(problem) = missing(sent, total) {
+        return problem;
+    }
+    if total == 1 {
+        "The image was received.".into()
+    } else {
+        format!("All {total} images were received.")
     }
 }

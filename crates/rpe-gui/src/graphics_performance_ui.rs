@@ -6,8 +6,11 @@ use egui::{Align, Layout, Ui};
 const PICK: &str = "Choose how to preview Exposure changes in Develop. A GPU can speed up supported V2 edits. Other edits use the CPU.";
 const AUTO: &str = "Use a compatible GPU when available and the CPU for other edits.";
 const CPU: &str = "Use the CPU for every slider preview, even when the display uses a GPU.";
-const MANUAL: &str =
-    "Use this GPU for the display and supported previews. Restart Spiteroom to switch GPUs.";
+const MANUAL: &str = concat!(
+    "Use this GPU for the display and supported previews. Restart ",
+    env!("RPE_BRAND_DISPLAY_NAME"),
+    " to switch GPUs."
+);
 
 impl Choice {
     fn label(&self) -> &str {
@@ -37,11 +40,19 @@ impl Session {
             return None;
         }
         if h.recovery || self.status == PreviewStatus::Failed {
-            return Some("GPU previews stopped after a graphics error. Select Auto and restart Spiteroom to retry.");
+            return Some(concat!(
+                "GPU previews stopped after a graphics error. Select Auto and restart ",
+                env!("RPE_BRAND_DISPLAY_NAME"),
+                " to retry."
+            ));
         }
         if h.glow {
             return Some(if cfg!(any(target_os = "windows", target_os = "macos")) {
-                "For GPU previews, choose New UI as the startup interface and restart Spiteroom."
+                concat!(
+                    "For GPU previews, choose New UI as the startup interface and restart ",
+                    env!("RPE_BRAND_DISPLAY_NAME"),
+                    "."
+                )
             } else {
                 "GPU previews require Direct3D 12 or Metal."
             });
@@ -53,15 +64,24 @@ impl Session {
                 );
             }
             if h.active.as_ref() != Some(gpu) {
-                return Some(
-                    "Restart Spiteroom to use this GPU for the display and slider previews.",
-                );
+                return Some(concat!(
+                    "Restart ",
+                    env!("RPE_BRAND_DISPLAY_NAME"),
+                    " to use this GPU for the display and slider previews."
+                ));
             }
         } else if !h.auto_selected && h.active.is_some() {
-            return Some("Restart Spiteroom to select the display GPU automatically.");
+            return Some(concat!(
+                "Restart ",
+                env!("RPE_BRAND_DISPLAY_NAME"),
+                " to select the display GPU automatically."
+            ));
         }
         if h.active.is_none() {
-            return Some("Spiteroom couldn’t find a compatible GPU for slider previews.");
+            return Some(concat!(
+                env!("RPE_BRAND_DISPLAY_NAME"),
+                " couldn’t find a compatible GPU for slider previews."
+            ));
         }
         (self.status == PreviewStatus::Cpu && &self.choice == draft)
             .then_some("The last slider adjustment needed the CPU.")

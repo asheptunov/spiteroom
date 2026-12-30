@@ -8,8 +8,8 @@
 //! `assets/brand/generate.py` and embedded at compile time, so a build needs no
 //! Python and no runtime asset lookup.
 
-/// The application name, as shown to users.
-pub const APP_NAME: &str = "Spiteroom";
+/// The application name, as shown to users (sourced from `brand.toml`).
+pub const APP_NAME: &str = rpe_core::brand::DISPLAY_NAME;
 
 /// Splash / masthead art: the cat with the wordmark, so it stands alone.
 #[cfg(test)]
@@ -122,9 +122,11 @@ mod tests {
     /// reach a user-visible string.
     #[test]
     fn app_name_is_the_public_one() {
-        assert_eq!(APP_NAME, "Spiteroom");
+        assert_eq!(APP_NAME, env!("RPE_BRAND_DISPLAY_NAME"));
+        assert!(!APP_NAME.is_empty());
         assert!(!APP_NAME.to_lowercase().contains("rawphotoeditor"));
         assert!(!APP_NAME.to_lowercase().contains("raw-photo-editor"));
+        assert!(!APP_NAME.to_lowercase().contains("rpe-gui"));
     }
 
     #[test]

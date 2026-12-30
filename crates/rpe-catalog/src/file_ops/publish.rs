@@ -13,7 +13,7 @@ use std::{
     time::SystemTime,
 };
 
-const PRIVATE_PREFIX: &str = ".spiteroom-";
+const PRIVATE_PREFIX: &str = env!("RPE_BRAND_PRIVATE_PREFIX");
 const PRIVATE_SUFFIX: &str = ".partial";
 const MAX_SUFFIX: u32 = 10_000;
 

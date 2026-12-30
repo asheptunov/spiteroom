@@ -913,7 +913,10 @@ fetch_fixtures() {
 	[[ -n "${GH_TOKEN:-}" ]] || ci_block "$job" "fixture jobs need GH_TOKEN or an authenticated gh"
 	# Every job that fetches fixtures also requires them, so a file that cannot
 	# be fetched must fail here and not after a long release build.
-	RPE_REQUIRE_SAMPLES=1 GITHUB_REPOSITORY="${GITHUB_REPOSITORY:-asheptunov/spiteroom}" \
+	local default_repo
+	default_repo="$("${PY:-python3}" "$RPE_REPO_ROOT/scripts/brand.py" --get services.github_owner 2>/dev/null || true)/$("${PY:-python3}" "$RPE_REPO_ROOT/scripts/brand.py" --get services.github_repo 2>/dev/null || true)"
+	[[ "$default_repo" != "/" ]] || default_repo="asheptunov/spiteroom"
+	RPE_REQUIRE_SAMPLES=1 GITHUB_REPOSITORY="${GITHUB_REPOSITORY:-$default_repo}" \
 		bash "$RPE_REPO_ROOT/scripts/fetch-sample.sh" || ci_fail "$job" "fetch_fixtures"
 }
 

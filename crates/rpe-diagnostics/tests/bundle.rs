@@ -476,3 +476,11 @@ fn failed_export_leaves_no_partial_file_or_temporary_sibling() {
     assert_eq!(std::fs::read_dir(root.path()).unwrap().count(), 1);
     assert!(write_bundle(Path::new("no-parent.zip"), b"bytes").is_err());
 }
+
+#[test]
+fn write_bundle_roundtrips_with_branded_default_filename() {
+    let root = tempfile::tempdir().unwrap();
+    let destination = root.path().join(env!("RPE_BRAND_DIAGNOSTICS_DEFAULT_NAME"));
+    write_bundle(&destination, b"ok").unwrap();
+    assert_eq!(std::fs::read(&destination).unwrap(), b"ok");
+}

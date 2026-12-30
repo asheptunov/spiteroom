@@ -12,7 +12,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 const HOMEBREW: [&str; 2] = ["/opt/homebrew/bin", "/usr/local/bin"];
-const NAME: &str = "spiteroom";
+const NAME: &str = rpe_core::brand::MCP_SERVER_NAME;
 /// How long an agent app may take to change its settings.
 const PATIENCE: Duration = Duration::from_secs(60);
 /// How long what the settings said is good for.
@@ -222,11 +222,21 @@ impl Connections {
 pub(super) fn rows(ui: &mut Ui) -> bool {
     let shared = ui.data(|d| d.get_temp::<Shared>(key()));
     let Some(mut now) = shared.as_ref().and_then(|s| s.lock().ok()) else {
-        ui.weak("This copy of Spiteroom can't connect to agents.");
+        ui.weak(concat!(
+            "This copy of ",
+            env!("RPE_BRAND_DISPLAY_NAME"),
+            " can't connect to agents."
+        ));
         return false;
     };
     let Some(server) = now.places.server.clone() else {
-        ui.weak("This copy of Spiteroom came without its agent connection. Install Spiteroom again to add it.");
+        ui.weak(concat!(
+            "This copy of ",
+            env!("RPE_BRAND_DISPLAY_NAME"),
+            " came without its agent connection. Install ",
+            env!("RPE_BRAND_DISPLAY_NAME"),
+            " again to add it."
+        ));
         return false;
     };
     now.refresh();

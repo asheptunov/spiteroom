@@ -99,7 +99,11 @@ pub fn list() -> Value {
         tool(
             "export_status",
             "Check export",
-            "Check the latest requested export. While awaiting approval ask the user to review Export in Spiteroom. For exporting, wait before checking again. Report failures and cancellations.",
+            concat!(
+                "Check the latest requested export. While awaiting approval ask the user to review Export in ",
+                env!("RPE_BRAND_DISPLAY_NAME"),
+                ". For exporting, wait before checking again. Report failures and cancellations."
+            ),
             false,
             object(json!({"export_id":{"type":"string","minLength":1}}), &["export_id"]),
         ),
@@ -176,9 +180,13 @@ pub fn list() -> Value {
         tool(
             "use_v2",
             "Use V2 image processing",
-            "Switch photos to V2, Spiteroom's newer color, noise and detail processing. Leave photos out for the photo open \
+            concat!(
+                "Switch photos to V2, ",
+                env!("RPE_BRAND_DISPLAY_NAME"),
+                "'s newer color, noise and detail processing. Leave photos out for the photo open \
              in the app. Slider values stay, but the photo can look different. A photo the user edited keeps that version \
-             and gets another called V2. More than 10 photos return a plan.",
+             and gets another called V2. More than 10 photos return a plan."
+            ),
             true,
             object(
                 json!({
@@ -198,9 +206,13 @@ pub fn list() -> Value {
         tool(
             "browse_photos",
             "Look through photos",
-            "See up to 40 photos at a time as tiny pictures, to find something by how it looks, such as a pose, a place or a subject. \
+            concat!(
+                "See up to 40 photos at a time as tiny pictures, to find something by how it looks, such as a pose, a place or a subject. \
              Narrow the photos down first if you can. Each picture is sent to the AI service. \
-             Works only if the user has turned previews on in Spiteroom's settings.",
+             Works only if the user has turned previews on in ",
+                env!("RPE_BRAND_DISPLAY_NAME"),
+                "'s settings."
+            ),
             false,
             object(
                 json!({"photos": photos, "offset": {"type": "integer", "minimum": 0}}),
@@ -234,12 +246,16 @@ pub fn list() -> Value {
         tool(
             "view_photos",
             "See photos",
-            "See small pictures of up to 6 photos as they look now, with edits, masks and crop. Leave ids out for the \
+            concat!(
+                "See small pictures of up to 6 photos as they look now, with edits, masks and crop. Leave ids out for the \
              photo open in the app. With plan_id, see up to 6 proposed Develop edits, including alternative looks, before applying that plan. \
              Use it when you need to see: to place a mask, judge a look, or compare faces and \
              moments. Skip it for simple requests such as a bit brighter. Each picture is sent to the AI service, \
              so look only at photos the request is about. Too small to judge fine focus or noise. \
-             Works only if the user has turned previews on in Spiteroom's settings.",
+             Works only if the user has turned previews on in ",
+                env!("RPE_BRAND_DISPLAY_NAME"),
+                "'s settings."
+            ),
             false,
             object(json!({"ids": {"type": "array", "items": {"type": "integer"}, "minItems": 1, "maxItems": 6}, "plan_id": {"type": "string", "description": "See the planned edits for these photos without applying the plan"}}), &[]),
         ),
