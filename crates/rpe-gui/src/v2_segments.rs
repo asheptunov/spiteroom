@@ -17,7 +17,7 @@ pub(crate) fn segment_icons<T: Copy + PartialEq>(
     choices: &[(T, &str)],
     glyph: Option<fn(&Ui, egui::Pos2, T)>,
 ) -> Option<T> {
-    draw(ui, id, current, choices, glyph, |_, _| None, None)
+    draw(ui, id, current, choices, glyph, |_, _| None, None, None)
 }
 
 pub(crate) fn segment_preview<T: Copy + PartialEq>(
@@ -37,6 +37,7 @@ pub(crate) fn segment_preview<T: Copy + PartialEq>(
         None,
         |_, _| None,
         Some((value, feature, hint)),
+        None,
     )
 }
 
@@ -46,9 +47,29 @@ pub(crate) fn channels(
     current: RangeChannel,
     choices: &[(RangeChannel, &str)],
 ) -> Option<RangeChannel> {
-    draw(ui, id, current, choices, None, channel_ink, None)
+    draw(ui, id, current, choices, None, channel_ink, None, None)
 }
 
+pub(crate) fn explained<T: Copy + PartialEq>(
+    ui: &mut Ui,
+    id: Id,
+    current: T,
+    choices: &[(T, &str)],
+    explain: impl Fn(T) -> (&'static str, bool),
+) -> Option<T> {
+    draw(
+        ui,
+        id,
+        current,
+        choices,
+        None,
+        |_, _| None,
+        None,
+        Some(&explain),
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
 fn draw<T: Copy + PartialEq>(
     ui: &mut Ui,
     id: Id,
@@ -57,6 +78,7 @@ fn draw<T: Copy + PartialEq>(
     glyph: Option<fn(&Ui, egui::Pos2, T)>,
     ink: fn(T, bool) -> Option<Color32>,
     feature: Option<(T, super::preview::Feature, &str)>,
+    explain: Option<&dyn Fn(T) -> (&'static str, bool)>,
 ) -> Option<T> {
     let badge_width = feature
         .filter(|(_, stage, _)| stage.preview())
@@ -103,13 +125,27 @@ fn draw<T: Copy + PartialEq>(
             .clamp(-10., 36.);
         for (&(value, label), width) in choices.iter().zip(desired) {
             let hover = ui.painter().add(Shape::Noop);
-            let (rect, r) = ui.allocate_exact_size(vec2(width + spare, 36.), egui::Sense::click());
+            let help = explain.map(|hint| hint(value));
+            let enabled = help.is_none_or(|(_, enabled)| enabled);
+            let size = vec2(width + spare, 36.);
+            let (rect, r) = if enabled {
+                ui.allocate_exact_size(size, egui::Sense::click())
+            } else {
+                ui.add_enabled_ui(false, |ui| {
+                    ui.allocate_exact_size(size, egui::Sense::click())
+                })
+                .inner
+            };
             let label_rect = ui.painter().text(
                 rect.center() + vec2((extra - badge(value)) * 0.5, 0.),
                 egui::Align2::CENTER_CENTER,
                 label,
                 font.clone(),
-                ink(value, light).unwrap_or_else(|| ui.visuals().text_color()),
+                if enabled {
+                    ink(value, light).unwrap_or_else(|| ui.visuals().text_color())
+                } else {
+                    ui.visuals().weak_text_color()
+                },
             );
             if let Some(draw) = glyph {
                 draw(ui, label_rect.left_center() - vec2(15., 0.), value);
@@ -128,11 +164,14 @@ fn draw<T: Copy + PartialEq>(
             r.widget_info(|| {
                 egui::WidgetInfo::selected(
                     egui::WidgetType::Button,
-                    ui.is_enabled(),
+                    enabled && ui.is_enabled(),
                     value == current,
                     label,
                 )
             });
+            if let Some((hint, _)) = help {
+                super::help(r.clone(), hint);
+            }
             if badge(value) > 0. {
                 super::preview::paint(ui, label_rect.right_center() + vec2(5., 0.), &r);
             }
@@ -150,7 +189,7 @@ fn draw<T: Copy + PartialEq>(
             if value == current {
                 target = Some(r.rect);
             }
-            if r.clicked() {
+            if enabled && r.clicked() {
                 clicked = Some(value);
             }
         }

@@ -38,7 +38,7 @@ pub(crate) use controls::{
 };
 #[path = "v2_segments.rs"]
 mod segments;
-pub(crate) use segments::{channels, segment, segment_icons, segment_preview};
+pub(crate) use segments::{channels, explained, segment, segment_icons, segment_preview};
 // Keep the rail outside the controls even before overflow begins.
 pub(crate) fn scroll_inset(ui: &mut Ui) {
     ui.set_width((ui.available_width() - 15.).max(1.));
