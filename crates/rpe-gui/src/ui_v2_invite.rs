@@ -12,8 +12,7 @@ const DISMISS: &str = "v2_invite_dismissed";
 const TITLE: &str = "V2 image processing";
 const BODY: &str = "V2 has newer color, noise and detail processing. \
                     It will become the default in version 1.0.";
-const USE: &str = "Use V2 for this catalog";
-const KEEP: &str = "Keep V1";
+const UPGRADE: &str = "Upgrade…";
 
 fn session() -> Id {
     Id::new("v2 invite hidden this session")
@@ -103,17 +102,16 @@ pub(crate) fn show(app: &mut RpeApp, ui: &mut Ui, photo: Rect) {
             }
             ui.add_space(6.);
             ui.horizontal_wrapped(|ui| {
-                if ui.add_enabled(ready, egui::Button::new(USE)).clicked() {
+                if ui.add_enabled(ready, egui::Button::new(UPGRADE)).clicked() {
                     // Someone who cancels the dialog is asked again after a restart.
                     hide_for_session(&ctx);
                     ui_process::open(app, None, ui.id());
                     ctx.request_repaint();
                 }
                 if ui.button("Not now").clicked() {
+                    // Hidden even if the answer can't be saved.
                     hide_for_session(&ctx);
-                }
-                if ui.button(KEEP).clicked() {
-                    ui_process::keep_v1(app);
+                    ui_process::not_now(app);
                 }
             });
         });

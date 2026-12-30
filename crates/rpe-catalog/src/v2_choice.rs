@@ -4,12 +4,13 @@
 //! edits use V2. An edited photo keeps its look until someone switches it, and
 //! then the edited version stays beside a new one called "V2".
 
-use crate::compatibility::{needs_process_upgrade, require_process};
+use crate::compatibility::{attach, needs_process_upgrade, require_process, require_process_with};
 use crate::store::{add_version, utc_timestamp};
 use crate::{AssetId, Catalog, DevelopHistoryEntry, DevelopVersion, DevelopVersionId, Result};
 use rpe_core::{DevelopSettings, ProcessVersion};
-use rusqlite::{params, OptionalExtension, Transaction, TransactionBehavior};
+use rusqlite::{params, Connection, OptionalExtension, Transaction, TransactionBehavior};
 use std::collections::HashMap;
+use std::path::Path;
 
 /// What switching one photo did.
 #[derive(Debug, Clone)]
@@ -20,6 +21,30 @@ pub enum Switched {
     NewVersion(DevelopVersion),
     /// Its selected version uses V2 already.
     Already,
+}
+
+/// How far an upgrade is. Each step has its own amount done and total.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Progress {
+    /// Copying the catalog, before anything changes.
+    Backup(usize, usize),
+    /// Finding the photos without edits. The total isn't known yet.
+    Reading,
+    Photos(usize, usize),
+    /// Saving the change.
+    Finishing,
+}
+
+/// A second connection to a catalog that is open already, for a background
+/// thread. It skips the checks that opening made.
+pub fn connect(path: &Path) -> Result<Catalog> {
+    crate::compatibility::refuse_newer(path)?;
+    let conn = Connection::open(path)?;
+    conn.execute_batch("PRAGMA foreign_keys = ON;")?;
+    let format = conn.query_row("PRAGMA user_version", [], |r| r.get(0))?;
+    attach(&conn, format)?;
+    let path = Some(path.to_path_buf());
+    Ok(Catalog { conn, path })
 }
 
 /// The answer for this catalog, or `None` if nobody has given one.
@@ -86,11 +111,18 @@ pub fn turn_off(catalog: &Catalog) -> Result<()> {
 /// photos switched. The first time, this backs up the catalog and raises its
 /// format, so ask the user before calling it.
 pub fn turn_on(catalog: &Catalog) -> Result<usize> {
+    turn_on_with(catalog, &mut |_| {})
+}
+
+/// [`turn_on`] for a background thread. A large catalog takes seconds.
+pub fn turn_on_with(catalog: &Catalog, report: &mut dyn FnMut(Progress)) -> Result<usize> {
     let mut v2 = DevelopSettings::default();
     v2.upgrade_process();
     let json = v2.to_json()?;
     let tx = before_backup(catalog)?;
-    require_process(&tx, catalog.path(), &v2)?;
+    let mut copied = |done, total| report(Progress::Backup(done, total));
+    require_process_with(&tx, catalog.path(), &v2, Some(&mut copied))?;
+    report(Progress::Reading);
     let photos = without_edits(&tx)?;
     {
         let created_at = utc_timestamp();
@@ -101,11 +133,18 @@ pub fn turn_on(catalog: &Catalog) -> Result<usize> {
         )?;
         let mut version =
             tx.prepare("UPDATE develop_versions SET current_develop_json = ?2 WHERE id = ?1")?;
-        for id in photos.iter().flatten() {
-            history.execute(params![id, created_at, label, json])?;
-            version.execute(params![id, json])?;
+        for (n, versions) in photos.iter().enumerate() {
+            if n % 100 == 0 {
+                report(Progress::Photos(n, photos.len()));
+            }
+            for id in versions {
+                history.execute(params![id, created_at, label, json])?;
+                version.execute(params![id, json])?;
+            }
         }
+        report(Progress::Photos(photos.len(), photos.len()));
     }
+    report(Progress::Finishing);
     save(&tx, true)?;
     tx.commit()?;
     Ok(photos.len())
@@ -153,6 +192,23 @@ fn without_edits(tx: &Transaction) -> Result<Vec<Vec<DevelopVersionId>>> {
 
 /// Switch the selected version of one photo to V2.
 pub fn switch(catalog: &Catalog, asset: AssetId) -> Result<Switched> {
+    switch_with(catalog, asset, &mut |_| {})
+}
+
+/// [`switch`] for a background thread. The first V2 photo backs up the catalog.
+pub fn switch_with(
+    catalog: &Catalog,
+    asset: AssetId,
+    report: &mut dyn FnMut(Progress),
+) -> Result<Switched> {
+    let mut copied = |done, total| report(Progress::Backup(done, total));
+    if needs_process_upgrade(catalog)? {
+        let mut v2 = DevelopSettings::default();
+        v2.upgrade_process();
+        let tx = before_backup(catalog)?;
+        require_process_with(&tx, catalog.path(), &v2, Some(&mut copied))?;
+        tx.commit()?;
+    }
     let current = catalog.active_develop_version(asset)?;
     if current.develop.is_identity() {
         let entry = catalog.upgrade_process(current.id)?;

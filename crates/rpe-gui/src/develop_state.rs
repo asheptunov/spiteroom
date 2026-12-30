@@ -249,7 +249,8 @@ impl DevelopVersionState {
     /// (`sync_working` and `finish_version_change`) and had to be extended by
     /// hand whenever a field joined the cluster.
     pub fn clear_version_selection(&mut self) {
-        self.process_prompt = None;
+        // A running upgrade needs its dialog until it ends.
+        self.process_prompt.take_if(|p| !p.upgrading());
         self.selected_history = None;
         self.pending_restore = None;
         self.snapshot_rename.cancel();

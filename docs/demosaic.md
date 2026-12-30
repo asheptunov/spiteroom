@@ -1,6 +1,6 @@
 # Recover fine detail
 
-**Use V2** turns on edge-aware reconstruction for Bayer and X-Trans RAW
+**Upgrade to V2** turns on edge-aware reconstruction for Bayer and X-Trans RAW
 photos (#497), and new V2 edits have no switch for it. To compare without it,
 run `rpe develop set ID --recover-fine-detail false`. Compare fine edges at
 100% zoom. Look for false color in repeating fabric and softened textures
