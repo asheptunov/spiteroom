@@ -42,6 +42,9 @@ struct Frame {
     /// The preview area, in UI points (may expand past `fit_bounds` while
     /// zoomed in gallery mode).
     viewport: Rect,
+    /// Everywhere the photo is painted, in UI points. Panels can leave the
+    /// viewport off center in it.
+    window: Rect,
     /// Size of the unexpanded Fit area, in UI points.
     fit_bounds: Vec2,
     /// Full-resolution image size, in image pixels (post-crop).
@@ -114,11 +117,8 @@ impl PreviewZoom {
         self.image_rect_in(viewport, viewport.size(), full, ppp)
     }
 
-    /// Where to paint the image: refreshes the cached geometry, re-clamps the
-    /// pan (the viewport or active photo may have changed since the last
-    /// frame), and returns the image rect in UI points. `fit_bounds` is the
-    /// unexpanded Fit area so gallery expansion over the matte never shifts
-    /// Fit-relative zoom levels. May exceed `viewport` — the caller clips.
+    /// The same with a Fit area smaller than the viewport, on one center.
+    #[cfg(test)]
     pub fn image_rect_in(
         &mut self,
         viewport: Rect,
@@ -126,9 +126,24 @@ impl PreviewZoom {
         full: Vec2,
         ppp: f32,
     ) -> Rect {
+        let room = Rect::from_center_size(viewport.center(), fit_bounds);
+        self.image_rect_beside(room, viewport, full, ppp)
+    }
+
+    /// Where to paint the image in a `window` whose panels leave `room` clear:
+    /// refreshes the cached geometry, re-clamps the pan (the room or active
+    /// photo may have changed since the last frame), and returns the image
+    /// rect in UI points. At every zoom level the photo centers on the room,
+    /// and stays there until it reaches the nearer edge of the window on each
+    /// axis. Fit fills the room, so painting over the matte never shifts
+    /// Fit-relative zoom levels. May exceed `window` — the caller clips.
+    pub fn image_rect_beside(&mut self, room: Rect, window: Rect, full: Vec2, ppp: f32) -> Rect {
+        let center = room.center();
+        let half = (center - window.min).min(window.max - center);
         let frame = Frame {
-            viewport,
-            fit_bounds,
+            viewport: Rect::from_center_size(center, (2.0 * half).max(room.size())),
+            window,
+            fit_bounds: room.size(),
             full,
             ppp,
         };
@@ -202,7 +217,7 @@ impl PreviewZoom {
         }
         let frame = self.frame?;
         let rect = self.display_rect(frame);
-        let visible = rect.intersect(frame.viewport);
+        let visible = rect.intersect(frame.window);
         if !visible.is_positive() {
             return None;
         }
@@ -255,7 +270,7 @@ impl PreviewZoom {
         // A pointer outside the preview (hotkey while over the sliders, say)
         // is no anchor at all; zoom about the view center instead.
         let anchor = anchor
-            .filter(|p| frame.viewport.contains(*p))
+            .filter(|p| frame.window.contains(*p))
             .unwrap_or_else(|| frame.viewport.center());
         // Normalized image point under the anchor, to pin across the change.
         let pinned = (anchor - old.min) / old.size();

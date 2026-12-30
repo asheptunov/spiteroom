@@ -414,3 +414,61 @@ fn relative_zoom_stays_consistent_across_orientations_and_does_not_poison_toggle
     zoom.image_rect_in(outer, inner.size(), landscape, ppp);
     assert!((zoom.percent().unwrap() - 100.).abs() < 1e-3);
 }
+
+#[test]
+fn a_photo_beside_a_panel_keeps_its_place_as_it_zooms() {
+    let window = Rect::from_min_size(Pos2::ZERO, Vec2::new(1280.0, 820.0));
+    // A panel on the right leaves the photo a room left of the middle.
+    let room = Rect::from_min_max(Pos2::new(54.0, 142.0), Pos2::new(890.0, 678.0));
+    let full = Vec2::new(6000.0, 4000.0);
+    let pointer = Some(Pos2::new(200.0, 250.0));
+    let mut zoom = PreviewZoom::default();
+    let paint = |z: &mut PreviewZoom| z.image_rect_beside(room, window, full, 1.0);
+    let mut last = paint(&mut zoom);
+    assert!((last.center() - room.center()).length() < 0.1);
+    // Out a little, then a long way in, in steps as small as a pinch's.
+    for i in 0..220 {
+        zoom.zoom_by(if i < 20 { 0.99 } else { 1.01 }, pointer);
+        let next = paint(&mut zoom);
+        if next.width() < 2.0 * room.center().x && next.height() < 2.0 * room.center().y {
+            assert!((next.center() - room.center()).length() < 0.1, "{next:?}");
+        }
+        let jump = (next.center() - last.center()).length();
+        assert!(jump < 0.02 * next.width(), "{last:?} {next:?}");
+        last = next;
+    }
+    assert!(zoom.overflows());
+    // Every part of it can still be brought clear of the panel.
+    zoom.pan(Vec2::splat(-9000.0));
+    last = paint(&mut zoom);
+    let corner = last.right_bottom();
+    assert!(corner.x < room.right() + 60.0, "{corner:?}");
+    // And back out to where it started, without a jump.
+    for _ in 0..200 {
+        zoom.zoom_by(0.99, pointer);
+        let next = paint(&mut zoom);
+        let jump = (next.center() - last.center()).length();
+        assert!(jump < 0.03 * last.width(), "{last:?} {next:?}");
+        last = next;
+    }
+    assert!((last.center() - room.center()).length() < 0.1);
+}
+
+#[test]
+fn a_panel_moves_a_photo_at_every_zoom_level() {
+    let window = Rect::from_min_size(Pos2::ZERO, Vec2::new(1280.0, 820.0));
+    let plain = Rect::from_min_max(Pos2::new(111.0, 142.0), Pos2::new(1169.0, 678.0));
+    let beside = Rect::from_min_max(Pos2::new(54.0, 142.0), Pos2::new(890.0, 678.0));
+    let full = Vec2::new(6000.0, 4000.0);
+    for factor in [0.7, 0.98, 1.05, 1.3, 6.0] {
+        let mut zoom = PreviewZoom::default();
+        zoom.image_rect_beside(plain, window, full, 1.0);
+        zoom.zoom_by(factor, None);
+        let before = zoom.image_rect_beside(plain, window, full, 1.0);
+        let after = zoom.image_rect_beside(beside, window, full, 1.0);
+        let moved = after.center().x - before.center().x;
+        let wanted = beside.center().x - plain.center().x;
+        assert!((moved - wanted).abs() < 0.1, "{factor}: {moved}");
+        assert!((after.width() - before.width()).abs() < 0.1, "{factor}");
+    }
+}
