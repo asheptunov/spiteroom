@@ -55,19 +55,36 @@ fn erode(src: &[f32], width: usize, height: usize) -> Vec<f32> {
         .collect()
 }
 
-/// Mean color of the cells around the 99th percentile of the darkest channel.
-fn haze_color(cells: &[Rgb], width: usize, height: usize) -> Rgb {
+/// Estimate haze from the brightest half percent of broad, smooth areas.
+/// Rank by the local dark channel, then average the original colors.
+fn haze_color(
+    cells: &[Rgb],
+    width: usize,
+    height: usize,
+    cancel: Option<&AtomicBool>,
+) -> Option<Rgb> {
     let darkest: Vec<_> = cells.iter().map(|c| c[0].min(c[1]).min(c[2])).collect();
-    let darkest = erode(&darkest, width, height);
-    let mut order: Vec<_> = (0..cells.len()).collect();
-    order.sort_by(|&a, &b| darkest[a].total_cmp(&darkest[b]));
-    let first = cells.len() * 985 / 1000;
-    let last = (cells.len() * 995 / 1000).max(first);
-    let band = &order[first..=last.min(cells.len() - 1)];
-    std::array::from_fn(|c| {
-        let mean = band.iter().map(|&i| cells[i][c]).sum::<f32>() / band.len() as f32;
-        mean.clamp(0.02, WHITE)
-    })
+    // Two 3×3 minima give a 5×5 footprint. Smoothing the minima favors
+    // extended bright regions over small glints or gaps between branches.
+    let darkest = erode(&erode(&darkest, width, height), width, height);
+    let score = denoise::box_blur(&darkest, width, height, 2, cancel)?;
+    // Include every tie so a flat region cannot favor the last scanline.
+    let count = (cells.len() / 200).max(1);
+    let mut ranked = score.clone();
+    let cutoff = *ranked
+        .select_nth_unstable_by(cells.len() - count, f32::total_cmp)
+        .1;
+    let mut sum = [0_f64; 3];
+    let mut n = 0;
+    for (&cell, rank) in cells.iter().zip(score) {
+        if rank >= cutoff {
+            for c in 0..3 {
+                sum[c] += f64::from(cell[c]);
+            }
+            n += 1;
+        }
+    }
+    Some(sum.map(|v| ((v / f64::from(n)) as f32).clamp(0.02, WHITE)))
 }
 
 #[derive(Debug)]
@@ -106,7 +123,7 @@ impl Scatter {
             .iter()
             .map(|c| c.map(|v| (v * unit).clamp(0., WHITE)))
             .collect();
-        let color = haze_color(&cells, width, height);
+        let color = haze_color(&cells, width, height, cancel)?;
         let luma = luminance(color, weights);
 
         let light: Vec<_> = cells
