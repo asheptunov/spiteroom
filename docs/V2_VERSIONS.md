@@ -25,7 +25,11 @@ add a flag for one change.
 
 ## How edits get their version
 
-- Switching a photo to V2 selects the newest version.
+- Spiteroom asks once per catalog whether to use V2. After a yes, new photos and
+  photos without edits use the newest version. `v2_choice.rs` in `rpe-catalog`
+  stores the answer and applies it.
+- Switching an edited photo adds a version called "V2". The edited version
+  doesn't change.
 - An edit keeps its version when its sliders change, when it is reset, copied,
   saved as a snapshot or restored from History.
 - Pasting settings never changes the version of the photo that receives them.

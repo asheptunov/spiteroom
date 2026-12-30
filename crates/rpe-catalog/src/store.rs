@@ -194,6 +194,61 @@ pub(crate) fn insert_asset_in(
     Ok(asset_id)
 }
 
+/// Add an alternative version with `develop_json` to a photo and select it.
+/// Without a `name` it is called `Version N`.
+pub(crate) fn add_version(
+    tx: &Transaction,
+    asset_id: AssetId,
+    name: Option<&str>,
+    source_name: &str,
+    develop_json: &str,
+) -> Result<DevelopVersion> {
+    let develop = DevelopSettings::from_json(develop_json)?;
+    let ordinal: i64 = tx.query_row(
+        "SELECT next_ordinal FROM develop_version_sequences WHERE asset_id = ?1",
+        params![asset_id],
+        |row| row.get(0),
+    )?;
+    tx.execute(
+        "UPDATE develop_version_sequences SET next_ordinal = ?2 WHERE asset_id = ?1",
+        params![asset_id, ordinal + 1],
+    )?;
+    let wanted = name.map_or_else(|| format!("Version {ordinal}"), str::to_owned);
+    let (name, name_key) = unique_version_name(tx, asset_id, &wanted)?;
+    let created_at = utc_timestamp();
+    tx.execute(
+        r#"INSERT INTO develop_versions
+           (asset_id, ordinal, name, name_key, is_primary,
+            current_develop_json, created_at)
+           VALUES (?1, ?2, ?3, ?4, 0, ?5, ?6)"#,
+        params![asset_id, ordinal, name, name_key, develop_json, created_at],
+    )?;
+    let id = tx.last_insert_rowid();
+    tx.execute(
+        r#"INSERT INTO develop_history
+           (version_id, created_at, action_key, label, develop_json)
+           VALUES (?1, ?2, 'create_version', ?3, ?4)"#,
+        params![
+            id,
+            created_at,
+            format!("Created from {source_name}"),
+            develop_json
+        ],
+    )?;
+    tx.execute(
+        "UPDATE asset_active_versions SET version_id = ?2 WHERE asset_id = ?1",
+        params![asset_id, id],
+    )?;
+    Ok(DevelopVersion {
+        id,
+        asset_id,
+        ordinal,
+        name,
+        is_primary: false,
+        develop,
+    })
+}
+
 impl Catalog {
     /// Open (creating if needed) a catalog at `path`. Delegates to
     /// [`Catalog::open_with_report`] and discards the report; use that
@@ -725,62 +780,9 @@ impl Catalog {
                 other => other.into(),
             })?;
 
-        let ordinal: i64 = tx.query_row(
-            "SELECT next_ordinal FROM develop_version_sequences WHERE asset_id = ?1",
-            params![asset_id],
-            |row| row.get(0),
-        )?;
-        tx.execute(
-            "UPDATE develop_version_sequences SET next_ordinal = ?2 WHERE asset_id = ?1",
-            params![asset_id, ordinal + 1],
-        )?;
-
-        let default_name = format!("Version {ordinal}");
-        let (name, name_key) = unique_version_name(&tx, asset_id, &default_name)?;
-        let created_at = utc_timestamp();
-        tx.execute(
-            r#"INSERT INTO develop_versions
-               (asset_id, ordinal, name, name_key, is_primary,
-                current_develop_json, created_at)
-               VALUES (?1, ?2, ?3, ?4, 0, ?5, ?6)"#,
-            params![
-                asset_id,
-                ordinal,
-                name,
-                name_key,
-                source_develop_json,
-                created_at
-            ],
-        )?;
-        let new_version_id = tx.last_insert_rowid();
-
-        tx.execute(
-            r#"INSERT INTO develop_history
-               (version_id, created_at, action_key, label, develop_json)
-               VALUES (?1, ?2, 'create_version', ?3, ?4)"#,
-            params![
-                new_version_id,
-                created_at,
-                format!("Created from {source_name}"),
-                source_develop_json,
-            ],
-        )?;
-
-        tx.execute(
-            "UPDATE asset_active_versions SET version_id = ?2 WHERE asset_id = ?1",
-            params![asset_id, new_version_id],
-        )?;
-
-        let develop = DevelopSettings::from_json(&source_develop_json)?;
+        let version = add_version(&tx, asset_id, None, &source_name, &source_develop_json)?;
         tx.commit()?;
-        Ok(DevelopVersion {
-            id: new_version_id,
-            asset_id,
-            ordinal,
-            name,
-            is_primary: false,
-            develop,
-        })
+        Ok(version)
     }
 
     /// Rename a Develop version, including Primary (its `is_primary` flag is
@@ -1790,7 +1792,7 @@ fn row_to_history_entry(row: &Row) -> rusqlite::Result<DevelopHistoryEntry> {
     })
 }
 
-fn utc_timestamp() -> String {
+pub(crate) fn utc_timestamp() -> String {
     chrono::Utc::now().to_rfc3339_opts(SecondsFormat::Millis, true)
 }
 
