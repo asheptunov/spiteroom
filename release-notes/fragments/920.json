@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "id": "920",
+  "section": "Changed",
+  "area": "Develop",
+  "surface": "app",
+  "platforms": [
+    "all"
+  ],
+  "summary": "In V2, lowering Blacks on photos with deep shadows darkens the midtones less."
+}

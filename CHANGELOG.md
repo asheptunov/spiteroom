@@ -38,6 +38,7 @@ SemVer with `vX.Y.Z` Git tags.
 - Develop: In V2, the Global and Midtones luminance sliders in Color Grading now brighten and darken photos more gradually.
 - Develop: In V2 Color Grading, the Shadows and Highlights wheels tint more of the midtones while leaving strongly saturated colors closer to their original hues.
 - Develop: In V2 Color Grading, the Global wheel gives warm and cool tints a stronger effect, especially in the midtones.
+- Develop: In V2, lowering Blacks on photos with deep shadows darkens the midtones less.
 - Library: Choose V2 image processing once per catalog for new photos and photos without edits, while edited photos keep their look until you switch them.
 - Library: Screens are less cluttered: repeated hints are removed or moved to tooltips, and remaining helper text is smaller and more subtle.
 - Performance: In Develop, V2 previews update more often as you drag sliders and show fine detail sooner when you release them.
