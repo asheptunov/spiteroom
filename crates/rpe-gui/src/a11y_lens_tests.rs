@@ -4,7 +4,7 @@ use super::*;
 use crate::a11y_harness::*;
 use crate::smoke_helpers::{app_with_asset_path, app_with_photos};
 use egui::{accesskit::Role, vec2, Event, Key, Modifiers};
-use egui_kittest::kittest::NodeT;
+use egui_kittest::kittest::{NodeT, Queryable};
 
 /// One key with no idle time around it, as when it is held down.
 fn tap(h: &mut App, key: Key, modifiers: Modifiers) {
@@ -346,4 +346,33 @@ fn keyboard_focus_is_ringed_on_painted_and_standard_controls_in_both_themes() {
             assert!(ringed(&h), "{theme:?}: no ring on {:?}", focused(&h));
         }
     }
+}
+
+#[test]
+fn a_panel_kept_open_returns_with_the_next_photo_and_at_launch() {
+    let (app, _) = app_with_photos(3);
+    let mut h = launch(app, true);
+    let pinned = |h: &App| h.query_by_label("Unpin").is_some();
+    click(&mut h, "Adjust");
+    click(&mut h, "Keep open");
+    assert!(pinned(&h));
+    click(&mut h, "Back");
+    assert!(!pinned(&h), "the Gallery has pins of its own");
+    press(&mut h, Key::ArrowRight);
+    press(&mut h, Key::Enter);
+    assert_eq!(h.state().session.module(), Module::Develop);
+    settle(&mut h);
+    assert!(pinned(&h), "after Back");
+
+    // At launch the saved layout is read before the New UI is turned on.
+    let saved = crate::v2_glass::PanelLayout::current(&h.ctx);
+    saved.restore(&h.ctx);
+    crate::v2::enable(&h.ctx, true);
+    settle(&mut h);
+    assert!(pinned(&h), "after launch");
+
+    crate::v2_glass::PanelLayout::default().restore(&h.ctx);
+    crate::v2_glass::close(&h.ctx);
+    settle(&mut h);
+    assert!(!pinned(&h), "after Reset panel layout");
 }

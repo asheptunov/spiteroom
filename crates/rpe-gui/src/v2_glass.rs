@@ -79,9 +79,11 @@ fn arc_progress(ctx: &Context, photo: bool) -> f32 {
         if crate::v2::motion(ctx) { 0.21 } else { 0. },
     )
 }
+/// Close every panel that is not kept open.
 pub(crate) fn close(ctx: &Context) {
     store(ctx, Reveal::default());
     float(ctx, false);
+    layout::reload(ctx);
     ctx.data_mut(|d| d.insert_temp(key().with("reset"), true));
     ctx.request_repaint();
 }
@@ -367,7 +369,9 @@ pub(crate) fn show(
     }) {
         s.dismiss(side);
     }
-    if !ctx.data_mut(|d| d.remove_temp::<bool>(key().with("reset")).unwrap_or(false)) {
+    if ctx.data_mut(|d| d.remove_temp::<bool>(key().with("reset")).unwrap_or(false)) {
+        layout::reload(&ctx);
+    } else {
         if import {
             ctx.data_mut(|d| d.insert_temp(key().with("import"), s));
             return clicked;
