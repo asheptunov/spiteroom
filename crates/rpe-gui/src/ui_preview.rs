@@ -5,6 +5,8 @@
 //! architecture budgets.
 
 use super::*;
+#[path = "comparison.rs"]
+pub(crate) mod comparison;
 use crate::develop_preview::native;
 #[path = "ui_preview_framing.rs"]
 pub(crate) mod framing;

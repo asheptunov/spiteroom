@@ -1,6 +1,7 @@
 //! Develop view, embedded preview framing and scroll zoom.
 
 use super::*;
+use crate::ui_preview::comparison::{self, Reference};
 
 impl RpeApp {
     pub(crate) fn develop_view(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
@@ -177,7 +178,15 @@ impl RpeApp {
         let compare = self.comparison();
         // Compare and clipping need whole-frame buffers. A native mask
         // refinement uses the same visible rectangle as the photo.
-        let whole = cropping || compare.needs_before() || self.preview_state.clip().any_visible();
+        let comparing = gallery
+            && !cropping
+            && self.mask_edit().is_none()
+            && self.preview_state.mask_peek.is_none()
+            && (compare.overlay || compare.needs_before());
+        let whole = comparing
+            || cropping
+            || compare.needs_before()
+            || self.preview_state.clip().any_visible();
         let visible = if whole {
             None
         } else {
@@ -210,19 +219,20 @@ impl RpeApp {
             },
         );
 
+        let reference = comparing.then(|| Reference::original(version, self.develop.working()));
         let mask_before_settings = self.mask_before_settings();
         let before_settings =
             mask_before_settings.unwrap_or_else(|| before_compare_settings(self.develop.working()));
-        if compare.needs_before() {
+        if compare.needs_before() || comparing {
             // Comparison views always show the photo, never coverage tint.
             // In Mask mode this recipe omits only the active mask; generic
             // Develop comparison still renders the as-shot baseline.
             self.preview_state.before_preview_mut().update(
                 ctx,
                 active_id,
-                version,
+                reference.as_ref().map_or(version, |a| a.id),
                 &path,
-                &before_settings,
+                reference.as_ref().map_or(&before_settings, |a| &a.settings),
                 PreviewOptions {
                     catalog: self.session.catalog.path(),
                     frame,
@@ -234,6 +244,14 @@ impl RpeApp {
 
         let showing_mask =
             crate::develop_preview::native::showing_sharpening_mask(self.preview_state.preview());
+        if let Some(reference) = reference {
+            let area = ui.max_rect();
+            comparison::editor(self, ui, active_id, version, reference);
+            if managed && !showing_mask {
+                self.preview_state.screen.badge(ui, area);
+            }
+            return;
+        }
         let rendering = self.preview_state.preview().is_rendering()
             || (compare.needs_before() && self.preview_state.before_preview().is_rendering());
         let err = self
