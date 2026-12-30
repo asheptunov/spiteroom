@@ -10,9 +10,11 @@ mod classic;
 pub(crate) use classic::rounding;
 #[path = "v2_controls.rs"]
 mod controls;
+#[path = "v2_preview.rs"]
+pub(crate) mod preview;
 #[path = "v2_section.rs"]
 mod sections;
-pub(crate) use sections::{help, section, section_action, setting_row, settle_scroll};
+pub(crate) use sections::{draw_caret, help, section, section_action, setting_row, settle_scroll};
 #[path = "v2_field.rs"]
 mod fields;
 pub(crate) use fields::{field, text_area};
@@ -34,7 +36,7 @@ pub(crate) use controls::{
 };
 #[path = "v2_segments.rs"]
 mod segments;
-pub(crate) use segments::{channels, segment, segment_icons};
+pub(crate) use segments::{channels, segment, segment_icons, segment_preview};
 // Keep the rail outside the controls even before overflow begins.
 pub(crate) fn scroll_inset(ui: &mut Ui) {
     ui.set_width((ui.available_width() - 15.).max(1.));

@@ -116,6 +116,49 @@ fn even_the_strongest_change_keeps_dark_below_bright() {
 }
 
 #[test]
+fn a_small_bright_subject_gets_more_recovery_without_reversing_tones() {
+    // A bright stripe covers a tenth of an otherwise black frame.
+    let cells = Cells {
+        width: 120,
+        height: 12,
+        camera: (0..120 * 12)
+            .map(|i| {
+                [if (54..66).contains(&(i % 120)) {
+                    0.5
+                } else {
+                    0.
+                }; 3]
+            })
+            .collect(),
+    };
+    let mut m = Model::fit(&cells, [1., 0., 0.], None).unwrap();
+    let center = [0.5, 0.5];
+    let recovery = m.tones.recovery;
+    assert!(recovery > 4.);
+    assert_eq!(model(&photo()).tones.recovery, 0.);
+    let settings = [[-0.5, 0.], [-0.5, 0.5], [-1., 1.], [0., 1.], [1., 0.]];
+    let adjusted = settings.map(|a| m.change(center, -1., a));
+    m.tones.recovery = 0.;
+    let original = settings.map(|a| m.change(center, -1., a));
+    m.tones.recovery = recovery;
+    assert!(adjusted[0] < original[0] - 1.);
+    assert!(adjusted[1] < original[1]);
+    assert_eq!(adjusted[2..], original[2..]);
+
+    // Check the transition between sky and subject at partial lifts too.
+    for x in 44..=60 {
+        let uv = [(x as f32 + 0.5) / 120., 0.5];
+        for shadows in [-1., 0., 0.1, 0.25, 0.5, 0.75, 0.9, 1.] {
+            let out = |ev: f32| ev + m.change(uv, ev, [-1., shadows]);
+            for i in -1300..100 {
+                let ev = i as f32 * 0.01;
+                assert!(out(ev + 0.01) > out(ev), "{x} {shadows} {ev}");
+            }
+        }
+    }
+}
+
+#[test]
 fn black_colors_and_bad_values_stay_what_they_were() {
     let raw = photo();
     let head = CpuRenderer::default()
@@ -248,4 +291,32 @@ fn the_sensor_offset_adds_no_color_to_a_lifted_gray() {
     let gray: Rgb = std::array::from_fn(|c| (lifted[c] - m.tint[c]) * wb[c]);
     let spread = gray.into_iter().fold(0., f32::max) / gray.into_iter().fold(1., f32::min);
     assert!(spread < 1.0001, "{gray:?}");
+}
+
+#[test]
+fn positive_levels_leave_the_display_curve_only_with_v2_2_camera_tone() {
+    use crate::render::ToneCurve;
+    let cpu = CpuRenderer::default();
+    let curve = |edit: &DevelopSettings, scene| {
+        ToneCurve::from_settings(edit, &cpu.calibration, scene, || None)
+    };
+    for minor in [V2Minor::V2_0, V2Minor::V2_1, V2Minor::V2_2] {
+        let mut edit = DevelopSettings {
+            v2_minor: minor,
+            whites: 75.,
+            blacks: 50.,
+            ..edits(0., 0.)
+        };
+        assert!(curve(&edit, false).is_some());
+        assert_eq!(curve(&edit, true).is_none(), minor == V2Minor::V2_2);
+        edit.whites = -50.;
+        let mixed = curve(&edit, true).unwrap();
+        assert_eq!(mixed.whites, -0.5);
+        assert_eq!(mixed.blacks, if minor == V2Minor::V2_2 { 0. } else { 0.5 });
+        edit.blacks = -50.;
+        assert_eq!(
+            curve(&edit, true).unwrap().apply(0.35),
+            curve(&edit, false).unwrap().apply(0.35)
+        );
+    }
 }

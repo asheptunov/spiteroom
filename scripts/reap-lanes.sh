@@ -19,8 +19,7 @@ done
 # Opt-in only: a closed *issue* (as opposed to a terminal PR) is proof enough to
 # reclaim a lane only when explicitly requested, never inherited on upgrade.
 # The unattended hourly scheduled job does not set this and must not gain this
-# destructive power for free (see docs/parallel-lanes.md's Optionality model,
-# PR #332).
+# destructive power for free (optional personal tooling; PR #332).
 if [[ "${RPE_REAP_ISSUE_PROOF:-0}" == "1" ]]; then
   ISSUE_PROOF=1
 fi
@@ -381,7 +380,7 @@ terminal_state_for_oid() {
   ' "$PRS"
 }
 
-# Extract an issue number from a lane, per docs/parallel-lanes.md's branch
+# Extract an issue number from a lane branch or directory name.
 # convention
 # (fix/issue-232-fixture-checksums, feat/issue-276-versions-gui). Branch name
 # is tried first, falling back to the lane directory name (issue-232). A lane

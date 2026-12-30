@@ -9,7 +9,6 @@
 
 use std::path::Path;
 
-use ort::ep;
 use ort::session::Session;
 use ort::value::Tensor;
 
@@ -26,19 +25,19 @@ pub struct SubjectModel {
 }
 
 impl SubjectModel {
-    /// Load the model at `path`, registering the CoreML execution provider
-    /// ahead of the default CPU fallback. CoreML registration is a no-op off
-    /// macOS; ONNX Runtime falls back per-node, so this never hard-fails on
-    /// an unsupported platform.
+    /// Use Core ML on macOS with the default CPU fallback on all platforms.
     pub fn load(path: &Path, side: usize) -> Result<Self, AiError> {
         let err = |message: String| AiError::ModelLoad {
             path: path.to_path_buf(),
             message,
         };
         let mut builder = Session::builder().map_err(|e| err(e.to_string()))?;
-        builder = builder
-            .with_execution_providers([ep::CoreML::default().build()])
-            .map_err(|e| err(e.to_string()))?;
+        #[cfg(target_os = "macos")]
+        {
+            builder = builder
+                .with_execution_providers([ort::ep::CoreML::default().build()])
+                .map_err(|e| err(e.to_string()))?;
+        }
         let session = builder
             .commit_from_file(path)
             .map_err(|e| err(e.to_string()))?;

@@ -12,6 +12,7 @@ fn frame(w: usize, h: usize) -> CoverageFrame {
         orientation: Orientation::Normal,
         crop: Crop::default(),
         space: FrameSpace::Working,
+        smooth_gradient: false,
     }
 }
 
@@ -341,6 +342,7 @@ fn raster_of_a_linear_ramp_matches_the_analytic_gradient_under_crop_and_orientat
             angle: 8.0,
         },
         space: FrameSpace::Working,
+        smooth_gradient: false,
     };
     let want = rasterize_coverage(&analytic, &f);
     let got = rasterize_coverage(&baked, &f);
@@ -445,6 +447,7 @@ fn to_final_is_the_exact_inverse_of_to_frame() {
                 orientation,
                 crop,
                 space: FrameSpace::Working,
+                smooth_gradient: false,
             };
             for &(u, v) in &[(0.1, 0.2), (0.5, 0.5), (0.8, 0.35), (0.3, 0.9)] {
                 let (wx, wy) = f.to_frame(u, v);

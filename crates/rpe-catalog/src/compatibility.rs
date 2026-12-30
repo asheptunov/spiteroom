@@ -15,14 +15,18 @@ const BASELINE: Baseline = (8, Some("0.6.0"));
 const V2_BASELINE: Baseline = (9, Some("0.6.0"));
 /// For V2.2 edits.
 const V2_2_BASELINE: Baseline = (10, None);
+pub(crate) const ORGANIZED: Baseline = (11, None);
 type Baseline = (i32, Option<&'static str>);
 const _: () = assert!(
-    BASELINE.0 == SCHEMA_VERSION && V2_2_BASELINE.0 == MAX_READABLE_SCHEMA,
+    BASELINE.0 == SCHEMA_VERSION && ORGANIZED.0 == MAX_READABLE_SCHEMA,
     "Declare a reader baseline for the new catalog format"
 );
 const _: () = assert!(
     option_env!("RPE_OFFICIAL_TAG").is_none()
-        || (BASELINE.1.is_some() && V2_BASELINE.1.is_some() && V2_2_BASELINE.1.is_some()),
+        || (BASELINE.1.is_some()
+            && V2_BASELINE.1.is_some()
+            && V2_2_BASELINE.1.is_some()
+            && ORGANIZED.1.is_some()),
     "Specify the first public reader version in compatibility.rs before shipping"
 );
 
@@ -119,6 +123,11 @@ pub fn needs_process_upgrade(catalog: &crate::Catalog) -> Result<bool> {
 
 /// Whether the catalog has ever stored a V2 edit, of any version.
 pub fn has_stored_v2(catalog: &crate::Catalog) -> Result<bool> {
+    if format(catalog)? == ORGANIZED.0 {
+        return Ok(catalog
+            .conn
+            .query_row("SELECT used_v2 FROM library_identity", [], |r| r.get(0))?);
+    }
     Ok(format(catalog)? >= V2_BASELINE.0)
 }
 
@@ -136,6 +145,9 @@ pub(crate) fn require_process(
     let version: i32 = tx.query_row("PRAGMA user_version", [], |r| r.get(0))?;
     if version > MAX_READABLE_SCHEMA {
         return Err(CatalogError::SchemaTooNew(version, MAX_READABLE_SCHEMA));
+    }
+    if version == ORGANIZED.0 {
+        tx.execute("UPDATE library_identity SET used_v2=1 WHERE used_v2=0", [])?;
     }
     if version >= needed {
         return Ok(());
@@ -168,7 +180,7 @@ pub(crate) fn attach(db: &Connection, previous: i32) -> Result<()> {
     if existing.is_some_and(|format| format != 1) {
         return Ok(());
     }
-    let (schema, minimum) = [V2_BASELINE, V2_2_BASELINE]
+    let (schema, minimum) = [V2_BASELINE, V2_2_BASELINE, ORGANIZED]
         .into_iter()
         .find(|(format, _)| *format == previous)
         .unwrap_or(BASELINE);

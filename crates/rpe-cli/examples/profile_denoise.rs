@@ -150,6 +150,7 @@ impl Measured {
             .map_err(|e| anyhow::anyhow!(e.to_string()))?
             .with_dimension_override("width", 512)
             .map_err(|e| anyhow::anyhow!(e.to_string()))?;
+        #[cfg(windows)]
         if !cpu {
             builder = builder
                 .with_execution_providers([ort::ep::DirectML::default().build().error_on_failure()])

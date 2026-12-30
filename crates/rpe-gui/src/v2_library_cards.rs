@@ -211,6 +211,9 @@ fn card(
 
 fn menu(app: &mut RpeApp, ui: &mut Ui, group: &Collection) -> bool {
     crate::v2::menu(ui);
+    if let albums::Key::Album(id) = group.filter {
+        super::shoots::card(app, ui, id);
+    }
     let open = ui.button("Open collection").clicked();
     if open {
         ui.close();

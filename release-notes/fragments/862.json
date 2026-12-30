@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "id": "862",
+  "section": "Changed",
+  "area": "Develop",
+  "surface": "app",
+  "platforms": [
+    "all"
+  ],
+  "summary": "Linear gradient masks in V2 now fade more gently at both ends, and the overlay follows the same fade."
+}

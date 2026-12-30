@@ -274,6 +274,9 @@ pub(crate) fn dialog(app: &mut RpeApp, ctx: &Context) {
                     .max_height(260.)
                     .show(ui, |ui| {
                         for (&id, (name, _)) in &albums.groups {
+                            if albums.shoots.contains(&id) {
+                                continue;
+                            }
                             if ui.button(name.as_str()).clicked() {
                                 changed = Some(id);
                             }

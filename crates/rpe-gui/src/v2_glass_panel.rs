@@ -2,6 +2,7 @@ use super::*;
 use egui::{Align, Align2, Color32, Layout, Shape, Stroke, StrokeKind};
 
 pub(super) struct Surface<'a> {
+    pub parent: Option<egui::LayerId>,
     pub widget: Id,
     pub outer: Rect,
     pub anchor: Pos2,
@@ -19,6 +20,7 @@ pub(super) fn show(
     contents: &mut impl FnMut(Side, &mut Ui),
 ) -> Rect {
     let Surface {
+        parent,
         widget,
         outer,
         anchor,
@@ -94,6 +96,11 @@ pub(super) fn show(
         ctx.data_mut(|d| d.insert_temp(side.id().with("scope width"), w));
     }
     let id = widget.with("panel");
+    // Clicking the Import page must not raise it over a pinned panel.
+    // While the panel is open the top and bottom anchors are hidden.
+    if let Some(layer) = parent {
+        ctx.set_sublayer(layer, egui::LayerId::new(layer.order, id));
+    }
     let area = egui::Area::new(id)
         .order(egui::Order::Middle)
         .pivot(pivot)

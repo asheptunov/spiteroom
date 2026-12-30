@@ -10,6 +10,8 @@ SemVer with `vX.Y.Z` Git tags.
 
 - Compatibility: Drag JPEG or PNG images onto the Send Feedback window to attach them to your report.
 - Develop: In New UI, see a photo’s camera, lens, exposure, date and location in Info while editing, or in Properties in the Gallery.
+- Import: Group photos into shoots across memory cards and choose whether to copy or move originals into dated folders.
+- Library: When you reopen a catalog on a drive with a new location, Spiteroom reconnects verified managed originals and returns to the same photo.
 - Performance: In Performance settings, choose Auto or a compatible GPU for faster V2 Exposure drags in Develop, or select CPU only.
 
 ### Changed
@@ -20,16 +22,22 @@ SemVer with `vX.Y.Z` Git tags.
 - Develop: On photos switched to V2 in this version, negative Dehaze fades backgrounds without turning dark areas gray, and Dehaze in masks is stronger.
 - Develop: On photos switched to V2 in this version, Highlights and Shadows adapt to each photo's brightness, and both are stronger in masks.
 - Develop: With Camera tone enabled in V2, global Contrast adapts to the brightness of each photo.
+- Develop: Linear gradient masks in V2 now fade more gently at both ends, and the overlay follows the same fade.
+- Develop: With Camera tone enabled in V2, raising Whites brightens dark photos more, while raising Blacks keeps deep shadows from turning gray.
 - Develop: In New UI’s editor, the Photos strip now runs along the bottom with larger default previews, and rating controls are in Info.
+- Develop: Dehaze in V2 is less likely to pick up a color cast from small bright lights or reflections.
+- Develop: Lowering Highlights in V2 now darkens small bright subjects more against dark backgrounds.
 - Performance: In Develop, V2 previews update more often as you drag sliders and show fine detail sooner when you release them.
 - Performance: See fine detail sooner when opening a RAW photo at Fit in Develop after switching it to V2.
 - Performance: Fine detail returns sooner as you pan at 100% in Develop or move back to a previous view.
 - Performance: On Mac, Exposure adjustments appear sooner as you drag the slider in Develop with the New UI.
+- Performance: After you shrink the window or move it to a smaller display, the first slider release in Develop shows the finished photo sooner.
 
 ### Fixed
 
 - Develop: Color noise reduction on photos switched to V2 in this version no longer bleeds a background’s color into an equally bright subject’s outline.
 - Develop: Switching from a zoomed-in photo to a smaller or cropped photo in Develop now keeps the view zoomed in instead of zooming out.
+- Updates: In the New UI, update notices, checks, and downloads now match the interface layout and show a progress bar.
 
 ## 0.6.1 - 2026-12-27
 

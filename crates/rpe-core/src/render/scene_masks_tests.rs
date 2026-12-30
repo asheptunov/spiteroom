@@ -153,7 +153,7 @@ fn feathered_masks_blend_the_joint_and_individual_regions() {
         start: [1., 0.5],
         end: [0., 0.5],
     };
-    let coverage = |m: &Mask| crate::mask::coverage_in_frame(m, w, h, (w, h), Default::default());
+    let coverage = |m: &Mask| crate::mask::coverage_for_edit(m, w, h, (w, h), &edit);
     let (ca, cb) = (coverage(&a), coverage(&b));
     let global = |highlights, shadows| {
         render(&DevelopSettings {

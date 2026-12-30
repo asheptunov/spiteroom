@@ -81,10 +81,11 @@ haze as one color that covers distant parts of the scene more than near ones.
 
 1. **Cells.** The active sensor area is averaged into at most 256 × 256 cells.
    This depends on the RAW alone, so it is measured once per photo.
-2. **Haze color.** Take the darkest channel of each cell, then the darkest
-   value among each cell and its neighbors. The haze color is the mean color of
-   the cells around the 99th percentile. The second step removes thin bright
-   twigs and glints. Values above 1.4 are clipped first.
+2. **Haze color.** Clip values above 1.4. For each cell, take the darkest
+   channel in a 5 × 5 neighborhood, then average those minima over another
+   5 × 5 neighborhood. This favors broad bright areas over narrow glints.
+   Average the original cell colors in the top 0.5% by this score, including
+   ties at the cutoff.
 3. **Map.** The darkest channel relative to the haze color shows how much haze
    could be there. A guided filter smooths it but follows the edges of the
    photo. The result is two numbers per cell. With the brightness of a pixel

@@ -191,7 +191,9 @@ pub fn scan_dir(catalog: &Catalog, dir: &Path, recursive: bool) -> Result<Vec<Sc
         .collect()
 }
 
-/// The supported files under `dir`, sorted by path.
+/// The supported files under `dir`, sorted by path. Camera folder names,
+/// depth and filename prefixes are configurable. Never require DCIM or use
+/// a parent directory as a capture date, device identity or shoot boundary.
 fn discover(dir: &Path, recursive: bool) -> Vec<PathBuf> {
     let max_depth = if recursive { usize::MAX } else { 1 };
     let mut paths: Vec<PathBuf> = WalkDir::new(dir)
@@ -305,6 +307,10 @@ pub fn split_new_paths(catalog: &Catalog, paths: Vec<PathBuf>) -> Result<(Vec<Pa
 /// pipeline hands to the serial insert stage ([`insert_probed`]). Opaque
 /// beyond the source path: callers shuttle it, they don't interpret it.
 pub struct ProbedFile {
+    companions: Vec<Arc<CreatedFile>>,
+    manual: Option<crate::shoots::Manual>,
+    group: Option<u16>,
+    destination: Option<crate::organization::Destination>,
     /// The file this probe came from.
     pub path: PathBuf,
     candidates: Vec<Candidate>,
@@ -333,6 +339,10 @@ pub struct ProbedFile {
 /// where the catalog lives; the plan itself needs no catalog, so it can move
 /// to a worker thread.
 pub struct ProbePlan {
+    copies: Mutex<copy::ManagedCopies>,
+    manual: HashMap<PathBuf, crate::shoots::Manual>,
+    pub(crate) group: Option<u16>,
+    pub(crate) destination: Option<crate::organization::Destination>,
     options: ImportOptions,
     known: Mutex<HashMap<String, Known>>,
     /// Provenance of every burst frame already extracted into the library.
@@ -342,6 +352,16 @@ pub struct ProbePlan {
 }
 
 impl ProbePlan {
+    /// A manual assignment is scoped to one import and the original source path.
+    pub fn set_manual_shoot(&mut self, path: PathBuf, shoot: crate::shoots::Manual) {
+        self.manual.insert(path, shoot);
+    }
+    /// An override applies only to this import, including subsequent probes.
+    pub fn set_shoot_gap(&mut self, minutes: u16) {
+        if self.group.is_some() {
+            self.group = Some(minutes.clamp(1, 1440));
+        }
+    }
     /// Plan a run with `options`, snapshotting the catalog's hash index when
     /// Copy mode needs it.
     pub fn new(catalog: &Catalog, options: ImportOptions) -> Result<ProbePlan> {
@@ -353,7 +373,14 @@ impl ProbePlan {
             .into_iter()
             .map(|(hash, path)| {
                 let created = None;
-                (hash, Known { path, created })
+                (
+                    hash,
+                    Known {
+                        path,
+                        created,
+                        companions: vec![],
+                    },
+                )
             })
             .collect();
         let extracted = if options.extract_frames {
@@ -362,6 +389,10 @@ impl ProbePlan {
             HashSet::new()
         };
         Ok(ProbePlan {
+            copies: Mutex::default(),
+            manual: HashMap::new(),
+            group: None,
+            destination: None,
             options,
             known: Mutex::new(known),
             extracted,
@@ -373,6 +404,10 @@ impl ProbePlan {
     /// Plan an Add-mode run — needs nothing from the catalog.
     pub fn add(rolls: RollPolicy) -> ProbePlan {
         ProbePlan {
+            copies: Mutex::default(),
+            manual: HashMap::new(),
+            group: None,
+            destination: None,
             options: rolls.into(),
             known: Mutex::new(HashMap::new()),
             extracted: HashSet::new(),
@@ -430,6 +465,10 @@ fn probe_file(path: &Path, plan: &ProbePlan, cancel: &AtomicBool) -> Option<Prob
         return None;
     }
     let mut file = ProbedFile {
+        companions: vec![],
+        manual: plan.manual.get(path).cloned(),
+        group: plan.group,
+        destination: plan.destination.clone(),
         path: path.to_path_buf(),
         candidates: Vec::new(),
         failed: Vec::new(),
@@ -441,6 +480,12 @@ fn probe_file(path: &Path, plan: &ProbePlan, cancel: &AtomicBool) -> Option<Prob
         extracted: false,
         original: None,
     };
+    if let Some(dest) = &plan.destination {
+        if let Err(e) = dest.check_source(path) {
+            file.failed.push((path.to_owned(), e.to_string()));
+            return Some(file);
+        }
+    }
     if let Err(reason) = probe_candidates(&mut file, plan.options.rolls, &*plan.backend) {
         file.failed.push((file.path.clone(), reason));
         return Some(file);
@@ -464,7 +509,10 @@ fn probe_file(path: &Path, plan: &ProbePlan, cancel: &AtomicBool) -> Option<Prob
 /// time ("YYYY-MM-DDTHH:MM:SS", normalized by the probe layer), falling back
 /// to the source file's modification date, then to `undated`.
 pub fn dated_subdir(captured_at: Option<&str>, src: &Path) -> PathBuf {
-    if let Some((year, day)) = captured_at.and_then(|ts| ts.get(..4).zip(ts.get(..10))) {
+    if let Some((year, day)) = captured_at
+        .and_then(crate::shoots::day)
+        .map(|day| (&day[..4], day))
+    {
         return PathBuf::from(year).join(day);
     }
     if let Ok(mtime) = std::fs::metadata(src).and_then(|m| m.modified()) {

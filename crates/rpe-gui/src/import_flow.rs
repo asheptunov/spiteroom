@@ -12,6 +12,12 @@ use crate::import::Importer;
 /// State of the Import… dialog (Lightroom-style): a scanned source folder
 /// shown as a checkable thumbnail grid, plus the options applied on import.
 pub struct ImportOverlay {
+    pub gallery: crate::ui_import_overlay::groups::View,
+    pub move_files: bool,
+    pub gap: u16,
+    pub shoots: rpe_catalog::shoots::Preview,
+    pub organization: rpe_catalog::organization::Organization,
+    pub settings_message: Option<String>,
     /// Source folder as picked/typed; scanned on pick, Enter, or Scan.
     pub dir: String,
     /// Include subfolders in the scan.
@@ -42,6 +48,11 @@ pub struct ImportOverlay {
 /// remembered between imports.
 #[derive(Default)]
 pub struct ImportFlow {
+    pub titles: crate::ui_import_overlay::groups::Titles,
+    pub move_after: Option<(
+        std::path::PathBuf,
+        std::collections::HashSet<std::path::PathBuf>,
+    )>,
     /// Open import dialog (File → Import…), if any.
     pub overlay: Option<ImportOverlay>,
     /// Background import of the dialog's checked files (probes on a worker
@@ -57,6 +68,15 @@ pub struct ImportFlow {
     pub extract_frames: bool,
 }
 
+impl ImportOverlay {
+    pub fn needs_destination(&self) -> bool {
+        if self.organization.managed {
+            self.organization.root.as_os_str().is_empty()
+        } else {
+            self.copy && self.copy_dest.trim().is_empty()
+        }
+    }
+}
 impl ImportFlow {
     /// A flow with no dialog open and the shipped default options.
     ///
@@ -82,6 +102,12 @@ impl ImportFlow {
             }
         };
         self.overlay = Some(ImportOverlay {
+            gap: rpe_catalog::shoots::DEFAULT_GAP_MINUTES,
+            gallery: Default::default(),
+            move_files: false,
+            shoots: Default::default(),
+            organization: Default::default(),
+            settings_message: None,
             dir: String::new(),
             recursive: true,
             rolls: self.roll_policy,
@@ -132,6 +158,7 @@ impl ImportFlow {
 
 /// Scan `ov.dir` into `ov.rows`, replacing whatever was there.
 pub fn scan_into(catalog: &rpe_catalog::Catalog, ov: &mut ImportOverlay) {
+    ov.gallery.reset_source();
     ov.error = None;
     let dir = std::path::PathBuf::from(ov.dir.trim());
     if dir.as_os_str().is_empty() {

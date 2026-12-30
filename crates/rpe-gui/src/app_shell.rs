@@ -21,7 +21,12 @@ impl eframe::App for RpeAppState {
         texture_cleanup::run(frame);
         match self {
             RpeAppState::Open(app) => {
-                app.ui(ui, frame);
+                if app.catalog_flow.reconnect.is_some() {
+                    crate::settings::appearance::sync(app, ui.ctx());
+                }
+                if !crate::catalog_reconnect::show(app, ui.ctx()) {
+                    app.ui(ui, frame);
+                }
                 #[cfg(any(windows, target_os = "macos"))]
                 app.preview_state.screen.check_window(ui.ctx(), frame);
                 #[cfg(feature = "stress-harness")]

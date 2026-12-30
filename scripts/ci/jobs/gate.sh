@@ -13,46 +13,34 @@ while [[ $# -gt 0 ]]; do
 	*) echo "unknown argument for gate: $1" >&2; exit 2 ;;
 	esac
 done
-ci_section "PR gate (description + tests-or-justify)"
+ci_section "PR gate"
 require_python gate
 ci_step gate "test_pr_gate.py" "$PY" scripts/test_pr_gate.py
-branch="$(git rev-parse --abbrev-ref HEAD)"
 base="$(merge_base gate "$base_ref")"
 ci_step gate "test_release_notes.py" "$PY" scripts/test_release_notes.py
 ci_step gate "test_check_git_sha.py" "$PY" scripts/test_check_git_sha.py
 ci_step gate "test_run_cov_tests.py" "$PY" scripts/test_run_cov_tests.py
+[[ -n "$base" ]] || exit 3
+changed="$(git diff --name-only "$base"...HEAD)" || exit 1
+body="${PR_BODY:-}"
 if [[ -n "$pr_body_file" ]]; then
 	body_path="$pr_body_file"
 	if [[ "$body_path" == .git/* && ! -d .git ]]; then
 		body_path="$(git rev-parse --git-path "${body_path#.git/}")"
 	fi
-	body="$(read_required_file "$body_path")"
-	body_status=$?
-	if [[ $body_status -eq 1 ]]; then
+	if ! body="$(cat "$body_path")"; then
 		echo "explicit --pr-body-file is missing or unreadable: $pr_body_file" >&2
 		exit 2
-	elif [[ $body_status -eq 2 ]]; then
-		echo "explicit --pr-body-file is empty: $pr_body_file" >&2
-		exit 2
 	fi
-	title="${pr_title:-$(git log -1 --pretty=%s)}"
-elif [[ -n "${PR_BODY:-}" || -n "${PR_TITLE:-}" ]]; then
-	title="${PR_TITLE:-$(git log -1 --pretty=%s)}"
-	body="${PR_BODY:-}"
-else
-	pr_json="$(gh pr view "$branch" --json title,body,baseRefName 2>/dev/null || true)"
-	if [[ -n "$pr_json" ]]; then
-		title="$(printf '%s' "$pr_json" | "$PY" -c 'import json,sys; print(json.load(sys.stdin)["title"])')"
-		body="$(printf '%s' "$pr_json" | "$PY" -c 'import json,sys; print(json.load(sys.stdin)["body"] or "")')"
-	else
-		ci_block gate "no open PR for '$branch'; copy .github/pull_request_template.md to .git/pr-body.md and rerun with --pr-body-file .git/pr-body.md"
-	fi
+elif [[ -z "${PR_BODY+x}" && "$changed" =~ crates/[^/]+/src/.*\.rs ]]; then
+	# Only Rust source changes can need a no-e2e exception.
+	branch="${GITHUB_REF_NAME:-$(git rev-parse --abbrev-ref HEAD)}"
+	body="$(gh pr view "$branch" --json body --jq '.body // ""' 2>/dev/null || true)"
 fi
-changed="$(git diff --name-only "$base"...HEAD)"
 test_hits=""
 for d in crates/*/; do
 	hits="$(git diff "$base"...HEAD -- "$d" | grep -cE '^\+.*#\[(test|cfg\(test\))' || true)"
 	test_hits+="${d%/}=$hits"$'\n'
 done
-PR_TITLE="$title" PR_BODY="$body" CHANGED_FILES="$changed" TEST_DIFF_HITS="$test_hits" \
+PR_TITLE="$pr_title" PR_BODY="$body" CHANGED_FILES="$changed" TEST_DIFF_HITS="$test_hits" \
 	ci_step gate "pr_gate.py" "$PY" scripts/pr_gate.py

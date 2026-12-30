@@ -91,7 +91,8 @@ mod tests {
                 ..Default::default()
             };
             let curve =
-                ToneCurve::from_settings(&edit, calib, || panic!("unexpected scene scan")).unwrap();
+                ToneCurve::from_settings(&edit, calib, false, || panic!("unexpected scene scan"))
+                    .unwrap();
             assert_eq!(curve.apply(0.4), legacy.apply(0.4));
         }
         let mut edit = DevelopSettings {
@@ -101,14 +102,14 @@ mod tests {
             ..Default::default()
         };
         assert!(
-            ToneCurve::from_settings(&edit, calib, || panic!("inactive contrast"))
+            ToneCurve::from_settings(&edit, calib, false, || panic!("inactive contrast"))
                 .unwrap()
                 .contrast_position
                 .is_none()
         );
         edit.contrast = 50.;
         let render = |p| {
-            ToneCurve::from_settings(&edit, calib, || Some(p))
+            ToneCurve::from_settings(&edit, calib, true, || Some(p))
                 .unwrap()
                 .apply(0.4)
         };
