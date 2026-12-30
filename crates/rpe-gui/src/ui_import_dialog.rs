@@ -96,10 +96,14 @@ fn panel(
 }
 
 /// What each delete choice does, and what can be recovered afterwards.
-pub(crate) const DELETE_HELP: &str = "Both options remove the selected photos and their edits from this catalog. You can’t undo the removal in Spiteroom.\n\n\
+pub(crate) const DELETE_HELP: &str = concat!(
+    "Both options remove the selected photos and their edits from this catalog. You can’t undo the removal in ",
+    env!("RPE_BRAND_DISPLAY_NAME"),
+    ".\n\n\
     Select “Remove from Catalog” to keep the original files in place.\n\
     Select “Delete from Disk” to also move the originals to the Trash or Recycle Bin. You can restore the files until the Trash or Recycle Bin is emptied, which can happen automatically. You can’t restore the edits. \
-    Files that other frames use and files on unavailable drives are skipped. On Windows, files that the Recycle Bin can’t hold are also skipped, such as those on network drives and memory cards.";
+    Files that other frames use and files on unavailable drives are skipped. On Windows, files that the Recycle Bin can’t hold are also skipped, such as those on network drives and memory cards."
+);
 pub(crate) fn cancel(ui: &mut Ui) -> bool {
     ui.button("Cancel").clicked()
 }

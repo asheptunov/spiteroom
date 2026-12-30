@@ -9,6 +9,7 @@
 
 mod adaptive_sampling;
 mod backlit_shadows;
+mod brand;
 mod camera_white;
 mod color_nr;
 mod creative_look;
@@ -54,6 +55,7 @@ fn all_integration_test_files_are_wired() {
         // Included modules above:
         "adaptive_sampling.rs",
         "backlit_shadows.rs",
+        "brand.rs",
         "camera_white.rs",
         "color_nr.rs",
         "creative_look.rs",

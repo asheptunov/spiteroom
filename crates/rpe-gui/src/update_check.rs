@@ -191,8 +191,19 @@ impl UpdateFlow {
     /// path for both the shipped binary and the tests.
     pub fn feed(&self) -> rpe_update::GitHubReleaseFeed {
         self.feed_base_url.as_deref().map_or_else(
-            || rpe_update::GitHubReleaseFeed::from_env("asheptunov", "spiteroom"),
-            |base_url| rpe_update::GitHubReleaseFeed::new(base_url, "asheptunov", "spiteroom"),
+            || {
+                rpe_update::GitHubReleaseFeed::from_env(
+                    rpe_core::brand::GITHUB_OWNER,
+                    rpe_core::brand::GITHUB_REPO,
+                )
+            },
+            |base_url| {
+                rpe_update::GitHubReleaseFeed::new(
+                    base_url,
+                    rpe_core::brand::GITHUB_OWNER,
+                    rpe_core::brand::GITHUB_REPO,
+                )
+            },
         )
     }
 }

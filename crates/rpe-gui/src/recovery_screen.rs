@@ -122,7 +122,10 @@ impl RecoveryScreen {
         if let Some(failure) = &self.create_error {
             ui.colored_label(ui.visuals().error_fg_color, failure.summary);
         } else if !upgrading {
-            ui.label("Spiteroom couldn’t open this catalog.");
+            ui.label(concat!(
+                env!("RPE_BRAND_DISPLAY_NAME"),
+                " couldn’t open this catalog."
+            ));
         }
         ui.horizontal_wrapped(|ui| {
             if !upgrading && follow(ui.button("Retry")).clicked() {
@@ -187,7 +190,8 @@ impl RecoveryScreen {
                 let date = backup.created_at_display();
                 ui.label(format!(
                     "Restore the backup from {date}? You’ll lose later changes. \
-                     Spiteroom will keep a copy of the current catalog."
+                     {} will keep a copy of the current catalog.",
+                    crate::branding::APP_NAME
                 ));
                 let summary = self.summaries.get(&backup);
                 ui.strong(format!("This backup: {}", list::describe(summary)));

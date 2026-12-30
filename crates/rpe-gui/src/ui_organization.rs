@@ -174,7 +174,11 @@ pub(super) fn show(ui: &mut Ui, ov: &mut ImportOverlay, catalog: &Catalog) -> bo
     if (settings.group || settings.managed)
         && rpe_catalog::organization::needs_upgrade(catalog).unwrap_or(true)
     {
-        ui.label("Saving or importing will back up and upgrade this catalog. Earlier versions of Spiteroom can only open the backup.");
+        ui.label(concat!(
+            "Saving or importing will back up and upgrade this catalog. Earlier versions of ",
+            env!("RPE_BRAND_DISPLAY_NAME"),
+            " can only open the backup."
+        ));
     }
     if !v2::enabled(ui.ctx())
         && ui

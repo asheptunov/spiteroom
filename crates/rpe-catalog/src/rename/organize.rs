@@ -24,7 +24,8 @@ fn destination(db: &Connection, path: &Path) -> Result<Destination, Problem> {
     let mut stmt = db.prepare("SELECT token,binding FROM library_roots")?;
     let mut rows = stmt.query([])?;
     while let Some(row) = rows.next()? {
-        let home = PathBuf::from(row.get::<_, String>(1)?).join("Spiteroom");
+        let home =
+            PathBuf::from(row.get::<_, String>(1)?).join(rpe_core::brand::MANAGED_LIBRARY_DIR);
         let base = home.join("Originals");
         if path.starts_with(&base) {
             let dest = Destination {

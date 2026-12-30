@@ -207,3 +207,15 @@ fn write_swap_script_is_executable() {
         assert_eq!(mode & 0o111, 0o111, "script must be executable");
     }
 }
+
+#[test]
+fn swap_script_uses_branded_bundle_and_display_name() {
+    assert_eq!(BUNDLE_NAME, env!("RPE_BRAND_BUNDLE_NAME"));
+    let body = script(
+        "/tmp/u/app.dmg",
+        &format!("/Applications/{}", env!("RPE_BRAND_BUNDLE_NAME")),
+        7,
+    );
+    assert!(body.contains(env!("RPE_BRAND_DISPLAY_NAME")));
+    assert!(body.contains(env!("RPE_BRAND_BUNDLE_NAME")));
+}

@@ -12,9 +12,17 @@ use serde_json::{json, Value};
 use crate::mcp::Tools;
 use crate::tools::Agent;
 
-const NOT_OPEN: &str = "Spiteroom isn't open. Ask the user to open it, then try again.";
-const TURNED_OFF: &str = "The user has turned off AI agents in Spiteroom. They can turn on \
-    \"Let AI agents work with Spiteroom\" in Settings, under AI agents.";
+const NOT_OPEN: &str = concat!(
+    env!("RPE_BRAND_DISPLAY_NAME"),
+    " isn't open. Ask the user to open it, then try again."
+);
+const TURNED_OFF: &str = concat!(
+    "The user has turned off AI agents in ",
+    env!("RPE_BRAND_DISPLAY_NAME"),
+    ". They can turn on \"Let AI agents work with ",
+    env!("RPE_BRAND_DISPLAY_NAME"),
+    "\" in Settings, under AI agents."
+);
 
 pub enum Source {
     /// Always this catalog, open in an app or not.

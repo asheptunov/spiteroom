@@ -32,7 +32,10 @@ fn launch_with_env(local_app_data: &Path, app_data: &Path, home: &Path) {
     let root = local_app_data.parent().unwrap();
     let log = find(root, "app.log").expect("startup reached logging");
     let log = fs::read_to_string(log).unwrap();
-    assert!(log.contains("Spiteroom starting"), "{log}");
+    assert!(
+        log.contains(concat!(env!("RPE_BRAND_DISPLAY_NAME"), " starting")),
+        "{log}"
+    );
     assert!(log.contains("panic log written"), "{log}");
 }
 
@@ -50,25 +53,25 @@ fn find(dir: &Path, name: &str) -> Option<PathBuf> {
 /// The directory the app stores data in, for the platform under test.
 fn data_dir(root: &Path) -> PathBuf {
     if cfg!(target_os = "windows") {
-        root.join("Spiteroom")
+        root.join(rpe_core::brand::APP_DIR)
     } else if cfg!(target_os = "macos") {
         root.join("Library")
             .join("Application Support")
-            .join("Spiteroom")
+            .join(rpe_core::brand::APP_DIR)
     } else {
-        root.join("spiteroom")
+        root.join(rpe_core::brand::UNIX_APP_DIR)
     }
 }
 
 fn legacy_dir(root: &Path) -> PathBuf {
     if cfg!(target_os = "windows") {
-        root.join("RawPhotoEditor")
+        root.join(rpe_core::brand::LEGACY_APP_DIRS[0])
     } else if cfg!(target_os = "macos") {
         root.join("Library")
             .join("Application Support")
-            .join("RawPhotoEditor")
+            .join(rpe_core::brand::LEGACY_APP_DIRS[0])
     } else {
-        root.join("raw-photo-editor")
+        root.join(rpe_core::brand::LEGACY_UNIX_APP_DIRS[0])
     }
 }
 

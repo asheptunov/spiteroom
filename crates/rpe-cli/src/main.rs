@@ -22,7 +22,11 @@ use rpe_core::render::{Renderer, StageStatus};
 use rpe_core::{CpuRenderer, DevelopSettings, ParityOptions, Profile, RenderParams, WhiteBalance};
 
 #[derive(Parser)]
-#[command(name = "rpe", version, about = "Spiteroom engine CLI")]
+#[command(
+    name = "rpe",
+    version,
+    about = concat!(env!("RPE_BRAND_DISPLAY_NAME"), " engine CLI")
+)]
 struct Cli {
     /// Path to the catalog database.
     #[arg(long, global = true, default_value = "catalog.rpedb")]
@@ -601,9 +605,10 @@ fn restore_refusal(path: &Path, blocker: rpe_catalog::RestoreBlocker) -> anyhow:
             anyhow!("catalog {path} currently opens clean; use --force to restore over it")
         }
         Newer { found, supported } => anyhow!(
-            "catalog {path} is from a newer version of Spiteroom (format {found}; this \
+            "catalog {path} is from a newer version of {} (format {found}; this \
              build reads up to {supported}). Open it with that version, or use --force to \
-             replace it with a backup"
+             replace it with a backup",
+            rpe_core::brand::DISPLAY_NAME
         ),
         Unavailable(error) => anyhow!(
             "couldn't open catalog {path}: {error}. It may not be damaged: close other \

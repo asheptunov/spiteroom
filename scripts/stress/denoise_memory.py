@@ -22,6 +22,11 @@ from types import SimpleNamespace
 import probes
 import run
 
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+import brand
+
+APP_DIR = brand.get(brand.load(), "storage.app_dir")
+
 SETTLE_SECONDS = 300
 COLUMNS = ["private_mib", "working_set_mib", "gpu_dedicated_mib", "gpu_shared_mib"]
 # (phase, instruction). A step without an instruction runs for SETTLE_SECONDS.
@@ -71,13 +76,13 @@ def main():
         sys.exit("not measured: screen locked")
 
     root = args.catalog.resolve()
-    database = root / "local" / "Spiteroom" / "catalog.rpedb"
+    database = root / "local" / APP_DIR / "catalog.rpedb"
     if not database.is_file():
         sys.exit(f"no stress catalog at {database}")
     env = run.environment(root, SimpleNamespace(mode="", gpu="default"))
     for name in ("RPE_STRESS_SCRIPT", "RPE_STRESS_ROOT"):
         del env[name]
-    models = root / "local" / "Spiteroom" / "models"
+    models = root / "local" / APP_DIR / "models"
     shutil.copytree(args.models, models, dirs_exist_ok=True)
     out = root / "results" / f"denoise-{int(time.time())}"
     out.mkdir(parents=True)

@@ -20,6 +20,12 @@ import sys
 import time
 from pathlib import Path
 
+import brand
+
+_BRAND = brand.env_values(brand.load())
+DEFAULT_VOLNAME = _BRAND["BRAND_DMG_VOLUME_NAME"]
+DEFAULT_APP_NAME = _BRAND["BRAND_BUNDLE_NAME"]
+
 # Window and icon geometry in points (must stay in sync with assets/brand/generate.py).
 WINDOW_X = 200
 WINDOW_Y = 120
@@ -245,7 +251,7 @@ def build_dmg_records(
     volname: str,
     mount_point: Path,
     background_rel: str,
-    app_name: str = "Spiteroom.app",
+    app_name: str = DEFAULT_APP_NAME,
     applications_name: str = "Applications",
 ) -> list[tuple[str, bytes, bytes, bytes]]:
     """Build the full set of `.DS_Store` records for the mounted DMG."""
@@ -341,7 +347,8 @@ def apply_custom_volume_icon(mount_point: Path) -> None:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--mount", required=True, type=Path, help="Mounted read-write DMG root directory")
-    parser.add_argument("--volname", default="Spiteroom", help="DMG volume name")
+    parser.add_argument("--volname", default=DEFAULT_VOLNAME, help="DMG volume name")
+    parser.add_argument("--app-name", default=DEFAULT_APP_NAME, help="App bundle name inside the DMG")
     parser.add_argument(
         "--background",
         default=".background/background.tiff",
@@ -358,6 +365,7 @@ def main(argv: list[str] | None = None) -> int:
         volname=args.volname,
         mount_point=args.mount,
         background_rel=args.background,
+        app_name=args.app_name,
     )
     ds_store_bytes = build_ds_store(records)
     (args.mount / ".DS_Store").write_bytes(ds_store_bytes)

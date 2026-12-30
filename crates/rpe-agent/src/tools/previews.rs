@@ -28,9 +28,13 @@ const TINY: usize = 256;
 /// Most pictures in one page of those.
 const PAGE: usize = 40;
 const QUALITY: u8 = 80;
-const NOT_ALLOWED: &str = "The user hasn't turned on photo previews. Carry on without seeing the photo if you can, \
+const NOT_ALLOWED: &str = concat!(
+    "The user hasn't turned on photo previews. Carry on without seeing the photo if you can, \
     and don't get the picture another way. If you need it, say so in one sentence: they can turn on \
-    \"Let your AI agent see photo previews\" in Spiteroom, in Settings under AI agents.";
+    \"Let your AI agent see photo previews\" in ",
+    env!("RPE_BRAND_DISPLAY_NAME"),
+    ", in Settings under AI agents."
+);
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -231,7 +235,11 @@ pub(super) fn view_grid(agent: &mut Agent, args: Grid) -> Result<Value> {
         return Err(anyhow!(NOT_ALLOWED));
     }
     let showing = agent.ask_app(&rpe_catalog::app_link::Request::State)?;
-    let screen = showing.screen.context("Update Spiteroom to see the grid")?;
+    let screen = showing.screen.context(concat!(
+        "Update ",
+        env!("RPE_BRAND_DISPLAY_NAME"),
+        " to see the grid"
+    ))?;
     if !screen.new_ui || screen.view != "grid" || screen.dialog.is_some() {
         return Err(anyhow!(
             "The New UI grid must be visible. Use show_in_app with look to see what is open"

@@ -260,7 +260,11 @@ pub(crate) fn setting(app: &mut RpeApp, ui: &mut Ui) {
 }
 
 const SCOPE: &str = "Use V2 for new photos and photos without edits in this catalog. Upgrade edited photos one at a time in Develop.";
-const CLOSE_OLDER: &str = "Close older versions of Spiteroom first.";
+const CLOSE_OLDER: &str = concat!(
+    "Close older versions of ",
+    env!("RPE_BRAND_DISPLAY_NAME"),
+    " first."
+);
 const UPGRADE: &str = "Upgrade to V2…";
 const UPGRADE_NOW: &str = "Upgrade to V2";
 const CATALOG: &str = "Upgrade catalog";
@@ -277,7 +281,10 @@ fn explanation(ui: &mut Ui, prompt: &Prompt) {
     if prompt.first_save {
         ui.add_space(8.);
         ui.strong(CLOSE_OLDER);
-        ui.label("Spiteroom will back up and update this catalog. Older versions won’t be able to open it, even if you go back to V1.");
+        ui.label(concat!(
+            env!("RPE_BRAND_DISPLAY_NAME"),
+            " will back up and update this catalog. Older versions won’t be able to open it, even if you go back to V1."
+        ));
     }
     if let Some(error) = &prompt.error {
         ui.add_space(8.);

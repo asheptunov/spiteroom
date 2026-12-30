@@ -9,7 +9,7 @@
 use crate::AiError;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-const NAME: &str = "Local\\Spiteroom.AiDenoise";
+const NAME: &str = env!("RPE_BRAND_WINDOWS_DENOISE_MUTEX");
 
 /// Waits until no other model is loaded. The turn ends when the result is dropped.
 /// `None` means turns are unavailable here; denoising then continues without one.
@@ -141,7 +141,11 @@ mod tests {
     use std::{sync::mpsc, thread, time::Duration};
 
     fn name(test: &str) -> String {
-        format!("Local\\Spiteroom.Test.{}.{test}", std::process::id())
+        format!(
+            "{}.{}.{test}",
+            env!("RPE_BRAND_WINDOWS_DENOISE_TEST_MUTEX_PREFIX"),
+            std::process::id()
+        )
     }
 
     #[test]

@@ -47,11 +47,16 @@ fn finish(app: &mut RpeApp, ui: &mut Ui, result: rpe_catalog::Result<String>) {
 
 pub(crate) fn photos(app: &mut RpeApp, ui: &mut Ui, targets: &[AssetId]) {
     let group = if rpe_catalog::organization::needs_upgrade(&app.session.catalog).unwrap_or(true) {
-        ui.menu_button("Group into shoots by capture time",|ui|{
+        ui.menu_button("Group into shoots by capture time", |ui| {
             ui.set_max_width(260.);
-            ui.label("Spiteroom will back up and upgrade this catalog. Earlier versions can only open the backup.");
+            ui.label(concat!(
+                env!("RPE_BRAND_DISPLAY_NAME"),
+                " will back up and upgrade this catalog. Earlier versions can only open the backup."
+            ));
             ui.button("Upgrade and group photos").clicked()
-        }).inner.unwrap_or_default()
+        })
+        .inner
+        .unwrap_or_default()
     } else {
         ui.button("Group into shoots by capture time")
             .on_hover_text("Start a new shoot after a gap longer than two hours.")

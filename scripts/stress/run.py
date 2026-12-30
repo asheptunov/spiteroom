@@ -23,6 +23,11 @@ import time
 import analyze
 import probes
 
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+import brand
+
+APP_DIR = brand.get(brand.load(), "storage.app_dir")
+
 # Seconds without a new row from the app before the run counts as hung.
 HANG_SECONDS = 90
 SYSTEM_COLUMNS = [
@@ -45,7 +50,7 @@ SYSTEM_COLUMNS = [
 def environment(root, args):
     env = dict(os.environ)
     local, roaming, home = root / "local", root / "roaming", root / "home"
-    config = roaming / "Spiteroom"
+    config = roaming / APP_DIR
     for folder in (local, roaming, home, config):
         folder.mkdir(parents=True, exist_ok=True)
     # No update check, so a run never touches the network.
@@ -111,7 +116,7 @@ def main():
     args = parser.parse_args()
 
     root = args.catalog.resolve()
-    database = root / "local" / "Spiteroom" / "catalog.rpedb"
+    database = root / "local" / APP_DIR / "catalog.rpedb"
     if not database.is_file():
         sys.exit(f"no stress catalog at {database}")
     if args.ui == "classic" and args.gpu != "default":

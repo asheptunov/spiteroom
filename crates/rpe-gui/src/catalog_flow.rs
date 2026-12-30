@@ -135,7 +135,8 @@ pub(crate) fn remounted_view(json: &str, old: &Path, new: &Path) -> Option<Strin
             }
         };
         if let Ok(rest) = normalize(path).strip_prefix(normalize(old)) {
-            if (rest.as_os_str().is_empty() || rest.starts_with("Spiteroom"))
+            if (rest.as_os_str().is_empty()
+                || rest.starts_with(rpe_core::brand::MANAGED_LIBRARY_DIR))
                 && rest
                     .components()
                     .all(|c| matches!(c, std::path::Component::Normal(_)))

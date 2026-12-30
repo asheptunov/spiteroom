@@ -83,7 +83,8 @@ impl Agent {
         let catalog = self.catalog.path().context("the catalog has no file")?;
         app_link::ask(catalog, request, WAIT)?.ok_or_else(|| {
             anyhow!(
-                "Spiteroom didn't answer. It may be closed, minimized or showing another catalog"
+                "{} didn't answer. It may be closed, minimized or showing another catalog",
+                rpe_core::brand::DISPLAY_NAME
             )
         })
     }

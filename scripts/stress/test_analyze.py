@@ -135,7 +135,7 @@ class Judge(unittest.TestCase):
 
     def test_a_locked_session_at_the_start_launches_nothing(self):
         with tempfile.TemporaryDirectory() as folder:
-            database = Path(folder, "local", "Spiteroom", "catalog.rpedb")
+            database = Path(folder, "local", driver.APP_DIR, "catalog.rpedb")
             database.parent.mkdir(parents=True)
             database.touch()
             out = Path(folder, "out")

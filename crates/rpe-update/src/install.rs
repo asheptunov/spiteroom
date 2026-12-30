@@ -142,11 +142,11 @@ impl InstallCommand {
         match platform {
             Platform::MacOs => {
                 let bundle = macos_swap::running_bundle_path().ok_or_else(|| {
-                    UpdateError::Unsupported(
-                        "one-click update needs an installed Spiteroom.app; this build \
-                         isn't running from a bundle"
-                            .to_string(),
-                    )
+                    UpdateError::Unsupported(format!(
+                        "one-click update needs an installed {}; this build \
+                         isn't running from a bundle",
+                        macos_swap::BUNDLE_NAME
+                    ))
                 })?;
                 Self::macos_swap(artifact, &bundle, std::process::id())
             }

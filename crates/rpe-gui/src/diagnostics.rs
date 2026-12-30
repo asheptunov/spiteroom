@@ -16,9 +16,9 @@ pub(crate) mod feedback;
 
 /// The filename offered in the save dialog. Must end with [`BUNDLE_SUFFIX`],
 /// or [`bundle_path`] appends a second copy of it.
-pub(crate) const DEFAULT_BUNDLE_NAME: &str = "support.spiteroom-diagnostics.zip";
+pub(crate) const DEFAULT_BUNDLE_NAME: &str = rpe_core::brand::DIAGNOSTICS_DEFAULT_NAME;
 /// Matched when reopening a bundle, so it must stay stable.
-const BUNDLE_SUFFIX: &str = ".spiteroom-diagnostics.zip";
+const BUNDLE_SUFFIX: &str = rpe_core::brand::DIAGNOSTICS_SUFFIX;
 
 #[derive(Clone, Debug)]
 pub(crate) struct DiagnosticsDialog {

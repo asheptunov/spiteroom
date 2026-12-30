@@ -101,14 +101,18 @@ pub(super) fn show(flow: &mut FeedbackFlow, ctx: &Context) {
                     }
                     Phase::Saved(_) if flow.images.text_arrived => {
                         ui.label("Your report was sent. Some images haven't been sent yet.");
-                        ui.label("Spiteroom will keep trying for up to an hour.");
+                        ui.label(concat!(
+                            env!("RPE_BRAND_DISPLAY_NAME"),
+                            " will keep trying for up to an hour."
+                        ));
                     }
                     Phase::Saved(_) => {
                         ui.label("Saved on this computer. Not sent yet.");
-                        ui.label(
-                            "Spiteroom will try again while it's open and each time it starts, \
-                             for up to 30 days.",
-                        );
+                        ui.label(concat!(
+                            env!("RPE_BRAND_DISPLAY_NAME"),
+                            " will try again while it's open and each time it starts, \
+                             for up to 30 days."
+                        ));
                     }
                     Phase::Sent(receipt) => {
                         sent(ui, flow.draft.kind, flow.draft.contact, receipt.as_deref());
@@ -222,9 +226,13 @@ fn form(flow: &mut FeedbackFlow, ui: &mut Ui) {
     }
     if kind == Kind::Problem && flow.log.is_some() {
         v2::toggle(ui, &mut flow.draft.with_log, "Include the recent app log").on_hover_text(
-            "The log lists what Spiteroom did, any errors and your graphics hardware. \
+            concat!(
+                "The log lists what ",
+                env!("RPE_BRAND_DISPLAY_NAME"),
+                " did, any errors and your graphics hardware. \
              It helps find the cause. Photo names, folder names, email addresses and your \
-             user name are removed.",
+             user name are removed."
+            ),
         );
     }
     disclosure(flow, ui);
@@ -258,8 +266,9 @@ fn shared(flow: &FeedbackFlow, log: Option<&str>, ui: &mut Ui) {
         _ => " your images,",
     };
     ui.label(format!(
-        "Spiteroom's developer receives what you enter above,{images} the time, a random \
-         report number and these details:"
+        "{}'s developer receives what you enter above,{images} the time, a random \
+         report number and these details:",
+        crate::branding::APP_NAME
     ));
     egui::Grid::new("feedback details")
         .num_columns(2)

@@ -49,8 +49,9 @@ impl Notice {
 
     fn message(&self) -> String {
         if let Some(min) = self.minimum() {
+            let app = crate::branding::APP_NAME;
             return format!(
-                "This catalog requires Spiteroom {min} or later. You’re using {}. Update Spiteroom to open it.",
+                "This catalog requires {app} {min} or later. You’re using {}. Update {app} to open it.",
                 Version::current()
             );
         }
@@ -65,7 +66,8 @@ impl Notice {
             return format!("This catalog was saved with {build}. Open it with that build or a newer one. If you don’t have access, contact the catalog owner.");
         }
         format!(
-            "This catalog requires a newer version of Spiteroom. You’re using {}.",
+            "This catalog requires a newer version of {}. You’re using {}.",
+            crate::branding::APP_NAME,
             Version::current()
         )
     }
@@ -73,8 +75,15 @@ impl Notice {
     pub(crate) fn show(&mut self, ui: &mut Ui, startup: bool) -> bool {
         let base = self.feed_base_url.clone();
         self.content(ui, startup, || match base {
-            Some(url) => rpe_update::GitHubReleaseFeed::new(url, "asheptunov", "spiteroom"),
-            None => rpe_update::GitHubReleaseFeed::from_env("asheptunov", "spiteroom"),
+            Some(url) => rpe_update::GitHubReleaseFeed::new(
+                url,
+                rpe_core::brand::GITHUB_OWNER,
+                rpe_core::brand::GITHUB_REPO,
+            ),
+            None => rpe_update::GitHubReleaseFeed::from_env(
+                rpe_core::brand::GITHUB_OWNER,
+                rpe_core::brand::GITHUB_REPO,
+            ),
         })
     }
 
@@ -112,9 +121,15 @@ impl Notice {
                     ));
                 } else {
                     if self.minimum().is_some() {
-                        ui.label(format!("Spiteroom {version} supports this catalog format."));
+                        ui.label(format!(
+                            "{} {version} supports this catalog format.",
+                            crate::branding::APP_NAME
+                        ));
                     } else {
-                        ui.label(format!("Spiteroom {version} is available. Check the release notes for compatibility."));
+                        ui.label(format!(
+                            "{} {version} is available. Check the release notes for compatibility.",
+                            crate::branding::APP_NAME
+                        ));
                     }
                     if ui.button("View release").clicked() {
                         self.error = platform::open_url(&release.html_url).err();

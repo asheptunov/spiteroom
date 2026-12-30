@@ -163,7 +163,10 @@ pub fn pick_catalog(create: bool) -> Option<PathBuf> {
         } else {
             "Open Catalog"
         })
-        .add_filter("Spiteroom catalog", &["rpedb"]);
+        .add_filter(
+            concat!(env!("RPE_BRAND_DISPLAY_NAME"), " catalog"),
+            &["rpedb"],
+        );
     if create {
         dialog
             .set_file_name("catalog.rpedb")
@@ -246,7 +249,10 @@ pub fn pick_diagnostics_bundle(default_name: &str) -> Option<PathBuf> {
     rfd::FileDialog::new()
         .set_title("Save diagnostic bundle")
         .set_file_name(default_name)
-        .add_filter("SpiteRoom diagnostic bundle", &["zip"])
+        .add_filter(
+            concat!(env!("RPE_BRAND_DISPLAY_NAME"), " diagnostic bundle"),
+            &["zip"],
+        )
         .save_file()
 }
 
@@ -258,7 +264,11 @@ pub fn pick_diagnostics_bundle(default_name: &str) -> Option<PathBuf> {
         "--confirm-overwrite",
         "--title=Save diagnostic bundle",
         &format!("--filename={default_name}"),
-        "--file-filter=SpiteRoom diagnostic bundle | *.zip",
+        concat!(
+            "--file-filter=",
+            env!("RPE_BRAND_DISPLAY_NAME"),
+            " diagnostic bundle | *.zip"
+        ),
     ])
 }
 
