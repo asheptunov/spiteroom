@@ -320,12 +320,23 @@ pub(super) fn count(count: usize) -> String {
     }
 }
 
+/// What to say in the sent window when some images did not arrive.
+pub(super) fn missing(sent: usize, total: usize) -> Option<String> {
+    match total.saturating_sub(sent) {
+        0 => None,
+        _ if total == 1 => Some("The image didn't arrive.".into()),
+        missing => Some(format!("{missing} of {total} images didn't arrive.")),
+    }
+}
+
 /// What to say about the images of a report that has gone.
 pub(super) fn arrival(sent: usize, total: usize) -> String {
-    match total.saturating_sub(sent) {
-        0 if total == 1 => "The image was received.".into(),
-        0 => format!("All {total} images were received."),
-        _ if total == 1 => "The image didn't arrive.".into(),
-        missing => format!("{missing} of {total} images didn't arrive."),
+    if let Some(problem) = missing(sent, total) {
+        return problem;
+    }
+    if total == 1 {
+        "The image was received.".into()
+    } else {
+        format!("All {total} images were received.")
     }
 }

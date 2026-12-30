@@ -295,7 +295,8 @@ fn a_report_and_all_its_images_are_sent() {
     choose(&mut h, vec![file(dir.path(), "a.png")]);
     press(&mut h, "Send");
     until(&mut h, "sent", delivered);
-    h.get_by_label("All 2 images were received.");
+    h.get_by_label("We received your report. Thank you.");
+    assert!(h.query_by_label("All 2 images were received.").is_none());
     h.get_by_label(RECEIPT_ID);
     assert_eq!(uploads(&server), 2);
     assert_eq!(saved(dir.path()), 0);
@@ -389,7 +390,9 @@ fn a_refused_report_gives_back_its_text_and_images() {
     assert_eq!(saved(dir.path()), 0, "not sent again by itself");
     press(&mut h, "Send");
     until(&mut h, "sent", delivered);
-    h.get_by_label("All 2 images were received.");
+    h.get_by_label("We received your report. Thank you.");
+    assert!(h.query_by_label("All 2 images were received.").is_none());
+    assert_eq!(uploads(&server), 2);
 }
 
 #[test]
@@ -495,7 +498,11 @@ fn images_work_with_the_keyboard_alone_in_both_interfaces() {
 
         tab_to(&mut h, "Send");
         app_harness::press(&mut h, Key::Enter);
-        app_until(&mut h, "The image was received.");
+        app_until(&mut h, "We received your report. Thank you.");
+        assert!(
+            h.query_by_label("The image was received.").is_none(),
+            "{why}"
+        );
         assert_eq!(uploads(&server), 1, "{why}");
     }
 }
@@ -725,7 +732,8 @@ fn dropped_images_are_attached_validated_and_sent() {
     fill(&mut h, "Dropped", "From file manager");
     press(&mut h, "Send");
     until(&mut h, "sent", delivered);
-    h.get_by_label("All 2 images were received.");
+    h.get_by_label("We received your report. Thank you.");
+    assert!(h.query_by_label("All 2 images were received.").is_none());
     assert_eq!(uploads(&server), 2);
     hover_files(&mut h, std::slice::from_ref(&c));
     assert!(!painted(&h).contains("Drop images to attach"));
@@ -795,7 +803,11 @@ fn dropping_images_in_send_feedback_works_in_both_interfaces_without_triggering_
         );
 
         app_harness::click(&mut h, "Send");
-        app_until(&mut h, "All 2 images were received.");
+        app_until(&mut h, "We received your report. Thank you.");
+        assert!(
+            h.query_by_label("All 2 images were received.").is_none(),
+            "{why}"
+        );
         assert_eq!(uploads(&server), 2, "{why}");
     }
 }

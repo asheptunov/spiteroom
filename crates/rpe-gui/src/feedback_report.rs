@@ -37,10 +37,24 @@ impl Kind {
         }
     }
 
+    pub(crate) fn title_hint(self) -> &'static str {
+        match self {
+            Kind::Problem => "Short summary of the problem",
+            Kind::Suggestion => "Short summary of the suggestion",
+        }
+    }
+
     pub(crate) fn hint(self) -> &'static str {
         match self {
             Kind::Problem => "What did you do, and what happened?",
             Kind::Suggestion => "What would you like to do?",
+        }
+    }
+
+    pub(crate) fn received(self) -> &'static str {
+        match self {
+            Kind::Problem => "We received your report. Thank you.",
+            Kind::Suggestion => "We received your feedback. Thank you.",
         }
     }
 }

@@ -184,6 +184,7 @@ impl FeedbackFlow {
             Ok(id) => {
                 self.phase = Phase::Sending(id);
                 self.notice = None;
+                self.delivered = None;
                 if let Some(worker) = &self.worker {
                     worker.wake();
                 }
@@ -246,6 +247,8 @@ impl FeedbackFlow {
             Event::Delivered(id, receipt, pictures) => {
                 self.waiting.remove(&id);
                 let arrived = pictures.map(|(sent, total)| images_window::arrival(sent, total));
+                let missing =
+                    pictures.and_then(|(sent, total)| images_window::missing(sent, total));
                 let mut news = match &receipt {
                     Some(receipt) => format!("Feedback sent. Receipt ID: {receipt}"),
                     None => "Feedback sent.".into(),
@@ -258,7 +261,7 @@ impl FeedbackFlow {
                     self.phase = Phase::Sent(receipt);
                     self.notice = None;
                     self.drop_images();
-                    self.images.news = arrived;
+                    self.images.news = missing;
                 } else {
                     self.delivered = Some(news.clone());
                 }
