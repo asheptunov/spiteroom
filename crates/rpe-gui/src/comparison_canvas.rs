@@ -2,6 +2,13 @@
 use super::*;
 use egui::{vec2, Color32, Pos2, Sense};
 
+#[derive(Copy, Clone, PartialEq)]
+pub(super) enum Interaction {
+    Gallery,
+    Editor,
+    ReadOnly,
+}
+
 pub(super) struct View {
     pub(super) clicked: Option<usize>,
     pub(super) edited: Option<(Rect, Rect)>,
@@ -38,8 +45,10 @@ pub(super) fn show(
     compare: &mut BeforeAfter,
     zoom: &mut zoom::PreviewZoom,
     keymap: &Keymap,
-    open: bool,
+    interaction: Interaction,
+    reverse: bool,
 ) -> View {
+    let open = interaction == Interaction::Gallery;
     let area = ui.available_rect_before_wrap();
     ui.allocate_rect(area, Sense::hover());
     let rooms = rooms(area, compare.shell);
@@ -55,6 +64,7 @@ pub(super) fn show(
         clicked: None,
         edited: None,
     };
+    let mut focus = None;
     let mut divider = false;
     if !popup && compare.shell == Wipe && active.is_positive() {
         let x = active.left() + active.width() * compare.wipe;
@@ -105,12 +115,7 @@ pub(super) fn show(
             });
         }
         if response.has_focus() {
-            ui.painter().rect_stroke(
-                target,
-                4,
-                ui.visuals().selection.stroke,
-                egui::StrokeKind::Inside,
-            );
+            focus = Some(target);
         }
         if response.contains_pointer() {
             let anchor = ui
@@ -121,7 +126,12 @@ pub(super) fn show(
             if factor != 1. {
                 zoom.zoom_by(factor, anchor);
             }
-            zoom.pan(scroll_gesture::read(ui.ctx(), keymap).pan / rect.size() * rects[1].size());
+            let delta = scroll_gesture::read(ui.ctx(), keymap).pan;
+            if delta != Vec2::ZERO {
+                let pan = if reverse { -delta } else { delta };
+                zoom.pan(pan / rect.size() * rects[1].size());
+                ui.ctx().request_repaint();
+            }
         }
         if response.dragged() {
             zoom.pan(response.drag_delta() / rect.size() * rects[1].size());
@@ -133,7 +143,10 @@ pub(super) fn show(
             } else if open {
                 view.clicked = Some(i);
             } else {
-                zoom.toggle(Some(rects[1].center()));
+                let anchor = response
+                    .interact_pointer_pos()
+                    .map(|p| rects[1].min + (p - rect.min) / rect.size() * rects[1].size());
+                zoom.toggle(anchor);
             }
         }
         if !divider {
@@ -147,7 +160,7 @@ pub(super) fn show(
     let rects = zoom::linked(zoom, rooms, sizes, ppp);
     let active = rects[1].intersect(rooms[1]);
     let shown = clips(rooms, *compare, active);
-    if !open {
+    if interaction == Interaction::Editor {
         ui.ctx()
             .data_mut(|d| d.insert_temp(Id::new("gallery current photo"), rects[1]));
         if compare.shell == Split {
@@ -180,6 +193,14 @@ pub(super) fn show(
             9.,
             Color32::from_black_alpha(170),
             (2., Color32::WHITE),
+        );
+    }
+    if let Some(target) = focus {
+        ui.painter().rect_stroke(
+            target,
+            4,
+            ui.visuals().selection.stroke,
+            egui::StrokeKind::Inside,
         );
     }
     view

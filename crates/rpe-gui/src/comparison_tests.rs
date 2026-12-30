@@ -109,6 +109,7 @@ fn clipping_target_follows_only_the_edited_pixels_even_if_reference_fails() {
                 &mut compare,
                 &mut zoom,
                 &app.settings_flow.keymap,
+                canvas::Interaction::Editor,
                 false,
             );
             if before {
@@ -140,7 +141,7 @@ fn gallery(mixed: bool) -> Harness<'static, RpeApp> {
     let mut h = Harness::new_ui_state(
         move |ui, app: &mut RpeApp| {
             let ctx = ui.ctx();
-            v2::enable(ctx, true);
+
             let sides = [
                 side(ctx, "Portrait", [4, 6]),
                 side(ctx, "Second", if mixed { [6, 4] } else { [4, 6] }),
@@ -149,6 +150,7 @@ fn gallery(mixed: bool) -> Harness<'static, RpeApp> {
         },
         app,
     );
+    v2::enable(&h.ctx, true);
     h.set_size(vec2(850., 600.));
     h.run();
     h

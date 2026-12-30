@@ -113,7 +113,20 @@ pub(crate) fn pair(
             }
         }
     }
-    let view = canvas::show(ui, &sides, &mut compare, &mut zoom, keymap, true);
+    let interaction = if aligned {
+        canvas::Interaction::ReadOnly
+    } else {
+        canvas::Interaction::Gallery
+    };
+    let view = canvas::show(
+        ui,
+        &sides,
+        &mut compare,
+        &mut zoom,
+        keymap,
+        interaction,
+        app.settings_flow.settings.scroll_reverse.moving,
+    );
     ctx.data_mut(|d| {
         d.insert_temp(id, compare);
         d.insert_temp(id.with("zoom"), zoom);

@@ -237,6 +237,9 @@ fn actions_compare_preserves_selection_on_back() {
     assert_eq!(h.state().review.pair, Some([ids[0], ids[2]]));
     back(h.state_mut(), &egui::Context::default());
     assert!(!comparing(h.state()));
+    h.state_mut().review.pair = Some([ids[0], ids[2]]);
+    assert!(escape(h.state_mut()));
+    assert!(!comparing(h.state()));
     assert_eq!(h.state().session.selection(), &[ids[0], ids[2]]);
 }
 
@@ -343,7 +346,7 @@ fn gallery_sweeps_select_and_remove_inclusive_ranges() {
     assert_eq!(h.state().session.selection(), &ids[..4]);
     drag_pointer(&mut h, pos2(540., 85.), pos2(303., 85.));
     assert_eq!(h.state().session.selection(), &[ids[0], ids[3]]);
-    deselect(h.state_mut());
+    sweep::deselect(h.state_mut());
     assert_eq!(h.state().session.active_id(), None);
 }
 

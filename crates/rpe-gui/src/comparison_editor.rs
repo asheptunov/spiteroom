@@ -96,7 +96,8 @@ pub(crate) fn editor(
         &mut compare,
         app.preview_state.zoom_mut(),
         &app.settings_flow.keymap,
-        false,
+        canvas::Interaction::Editor,
+        app.settings_flow.settings.scroll_reverse.moving,
     );
     *app.preview_state.before_after_mut() = compare;
     if let Some((rect, clip)) = view.edited {
