@@ -141,7 +141,9 @@ pub(super) fn overviews(app: &mut RpeApp, ui: &mut Ui, groups: &[Collection]) {
     sweep::scroll(ui)
         .id_salt("v2-imports")
         .show_viewport(ui, |ui, viewport| {
-            ui.set_min_height(pad * 2. + stride * rows as f32);
+            let height = pad * 2. + stride * rows as f32;
+            ui.set_min_height(height);
+            crate::agent_requests::commands::scrolled(ui, viewport, height);
             if reveal && app.review.cards.picks.cursor().is_some() {
                 let row = app.review.cards.index / cols;
                 let top = ui.max_rect().min + vec2(0., row as f32 * stride);

@@ -67,7 +67,7 @@ fi
 # Build once now so the very first launch is instant and to surface build errors
 # here rather than on double-click.
 echo "building rpe-gui (release) …"
-(cd "$repo_root" && cargo build -p rpe-gui --release)
+(cd "$repo_root" && cargo build -p rpe-gui -p rpe-agent --release)
 bin="$repo_root/target/release/rpe-gui"
 if [[ ! -x "$bin" ]]; then
 	echo "expected binary not found after build: $bin" >&2
@@ -131,7 +131,7 @@ if [[ -d "\$CLONE/.git" ]] && cd "\$CLONE"; then
 	# yet); stamp the commit on success so the next launch can tell.
 	if [[ "\$built" != "\$head" || ! -x "\$BIN" ]]; then
 		notify "Updating — building latest…"
-		if cargo build -p rpe-gui --release >>"\$LOG" 2>&1; then
+		if cargo build -p rpe-gui -p rpe-agent --release >>"\$LOG" 2>&1; then
 			mkdir -p "\$STAMP_DIR"
 			echo "\$head" >"\$STAMP"
 			notify "Updated to \$(git rev-parse --short HEAD 2>/dev/null). Launching."

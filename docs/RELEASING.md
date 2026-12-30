@@ -64,7 +64,7 @@ user/machine after confirming the OSMF terms for your use.
 $version = "0.1.0"
 $wix = "C:\Program Files\WiX Toolset v7.0\bin\wix.exe"
 
-cargo build -p rpe-gui --release
+cargo build -p rpe-gui -p rpe-agent --release
 $targetDir = (cargo metadata --no-deps --format-version 1 | ConvertFrom-Json).target_directory
 $sourceExe = Join-Path $targetDir "release\rpe-gui.exe"
 python scripts/check_git_sha.py $sourceExe
@@ -163,7 +163,7 @@ filename, so checksum the file the script actually wrote.
 ```bash
 version="0.1.0"
 
-cargo build -p rpe-gui --release
+cargo build -p rpe-gui -p rpe-agent --release
 python3 scripts/check_git_sha.py target/release/rpe-gui
 bash scripts/make_macos_bundle.sh \
   --version "$version" \

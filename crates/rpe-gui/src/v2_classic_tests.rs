@@ -36,6 +36,7 @@ const SCREENS: &[&str] = &[
     "interface settings",
     "keybinding settings",
     "update settings",
+    "agent settings",
     "support settings",
     "reset keybindings",
     "catalog settings",
@@ -103,6 +104,7 @@ fn open(screen: &str, preview: bool) -> App {
         "interface settings" => settings(app, SettingsTab::Interface),
         "keybinding settings" => settings(app, SettingsTab::Keybindings),
         "update settings" => settings(app, SettingsTab::Updates),
+        "agent settings" => settings(app, SettingsTab::Agents),
         "support settings" => settings(app, SettingsTab::Support),
         "reset keybindings" => {
             settings(app, SettingsTab::Keybindings);

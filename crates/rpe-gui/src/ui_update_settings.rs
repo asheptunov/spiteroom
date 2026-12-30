@@ -96,19 +96,12 @@ impl RpeApp {
             }
         };
 
-        let mut messages = Vec::new();
-
-        let save_keymap = self.settings_flow.save_keymap(&keymap);
-
-        match save_keymap {
-            Ok(path) => {
-                self.settings_flow.keymap = keymap;
-                messages.push(format!("Saved keybindings to {}", path.display()));
-            }
-            Err(e) => {
+        if keymap.to_config() != self.settings_flow.keymap.to_config() {
+            if let Err(e) = self.settings_flow.save_keymap(&keymap) {
                 overlay!().error = Some(e);
                 return false;
             }
+            self.settings_flow.keymap = keymap;
         }
 
         let (auto_check_updates, clip_overlay_flash, scroll_reverse) = {
@@ -128,21 +121,15 @@ impl RpeApp {
             settings.clip_overlay_flash = clip_overlay_flash;
             settings.scroll_reverse = scroll_reverse;
             let previous = std::mem::replace(&mut self.settings_flow.settings, settings);
-            match self.persist_settings() {
-                Ok(path) => {
-                    messages.push(format!("Saved settings to {}", path.display()));
-                }
-                Err(e) => {
-                    self.settings_flow.settings = previous;
-                    overlay!().error = Some(e);
-                    return false;
-                }
+            if let Err(e) = self.persist_settings() {
+                self.settings_flow.settings = previous;
+                overlay!().error = Some(e);
+                return false;
             }
         }
 
-        let message = messages.join("; ");
-        self.status = message.clone();
-        overlay!().message = Some(message);
+        self.status = "Settings saved".into();
+        overlay!().message = Some("Saved".into());
         true
     }
     /// Writes the app's settings to its construction-time destination.

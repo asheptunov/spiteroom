@@ -187,7 +187,7 @@ impl Action {
         }
     }
 
-    fn default_context(self) -> InputContext {
+    pub(crate) fn default_context(self) -> InputContext {
         match self {
             Action::Undo
             | Action::Redo

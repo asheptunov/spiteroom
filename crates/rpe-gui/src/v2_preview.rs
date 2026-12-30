@@ -7,11 +7,13 @@ pub(crate) enum Feature {
     Shoots,
     ManagedFolders,
     MoveOriginals,
+    Agents,
 }
 const PREVIEWS: &[Feature] = &[
     Feature::Shoots,
     Feature::ManagedFolders,
     Feature::MoveOriginals,
+    Feature::Agents,
 ];
 
 impl Feature {
@@ -109,6 +111,13 @@ fn import_preview_badges_fit_both_themes_and_follow_the_feature_list() {
                         "Manage folders",
                         Feature::ManagedFolders,
                         "Organize new photos.",
+                    );
+                    toggle(
+                        ui,
+                        &mut true,
+                        "Let AI agents work here",
+                        Feature::Agents,
+                        "Ask an agent.",
                     );
                     super::setting_row(ui, "This import", "Choose a transfer.", |ui| {
                         let w = ui.available_width().min(204.);

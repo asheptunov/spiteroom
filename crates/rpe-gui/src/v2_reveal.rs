@@ -36,6 +36,51 @@ pub(super) fn take_focus(ctx: &Context, side: Side, lens: &egui::Response) {
     }
 }
 
+fn named(photo: bool, name: &str) -> Option<Side> {
+    Some(match (photo, name) {
+        (true, "photos") | (false, "browse") => Side::Left,
+        (true, "histogram") | (false, "filter") => Side::Top,
+        (true, "adjust") | (false, "properties") => Side::Right,
+        (true, "rate") | (false, "review") => Side::Bottom,
+        (true, "versions") => Side::Versions,
+        (true, "detail") => Side::Detail,
+        _ => return None,
+    })
+}
+
+/// Open a panel and keep it open, or close it, for an agent.
+pub(crate) fn panel(ctx: &Context, photo: bool, name: &str, open: bool) -> Result<(), String> {
+    if !crate::v2::enabled(ctx) {
+        return Err("Classic UI has no panels to open or close".into());
+    }
+    let side = named(photo, name).ok_or_else(|| {
+        let place = if photo {
+            "with a photo open"
+        } else {
+            "in the grid"
+        };
+        format!("There is no {name} panel {place}")
+    })?;
+    let mut s = state(ctx);
+    if open {
+        for peer in arc::panels().filter(|p| p.direction() == side.direction()) {
+            s.pinned[peer as usize] = false;
+        }
+        s.pinned[side as usize] = true;
+        s.active = None;
+    } else {
+        s.dismiss(side);
+    }
+    store(ctx, s);
+    ctx.request_repaint();
+    Ok(())
+}
+
+#[cfg(test)]
+pub(crate) fn panel_open(ctx: &Context, photo: bool, name: &str) -> bool {
+    named(photo, name).is_some_and(|side| state(ctx).open(side))
+}
+
 impl Reveal {
     pub(super) fn dismiss(&mut self, side: Side) {
         if let Some(pin) = self.pinned.get_mut(side as usize) {

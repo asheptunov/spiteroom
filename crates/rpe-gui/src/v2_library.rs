@@ -42,7 +42,7 @@ mod filmstrip;
 mod tiles;
 #[cfg(test)]
 pub(crate) use filmstrip::filmstrip as filmstrip_for_test;
-pub(crate) use review::{apply_mark, step, Review};
+pub(crate) use review::{apply_mark, open, start as start_review, step, Review};
 pub(crate) use select::{comparing, selected, source};
 
 const LABELS: [(ColorLabel, &str); 6] = [

@@ -1,0 +1,101 @@
+//! Carry out what an agent asked the open app to show.
+
+use super::*;
+use rpe_catalog::app_link::{Request, Showing};
+
+#[path = "agent_commands.rs"]
+pub(crate) mod commands;
+
+pub(crate) fn carry_out(app: &mut RpeApp, ctx: &egui::Context, request: Request) -> Showing {
+    // Anything else may move the grid, which shows only in the next frame.
+    let looking = request == Request::State;
+    let problem = act(app, ctx, request).err();
+    ctx.request_repaint();
+    let develop = app.session.module() == Module::Develop;
+    Showing {
+        open: app.session.active_id().filter(|_| develop),
+        selected: app.session.selection().to_vec(),
+        on_screen: if looking && !develop {
+            commands::on_screen(ctx)
+        } else {
+            Vec::new()
+        },
+        problem,
+    }
+}
+
+fn act(app: &mut RpeApp, ctx: &egui::Context, request: Request) -> Result<(), String> {
+    match request {
+        Request::State => {}
+        Request::Open(id) => {
+            if app.asset(id).is_none() {
+                return Err("The app doesn't have that photo".into());
+            }
+            v2_library::open(app, id);
+        }
+        Request::Next | Request::Previous => {
+            let before = app.session.active_id();
+            if app.session.module() != Module::Develop || before.is_none() {
+                return Err("No photo is open".into());
+            }
+            let next = request == Request::Next;
+            app.navigate(if next { 1 } else { -1 });
+            if app.session.active_id() == before {
+                let end = if next { "last" } else { "first" };
+                return Err(format!("That is the {end} photo"));
+            }
+        }
+        Request::Grid => to_grid(app),
+        Request::Select(ids) => {
+            let (found, hidden) = shown(app, &ids);
+            to_grid(app);
+            app.session.select_all(&found);
+            // Bring the first one into view.
+            app.session.set_cursor(found.first().copied());
+            app.review.grid.reveal = true;
+            return hidden;
+        }
+        Request::Review(ids) => {
+            let (found, hidden) = shown(app, &ids);
+            if found.is_empty() {
+                return hidden;
+            }
+            if v2::enabled(ctx) {
+                v2_library::start_review(app, found);
+            } else {
+                app.session.select_all(&found);
+                app.session.set_active(found[0]);
+                app.session.enter_module(Module::Develop);
+            }
+            return hidden;
+        }
+        Request::Scroll(screens) => return commands::scroll(app, ctx, screens),
+        Request::Panel { name, open } => {
+            let photo = app.session.module() == Module::Develop;
+            return v2_glass::panel(ctx, photo, &name, open);
+        }
+        Request::Command(name) => return commands::run(app, ctx, &name),
+    }
+    Ok(())
+}
+
+fn to_grid(app: &mut RpeApp) {
+    app.set_develop_tool_mode(DevelopToolMode::Edit);
+    app.preview_state.filmstrip_mut().set_fullscreen(false);
+    app.session.enter_module(Module::Library);
+}
+
+/// The asked-for photos in the order on screen, without any a filter hides.
+fn shown(app: &RpeApp, ids: &[AssetId]) -> (Vec<AssetId>, Result<(), String>) {
+    let wanted: std::collections::HashSet<_> = ids.iter().copied().collect();
+    let mut found = app.selection_order();
+    found.retain(|id| wanted.contains(id));
+    let hidden = wanted.len() - found.len();
+    let result = match hidden {
+        0 => Ok(()),
+        n => Err(format!(
+            "{n} of those photos aren't in the current view. A filter may be hiding them"
+        )),
+    };
+    (found, result)
+}
