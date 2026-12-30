@@ -19,12 +19,16 @@ original photo files, and nothing here writes to those.
    - "What's in this catalog?"
    - "Cull the bursts from Saturday. Show me the plan first."
    - "Open the next photo and make it a bit warmer."
+   - "What am I adjusting right now?"
+   - "Find the dog among the photos on my screen."
    - "Show me the histogram."
    - "Darken everything around the bird."
    - "Find the photo where the dog is lying flat."
    - "Rate this one five stars."
    - "Switch this photo to V2."
    - "Undo the last thing you did."
+
+An agent can read the current view, selection, open panels, editing tool and dialog without a screenshot. In New UI, it can also read the visible grid in order.
 
 Finding photos by how they look needs photo previews, which have their own switch
 on the same page.
@@ -114,9 +118,10 @@ whichever AI service runs the agent.
 **Previews are off until you turn them on.** In Spiteroom, open Settings > AI agents
 and switch on "Let your AI agent see photo previews". `view_photos` can
 then send small JPEGs to the same AI service, at most 1024 pixels on the longer
-side and 6 at a time. With a `plan_id`, `view_photos` shows a proposed edit or
-alternative versions before you agree to apply them. It leaves your catalog and
-versions untouched. `browse_photos` sends up to 40 at a time at about 256 pixels. They show your edits and contain no camera data or
+side and 6 at a time. Supply a `plan_id` to see a proposed edit or alternative
+versions before applying them. `browse_photos` sends up to 40 photos at a time
+at about 256 pixels. With the same permission, `view_grid` sends up to 40 small
+previews of the visible grid in reading order. These pictures contain no camera data or
 location. The agent is told to look only when a request needs it. The choice
 applies to one catalog, takes effect at once, and a copied catalog starts with
 previews off. It limits these tools only: an agent that can also read your files

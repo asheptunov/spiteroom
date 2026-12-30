@@ -217,3 +217,44 @@ pub(super) fn browse_photos(agent: &mut Agent, args: Browse) -> Result<Value> {
     }
     Ok(out)
 }
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Grid {
+    #[serde(default)]
+    offset: usize,
+}
+
+pub(super) fn view_grid(agent: &mut Agent, args: Grid) -> Result<Value> {
+    let catalog = agent.catalog.path().context("the catalog has no file")?;
+    if !agent_sharing::read(catalog).previews {
+        return Err(anyhow!(NOT_ALLOWED));
+    }
+    let showing = agent.ask_app(&rpe_catalog::app_link::Request::State)?;
+    let screen = showing.screen.context("Update Spiteroom to see the grid")?;
+    if !screen.new_ui || screen.view != "grid" || screen.dialog.is_some() {
+        return Err(anyhow!(
+            "The New UI grid must be visible. Use show_in_app with look to see what is open"
+        ));
+    }
+    // The app supplies both membership and order. An empty grid must never
+    // turn into a whole-catalog selection.
+    let visible = showing.on_screen;
+    let page = visible
+        .iter()
+        .skip(args.offset)
+        .take(PAGE)
+        .map(|&id| agent.photo(id))
+        .collect::<Result<Vec<_>>>()?;
+    let mut out = show(&page, &agent.measurements, |_, a| glimpse(catalog, a));
+    if !agent_sharing::read(catalog).previews {
+        return Err(anyhow!(NOT_ALLOWED));
+    }
+    out["visible"] = json!(visible.len());
+    out["offset"] = json!(args.offset);
+    let next = args.offset + page.len();
+    if next < visible.len() {
+        out["next_offset"] = json!(next);
+    }
+    Ok(out)
+}

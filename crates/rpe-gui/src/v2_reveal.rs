@@ -36,16 +36,33 @@ pub(super) fn take_focus(ctx: &Context, side: Side, lens: &egui::Response) {
     }
 }
 
+const PANELS: &[(bool, &str, Side)] = &[
+    (true, "info", Side::Left),
+    (true, "histogram", Side::Top),
+    (true, "adjust", Side::Right),
+    (true, "photos", Side::Bottom),
+    (true, "versions", Side::Versions),
+    (true, "detail", Side::Detail),
+    (false, "browse", Side::Left),
+    (false, "filter", Side::Top),
+    (false, "properties", Side::Right),
+    (false, "review", Side::Bottom),
+];
+
 fn named(photo: bool, name: &str) -> Option<Side> {
-    Some(match (photo, name) {
-        (true, "info") | (false, "browse") => Side::Left,
-        (true, "histogram") | (false, "filter") => Side::Top,
-        (true, "adjust") | (false, "properties") => Side::Right,
-        (true, "photos") | (false, "review") => Side::Bottom,
-        (true, "versions") => Side::Versions,
-        (true, "detail") => Side::Detail,
-        _ => return None,
-    })
+    PANELS
+        .iter()
+        .find(|&&(p, n, _)| p == photo && n == name)
+        .map(|&(_, _, s)| s)
+}
+
+pub(crate) fn open_panels(ctx: &Context, photo: bool) -> Vec<String> {
+    let shown = state(ctx);
+    PANELS
+        .iter()
+        .filter(|&&(p, _, s)| p == photo && shown.open(s))
+        .map(|&(_, n, _)| n.to_owned())
+        .collect()
 }
 
 /// Open a panel and keep it open, or close it, for an agent.

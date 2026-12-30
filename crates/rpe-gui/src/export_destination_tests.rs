@@ -5,7 +5,7 @@ use crate::smoke_helpers::fake_asset_n;
 use egui_kittest::kittest::Queryable;
 
 fn fixture(dir: &Path, name: &str) -> (RpeApp, Vec<AssetId>) {
-    let catalog = Catalog::open(&dir.join(name)).unwrap();
+    let catalog = Catalog::open(dir.join(name)).unwrap();
     let mut ids = vec![];
     for (i, folder) in ["one", "two"].iter().enumerate() {
         let base = dir.join(folder);

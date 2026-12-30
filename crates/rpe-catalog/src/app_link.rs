@@ -62,11 +62,26 @@ pub struct ExportReport {
     pub errors: Vec<String>,
 }
 
+/// A description of the workspace without pixels or text from user inputs.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct Screen {
+    pub view: String,
+    pub new_ui: bool,
+    pub tool: Option<String>,
+    pub panels: Vec<String>,
+    pub dialog: Option<String>,
+    pub comparison: Option<String>,
+    pub comparing_photos: Option<[AssetId; 2]>,
+    pub reviewing: bool,
+}
+
 /// What the app shows after a request.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Showing {
     #[serde(default)]
     pub export: Option<ExportReport>,
+    #[serde(default)]
+    pub screen: Option<Screen>,
     /// The photo that fills the window. None in the grid.
     pub open: Option<AssetId>,
     pub selected: Vec<AssetId>,
@@ -177,16 +192,24 @@ mod tests {
         assert_eq!(none, None);
         assert!(take(&catalog).is_empty());
     }
-}
 
-#[test]
-fn export_request_keeps_the_photo_order_and_destination() {
-    let request = Request::Export {
-        ids: vec![4, 2],
-        folder: None,
-        subfolder: Some("Prints".into()),
-    };
-    let value = serde_json::to_value(&request).unwrap();
-    assert_eq!(value["export"]["ids"], serde_json::json!([4, 2]));
-    assert_eq!(serde_json::from_value::<Request>(value).unwrap(), request);
+    #[test]
+    fn older_app_answers_have_no_screen_description() {
+        let shown: Showing =
+            serde_json::from_str(r#"{"open":null,"selected":[2],"on_screen":[2,1]}"#).unwrap();
+        assert_eq!(shown.screen, None);
+        assert_eq!(shown.on_screen, [2, 1]);
+    }
+
+    #[test]
+    fn export_request_keeps_the_photo_order_and_destination() {
+        let request = Request::Export {
+            ids: vec![4, 2],
+            folder: None,
+            subfolder: Some("Prints".into()),
+        };
+        let value = serde_json::to_value(&request).unwrap();
+        assert_eq!(value["export"]["ids"], serde_json::json!([4, 2]));
+        assert_eq!(serde_json::from_value::<Request>(value).unwrap(), request);
+    }
 }

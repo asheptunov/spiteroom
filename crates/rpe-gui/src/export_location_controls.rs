@@ -104,7 +104,7 @@ pub(crate) fn permission(app: &mut RpeApp, ui: &mut egui::Ui, on: bool) {
         .inner;
     v2::note(
         ui,
-        &format!("{} · This catalog only", describe(&prefs.location)),
+        format!("{} · This catalog only", describe(&prefs.location)),
     );
     if changed {
         if let Err(e) = save(app, prefs) {
