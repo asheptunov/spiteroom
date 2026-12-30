@@ -301,14 +301,17 @@ fn storage(app: &mut RpeApp, ui: &mut egui::Ui, usage: crate::denoise_reuse::dis
         ui.label(format!("Unused · {}", size(usage.unused)));
         let previous = app.settings_flow.settings.denoise_unused_gib;
         let mut limit = previous;
-        egui::ComboBox::from_label("Unused storage limit")
+        let limits = egui::ComboBox::from_label("Unused storage limit")
             .selected_text(format!("{limit} GiB"))
             .show_ui(ui, |ui| {
                 for n in [0, 5, 10, 20, 50, 100] {
                     ui.selectable_value(&mut limit, n, format!("{n} GiB"));
                 }
             });
-        ui.weak("The oldest unused results are removed first across all catalogs.");
+        crate::v2::help(
+            limits.response,
+            "Remove the oldest unused results from all catalogs above this limit.",
+        );
         if previous != limit {
             app.settings_flow.settings.denoise_unused_gib = limit;
             if let Err(e) = app.persist_settings() {

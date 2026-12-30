@@ -70,7 +70,7 @@ impl RpeApp {
         let Some(id) =
             crate::v2_library::cursor::photo(self).filter(|id| self.asset(*id).is_some())
         else {
-            ui.weak("Select a photo to view and edit its tags.");
+            crate::v2::note(ui, "Select a photo to view and edit its tags.");
             return;
         };
         if !crate::v2::enabled(ui.ctx()) {

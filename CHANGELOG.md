@@ -29,6 +29,7 @@ SemVer with `vX.Y.Z` Git tags.
 - Develop: Lowering Highlights in V2 now darkens small bright subjects more against dark backgrounds.
 - Develop: In New UI, side panels open where their buttons were, your photo moves aside for them, and Library and Import thumbnails make room for panels you pin.
 - Library: Choose V2 image processing once per catalog for new photos and photos without edits, while edited photos keep their look until you switch them.
+- Library: Screens are less cluttered: repeated hints are removed or moved to tooltips, and remaining helper text is smaller and more subtle.
 - Performance: In Develop, V2 previews update more often as you drag sliders and show fine detail sooner when you release them.
 - Performance: See fine detail sooner when opening a RAW photo at Fit in Develop after switching it to V2.
 - Performance: Fine detail returns sooner as you pan at 100% in Develop or move back to a previous view.

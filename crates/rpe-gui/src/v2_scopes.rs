@@ -108,7 +108,7 @@ pub(crate) fn show(ui: &mut Ui, app: &mut RpeApp) {
         .for_each(|from| swap = Some((*from, i)));
     };
     if n == 0 {
-        ui.weak("Select a scope to display.");
+        crate::v2::note(ui, "Select a scope to display.");
     } else if views.across && n > 1 {
         ui.columns(n, |cols| {
             for (&i, col) in list.iter().zip(cols) {

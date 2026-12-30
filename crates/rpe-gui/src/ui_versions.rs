@@ -137,7 +137,6 @@ impl RpeApp {
         if ui.button("Create version").clicked() {
             self.create_version();
         }
-        ui.small(format!("{} version(s) total", rows.len()));
 
         if let Some(version_id) = select {
             self.select_version(version_id);
@@ -220,7 +219,7 @@ impl RpeApp {
         }
 
         if rows.is_empty() {
-            ui.small("No History is available for this Develop version.");
+            crate::v2::note(ui, "No edits yet");
         }
         if let Some(history_id) = self.develop.pending_restore {
             if ui.button("Retry restore").clicked() {
@@ -295,7 +294,7 @@ impl RpeApp {
         }
 
         if rows.is_empty() {
-            ui.small("No Snapshots are available for this Develop version.");
+            crate::v2::note(ui, "No snapshots yet");
         }
         if let Some((snapshot_id, name)) = begin_rename {
             self.develop.snapshot_rename.begin(snapshot_id, &name);
