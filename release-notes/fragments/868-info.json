@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "id": "868-info",
+  "section": "Added",
+  "area": "Develop",
+  "surface": "app",
+  "platforms": [
+    "all"
+  ],
+  "summary": "In New UI, see a photo’s camera, lens, exposure, date, and location in Info while editing, or in Properties in the Library."
+}

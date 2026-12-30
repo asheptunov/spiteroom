@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "id": "868-photos",
+  "section": "Changed",
+  "area": "Develop",
+  "surface": "app",
+  "platforms": [
+    "all"
+  ],
+  "summary": "In New UI, the Photos strip now runs along the bottom instead of the left side, and rating controls have moved to Info."
+}

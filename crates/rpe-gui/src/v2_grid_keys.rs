@@ -200,7 +200,8 @@ fn open(app: &mut RpeApp, id: AssetId) {
     app.session.enter_module(Module::Develop);
 }
 
-/// The Photos lens follows the gallery's rules in one column. Runs ahead of
+/// The Photos lens follows the gallery's rules in a single row, where Up and
+/// Down also move by one photo. Runs ahead of
 /// the keymap and takes the keys it uses. Selecting never changes the open
 /// photo. Left and Right alone always step it, and Space keeps its photo
 /// meaning until the keyboard is in the lens or Ctrl or Shift is held.

@@ -50,13 +50,13 @@ fn one_photos_rating_flag_and_label_undo_and_redo_in_both_workspaces() {
     }
 }
 
-/// The controls each editor shows: Classic UI's side panel, New UI's Rate lens.
+/// The controls each editor shows: Classic UI's side panel, New UI's Info lens.
 #[test]
 fn a_rating_control_in_the_editor_can_be_undone() {
     for preview in UIS {
         let (mut h, ids) = editor(preview);
         if preview {
-            click(&mut h, "Rate");
+            click(&mut h, "Info");
             click(&mut h, "Pick");
         } else {
             click(&mut h, "Pick");

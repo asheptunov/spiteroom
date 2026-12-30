@@ -213,7 +213,7 @@ pub(crate) fn workspace(app: &mut RpeApp, ui: &mut Ui) {
                 let labels = if !photo {
                     ["Browse", "Filter", "Properties", "Review & compare"]
                 } else {
-                    ["Photos", "Scopes", "Adjust", "Rate"]
+                    ["Info", "Scopes", "Adjust", "Photos"]
                 };
                 let actions = if photo {
                     v2_library::photo_actions(app)

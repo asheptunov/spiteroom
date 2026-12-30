@@ -34,12 +34,12 @@ A lens is a small glass control that expands into a working surface. Preserve th
 |---|---|---|---|---|
 | Library or collection grid | Browse Library, Collections, Imports and Folders | Undo, Filter, Redo | Properties, tags and Compare | Review, Import and Delete |
 | Collections overview | Same Browse menu | Filter the overview | Collection management | Review an eligible selection |
-| One image | Masks, Photos, Versions | Undo, Scopes, Redo | Crop & Geometry, Adjust, Detail | Previous, Rate, Next |
-| One image in a cull | Same strips within the queue | Same history and scopes | Same editing controls | Step through the queue, rate and auto-advance |
+| One image | Masks, Info with ratings, Versions | Undo, Scopes, Redo | Crop & Geometry, Adjust, Detail | Previous, Photos, Next |
+| One image in a cull | Same lenses, with rating and auto-advance in Info | Same history and scopes | Same editing controls | Step through the queue in Photos |
 | Masking | Select and order masks | Same history and scopes | Adjust and Detail target the selected mask. Clicking Crop leaves masking and starts a whole-image crop directly | Same navigation and ratings |
 | Two images | Navigate the pair | Comparison layout | Edit the selected image | Choose A or B |
 
-In the photo workspace, the left arc selects the editing target. The right arc changes it. Keep Photos and Adjust centered on opposite sides. Adjust groups Light and Color. The upper and lower arcs pair horizontal actions around Scopes and Rate. Hover previews a panel. Clicking a side lens keeps it open alongside the opposite strip where space permits. Switching between siblings replaces the previous panel on that side.
+In the photo workspace, the left arc selects the editing target. The right arc changes it. Keep Info and Adjust centered on opposite sides. Adjust groups Light and Color. The upper and lower arcs pair horizontal actions around Scopes and Photos. Photos is a strip across the bottom, so its previews can grow without covering the sides. It stays low: no title, one line under each photo, and its buttons at the right end. Info shows ratings, what the camera recorded and, for a photo with a location, a pin on a bundled map. The map never uses the network. Only **Open in OpenStreetMap** sends the location anywhere (#690). Hover previews a panel. Clicking a side lens keeps it open alongside the opposite strip where space permits. Switching between siblings replaces the previous panel on that side.
 
 By default, space centers 67 logical points apart and bend each outer lens four points toward the print. Grow the nearest lens by up to 23% with a soft falloff and slight attraction. Adjust button size, arc depth and magnetic growth in Interface settings. Measure from a fixed hit target so the control never chases the pointer. Reduced motion retains lighting and stationary controls.
 

@@ -232,7 +232,13 @@ pub(super) fn tile(
         None => cursor::open_mark(app, ui, rect, id),
     };
 
-    let image = Rect::from_min_max(rect.min + vec2(7., 7.), rect.max - vec2(7., 57.));
+    let strip = collection.is_none() && app.session.module() == Module::Develop;
+    let (pad, below) = if strip {
+        (4., filmstrip::NAME)
+    } else {
+        (7., 57.)
+    };
+    let image = Rect::from_min_max(rect.min + vec2(pad, pad), rect.max - vec2(pad, below));
     if let Some(tex) = tex {
         let fitted = Rect::from_center_size(
             image.center(),
@@ -265,8 +271,12 @@ pub(super) fn tile(
             },
         );
     }
-    captions(ui, rect, &title, &caption);
-    if collection.is_none() && label != ColorLabel::None {
+    if strip {
+        filmstrip::caption(ui, rect, &title, (rating, flag, label));
+    } else {
+        captions(ui, rect, &title, &caption);
+    }
+    if collection.is_none() && !strip && label != ColorLabel::None {
         let at = rect.right_bottom() - vec2(16., 18.);
         crate::thumb_names::label_dot(ui, &paint, at, label);
     }
@@ -316,49 +326,6 @@ pub(super) fn captions(ui: &egui::Ui, rect: Rect, title: &str, caption: &str) {
     }
 }
 
-pub(crate) fn filmstrip(app: &mut RpeApp, ui: &mut egui::Ui) {
-    sweep::begin(app, ui);
-    app.thumbs.pump(ui.ctx());
-    let ids = app.review.order(app);
-    app.review.grid.strip_pass = Some(ui.ctx().cumulative_pass_nr());
-    let mut scroll = sweep::scroll(ui)
-        .id_salt("v2-nearby")
-        .max_height(ui.available_height());
-    let h = (ui.available_width() * 0.43 + 54.).clamp(120., 320.);
-    let active = app.session.cursor().or(app.session.active_id());
-    let anchor = ui.id().with("strip-active");
-    app.review.grid.page = (ui.available_height() / h).floor().max(1.) as usize;
-    if app.review.sweep.is_none() && ui.data(|d| d.get_temp::<AssetId>(anchor)) != active {
-        if let Some((index, &id)) = ids.iter().enumerate().find(|(_, id)| Some(**id) == active) {
-            let center = (index as f32 + 0.5) * (h + ui.spacing().item_spacing.y);
-            scroll = scroll.vertical_scroll_offset((center - ui.available_height() * 0.5).max(0.));
-            ui.data_mut(|d| d.insert_temp(anchor, id));
-        }
-    }
-    scroll.show_rows(ui, h, ids.len(), |ui, range| {
-        for &id in &ids[range] {
-            let cell = vec2(ui.available_width().max(36.), h);
-            let key = egui::Id::new(("strip tile", id));
-            let response = tile(app, ui, id, cell, (key, None));
-            cursor::sync_focus(app, ui, &response, id);
-            if sweep::activate(
-                app,
-                ui,
-                &response,
-                sweep::Entry::Photo(id),
-                sweep::Items::Strip(&ids),
-            ) {
-                // A click leaves Space and the arrows to the photo.
-                response.surrender_focus();
-                crate::cull_toast::action(ui.ctx(), || "Switch photo".into());
-                cursor::clicked(app, ui, id, &ids, false);
-            }
-        }
-    });
-    // For the nearest survivor if a photo is removed while one is open.
-    app.review.grid.shown = vec![(String::new(), ids)];
-}
-
 pub(super) fn padding(ui: &egui::Ui) -> f32 {
     ui.data(|d| {
         d.get_temp(egui::Id::new("gallery padding"))
@@ -383,7 +350,7 @@ mod tests {
     fn v2_filmstrip_tracks_the_current_photo_without_queueing_the_whole_library() {
         let (mut app, ids) = app_with_photos(300);
         app.session.select_single(ids[232]);
-        let mut harness = thumb_gate_harness(app, Module::Develop, filmstrip);
+        let mut harness = thumb_gate_harness(app, Module::Develop, filmstrip::filmstrip);
         harness.step();
         let app = harness.state();
         assert!((1..=8).contains(&app.thumbs.requested_keys()));
