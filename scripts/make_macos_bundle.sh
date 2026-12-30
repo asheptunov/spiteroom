@@ -157,18 +157,47 @@ codesign --verify --strict --verbose=2 "$app"
 
 ln -sf /Applications "$stage/Applications"
 
-dmg="$out_dir/Spiteroom-$version-$arch_suffix.dmg"
-rm -f "$dmg"
+# Stage hidden Finder styling assets: a combined 1x/2x HiDPI background TIFF
+# and a custom volume icon. Both live in dot-prefixed paths so Finder hides
+# them while keeping the volume root clean (Spiteroom.app + Applications).
+dmg_bg_1x="$script_dir/../assets/brand/dmg-background.png"
+dmg_bg_2x="$script_dir/../assets/brand/dmg-background@2x.png"
+if [[ ! -f "$dmg_bg_1x" || ! -f "$dmg_bg_2x" ]]; then
+	echo "DMG background assets not found: $dmg_bg_1x / $dmg_bg_2x" >&2
+	exit 2
+fi
+mkdir -p "$stage/.background"
+tiffutil -cathidpicheck "$dmg_bg_1x" "$dmg_bg_2x" -out "$stage/.background/background.tiff" >/dev/null
+install -m 0644 "$icon" "$stage/.VolumeIcon.icns"
 
+dmg="$out_dir/Spiteroom-$version-$arch_suffix.dmg"
+rw_dmg="$out_dir/.Spiteroom-$version-$arch_suffix-rw.dmg"
+mount_dir="$(mktemp -d "${TMPDIR:-/tmp}/spiteroom-dmg-mount.XXXXXX")"
+mounted=0
+cleanup_dmg() {
+	if [[ "$mounted" -eq 1 ]]; then
+		hdiutil detach "$mount_dir" -quiet >/dev/null 2>&1 ||
+			hdiutil detach -force "$mount_dir" -quiet >/dev/null 2>&1 || true
+	fi
+	rm -rf "$mount_dir" "$rw_dmg"
+}
+trap cleanup_dmg EXIT HUP INT TERM
+
+rm -f "$dmg" "$rw_dmg"
+
+# Create a read-write HFS+ DMG first so we can write Finder layout metadata
+# (.DS_Store with real HFS+ CNIDs for the background alias) without invoking
+# Finder/AppleScript, then compress to UDZO.
 # hdiutil create intermittently reports "Resource busy" on GitHub runners; retry.
 attempt=1
 max_attempts=3
 until hdiutil create \
+	-fs HFS+ \
 	-volname Spiteroom \
 	-srcfolder "$stage" \
 	-ov \
-	-format UDZO \
-	"$dmg"; do
+	-format UDRW \
+	"$rw_dmg"; do
 	if [[ $attempt -ge $max_attempts ]]; then
 		echo "hdiutil create failed after $max_attempts attempts" >&2
 		exit 1
@@ -177,5 +206,20 @@ until hdiutil create \
 	attempt=$((attempt + 1))
 	sleep 5
 done
+
+hdiutil attach "$rw_dmg" -readwrite -noverify -noautoopen -nobrowse -mountpoint "$mount_dir" >/dev/null
+mounted=1
+
+python3 "$script_dir/style_macos_dmg.py" \
+	--mount "$mount_dir" \
+	--volname Spiteroom \
+	--background ".background/background.tiff"
+
+sync
+hdiutil detach "$mount_dir" >/dev/null
+mounted=0
+
+hdiutil convert "$rw_dmg" -format UDZO -imagekey zlib-level=9 -ov -o "$dmg" >/dev/null
+rm -f "$rw_dmg"
 
 echo "built $dmg"
