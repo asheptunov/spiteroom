@@ -58,48 +58,16 @@ pub(super) fn section(images: &mut Images, ui: &mut Ui) {
     ui.add_space(8.);
     ui.label(RichText::new("Images").strong());
     if let Some(limits) = images.limits {
-        let room = images.room() > 0;
-        ui.horizontal_wrapped(|ui| {
-            let shot = ui
-                .add_enabled(room, Button::new("Take screenshot"))
-                .on_hover_text(
-                    "Takes a picture of Spiteroom without this window or Settings. \
-                     The picture can show photos and names.",
-                );
-            keyboard(images, Target::TakeScreenshot, &shot);
-            if shot.clicked() {
-                images.request = Some(Request::Screenshot);
-            }
-            let files = ui
-                .add_enabled(room, Button::new("Choose images…"))
-                .on_hover_text("Add JPEG or PNG files.");
-            if files.gained_focus() {
-                files.scroll_to_me(None);
-            }
-            if files.clicked() {
-                images.request = Some(Request::Files);
-            }
-        });
-        if room {
-            crate::v2::note(ui, "Or drop JPEG or PNG files here.");
-        } else if !images.busy() {
-            // The button that had the keyboard is off: go to the newest image.
-            if let (Some((Target::TakeScreenshot, frames)), Some(last)) =
-                (images.focus, images.pictures.last())
-            {
-                images.focus = Some((Target::Picture(last.id), frames));
-            }
-            crate::v2::note(
-                ui,
-                format!("You can send up to {}.", count(limits.max_count)),
-            );
-        }
+        drop_box(images, limits.max_count, ui);
     }
     if images.busy() {
         ui.horizontal(|ui| {
             ui.spinner();
             ui.label("Adding…");
         });
+    }
+    if !images.pictures.is_empty() {
+        ui.add_space(4.);
     }
     previews(images, ui);
     if images
@@ -112,6 +80,93 @@ pub(super) fn section(images: &mut Images, ui: &mut Ui) {
     for error in &images.errors {
         ui.colored_label(ui.visuals().warn_fg_color, error);
     }
+}
+
+fn button_width(ui: &Ui, label: &str) -> f32 {
+    let galley = egui::WidgetText::from(label).into_galley(
+        ui,
+        Some(egui::TextWrapMode::Extend),
+        f32::INFINITY,
+        egui::TextStyle::Button,
+    );
+    galley.size().x + ui.spacing().button_padding.x * 2.
+}
+
+/// Dashed drop-zone box with centered action buttons and drag-and-drop hint.
+fn drop_box(images: &mut Images, max_count: usize, ui: &mut Ui) {
+    let room = images.room() > 0;
+    let rounding = v2::rounding(ui.ctx(), 12);
+    let fill = if v2::enabled(ui.ctx()) {
+        ui.visuals()
+            .widgets
+            .inactive
+            .weak_bg_fill
+            .gamma_multiply(0.55)
+    } else {
+        ui.visuals().faint_bg_color
+    };
+    let box_resp = egui::Frame::NONE
+        .fill(fill)
+        .corner_radius(rounding)
+        .inner_margin(egui::Margin::symmetric(12, 14))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.vertical_centered(|ui| {
+                let take_label = "Take screenshot";
+                let choose_label = "Choose images…";
+                let row_width = button_width(ui, take_label)
+                    + ui.spacing().item_spacing.x
+                    + button_width(ui, choose_label);
+                let available = ui.available_width();
+                let mut buttons = |ui: &mut Ui| {
+                    let shot = ui.add_enabled(room, Button::new(take_label)).on_hover_text(
+                        "Takes a picture of Spiteroom without this window or Settings. \
+                             The picture can show photos and names.",
+                    );
+                    keyboard(images, Target::TakeScreenshot, &shot);
+                    if shot.clicked() {
+                        images.request = Some(Request::Screenshot);
+                    }
+                    let files = ui
+                        .add_enabled(room, Button::new(choose_label))
+                        .on_hover_text("Add JPEG or PNG files.");
+                    if files.gained_focus() {
+                        files.scroll_to_me(None);
+                    }
+                    if files.clicked() {
+                        images.request = Some(Request::Files);
+                    }
+                };
+                if row_width <= available {
+                    ui.horizontal(|ui| {
+                        ui.add_space(((available - row_width) * 0.5).max(0.));
+                        buttons(ui);
+                    });
+                } else {
+                    buttons(ui);
+                }
+                if room {
+                    ui.add_space(4.);
+                    crate::v2::note(ui, "Or drop JPEG or PNG files here.");
+                } else if !images.busy() {
+                    // The button that had the keyboard is off: go to the newest image.
+                    if let (Some((Target::TakeScreenshot, frames)), Some(last)) =
+                        (images.focus, images.pictures.last())
+                    {
+                        images.focus = Some((Target::Picture(last.id), frames));
+                    }
+                    ui.add_space(4.);
+                    crate::v2::note(ui, format!("You can send up to {}.", count(max_count)));
+                }
+            });
+        });
+    let stroke = Stroke::new(1.25, ui.visuals().weak_text_color().gamma_multiply(0.55));
+    crate::file_drop::dashed_rect(
+        ui.painter(),
+        box_resp.response.rect.shrink(0.625),
+        f32::from(rounding.nw),
+        stroke,
+    );
 }
 
 fn previews(images: &mut Images, ui: &mut Ui) {
