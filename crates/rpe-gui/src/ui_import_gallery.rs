@@ -154,7 +154,7 @@ fn summary(ui: &mut Ui, ov: &ImportOverlay) -> usize {
     ));
     let dups = ov.rows.iter().filter(|(c, _)| c.already_imported).count();
     if dups > 0 {
-        ui.weak(format!("{dups} already in catalog"));
+        crate::v2::note(ui, format!("{dups} already in catalog"));
     }
     selected
 }
@@ -226,7 +226,7 @@ fn panel(
                 )
                 .clicked();
             if let Some(reason) = wait {
-                ui.small(reason);
+                crate::v2::note(ui, reason);
             }
         }
         _ => {}

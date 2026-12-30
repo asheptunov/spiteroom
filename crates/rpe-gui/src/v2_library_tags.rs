@@ -20,7 +20,7 @@ pub(super) fn show(app: &mut RpeApp, ui: &mut egui::Ui) {
     let mut apply = false;
     if let Some(rows) = &editor.cached {
         if rows.is_empty() {
-            ui.weak("No tags yet.");
+            crate::v2::note(ui, "No tags yet.");
         }
         for (name, count) in rows {
             ui.push_id(name, |ui| {

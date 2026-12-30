@@ -197,10 +197,10 @@ pub(super) fn folders(ui: &mut egui::Ui, ov: &ImportOverlay) {
         ));
     }
     if summary.pending > 0 {
-        ui.weak(format!("Reading dates for {} photos…", summary.pending));
+        crate::v2::note(ui, format!("Reading dates for {} photos…", summary.pending));
     }
     if summary.missing > 0 {
-        ui.weak(format!("Dates unavailable for {} files", summary.missing));
+        crate::v2::note(ui, format!("Dates unavailable for {} files", summary.missing));
     }
 }
 pub(super) fn warning(ui: &mut egui::Ui, ov: &ImportOverlay) -> bool {
@@ -209,18 +209,18 @@ pub(super) fn warning(ui: &mut egui::Ui, ov: &ImportOverlay) -> bool {
     }
     let summary = selected(ui, ov);
     if summary.pending > 0 {
-        ui.weak("Checking for RAW bursts…");
+        crate::v2::note(ui, "Checking for RAW bursts…");
         return false;
     }
     if summary.bursts > 0 || summary.missing > 0 {
         if summary.bursts > 0 {
-            ui.weak(format!(
+            crate::v2::note(ui, format!(
                 "RAW bursts to unpack into separate DNG files: {}",
                 summary.bursts
             ));
         }
         if summary.missing > 0 {
-            ui.weak(format!("Couldn’t check {} file(s) for RAW bursts. Any burst frames will be extracted as separate DNG files.", summary.missing));
+            crate::v2::note(ui, format!("Couldn’t check {} file(s) for RAW bursts. Any burst frames will be extracted as separate DNG files.", summary.missing));
         }
         if !ov.copy && !ov.organization.managed {
             ui.label("Separate DNGs need extra space. After the import, you can choose whether to delete the original bursts.");

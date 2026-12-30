@@ -46,7 +46,7 @@ pub(super) fn list(
     }
     let count = app.develop.working().masks.len();
     if count == 0 {
-        ui.weak("Use + to add a mask.");
+        crate::v2::note(ui, "Use + to add a mask.");
     }
     let mut hover = None;
     let key = ui.id().with((
