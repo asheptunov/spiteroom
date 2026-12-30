@@ -144,11 +144,76 @@ fn flat_dark_tiny_and_invalid_photos_are_safe() {
 }
 
 #[test]
-fn channels_brighter_than_the_haze_keep_their_value() {
+fn bright_haze_preserves_channels_above_it() {
     let scatter = fit(&cells(), 1.);
     for amount in [-100., -20., 20., 100.] {
         let white = scatter.apply([0.5, 0.1], [1.2, 0.9, 0.2], amount);
         assert_eq!(white[..2], [1.2, 0.9]);
         assert!((white[2] - 0.2) * amount < 0.);
     }
+}
+
+#[test]
+fn dim_sky_fades_even_a_bright_branch_when_adding_haze() {
+    let sky = [0.04, 0.08, 0.14];
+    let twig = [0.45, 0.29, 0.18];
+    let mut scene = vec![sky; SIZE.0 * SIZE.1];
+    for row in scene.chunks_exact_mut(SIZE.0) {
+        row[SIZE.0 / 2] = twig;
+    }
+    let scatter = fit(&scene, 1.);
+    let uv = [0.5; 2];
+    for amount in [0., 25., 100.] {
+        assert_eq!(scatter.apply(uv, twig, amount), twig);
+    }
+    let mut previous = twig;
+    for amount in [-25., -50., -100.] {
+        let faded = scatter.apply(uv, twig, amount);
+        for i in 0..3 {
+            assert!(faded[i] < previous[i] && faded[i] >= sky[i], "{faded:?}");
+        }
+        previous = faded;
+    }
+    assert!(previous[0] < previous[2], "{previous:?}");
+}
+
+#[test]
+fn softer_guidance_only_lifts_the_dark_side_when_adding_haze() {
+    let mut scene = vec![[0.04, 0.08, 0.14]; SIZE.0 * SIZE.1];
+    for row in scene.chunks_exact_mut(SIZE.0) {
+        row[..SIZE.0 / 2].fill([0.002; 3]);
+    }
+    let mut scatter = fit(&scene, 1.);
+    let sample = |s: &Scatter, amount| s.apply([0.49, 0.5], [0.002; 3], amount);
+    let added = sample(&scatter, -100.);
+    let cleared = sample(&scatter, 100.);
+    for cell in &mut scatter.map {
+        cell[2..].fill(0.);
+    }
+    assert_eq!(cleared, sample(&scatter, 100.));
+    assert!(added[2] > sample(&scatter, -100.)[2]);
+}
+
+#[test]
+fn a_glint_near_a_dark_edge_fades_monotonically() {
+    let (width, height) = (256, 128);
+    let mut scene = vec![[0.; 3]; width * height];
+    for row in scene.chunks_exact_mut(width) {
+        row[128..192].fill([0.01; 3]);
+        row[192..].fill([0.08; 3]);
+    }
+    let glint = [0.2; 3];
+    scene[64 * width + 119] = glint;
+    let uv = [119.5 / width as f32, 64.5 / height as f32];
+    let scatter = Scatter::fit(width, height, Y, &scene, 1., None).unwrap();
+    let mut last = glint[0];
+    for step in 1..=100 {
+        let value = scatter.apply(uv, glint, -(step as f32))[0];
+        assert!(
+            value <= last && value >= 0.08,
+            "{step}: {value} after {last}"
+        );
+        last = value;
+    }
+    assert!(last < glint[0]);
 }

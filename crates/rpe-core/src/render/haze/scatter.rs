@@ -97,8 +97,12 @@ pub(super) struct Scatter {
     inverse_luma: f32,
     /// The map is `slope * guide + offset`, where the guide is the square
     /// root of a pixel's luminance relative to the haze color.
-    map: Vec<[f32; 2]>,
+    /// The last two entries hold the change in slope and offset with
+    /// weaker edge guidance. Cache both so masks can vary the amount.
+    map: Vec<[f32; 4]>,
     depth: f32,
+    /// How far a channel brighter than the haze can fall toward it.
+    highlight_mix: f32,
 }
 
 impl Scatter {
@@ -153,6 +157,10 @@ impl Scatter {
             .into_iter()
             .map(|v| v.min(1.5).sqrt())
             .collect();
+        // A dark subject against a dim sky picks up the sky color
+        // along its silhouette. Increase the regularizer from EDGE
+        // at 1/4 luminance to 3 * EDGE at 1/12 and below.
+        let dim = ((0.25 - luma) * 6.).clamp(0., 1.);
         let radius = (width.max(height) / 20).max(1);
         let blur = |v: Vec<f32>| denoise::box_blur(&v, width, height, radius, cancel);
         let mean_guide = blur(guide.clone())?;
@@ -162,8 +170,10 @@ impl Scatter {
         let map = (0..cells.len())
             .map(|i| {
                 let (g, r) = (mean_guide[i], mean_ratio[i]);
-                let slope = (product[i] - g * r) / ((square[i] - g * g).max(0.) + EDGE);
-                [slope, r - slope * g]
+                let var = (square[i] - g * g).max(0.) + EDGE;
+                let slope = (product[i] - g * r) / var;
+                let delta = slope * (var / (var + 2. * EDGE * dim) - 1.);
+                [slope, r - slope * g, delta, -delta * g]
             })
             .collect();
         Some(Self {
@@ -174,11 +184,15 @@ impl Scatter {
             inverse_luma: unit / luma,
             map,
             depth: DEPTH * gain,
+            // Fade the signed blend from full at 0.25 to none at 0.5.
+            // Bright atmospheric estimates otherwise flatten glints in
+            // backlit scenes. Like the map, use pre-exposure luminance.
+            highlight_mix: ((0.5 - luma) * 4.).clamp(0., 1.),
         })
     }
 
     #[inline]
-    fn at(&self, [u, v]: [f32; 2]) -> [f32; 2] {
+    fn at(&self, [u, v]: [f32; 2]) -> [f32; 4] {
         let axis = |s: f32, n: usize| {
             let t = (s * n as f32 - 0.5).clamp(0., (n - 1) as f32);
             let i = t as usize;
@@ -186,7 +200,7 @@ impl Scatter {
         };
         let (x0, x1, tx) = axis(u, self.width);
         let (y0, y1, ty) = axis(v, self.height);
-        let mix = |a: [f32; 2], b: [f32; 2], t: f32| [0, 1].map(|i| a[i] + (b[i] - a[i]) * t);
+        let mix = |a: [f32; 4], b: [f32; 4], t: f32| [0, 1, 2, 3].map(|i| a[i] + (b[i] - a[i]) * t);
         let row = |y: usize| {
             let row = &self.map[y * self.width..][..self.width];
             mix(row[x0], row[x1], tx)
@@ -202,16 +216,29 @@ impl Scatter {
             return rgb;
         }
         let strength = (amount.abs() * 0.01).min(1.);
-        let [slope, offset] = self.at(uv);
+        let [slope, offset, slope_delta, offset_delta] = self.at(uv);
         let light = (luminance(rgb, self.weights) * self.inverse_luma).clamp(0., 1.5);
-        let map = (slope * light.sqrt() + offset).clamp(0., 1.5);
+        let guide = light.sqrt();
+        let base = slope * guide + offset;
+        // Only increase the veil on the dark side. Reducing it on the
+        // bright side could reverse a glint near -100 or in a mask feather.
+        let map = if amount < 0. {
+            base + strength * strength * (slope_delta * guide + offset_delta).max(0.)
+        } else {
+            base
+        }
+        .clamp(0., 1.5);
         let map = map * map;
-        // Haze only adds light, so channels brighter than its color stay as
-        // they are in both directions.
+        // Clearing only affects channels below the haze color. When
+        // adding haze under a dim sky, also lower brighter channels so
+        // the sunlit parts of a branch do not stay orange.
         let missing: Rgb = std::array::from_fn(|i| (self.color[i] - rgb[i]).max(0.));
         if amount < 0. {
             let haze = 1. - decay(self.depth * map * share(strength));
-            return std::array::from_fn(|i| rgb[i] + haze * missing[i]);
+            return std::array::from_fn(|i| {
+                let diff = self.color[i] - rgb[i];
+                rgb[i] + haze * (missing[i] + self.highlight_mix * diff.min(0.))
+            });
         }
         let gain = 1. / decay(strength * (CLEAR * map).min(MAX_CLEAR)) - 1.;
         std::array::from_fn(|i| (rgb[i] - gain * missing[i]).max(rgb[i].min(0.)))
