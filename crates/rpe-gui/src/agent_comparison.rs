@@ -145,6 +145,11 @@ fn side(
 }
 
 pub(crate) fn show(app: &mut RpeApp, ui: &mut Ui) -> bool {
+    if !v2::enabled(ui.ctx()) {
+        app.preview_state.agent_pair = None;
+        crate::version_compare::close(app);
+        return false;
+    }
     let Some(view) = app.preview_state.agent_pair.as_ref() else {
         return false;
     };
