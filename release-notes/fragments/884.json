@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "id": "884",
+  "section": "Changed",
+  "area": "Library",
+  "surface": "app",
+  "platforms": [
+    "all"
+  ],
+  "summary": "Screens are less cluttered: repeated hints are removed or moved to tooltips, and remaining helper text is smaller and more subtle."
+}
