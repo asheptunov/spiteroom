@@ -248,3 +248,167 @@ fn filtered_grid_scrolls_in_sort_order_and_rejects_classic() {
         }
     }
 }
+
+#[test]
+fn compare_inactive_versions_restores_grid_and_selection_without_switching() {
+    use rpe_catalog::app_link::VersionComparisonMode::{Overlay, Split, Wipe};
+    let (mut app, ids) = app_with_photos(3);
+    let photo = ids[1];
+    let first = app
+        .session
+        .catalog
+        .active_develop_version(photo)
+        .unwrap()
+        .id;
+    let second = app
+        .session
+        .catalog
+        .create_develop_version(photo)
+        .unwrap()
+        .id;
+    let active = app.session.catalog.create_develop_version(photo).unwrap();
+    app.reload_assets();
+    let mut h = launch(app, true);
+    ask(&mut h, Request::Select(vec![ids[0], ids[2]]));
+    let before = ask(&mut h, Request::State);
+    let versions = [first, second];
+    for mode in [Split, Wipe, Overlay] {
+        let response = ask(
+            &mut h,
+            Request::CompareVersions {
+                id: photo,
+                versions,
+                mode: Some(mode),
+            },
+        );
+        assert_eq!(response.problem, None);
+        let state = ask(&mut h, Request::State);
+        let screen = state.screen.unwrap();
+        assert_eq!(screen.view, "compare");
+        let pair = screen.comparing_versions.unwrap();
+        assert_eq!((pair.id, pair.versions, pair.mode), (photo, versions, mode));
+        assert!(state.open.is_none() && state.on_screen.is_empty() && screen.grid.is_none());
+        assert_eq!(state.selected, before.selected);
+        assert_eq!(
+            h.state()
+                .session
+                .catalog
+                .active_develop_version(photo)
+                .unwrap(),
+            active
+        );
+    }
+    assert!(ask(&mut h, Request::Open(ids[0])).problem.is_some());
+    let bad = ask(
+        &mut h,
+        Request::CompareVersions {
+            id: photo,
+            versions: [first, -1],
+            mode: None,
+        },
+    );
+    assert!(bad.problem.is_some());
+    assert_eq!(
+        bad.screen.unwrap().comparing_versions.unwrap().versions,
+        versions
+    );
+    assert_eq!(ask(&mut h, Request::CloseVersionComparison).problem, None);
+    let back = ask(&mut h, Request::State);
+    assert_eq!(back.screen, before.screen);
+    assert_eq!(back.selected, before.selected);
+    assert_eq!(back.on_screen, before.on_screen);
+    assert_eq!(
+        h.state()
+            .session
+            .catalog
+            .active_develop_version(photo)
+            .unwrap(),
+        active
+    );
+}
+
+#[test]
+fn version_comparison_from_an_editor_keeps_history_and_escapes_to_that_photo() {
+    use rpe_catalog::app_link::VersionComparisonMode::Overlay;
+    let (mut app, ids) = app_with_photos(2);
+    let photo = ids[0];
+    let first = app.develop.working_version.unwrap();
+    app.create_version();
+    let second = app.develop.working_version.unwrap();
+    let mut h = launch(app, true);
+    let before = ask(&mut h, Request::State);
+    let versions = [first, second];
+    let response = ask(
+        &mut h,
+        Request::CompareVersions {
+            id: photo,
+            versions,
+            mode: Some(Overlay),
+        },
+    );
+    assert_eq!(response.problem, None);
+    assert_eq!(
+        response
+            .screen
+            .unwrap()
+            .comparing_versions
+            .unwrap()
+            .versions,
+        versions
+    );
+    assert_eq!(
+        ask(&mut h, Request::State)
+            .screen
+            .unwrap()
+            .comparison
+            .as_deref(),
+        Some("overlay")
+    );
+    assert_eq!(crate::version_compare::active(h.state()), Some(first));
+    assert_eq!(
+        ask(&mut h, Request::CloseVersionComparison).screen,
+        before.screen
+    );
+    let reverse = ask(
+        &mut h,
+        Request::CompareVersions {
+            id: photo,
+            versions: [second, first],
+            mode: None,
+        },
+    );
+    assert_eq!(reverse.problem, None);
+    crate::a11y_harness::press(&mut h, egui::Key::Escape);
+    let back = ask(&mut h, Request::State);
+    assert_eq!(back.open, before.open);
+    assert_eq!(back.screen, before.screen);
+    assert_eq!(h.state().develop.working_version, Some(second));
+}
+
+#[test]
+fn missing_or_foreign_versions_do_not_open_comparison() {
+    for new_ui in [true, false] {
+        let (mut app, ids) = app_with_photos(2);
+        let first = app.develop.working_version.unwrap();
+        let foreign = app
+            .session
+            .catalog
+            .active_develop_version(ids[1])
+            .unwrap()
+            .id;
+        app.create_version();
+        let second = app.develop.working_version.unwrap();
+        let mut h = launch(app, new_ui);
+        for other in [foreign, -1, first, second] {
+            let result = ask(
+                &mut h,
+                Request::CompareVersions {
+                    id: ids[0],
+                    versions: [first, other],
+                    mode: None,
+                },
+            );
+            assert_eq!(result.problem.is_none(), new_ui && other == second);
+        }
+    }
+}

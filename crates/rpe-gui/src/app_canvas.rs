@@ -117,6 +117,7 @@ impl RpeApp {
         if !matches!(self.canvas, CanvasMode::Edit | CanvasMode::Versions) {
             return;
         }
+        crate::version_compare::close(self);
         // Masking and the before/after comparison are mutually exclusive: the
         // pointer belongs to the mask, not a compare view, and the mask overlay
         // is only meaningful over the edited image. Reset to the plain

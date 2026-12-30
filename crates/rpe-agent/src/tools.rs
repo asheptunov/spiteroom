@@ -96,6 +96,7 @@ impl Agent {
             "show_in_app" => app::show_in_app(self, read(args)?),
             "mark_photos" => marks::mark_photos(self, read(args)?),
             "use_v2" => process::use_v2(self, read(args)?),
+            "compare_versions" => versions::compare_versions(self, read(args)?),
             "show_version" => versions::show_version(self, read(args)?),
             "app_command" => app::app_command(self, read(args)?),
             "plan_organize" => self.plan_organize(read(args)?),

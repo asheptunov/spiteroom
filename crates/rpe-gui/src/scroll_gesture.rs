@@ -48,7 +48,7 @@ fn furthest(delta: Vec2) -> f32 {
 /// What one frame's scrolling asks for, wherever the pointer is.
 #[derive(Clone, Default)]
 pub(crate) struct Scroll {
-    pan: Vec2,
+    pub(super) pan: Vec2,
     turns: Vec<Turn>,
     /// Something else happened since the last turn; drop the partial step.
     reset: bool,

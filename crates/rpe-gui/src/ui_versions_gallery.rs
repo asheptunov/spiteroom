@@ -82,6 +82,8 @@ fn versions(app: &mut RpeApp, ui: &mut Ui) {
     // Defer mutations until after the loop so indices remain valid. Only
     // copy the display name, never the whole develop recipe.
     let mut activate = None;
+    let mut compare = None;
+    let compared = crate::version_compare::active(app);
     let mut delete = None;
     for index in 0..app.develop.develop_versions.len() {
         let v = &app.develop.develop_versions[index];
@@ -108,6 +110,16 @@ fn versions(app: &mut RpeApp, ui: &mut Ui) {
                         app.begin_rename_version(id, &name);
                         ui.data_mut(|d| d.insert_temp(edit.with("focus"), true));
                     }
+                    if !active {
+                        let (action, glyph) = if compared == Some(id) {
+                            ("Stop comparing", "close")
+                        } else {
+                            ("Compare with", "compare")
+                        };
+                        if v2::icon(ui, &format!("{action} {name}"), glyph).clicked() {
+                            compare = Some(id);
+                        }
+                    }
                     if !primary && v2::icon(ui, &format!("Delete  ({name})"), "trash").clicked() {
                         delete = Some(id);
                     }
@@ -118,6 +130,13 @@ fn versions(app: &mut RpeApp, ui: &mut Ui) {
                 selected(ui, row.inner);
             }
         });
+    }
+    if let Some(id) = compare {
+        if compared == Some(id) {
+            crate::version_compare::close(app);
+        } else {
+            crate::version_compare::open(app, id);
+        }
     }
     if let Some(id) = activate {
         app.select_version(id);
