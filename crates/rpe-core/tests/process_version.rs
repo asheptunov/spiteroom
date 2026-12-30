@@ -481,3 +481,22 @@ fn a_new_v2_edit_starts_with_every_improvement_and_a_reset_keeps_them() {
         assert_eq!(on(&edit), [expected; 6]);
     }
 }
+
+#[test]
+fn choosing_v2_is_not_an_edit() {
+    let mut new = DevelopSettings::default();
+    new.upgrade_process();
+    let mut first = DevelopSettings::default();
+    rpe_core::test_support::saved_in_v2_0(&mut first);
+    for mut edit in [new, first] {
+        assert!(edit.is_identity());
+        let improvements = edit.smooth_vibrance;
+        edit.smooth_vibrance = !improvements;
+        assert!(!edit.is_identity());
+        edit.smooth_vibrance = improvements;
+        edit.exposure = 0.1;
+        assert!(!edit.is_identity());
+        edit.reset();
+        assert!(edit.is_identity());
+    }
+}
