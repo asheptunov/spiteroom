@@ -73,7 +73,10 @@ impl GradePass {
         };
         let tint_edges = (calibrated && (grade.shadows.sat > 0. || grade.highlights.sat > 0.))
             .then(|| {
-                let shift = 0.4 * balance;
+                // Use the same Balance travel as the luminance bands.
+                // At default Blending the warm/cool ramp crosses over
+                // from 0 to 0.8 for shadows and 0.2 to 1 for highlights.
+                let shift = 0.25 * balance;
                 let center = 0.3 + 0.4 * blending * blending;
                 let width = 0.25 + 0.3 * blending;
                 [
@@ -109,12 +112,12 @@ impl GradePass {
         let (shadow_tint, highlight_tint) = match self.tint_edges {
             Some([a, b, c, d]) => {
                 // Limit the extra tint on colors already near the gamut boundary.
-                let [r, g, b_channel] = display;
-                let span = (r.max(g).max(b_channel) - r.min(g).min(b_channel)).min(1.);
-                let guard = 1. - span * span;
+                let [red, green, blue] = display;
+                let span = (red.max(green).max(blue) - red.min(green).min(blue)).min(1.);
+                let chroma_guard = 1. - span * span;
                 (
-                    (1. - smoothstep(a, b, y)) * guard,
-                    smoothstep(c, d, y) * guard,
+                    (1. - smoothstep(a, b, y)) * chroma_guard,
+                    smoothstep(c, d, y) * chroma_guard,
                 )
             }
             None => (shadow_weight, highlight_weight),
@@ -206,9 +209,9 @@ mod tests {
                 sat: 60.,
                 luma: 0.,
             },
+            balance: 50.,
             ..Default::default()
         };
-        grade.balance = 50.;
         let warm = split_tint(&grade, 0.5);
         grade.balance = -50.;
         let cool = split_tint(&grade, 0.5);
@@ -223,6 +226,30 @@ mod tests {
             assert!(tint > previous);
             previous = tint;
         }
+    }
+
+    #[test]
+    fn fully_saturated_colors_resist_split_tints() {
+        let settings = DevelopSettings {
+            process_version: ProcessVersion::V2,
+            v2_minor: V2Minor::V2_2,
+            ..Default::default()
+        };
+        let wheel = GradeWheel {
+            hue: 210.,
+            sat: 100.,
+            luma: 0.,
+        };
+        let grade = ColorGrade {
+            shadows: wheel,
+            highlights: wheel,
+            ..Default::default()
+        };
+        let pass = GradePass::prepare(&grade, &settings).unwrap();
+        let red = [1., 0., 0.];
+        assert_eq!(pass.apply(red), red);
+        let muted = [0.8, 0.2, 0.2];
+        assert!(pass.apply(muted)[0] < muted[0]);
     }
 
     #[test]
