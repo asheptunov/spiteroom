@@ -23,6 +23,7 @@ SemVer with `vX.Y.Z` Git tags.
 - Develop: Linear gradient masks in V2 now fade more gently at both ends, and the overlay follows the same fade.
 - Develop: With Camera tone enabled in V2, raising Whites brightens dark photos more, while raising Blacks keeps deep shadows from turning gray.
 - Develop: Dehaze in V2 is less likely to pick up a color cast from small bright lights or reflections.
+- Develop: Lowering Highlights in V2 now darkens small bright subjects more against dark backgrounds.
 - Performance: In Develop, V2 previews update more often as you drag sliders and show fine detail sooner when you release them.
 - Performance: See fine detail sooner when opening a RAW photo at Fit in Develop after switching it to V2.
 - Performance: Fine detail returns sooner as you pan at 100% in Develop or move back to a previous view.

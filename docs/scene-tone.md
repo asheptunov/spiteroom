@@ -107,8 +107,11 @@ keep their previous sharpening after reset, paste or reopening.
 New V2 edits use a new model, in `render/scene_balance.rs`. The sections below
 describe the tone response of 0.6.0 and 0.6.1, which saved edits keep.
 
-Each photo has one pivot brightness. Shadows changes what is darker, Highlights
-what is brighter. All brightness is in stops.
+Each photo has a pivot brightness. Shadows changes what is darker, Highlights
+what is brighter. If small bright areas pull the pivot far above most of the
+scene, lowering Highlights reaches below the pivot too. Raising Shadows
+gradually reduces this extra reach to keep dark tones below light ones.
+All brightness is in stops.
 
 1. Average the RAW samples of up to 256 × 256 cells that cover the whole photo.
    Clipping has not happened yet, so bright areas count in full.

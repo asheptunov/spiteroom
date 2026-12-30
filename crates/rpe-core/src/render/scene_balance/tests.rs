@@ -116,6 +116,49 @@ fn even_the_strongest_change_keeps_dark_below_bright() {
 }
 
 #[test]
+fn a_small_bright_subject_gets_more_recovery_without_reversing_tones() {
+    // A bright stripe covers a tenth of an otherwise black frame.
+    let cells = Cells {
+        width: 120,
+        height: 12,
+        camera: (0..120 * 12)
+            .map(|i| {
+                [if (54..66).contains(&(i % 120)) {
+                    0.5
+                } else {
+                    0.
+                }; 3]
+            })
+            .collect(),
+    };
+    let mut m = Model::fit(&cells, [1., 0., 0.], None).unwrap();
+    let center = [0.5, 0.5];
+    let recovery = m.tones.recovery;
+    assert!(recovery > 4.);
+    assert_eq!(model(&photo()).tones.recovery, 0.);
+    let settings = [[-0.5, 0.], [-0.5, 0.5], [-1., 1.], [0., 1.], [1., 0.]];
+    let adjusted = settings.map(|a| m.change(center, -1., a));
+    m.tones.recovery = 0.;
+    let original = settings.map(|a| m.change(center, -1., a));
+    m.tones.recovery = recovery;
+    assert!(adjusted[0] < original[0] - 1.);
+    assert!(adjusted[1] < original[1]);
+    assert_eq!(adjusted[2..], original[2..]);
+
+    // Check the transition between sky and subject at partial lifts too.
+    for x in 44..=60 {
+        let uv = [(x as f32 + 0.5) / 120., 0.5];
+        for shadows in [-1., 0., 0.1, 0.25, 0.5, 0.75, 0.9, 1.] {
+            let out = |ev: f32| ev + m.change(uv, ev, [-1., shadows]);
+            for i in -1300..100 {
+                let ev = i as f32 * 0.01;
+                assert!(out(ev + 0.01) > out(ev), "{x} {shadows} {ev}");
+            }
+        }
+    }
+}
+
+#[test]
 fn black_colors_and_bad_values_stay_what_they_were() {
     let raw = photo();
     let head = CpuRenderer::default()

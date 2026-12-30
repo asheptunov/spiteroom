@@ -28,6 +28,8 @@ const BINS: usize = 64;
 pub(super) struct Tones {
     /// Shadows acts below this brightness and Highlights above it.
     pub(super) pivot: f32,
+    /// How far lowering Highlights may reach below the pivot, in stops.
+    pub(super) recovery: f32,
     /// The darkest and the brightest tone, without outliers.
     pub(super) low: f32,
     pub(super) high: f32,
@@ -77,6 +79,11 @@ impl Tones {
         // The average of the square root of brightness, then its square.
         let base = 2. * log2(mean(&|v| exp2(0.5 * v)));
         let pivot = base + fit::PIVOT_SHIFT + fit::PIVOT_SKEW * skew;
+        // A few bright areas against a dark background can pull the pivot
+        // several stops above most of the scene. Once standardized skewness
+        // exceeds one, extend recovery by the excess in stops, at most to
+        // the mean log brightness. Keep the pivot for the other controls.
+        let recovery = (skew - spread.sqrt()).min(pivot - middle).max(0.);
 
         let (low, high) = (quantile(sorted, 0.002), quantile(sorted, 0.998));
         let range = high - low;
@@ -88,6 +95,7 @@ impl Tones {
         let side = (high - pivot).min(pivot - low).max(MIN_SIDE);
         Self {
             pivot,
+            recovery,
             low,
             high,
             level: level.min(1.).min(MAX_OWN_SLOPE * side),

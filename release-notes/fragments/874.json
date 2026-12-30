@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "id": "874",
+  "section": "Changed",
+  "area": "Develop",
+  "surface": "app",
+  "platforms": [
+    "all"
+  ],
+  "summary": "Lowering Highlights in V2 now darkens small bright subjects more against dark backgrounds."
+}
