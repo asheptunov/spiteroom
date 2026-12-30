@@ -151,3 +151,21 @@ fn a_burst_that_moves_to_another_view_is_judged_as_two() {
     assert_eq!((second[0].id, second[0].flag), (4, Flag::Pick));
     assert!(scenes(&frames, &HashMap::new()).is_none());
 }
+
+#[test]
+fn bursts_compare_instants_when_the_camera_records_an_offset() {
+    let photos = [
+        asset(1, "a.ARW", "2026-08-09T08:12:47-06:00"),
+        asset(2, "b.ARW", "2026-08-09T08:12:47.5-06:00"),
+        asset(3, "c.ARW", "2026-08-09T14:12:48Z"),
+        asset(4, "d.ARW", "2026-08-09T08:12:47-07:00"),
+        asset(5, "e.ARW", "2026-08-09T14:12:47"),
+    ];
+    let all: Vec<_> = photos.iter().rev().collect();
+    let groups = bursts(&all, 1.0);
+    assert_eq!(groups.len(), 1);
+    assert_eq!(
+        groups[0].iter().map(|a| a.id).collect::<Vec<_>>(),
+        [1, 2, 3]
+    );
+}

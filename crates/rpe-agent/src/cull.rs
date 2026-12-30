@@ -5,7 +5,7 @@
 
 use std::collections::HashMap;
 
-use chrono::NaiveDateTime;
+use chrono::{DateTime, NaiveDateTime};
 use rpe_catalog::{Asset, AssetId, Flag};
 
 use crate::measure::Measurement;
@@ -77,11 +77,14 @@ pub fn bursts<'a>(assets: &[&'a Asset], gap: f64) -> Vec<Vec<&'a Asset>> {
             ))
     });
     let mut out: Vec<Vec<&Asset>> = Vec::new();
-    let mut last: Option<(Option<NaiveDateTime>, &Asset)> = None;
+    let mut last: Option<(Option<CaptureTime>, &Asset)> = None;
     for (time, asset) in sorted {
         let joins = last.is_some_and(|(last_time, prev)| {
             let near = match (last_time, time) {
-                (Some(a), Some(b)) => (b - a).num_milliseconds() as f64 <= gap * 1000.0,
+                (Some(CaptureTime::Local(a)), Some(CaptureTime::Local(b)))
+                | (Some(CaptureTime::Utc(a)), Some(CaptureTime::Utc(b))) => {
+                    (b - a).num_milliseconds() as f64 <= gap * 1000.0
+                }
                 _ => false,
             };
             prev.metadata.make == asset.metadata.make
@@ -98,11 +101,23 @@ pub fn bursts<'a>(assets: &[&'a Asset], gap: f64) -> Vec<Vec<&'a Asset>> {
     out
 }
 
-fn taken_at(asset: &Asset) -> Option<NaiveDateTime> {
+// Without an offset we cannot place a camera clock on the UTC timeline.
+// Keep these two sets separate when sorting and comparing frames.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum CaptureTime {
+    Local(NaiveDateTime),
+    Utc(NaiveDateTime),
+}
+
+fn taken_at(asset: &Asset) -> Option<CaptureTime> {
     let text = asset.captured_at.as_deref()?;
+    if let Ok(time) = DateTime::parse_from_rfc3339(text) {
+        return Some(CaptureTime::Utc(time.naive_utc()));
+    }
     NaiveDateTime::parse_from_str(text, "%Y-%m-%dT%H:%M:%S%.f")
         .or_else(|_| NaiveDateTime::parse_from_str(text, "%Y-%m-%d %H:%M:%S%.f"))
         .ok()
+        .map(CaptureTime::Local)
 }
 
 /// Whether the user has already flagged or rated a frame.
