@@ -1655,9 +1655,10 @@ impl DevelopSettings {
         }
     }
 
-    /// True when no adjustment has been made (settings equal the default).
+    /// True when no adjustment has been made. Choosing V2 is not one.
     pub fn is_identity(&self) -> bool {
         *self == DevelopSettings::default()
+            || self.process_version == ProcessVersion::V2 && *self == reset_defaults(self)
     }
 
     /// Reset the adjustments without reverting the selected rendering process.

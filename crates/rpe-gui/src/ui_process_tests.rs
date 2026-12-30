@@ -216,46 +216,153 @@ fn keyboard_open_cancel_and_escape_leave_history_untouched() {
     }
 }
 
+fn process(h: &Harness<'static, RpeApp>, id: crate::AssetId) -> ProcessVersion {
+    let saved = h.state().session.catalog.get(id).unwrap().unwrap();
+    assert_eq!(h.state().asset(id).unwrap().develop, saved.develop);
+    saved.develop.process_version
+}
+
+fn ask(h: &mut Harness<'static, RpeApp>, answer: &str) {
+    h.get_by_label("Use V2…").click();
+    h.run();
+    h.get_by_label(answer).click();
+    h.run();
+}
+
 #[test]
-fn confirm_changes_only_this_photo_and_undo_keeps_catalog_upgrade() {
+fn only_this_photo_keeps_its_edits_beside_a_new_version() {
     let (mut app, ids) = app_with_photos(2);
     app.develop.working_mut().shadows = 48.;
     app.commit_edit();
     let before = app.develop.working().clone();
     let mut h = harness(app);
-    h.get_by_label("Use V2…").click();
-    h.run();
-    assert_eq!(h.state().develop.working(), &before);
-    h.get_by_label("Use V2").click();
-    h.run();
+    ask(&mut h, PHOTO);
     assert!(h.query_by_label("V2").is_some());
     assert!(h.query_by_label("Use V2…").is_none());
     let after = h.state().develop.working().clone();
     assert_eq!(after.process_version, ProcessVersion::V2);
     assert_eq!(after.shadows, 48.);
-    assert_eq!(h.state().asset(ids[0]).unwrap().develop, after);
-    assert_eq!(
-        h.state()
-            .session
-            .catalog
-            .get(ids[1])
-            .unwrap()
-            .unwrap()
-            .develop
-            .process_version,
-        ProcessVersion::V1
-    );
-    h.state_mut().undo();
+    assert_eq!(process(&h, ids[1]), ProcessVersion::V1);
+    let versions = h.state().develop.develop_versions.clone();
+    assert_eq!(versions.len(), 2);
+    assert_eq!(versions[0].develop, before);
+    assert_eq!(versions[1].name, "V2");
+    assert_eq!(h.state().develop.working_version, Some(versions[1].id));
+
+    h.state_mut().select_version(versions[0].id);
     h.run();
     assert_eq!(h.state().develop.working(), &before);
+    // The catalog has not been asked about, but its format is new already.
     h.get_by_label("Use V2…").click();
     h.run();
     assert!(h.query_by_label(CLOSE_OLDER).is_none());
-    h.get_by_label("Cancel").click();
+}
+
+#[test]
+fn a_photo_without_edits_switches_in_place_and_can_be_undone() {
+    let (app, ids) = app_with_photos(2);
+    let mut h = harness(app);
+    ask(&mut h, PHOTO);
+    assert_eq!(process(&h, ids[0]), ProcessVersion::V2);
+    assert_eq!(process(&h, ids[1]), ProcessVersion::V1);
+    assert_eq!(h.state().develop.develop_versions.len(), 1);
+    assert!(h.state().status.starts_with("Switched 1 photo to V2."));
+    h.state_mut().undo();
     h.run();
+    assert_eq!(process(&h, ids[0]), ProcessVersion::V1);
     h.state_mut().redo();
     h.run();
-    assert_eq!(h.state().develop.working(), &after);
+    assert_eq!(process(&h, ids[0]), ProcessVersion::V2);
+}
+
+#[test]
+fn one_answer_covers_the_catalog_and_edited_photos_wait() {
+    let (mut app, ids) = app_with_photos(4);
+    let edited = rpe_core::DevelopSettings {
+        exposure: 0.5,
+        ..Default::default()
+    };
+    for id in &ids[2..] {
+        app.session.catalog.update_develop(*id, &edited).unwrap();
+    }
+    app.reload_assets();
+    let mut h = harness(app);
+    ask(&mut h, CATALOG);
+    assert_eq!(
+        ids.iter().map(|id| process(&h, *id)).collect::<Vec<_>>(),
+        [
+            ProcessVersion::V2,
+            ProcessVersion::V2,
+            ProcessVersion::V1,
+            ProcessVersion::V1
+        ]
+    );
+    assert!(h.state().status.starts_with("Switched 2 photos to V2."));
+    // The open photo's editor holds the new settings, so an edit keeps them.
+    h.state_mut().develop.working_mut().contrast = 10.;
+    h.run();
+    assert_eq!(process(&h, ids[0]), ProcessVersion::V2);
+
+    // An edited photo now switches with one click, into its own version.
+    h.state_mut().session.set_active(ids[2]);
+    h.state_mut().sync_working();
+    h.run();
+    assert_eq!(h.state().develop.working(), &edited);
+    h.get_by_label("Use V2").click();
+    h.run();
+    assert!(h.state().develop.process_prompt.is_none());
+    assert_eq!(process(&h, ids[2]), ProcessVersion::V2);
+    assert_eq!(h.state().develop.develop_versions[0].develop, edited);
+    assert_eq!(process(&h, ids[3]), ProcessVersion::V1);
+}
+
+#[test]
+fn choosing_the_catalog_from_an_edited_photo_switches_it_too() {
+    let (mut app, ids) = app_with_photos(2);
+    app.develop.working_mut().shadows = 48.;
+    app.commit_edit();
+    let mut h = harness(app);
+    ask(&mut h, CATALOG);
+    assert!(ids.iter().all(|id| process(&h, *id) == ProcessVersion::V2));
+    let versions = &h.state().develop.develop_versions;
+    assert_eq!(versions[0].develop.process_version, ProcessVersion::V1);
+    assert_eq!(versions[1].name, "V2");
+}
+
+#[test]
+fn catalog_settings_show_and_change_the_choice() {
+    let label = "Use V2 for new photos";
+    for gallery in [false, true] {
+        let (app, ids) = app_with_photos(2);
+        let mut h = Harness::new_ui_state(
+            |ui, app: &mut RpeApp| {
+                setting(app, ui);
+                dialog(app, ui.ctx());
+            },
+            app,
+        );
+        v2::enable(&h.ctx, gallery);
+        h.set_size(egui::vec2(550., 490.));
+        h.run();
+        let choice = |h: &Harness<RpeApp>| v2_choice::read(&h.state().session.catalog).unwrap();
+        h.get_by_label(label).click();
+        h.run();
+        assert_eq!(choice(&h), None, "asks first");
+        assert!(h.query_by_label(PHOTO).is_none());
+        h.get_by_label("Cancel").click();
+        h.run();
+        assert_eq!(choice(&h), None);
+        h.get_by_label(label).click();
+        h.run();
+        h.get_by_label(CATALOG).click();
+        h.run();
+        assert_eq!(choice(&h), Some(true));
+        assert!(ids.iter().all(|id| process(&h, *id) == ProcessVersion::V2));
+        h.get_by_label(label).click();
+        h.run();
+        assert_eq!(choice(&h), Some(false));
+        assert!(ids.iter().all(|id| process(&h, *id) == ProcessVersion::V2));
+    }
 }
 
 #[test]
@@ -291,10 +398,7 @@ fn blocked_backup_leaves_no_pending_edit_for_a_later_frame() {
     }
     std::fs::write(&backups, b"occupied").unwrap();
     let mut h = harness(app);
-    h.get_by_label("Use V2…").click();
-    h.run();
-    h.get_by_label("Use V2").click();
-    h.run();
+    ask(&mut h, CATALOG);
     assert!(h.query_by_label("Show details").is_some());
     std::fs::remove_file(&backups).unwrap();
     h.get_by_label("Cancel").click();
