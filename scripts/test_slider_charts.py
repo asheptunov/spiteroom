@@ -43,7 +43,9 @@ class ChartTests(unittest.TestCase):
         self.assertLess(np.ptp(linear @ [.2126, .7152, .0722]), .00002)
 
     def test_mask_samples_span_centerline_without_gaps(self):
-        self.assertEqual(np.ptp(CHARTS["mask"]()), 0)
+        rgb = CHARTS["mask"]()
+        self.assertTrue(np.all(rgb == rgb[:1]))
+        self.assertGreater(rgb[0, 0, 0], rgb[0, WIDTH // 2, 0])
         rows = []
         for label, (x0, y0, x1, y1) in REGIONS["mask"].items():
             self.assertEqual(x0 + x1, WIDTH)

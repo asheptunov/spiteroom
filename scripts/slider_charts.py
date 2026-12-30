@@ -51,9 +51,17 @@ def detail():
     return rgb
 
 
+def mask():
+    # Keep each column constant down the frame. Brighter surroundings give
+    # Dehaze a distinct target, so we can see its full gradient on the center.
+    rgb = np.full((HEIGHT, WIDTH, 3), 172, dtype=np.uint8)
+    rgb[:, 240:720] = 86
+    return rgb
+
+
 CHARTS = {
     "sky": lambda: scene(SKY), "gray": lambda: scene(GRAY), "ramp": ramp, "detail": detail,
-    "mask": lambda: np.full((HEIGHT, WIDTH, 3), 128, dtype=np.uint8),
+    "mask": mask,
 }
 REGIONS = {
     # Centerline bins resolve the 20% linear feather and both halves of the radial.
