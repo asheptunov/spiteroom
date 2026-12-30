@@ -50,7 +50,7 @@ impl Task {
 
 pub(super) enum Started {
     Running(Job),
-    Done(Done),
+    Done(Box<Done>),
 }
 
 pub(super) struct Job {
@@ -62,7 +62,9 @@ pub(super) struct Job {
 pub(super) fn start(catalog: &Catalog, task: Task) -> std::result::Result<Started, String> {
     let Some(path) = catalog.path().map(ToOwned::to_owned) else {
         let done = task.run(catalog, &mut |_| {});
-        return done.map(Started::Done).map_err(|e| e.to_string());
+        return done
+            .map(|d| Started::Done(Box::new(d)))
+            .map_err(|e| e.to_string());
     };
     let (send, result) = mpsc::channel();
     let progress = Arc::new(Mutex::new(Progress::Reading));

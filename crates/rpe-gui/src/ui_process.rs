@@ -363,7 +363,7 @@ pub(crate) fn dialog(app: &mut RpeApp, ctx: &Context) {
         };
         app.commit_edit();
         match upgrade::start(&app.session.catalog, task) {
-            Ok(upgrade::Started::Done(done)) => return switch::finish(app, done),
+            Ok(upgrade::Started::Done(done)) => return switch::finish(app, *done),
             Ok(upgrade::Started::Running(job)) => prompt.job = Some(job),
             Err(error) => prompt.error = Some(error),
         }
