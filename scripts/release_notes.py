@@ -701,7 +701,8 @@ def fragment_review_packet(
             "author. Return the semantic-review JSON object below. Require a direct "
             "user outcome, appropriate notability and section, platform-neutral wording, "
             "and no implementation detail or planned work. A rewrite needs exact prose; "
-            "an omission needs a concrete reason."
+            "an omission needs a concrete reason. When MCP metadata is present, check "
+            "whether its cited test exercises the capability or its exclusion reason is appropriate."
         ),
         "review_schema": {
             "schema_version": 1,
