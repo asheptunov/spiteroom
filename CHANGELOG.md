@@ -9,7 +9,7 @@ SemVer with `vX.Y.Z` Git tags.
 ### Added
 
 - Compatibility: Drag JPEG or PNG images onto the Send Feedback window to attach them to your report.
-- Develop: In New UI, see a photo’s camera, lens, exposure, date and location in Info while editing, or in Properties in the Gallery.
+- Develop: In New UI, see a photo’s camera, lens, exposure, date, and location in Info while editing, or in Properties in the Library.
 - Import: Group photos into shoots across memory cards and choose whether to copy or move originals into dated folders.
 - Library: When you reopen a catalog on a drive with a new location, Spiteroom reconnects verified managed originals and returns to the same photo.
 - Performance: In Performance settings, choose Auto or a compatible GPU for faster V2 Exposure drags in Develop, or select CPU only.
