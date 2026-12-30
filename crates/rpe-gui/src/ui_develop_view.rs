@@ -182,7 +182,9 @@ impl RpeApp {
             && !cropping
             && self.mask_edit().is_none()
             && self.preview_state.mask_peek.is_none()
-            && (compare.overlay || compare.needs_before());
+            && (compare.overlay
+                || compare.needs_before()
+                || crate::version_compare::active(self).is_some());
         let whole = comparing
             || cropping
             || compare.needs_before()
@@ -219,7 +221,10 @@ impl RpeApp {
             },
         );
 
-        let reference = comparing.then(|| Reference::original(version, self.develop.working()));
+        let reference = comparing.then(|| {
+            crate::version_compare::reference(self)
+                .unwrap_or_else(|| Reference::original(version, self.develop.working()))
+        });
         let mask_before_settings = self.mask_before_settings();
         let before_settings =
             mask_before_settings.unwrap_or_else(|| before_compare_settings(self.develop.working()));
