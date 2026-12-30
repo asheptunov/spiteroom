@@ -148,7 +148,7 @@ impl RpeApp {
                         ui.label(format!(
                             "{} ({}) · {}",
                             backup.created_at_display(),
-                            relative(chrono::Utc::now().naive_utc() - backup.created_at),
+                            relative(chrono::Local::now().naive_local() - backup.created_at),
                             backup.reason.as_str()
                         ));
                         if right(ui, "Restore…") {
