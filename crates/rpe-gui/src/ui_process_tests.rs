@@ -226,6 +226,16 @@ fn ask(h: &mut Harness<'static, RpeApp>, answer: &str) {
     h.get_by_label("Upgrade to V2…").click();
     h.run();
     h.get_by_label(answer).click();
+    h.step();
+    // A catalog on disk upgrades on another thread.
+    for _ in 0..500 {
+        let prompt = h.state().develop.process_prompt.as_ref();
+        if !prompt.is_some_and(Prompt::upgrading) {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+        h.step();
+    }
     h.run();
 }
 
