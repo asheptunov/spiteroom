@@ -25,6 +25,7 @@ pub(crate) fn page(app: &mut RpeApp, ui: &mut egui::Ui) {
     if on != allowed {
         crate::ui_preview_choice::save(app, crate::agent_watch::presence::ALLOWED, on);
     }
+    export_destination::permission(app, ui, on);
     ui.add_space(12.);
     crate::ui_settings_overlay::heading(ui, "Photo previews");
     match app.session.catalog.path() {

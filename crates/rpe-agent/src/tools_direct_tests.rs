@@ -157,3 +157,67 @@ fn looking_through_photos_needs_consent_and_comes_in_pages() {
     assert_eq!(rest["photos"].as_array().unwrap().len(), 1);
     assert!(rest["next_offset"].is_null());
 }
+
+#[test]
+fn export_uses_the_open_app_and_status_does_not_resubmit() {
+    use rpe_catalog::app_link::{ExportReport, ExportState};
+    let dir = tempfile::tempdir().unwrap();
+    let (mut agent, catalog, ids) = two_photos(dir.path());
+    let path = catalog.path().unwrap().to_owned();
+    let app = std::thread::spawn(move || {
+        let start = std::time::Instant::now();
+        let mut asked = vec![];
+        while asked.len() < 4 {
+            assert!(start.elapsed().as_secs() < 15);
+            for (to, request) in app_link::take(&path) {
+                let showing = Showing {
+                    open: Some(ids[0]),
+                    export: Some(ExportReport {
+                        export_id: "sample".into(),
+                        state: if asked.len() < 2 {
+                            ExportState::AwaitingApproval
+                        } else {
+                            ExportState::Finished
+                        },
+                        exported: usize::from(asked.len() >= 2),
+                        failed: 0,
+                        files: vec![],
+                        errors: vec![],
+                    }),
+                    ..Default::default()
+                };
+                app_link::answer(&to, &showing).unwrap();
+                asked.push(request);
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        asked
+    });
+    let out = agent
+        .call("export_photos", json!({"subfolder":"Prints"}))
+        .unwrap();
+    assert_eq!(out["state"], "awaiting_approval");
+    let done = agent
+        .call("export_status", json!({"export_id":out["export_id"]}))
+        .unwrap();
+    assert_eq!(done["exported"], 1);
+    assert!(agent
+        .call("export_status", json!({"export_id":"old"}))
+        .is_err());
+    assert_eq!(
+        app.join().unwrap(),
+        [
+            Request::State,
+            Request::Export {
+                ids: vec![ids[0]],
+                folder: None,
+                subfolder: Some("Prints".into())
+            },
+            Request::State,
+            Request::State
+        ]
+    );
+    assert!(agent
+        .call("export_photos", json!({"ids":ids,"replace":true}))
+        .is_err());
+}

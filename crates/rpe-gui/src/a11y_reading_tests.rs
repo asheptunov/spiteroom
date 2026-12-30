@@ -172,7 +172,7 @@ fn settings_and_export_fit_the_smallest_window() {
         h.set_size(crate::MIN_WINDOW.into());
         h.state_mut().open_export_dialog_for(vec![id]);
         settle(&mut h);
-        for label in ["Export…", "Cancel", "Close export"] {
+        for label in ["Export", "Cancel", "Close export"] {
             visible(&h, label, &format!("{} export", name(preview)));
         }
     }

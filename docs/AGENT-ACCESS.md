@@ -53,9 +53,28 @@ agents can be open at the same time.
 For development, `rpe-mcp <path>/copy.rpedb` stays on one catalog whether or not an
 app has it open. It ignores the "Let AI agents work with Spiteroom" switch.
 
+## Exporting JPEGs
+
+Ask for “Export this photo” or “Export my picks into a Proofs subfolder”.
+Spiteroom saves each full-resolution JPEG beside its original by default. In
+File > Export, choose a different folder or enter a subfolder name. Exporting
+from that dialog remembers the destination for this catalog. Use Save as for
+a single custom filename.
+
+The first agent export opens the Export dialog. Turn on “Allow future exports
+here” before exporting to approve this destination for the catalog. Change
+that permission under Settings > AI agents. Changing the saved destination
+requires fresh approval. A different folder suggested in chat needs confirmation
+for that export only. The app adds a number to avoid replacing an existing file.
+
+`export_photos` returns an export ID. Use `export_status` to check the latest
+request, including the number exported, up to 40 output paths and 10 errors.
+These details go to the agent's AI service. Exporting needs no photo previews.
+Undo applies to catalog edits and cannot remove exported files.
+
 ## What it can't do
 
-- Delete, move, rename, export or write any photo file. No such tool exists.
+- Delete, move, rename or write to an original photo.
   Rejecting a photo only sets its flag.
 - Change many photos without a plan. For culls and edits to more than 10 photos,
   Spiteroom returns a plan and changes nothing until the agent calls

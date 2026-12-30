@@ -33,6 +33,50 @@ impl RpeApp {
         format: ExportFormat,
         pick: impl FnOnce(Destination<'_>) -> Option<PathBuf>,
     ) -> Vec<ExportJob> {
+        match ids {
+            [] => vec![],
+            [only] => {
+                let Some(asset) = self.asset(*only) else {
+                    return vec![];
+                };
+                let name = export_filename(&asset.filename, format);
+                let Some(dest) = pick(Destination::File(&name)) else {
+                    return vec![];
+                };
+                self.make_jobs(ids, |_| Ok((dest.clone(), dest.exists())))
+                    .unwrap_or_default()
+            }
+            _ => {
+                let Some(dir) = pick(Destination::Folder) else {
+                    return vec![];
+                };
+                self.folder_jobs(ids, format, |_| Ok(dir.clone()))
+                    .unwrap_or_default()
+            }
+        }
+    }
+
+    /// Folder exports never replace files, even for one photo.
+    pub(crate) fn folder_jobs(
+        &self,
+        ids: &[AssetId],
+        format: ExportFormat,
+        mut folder: impl FnMut(&Path) -> Result<PathBuf, String>,
+    ) -> Result<Vec<ExportJob>, String> {
+        let mut used = std::collections::HashSet::new();
+        self.make_jobs(ids, |id| {
+            let asset = self.asset(id).ok_or("Photo unavailable")?;
+            let dir = folder(&asset.path)?;
+            let name = export_filename(&asset.filename, format);
+            Ok((unique_export_path(&dir, &name, &mut used), false))
+        })
+    }
+
+    fn make_jobs(
+        &self,
+        ids: &[AssetId],
+        mut destination: impl FnMut(AssetId) -> Result<(PathBuf, bool), String>,
+    ) -> Result<Vec<ExportJob>, String> {
         // Hidden photos are still catalogued, so their files are protected too.
         let originals = Arc::new(export_publish::Originals::new(
             self.assets
@@ -53,35 +97,12 @@ impl RpeApp {
                 cancel: Default::default(),
             })
         };
-        match ids {
-            [] => Vec::new(),
-            [only] => {
-                let Some(name) = self
-                    .asset(*only)
-                    .map(|a| export_filename(&a.filename, format))
-                else {
-                    return Vec::new();
-                };
-                let Some(dest) = pick(Destination::File(&name)) else {
-                    return Vec::new();
-                };
-                // The save dialog has already asked about an existing file.
-                let replace = dest.exists();
-                job(*only, dest, replace).into_iter().collect()
-            }
-            many => {
-                let Some(dir) = pick(Destination::Folder) else {
-                    return Vec::new();
-                };
-                let mut used = std::collections::HashSet::new();
-                many.iter()
-                    .filter_map(|&id| {
-                        let name = export_filename(&self.asset(id)?.filename, format);
-                        job(id, unique_export_path(&dir, &name, &mut used), false)
-                    })
-                    .collect()
-            }
-        }
+        ids.iter()
+            .map(|&id| {
+                let (dest, replace) = destination(id)?;
+                job(id, dest, replace).ok_or_else(|| "Photo unavailable".to_owned())
+            })
+            .collect()
     }
 
     /// Prompt for a destination and kick off a full-res export of `ids`.
@@ -105,11 +126,21 @@ impl RpeApp {
         if jobs.is_empty() {
             return false;
         }
+        self.dispatch_export(ctx, jobs, format, profile);
+        true
+    }
+
+    pub(crate) fn dispatch_export(
+        &mut self,
+        ctx: &egui::Context,
+        jobs: Vec<ExportJob>,
+        format: ExportFormat,
+        profile: Option<ui_export_profile::Output>,
+    ) {
         self.status = format!("exporting {} image(s)…", jobs.len());
         let gate = develop_preview::denoise_gate(self.preview_state.preview());
         self.export_flow
             .exporter
             .start(ctx, jobs, format, profile, gate);
-        true
     }
 }

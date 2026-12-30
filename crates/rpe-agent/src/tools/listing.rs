@@ -70,6 +70,20 @@ pub fn list() -> Value {
             ),
         ),
         tool(
+            "export_photos",
+            "Export photos",
+            "Export full-resolution JPEGs through the open app. Omit ids for the open photo. Omit folder and subfolder for the saved destination. For a one-time destination use an absolute existing folder, or just a subfolder beside each original. The app asks for approval unless the default is already approved. Existing files get unique names. Call export_status with the returned export_id instead of resubmitting.",
+            true,
+            object(json!({"ids":ids, "folder":{"type":"string","minLength":1}, "subfolder":{"type":"string","minLength":1,"description":"One new or existing folder name, without path separators"}}), &[]),
+        ),
+        tool(
+            "export_status",
+            "Check export",
+            "Check the latest requested export. While awaiting approval ask the user to review Export in Spiteroom. For exporting, wait before checking again. Report failures and cancellations.",
+            false,
+            object(json!({"export_id":{"type":"string","minLength":1}}), &["export_id"]),
+        ),
+        tool(
             "edit_photos",
             "Edit now",
             "Make an edit the user asked for right away, without a plan. Up to 10 photos. \

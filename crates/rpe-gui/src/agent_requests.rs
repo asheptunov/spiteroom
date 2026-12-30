@@ -13,6 +13,7 @@ pub(crate) fn carry_out(app: &mut RpeApp, ctx: &egui::Context, request: Request)
     ctx.request_repaint();
     let develop = app.session.module() == Module::Develop;
     Showing {
+        export: app.export_flow.agent.clone(),
         open: app.session.active_id().filter(|_| develop),
         selected: app.session.selection().to_vec(),
         on_screen: if looking && !develop {
@@ -27,6 +28,11 @@ pub(crate) fn carry_out(app: &mut RpeApp, ctx: &egui::Context, request: Request)
 fn act(app: &mut RpeApp, ctx: &egui::Context, request: Request) -> Result<(), String> {
     match request {
         Request::State => {}
+        Request::Export {
+            ids,
+            folder,
+            subfolder,
+        } => return export_destination::request(app, ctx, ids, folder, subfolder),
         Request::Open(id) => {
             if app.asset(id).is_none() {
                 return Err("The app doesn't have that photo".into());
