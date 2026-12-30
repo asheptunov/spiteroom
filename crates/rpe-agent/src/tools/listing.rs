@@ -180,7 +180,7 @@ pub fn list() -> Value {
         tool(
             "compare_versions",
             "Compare two versions",
-            "Open two different Develop versions of the same photo in the New UI. Use version IDs from inspect_photos or show_version. Set mode to overlay, wipe or split, or omit it to use the app's default. Repeat open with the same photo and versions to change mode. Close returns to the previous view. The active edit remains selected throughout.",
+            "Open two different Develop versions of the same photo in the New UI. Use version IDs from inspect_photos or show_version. Set mode to overlay, wipe or split, with split as the default. Put the open edit second to keep editing it during comparison. Other pairs open read-only. Repeat open to change mode. Close returns to the previous view.",
             false,
             object(json!({
                 "action":{"type":"string","enum":["open","close"]},

@@ -356,6 +356,14 @@ fn version_comparison_from_an_editor_keeps_history_and_escapes_to_that_photo() {
             .versions,
         versions
     );
+    assert_eq!(
+        ask(&mut h, Request::State)
+            .screen
+            .unwrap()
+            .comparison
+            .as_deref(),
+        Some("overlay")
+    );
     assert_eq!(crate::version_compare::active(h.state()), Some(first));
     assert_eq!(
         ask(&mut h, Request::CloseVersionComparison).screen,

@@ -67,6 +67,11 @@ fn describe(app: &RpeApp, ctx: &egui::Context) -> rpe_catalog::app_link::Screen 
     let comparison = match before.shell {
         ComparisonShell::Wipe => Some("wipe"),
         ComparisonShell::Split => Some("split"),
+        ComparisonShell::Single
+            if before.overlay || crate::version_compare::active(app).is_some() =>
+        {
+            Some("overlay")
+        }
         ComparisonShell::Single if before.holding_before || before.toggled_before => Some("before"),
         ComparisonShell::Single => None,
     };

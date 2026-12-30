@@ -87,6 +87,11 @@ pub(super) fn show(app: &mut RpeApp, side: Side, ui: &mut egui::Ui) {
             finish_tool(app, side, ui, "Finish masking");
             return;
         }
+        if crate::version_compare::active(app).is_some() {
+            v2_develop::comparison_controls(app, ui);
+            app.versions_controls(ui);
+            return;
+        }
         app.versions_controls(ui);
         crate::v2::section(ui, "Compare edits", false, |ui| {
             v2_develop::comparison_controls(app, ui)

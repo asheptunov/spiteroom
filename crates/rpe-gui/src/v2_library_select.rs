@@ -201,36 +201,17 @@ pub(super) fn compare(app: &mut RpeApp, ui: &mut Ui, pair: [AssetId; 2]) {
                 .get()
                 .cloned()
         } else {
-            let size = if index == 0 {
-                Size::Compare
-            } else {
-                Size::CompareRight
-            };
-            crate::ui_versions::thumbs::edited(ui, app, asset, size, true)
+            crate::ui_versions::thumbs::edited(ui, app, asset, Size::for_side(index), true)
         };
-        let error = matches!(image, Some(None)).then(|| {
-            if original {
-                "Original preview unavailable".into()
-            } else {
-                crate::edited_thumb::UNAVAILABLE.into()
-            }
-        });
-        let texture = image.flatten();
-        let full = texture.as_ref().map_or_else(
-            || asset_preview_full_size(asset),
-            egui::TextureHandle::size_vec2,
-        );
-        let label = if original {
-            format!("{} · Before", asset.display_name())
+        let (label, unavailable) = if original {
+            (
+                format!("{} · Before", asset.display_name()),
+                "Original preview unavailable",
+            )
         } else {
-            asset.display_name()
+            (asset.display_name(), crate::edited_thumb::UNAVAILABLE)
         };
-        comparison::Side {
-            label,
-            texture,
-            full,
-            error,
-        }
+        comparison::Side::preview(asset, label, image, unavailable)
     });
     if let Some(index) = comparison::pair(app, ui, id, sides, false) {
         ui.data_mut(|d| d.insert_temp(Id::new("gallery activation rect"), ui.max_rect()));

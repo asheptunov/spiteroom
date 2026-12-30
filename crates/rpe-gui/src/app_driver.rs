@@ -18,8 +18,6 @@ impl RpeApp {
         }
         if !gallery {
             self.preview_state.agent_pair = None;
-        }
-        if !gallery {
             crate::version_compare::close(self);
             self.review.grid = Default::default();
         }

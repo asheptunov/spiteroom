@@ -42,6 +42,12 @@ pub(crate) enum Size {
     CompareRight,
 }
 
+impl Size {
+    pub(crate) fn for_side(index: usize) -> Self {
+        [Self::Compare, Self::CompareRight][index]
+    }
+}
+
 const BANKS: [usize; 4] = [
     VERSIONS,
     Size::Tile as usize,
@@ -215,34 +221,26 @@ pub(crate) fn edited(
     size: Size,
     enqueue: bool,
 ) -> Option<Option<TextureHandle>> {
-    let catalog = app.session.catalog.path();
-    let key = Id::new((
-        catalog,
-        &asset.path,
-        asset.frame_index,
-        asset.versions.active_version_id,
-        // A reload re-reads files; rating or tagging a photo does not.
-        app.assets.revision(asset.id).0,
-    ));
-    request(
+    version(
         ui,
-        key,
-        catalog,
-        &asset.path,
+        app,
+        asset,
+        asset.versions.active_version_id,
         &asset.develop,
-        asset.frame_index as usize,
-        size as usize,
+        size,
         enqueue,
     )
 }
 
-/// An explicitly named version with the comparison's framing.
+/// Render a specific version with the requested framing.
 pub(crate) fn version(
     ui: &Ui,
     app: &RpeApp,
     asset: &Asset,
     id: rpe_catalog::DevelopVersionId,
     recipe: &DevelopSettings,
+    size: Size,
+    enqueue: bool,
 ) -> Option<Option<TextureHandle>> {
     let catalog = app.session.catalog.path();
     let key = Id::new((
@@ -250,6 +248,7 @@ pub(crate) fn version(
         &asset.path,
         asset.frame_index,
         id,
+        // A reload re-reads files; rating or tagging a photo does not.
         app.assets.revision(asset.id).0,
     ));
     request(
@@ -259,8 +258,8 @@ pub(crate) fn version(
         &asset.path,
         recipe,
         asset.frame_index as usize,
-        Size::Compare as usize,
-        true,
+        size as usize,
+        enqueue,
     )
 }
 

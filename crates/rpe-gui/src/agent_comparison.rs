@@ -126,24 +126,22 @@ fn side(
     ui: &Ui,
     asset: &Asset,
     row: &DevelopVersion,
+    index: usize,
     shell: ComparisonShell,
 ) -> Side {
     let mut label = row.name.clone();
     let mut settings = row.develop.clone();
     comparison::align(&mut settings, &mut label, &asset.develop, shell);
-    let ready = thumbs::version(ui, app, asset, row.id, &settings);
-    let error = matches!(ready, Some(None)).then(|| crate::edited_thumb::UNAVAILABLE.to_owned());
-    let texture = ready.flatten();
-    let full = texture.as_ref().map_or_else(
-        || asset_preview_full_size(asset),
-        egui::TextureHandle::size_vec2,
+    let ready = thumbs::version(
+        ui,
+        app,
+        asset,
+        row.id,
+        &settings,
+        thumbs::Size::for_side(index),
+        true,
     );
-    Side {
-        label,
-        full,
-        texture,
-        error,
-    }
+    Side::preview(asset, label, ready, crate::edited_thumb::UNAVAILABLE)
 }
 
 pub(crate) fn show(app: &mut RpeApp, ui: &mut Ui) -> bool {
@@ -172,10 +170,7 @@ pub(crate) fn show(app: &mut RpeApp, ui: &mut Ui) -> bool {
                 ui.add(egui::Label::new(asset.display_name()).truncate());
             });
             let shell = comparison::mode(&ctx, view.key).shell;
-            let sides = view
-                .rows
-                .each_ref()
-                .map(|row| side(app, ui, asset, row, shell));
+            let sides = [0, 1].map(|i| side(app, ui, asset, &view.rows[i], i, shell));
             comparison::pair(app, ui, view.key, sides, true);
         });
     if done {

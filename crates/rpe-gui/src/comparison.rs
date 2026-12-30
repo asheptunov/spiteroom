@@ -17,6 +17,27 @@ pub(crate) struct Side {
     pub(crate) error: Option<String>,
 }
 
+impl Side {
+    pub(crate) fn preview(
+        asset: &Asset,
+        label: String,
+        image: Option<Option<TextureHandle>>,
+        unavailable: &str,
+    ) -> Self {
+        let error = matches!(image, Some(None)).then(|| unavailable.to_owned());
+        let texture = image.flatten();
+        let full = texture
+            .as_ref()
+            .map_or_else(|| asset_preview_full_size(asset), TextureHandle::size_vec2);
+        Self {
+            label,
+            full,
+            texture,
+            error,
+        }
+    }
+}
+
 pub(crate) fn selector(
     ui: &mut Ui,
     current: ComparisonShell,
