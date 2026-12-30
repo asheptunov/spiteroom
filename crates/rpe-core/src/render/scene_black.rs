@@ -20,7 +20,7 @@ pub(super) fn camera_tone(
     exposure: f32,
     blocks: &[[f32; 3]],
 ) -> CameraTone {
-    let (dark, bright) = endpoints(
+    let (dark, bright, spread) = endpoints(
         blocks,
         transform,
         exposure,
@@ -44,20 +44,21 @@ pub(super) fn camera_tone(
             CameraTone::new(ToneFit::V2_2, black, |v| {
                 finish.as_ref().map_or(v, |curve| curve.eval(v))
             })
-            .with_levels(edit.whites, edit.blacks, bright)
+            .with_levels(edit.whites, edit.blacks, bright, spread)
         }
     }
 }
 
 /// The first percentile of scene luminance and, for positive Whites,
-/// the 99th percentile in stops. Both exclude the user exposure slider.
+/// the 99th percentile and its distance above the linear mean in stops.
+/// All three exclude the user exposure slider.
 /// Reads the sensor directly, so every crop and zoom level gets one answer.
 fn endpoints(
     blocks: &[[f32; 3]],
     transform: &CameraTransform<'_>,
     exposure: f32,
     measure_white: bool,
-) -> (f32, f32) {
+) -> (f32, f32, f32) {
     let weights = WorkingSpace::LinearProPhoto.to_xyz_matrix()[1];
     let mut light: Vec<f32> = blocks
         .par_iter()
@@ -68,21 +69,25 @@ fn endpoints(
         .filter(|v| v.is_finite())
         .collect();
     if light.is_empty() {
-        return (0., 0.);
+        return (0., 0., 0.);
     }
     let at = light.len() / 100;
     let dark = *light.select_nth_unstable_by(at, f32::total_cmp).1;
-    let bright = if measure_white {
+    if !measure_white {
+        return (dark, 0., 0.);
+    }
+    let peak = {
         let index = (light.len() - 1) * 99 / 100;
         light
             .select_nth_unstable_by(index, f32::total_cmp)
             .1
-            .max(1. / 16.)
-            .log2()
-    } else {
-        0.
+            .max(1. / 4096.)
     };
-    (dark, bright)
+    // Measure the distance from the average to the highlights before
+    // flooring the white point. A uniformly dark frame has no spread.
+    let mean = light.iter().map(|v| f64::from(v.max(0.))).sum::<f64>() / light.len() as f64;
+    let spread = (peak / (mean as f32).max(1. / 4096.)).log2();
+    (dark, peak.max(1. / 16.).log2(), spread)
 }
 
 /// Share the same sensor grid between Camera tone and global Contrast.

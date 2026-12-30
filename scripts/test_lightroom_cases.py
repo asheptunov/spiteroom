@@ -43,6 +43,12 @@ class Folder(unittest.TestCase):
 
 
 class PhotoSets(Folder):
+    def test_upper_whites_match_adobe_and_cli(self):
+        for amount in (60, 75, 90, 95):
+            case = cases.CASES[f"whites+{amount}"]
+            self.assertEqual(case.settings, {"Whites2012": f"+{amount}"})
+            self.assertEqual(score.options(case), [f"--whites=+{amount}"])
+
     def test_groups_and_files(self):
         self.assertEqual(self.set.group("all"), ["A", "B"])
         self.assertEqual(self.set.group("mixed"), ["A"])

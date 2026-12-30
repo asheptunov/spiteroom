@@ -64,6 +64,8 @@ def build():
                     {}, "mixed", mask, {f"Local{slider}2012": v / 100})
     for slider in ("Blacks", "Whites", "Contrast"):
         sweep(slider.lower(), f"{slider}2012", (100, 50, -50, -100))
+    # Half and full travel alone miss overshoot between the two anchors.
+    sweep("whites", "Whites2012", (60, 75, 90, 95))
     for v in (-2, -1, 1, 2, 3):
         cases[f"exposure{v:+d}"] = Case({"Exposure2012": f"{v:+.2f}"})
     for slider in ("Vibrance", "Saturation"):

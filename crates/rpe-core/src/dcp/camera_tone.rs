@@ -171,8 +171,14 @@ impl CameraTone {
         }
     }
 
-    pub(crate) fn with_levels(mut self, whites: f32, blacks: f32, bright: f32) -> Self {
-        self.levels = levels::Levels::new(whites, blacks, bright);
+    pub(crate) fn with_levels(
+        mut self,
+        whites: f32,
+        blacks: f32,
+        bright: f32,
+        spread: f32,
+    ) -> Self {
+        self.levels = levels::Levels::new(whites, blacks, bright, spread);
         self
     }
 
