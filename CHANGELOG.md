@@ -24,7 +24,7 @@ SemVer with `vX.Y.Z` Git tags.
 - Develop: With Camera tone enabled in V2, global Contrast adapts to the brightness of each photo.
 - Develop: Linear gradient masks in V2 now fade more gently at both ends, and the overlay follows the same fade.
 - Develop: With Camera tone enabled in V2, raising Whites brightens dark photos more, while raising Blacks keeps deep shadows from turning gray.
-- Develop: In New UI’s editor, the Photos strip now runs along the bottom with larger default previews, and rating controls are in Info.
+- Develop: In New UI, the Photos strip now runs along the bottom instead of the left side, and rating controls have moved to Info.
 - Develop: Dehaze in V2 is less likely to pick up a color cast from small bright lights or reflections.
 - Develop: Lowering Highlights in V2 now darkens small bright subjects more against dark backgrounds.
 - Performance: In Develop, V2 previews update more often as you drag sliders and show fine detail sooner when you release them.

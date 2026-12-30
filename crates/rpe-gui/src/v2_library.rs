@@ -36,12 +36,14 @@ pub(crate) use strips::{photo_action, photo_actions};
 #[path = "v2_library_sweep.rs"]
 mod sweep;
 pub(crate) use sweep::deselect;
+#[path = "v2_library_filmstrip.rs"]
+mod filmstrip;
 #[path = "v2_library_tiles.rs"]
 mod tiles;
+#[cfg(test)]
+pub(crate) use filmstrip::filmstrip as filmstrip_for_test;
 pub(crate) use review::{apply_mark, step, Review};
 pub(crate) use select::{comparing, selected, source};
-#[cfg(test)]
-pub(crate) use tiles::filmstrip as filmstrip_for_test;
 
 const LABELS: [(ColorLabel, &str); 6] = [
     (ColorLabel::Red, "Red"),
@@ -242,7 +244,7 @@ pub(crate) fn panel(app: &mut RpeApp, side: Side, ui: &mut egui::Ui) {
         }
         (Module::Develop, Side::Left) => strips::info(app, ui),
         (Module::Develop, Side::Masks | Side::Versions) => strips::show(app, side, ui),
-        (Module::Develop, Side::Bottom) => tiles::filmstrip(app, ui),
+        (Module::Develop, Side::Bottom) => filmstrip::filmstrip(app, ui),
         _ => {}
     }
 }

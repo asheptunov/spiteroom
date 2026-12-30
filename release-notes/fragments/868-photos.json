@@ -7,5 +7,5 @@
   "platforms": [
     "all"
   ],
-  "summary": "In New UI’s editor, the Photos strip now runs along the bottom with larger default previews, and rating controls are in Info."
+  "summary": "In New UI, the Photos strip now runs along the bottom instead of the left side, and rating controls have moved to Info."
 }

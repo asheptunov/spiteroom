@@ -11,6 +11,8 @@ pub(crate) mod frost;
 mod panel;
 pub(crate) use frost::{option, outgoing, prepare, tile, tiny, Tile};
 
+#[path = "v2_glass_header.rs"]
+mod header;
 #[path = "v2_glass_strip.rs"]
 mod strip;
 pub(crate) use strip::canvas_inset;

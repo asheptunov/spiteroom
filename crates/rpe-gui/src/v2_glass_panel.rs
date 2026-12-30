@@ -1,5 +1,5 @@
 use super::*;
-use egui::{Align, Align2, Color32, Layout, Shape, Stroke, StrokeKind};
+use egui::{Align2, Color32, Shape, Stroke, StrokeKind};
 
 pub(super) struct Surface<'a> {
     pub parent: Option<egui::LayerId>,
@@ -83,7 +83,7 @@ pub(super) fn show(
     } else {
         previous.map_or(width, |v| v.x)
     };
-    let compact = photo && matches!(side, Side::Top | Side::Bottom);
+    let compact = photo && side == Side::Top;
     let margin = if strip { strip::MARGIN } else { 16 };
     let w = f32::min(width, bounds.width() - 2. * margin as f32).max(1.);
     let (max_h, h) = if strip {
@@ -146,68 +146,22 @@ pub(super) fn show(
             }
             ui.spacing_mut().scroll.floating_allocated_width = 0.;
             ui.spacing_mut().scroll.bar_width = 8.;
+            let header = header::Header {
+                side,
+                photo,
+                label,
+                open,
+                filter: side == Side::Top && widget == side.id(),
+            };
+            if strip {
+                strip::show(ui, &header, s, |ui| contents(side, ui));
+                return;
+            }
             ui.horizontal(|ui| {
                 if compact {
                     ui.spacing_mut().interact_size.y = 32.;
                 }
-                if side.direction() == Side::Right
-                    && ctx.input(|i| i.pointer.primary_down())
-                    && ctx.data_mut(|d| d.get_temp::<bool>(key().with("float")).unwrap_or(false))
-                {
-                    ui.set_opacity(0.);
-                }
-                if ui
-                    .add(
-                        egui::Label::new(egui::RichText::new(label).heading().strong())
-                            .sense(crate::v2_focus::SURFACE),
-                    )
-                    .on_hover_cursor(egui::CursorIcon::PointingHand)
-                    .on_hover_text("Collapse panel")
-                    .clicked()
-                {
-                    s.close_by_click(ctx, side);
-                    ctx.request_repaint();
-                }
-                if photo
-                    && side == Side::Versions
-                    && crate::v2::icon(ui, "Create version", "plus").clicked()
-                {
-                    ctx.data_mut(|d| d.insert_temp(egui::Id::new("new version"), true));
-                }
-                if photo && side == Side::Masks {
-                    let add = crate::v2::icon(ui, "Add mask", "plus");
-                    ctx.data_mut(|d| d.insert_temp(egui::Id::new("mask-add-anchor"), add.id));
-                }
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    let close = crate::v2::icon(ui, "Close", "close");
-                    let wanted = key().with("focus panel");
-                    if open && ctx.data(|d| d.get_temp::<Side>(wanted)) == Some(side) {
-                        close.request_focus();
-                        ctx.data_mut(|d| d.remove::<Side>(wanted));
-                    }
-                    if close.clicked() {
-                        s.close_by_click(ctx, side);
-
-                        ctx.request_repaint();
-                    }
-                    let pinned = s.pinned[side as usize];
-                    if crate::v2::icon(
-                        ui,
-                        if pinned { "Unpin" } else { "Keep open" },
-                        if pinned { "unpin" } else { "pin" },
-                    )
-                    .clicked()
-                    {
-                        s.pinned[side as usize] = !pinned;
-                        s.active = if pinned { Some(side) } else { None };
-                        s.leave = None;
-                    }
-                    if photo {
-                        crate::v2_develop::resets::header(ui, side);
-                    } else if side == Side::Top && widget == side.id() {
-                        crate::v2_library::filter::header(ui);
-                    }
-                });
+                header.show(ui, s);
             });
             ui.add_space(3.);
             if compact || (side == Side::Masks && photo) {
@@ -375,8 +329,9 @@ fn resize(
                 } else {
                     2.
                 };
+                let least = if strip { strip::LEAST } else { 148. };
                 next.y =
-                    (actual.y + factor * sign * r.drag_delta().y).clamp(max_h.min(148.), max_h);
+                    (actual.y + factor * sign * r.drag_delta().y).clamp(max_h.min(least), max_h);
             }
             ui.ctx().data_mut(|d| d.insert_temp(id, next));
             ui.ctx().request_repaint();
