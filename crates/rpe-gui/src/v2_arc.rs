@@ -82,9 +82,9 @@ impl Side {
         (cropping
             && matches!(
                 self,
-                Self::Right | Self::Detail | Self::Masks | Self::Versions | Self::Left
+                Self::Right | Self::Detail | Self::Masks | Self::Versions | Self::Bottom
             ))
-            || (masking && matches!(self, Self::Versions | Self::Left))
+            || (masking && matches!(self, Self::Versions | Self::Bottom))
     }
 
     pub(super) fn tooltip_only(self, hover_open: bool, cropping: bool, masking: bool) -> bool {
@@ -92,7 +92,7 @@ impl Side {
             || self.action().is_some()
             || self == Self::Crop
             || (cropping && matches!(self.direction(), Self::Left | Self::Right))
-            || (masking && matches!(self, Self::Versions | Self::Left))
+            || self.switches_tool(cropping, masking)
     }
     pub(super) fn direction(self) -> Self {
         match self {
@@ -228,7 +228,8 @@ impl Reveal {
                 }) * 0.5
                     + 51.
             } else {
-                350.
+                // Previous and Next stand at either end of the photo strip.
+                outer.width() * 0.5 - super::strip::ENDS * 0.5
             };
             let open = self.open(side.direction());
             let t = ctx.animate_bool_with_time(

@@ -142,6 +142,7 @@ mod update_check;
 mod update_install;
 mod update_notice;
 mod v2;
+mod v2_details;
 mod v2_develop;
 mod v2_focus;
 mod v2_glass;
