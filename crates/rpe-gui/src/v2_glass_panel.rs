@@ -1,5 +1,5 @@
 use super::*;
-use egui::{Align, Align2, Color32, Layout, Shape, Stroke, StrokeKind};
+use egui::{Align2, Color32, Shape, Stroke, StrokeKind};
 
 pub(super) struct Surface<'a> {
     pub parent: Option<egui::LayerId>,
@@ -31,7 +31,7 @@ pub(super) fn show(
         open,
     } = p;
     let (width, pivot, offset) = match side {
-        Side::Left if photo => (305., Align2::LEFT_CENTER, vec2(42., 0.)),
+        Side::Left if photo => (380., Align2::LEFT_CENTER, vec2(42., 0.)),
         Side::Masks | Side::Versions => (
             408.,
             Align2::LEFT_CENTER,
@@ -55,7 +55,7 @@ pub(super) fn show(
             vec2(0., outer.top() + 8. - anchor.y),
         ),
         Side::Bottom if photo => (
-            602.,
+            outer.width(),
             Align2::CENTER_BOTTOM,
             vec2(0., outer.bottom() - 8. - anchor.y),
         ),
@@ -69,20 +69,29 @@ pub(super) fn show(
         ),
         _ => unreachable!("actions have no panel"),
     };
-    let bounds = outer.shrink(8.);
+    let strip = photo && side == Side::Bottom;
+    let mut bounds = outer.shrink(8.);
+    if photo && s.open(Side::Bottom) && matches!(side.direction(), Side::Left | Side::Right) {
+        // Side panels end above the photo strip instead of covering it.
+        bounds.max.y -= strip::height(ctx, outer) + 8.;
+    }
     let dims = widget.with(("panel dimensions", photo));
     let scope = photo && side == Side::Top;
     let previous = ctx.data(|d| d.get_temp::<Vec2>(dims));
-    let width = previous.map_or(width, |v| v.x);
-    let compact = photo && matches!(side, Side::Top | Side::Bottom);
-    let margin = if compact && side == Side::Bottom {
-        10
+    let width = if strip {
+        strip::width(outer)
     } else {
-        16
+        previous.map_or(width, |v| v.x)
     };
+    let compact = photo && side == Side::Top;
+    let margin = if strip { strip::MARGIN } else { 16 };
     let w = f32::min(width, bounds.width() - 2. * margin as f32).max(1.);
-    let max_h = (bounds.height() - 32.).max(1.);
-    let h = previous.map_or(max_h, |v| v.y.min(max_h));
+    let (max_h, h) = if strip {
+        (strip::limit(outer), strip::inner(ctx, outer))
+    } else {
+        let max_h = (bounds.height() - 32.).max(1.);
+        (max_h, previous.map_or(max_h, |v| v.y.min(max_h)))
+    };
     if scope {
         ctx.data_mut(|d| d.insert_temp(side.id().with("scope width"), w));
     }
@@ -132,76 +141,30 @@ pub(super) fn show(
         let response = egui::Frame::NONE.inner_margin(margin).show(ui, |ui| {
             ui.set_width(w);
             ui.set_max_height(h);
-            if previous.is_some() && !scope {
+            if strip || previous.is_some() && !scope {
                 ui.set_min_height(h);
             }
             ui.spacing_mut().scroll.floating_allocated_width = 0.;
             ui.spacing_mut().scroll.bar_width = 8.;
+            let header = header::Header {
+                side,
+                photo,
+                label,
+                open,
+                filter: side == Side::Top && widget == side.id(),
+            };
+            if strip {
+                strip::show(ui, &header, s, |ui| contents(side, ui));
+                return;
+            }
             ui.horizontal(|ui| {
                 if compact {
                     ui.spacing_mut().interact_size.y = 32.;
                 }
-                if side.direction() == Side::Right
-                    && ctx.input(|i| i.pointer.primary_down())
-                    && ctx.data_mut(|d| d.get_temp::<bool>(key().with("float")).unwrap_or(false))
-                {
-                    ui.set_opacity(0.);
-                }
-                if ui
-                    .add(
-                        egui::Label::new(egui::RichText::new(label).heading().strong())
-                            .sense(crate::v2_focus::SURFACE),
-                    )
-                    .on_hover_cursor(egui::CursorIcon::PointingHand)
-                    .on_hover_text("Collapse panel")
-                    .clicked()
-                {
-                    s.close_by_click(ctx, side);
-                    ctx.request_repaint();
-                }
-                if photo
-                    && side == Side::Versions
-                    && crate::v2::icon(ui, "Create version", "plus").clicked()
-                {
-                    ctx.data_mut(|d| d.insert_temp(egui::Id::new("new version"), true));
-                }
-                if photo && side == Side::Masks {
-                    let add = crate::v2::icon(ui, "Add mask", "plus");
-                    ctx.data_mut(|d| d.insert_temp(egui::Id::new("mask-add-anchor"), add.id));
-                }
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    let close = crate::v2::icon(ui, "Close", "close");
-                    let wanted = key().with("focus panel");
-                    if open && ctx.data(|d| d.get_temp::<Side>(wanted)) == Some(side) {
-                        close.request_focus();
-                        ctx.data_mut(|d| d.remove::<Side>(wanted));
-                    }
-                    if close.clicked() {
-                        s.close_by_click(ctx, side);
-
-                        ctx.request_repaint();
-                    }
-                    let pinned = s.pinned[side as usize];
-                    if crate::v2::icon(
-                        ui,
-                        if pinned { "Unpin" } else { "Keep open" },
-                        if pinned { "unpin" } else { "pin" },
-                    )
-                    .clicked()
-                    {
-                        s.pinned[side as usize] = !pinned;
-                        s.active = if pinned { Some(side) } else { None };
-                        s.leave = None;
-                    }
-                    if photo {
-                        crate::v2_develop::resets::header(ui, side);
-                    } else if side == Side::Top && widget == side.id() {
-                        crate::v2_library::filter::header(ui);
-                    }
-                });
+                header.show(ui, s);
             });
             ui.add_space(3.);
-            if compact || (matches!(side, Side::Left | Side::Masks) && photo) {
+            if compact || (side == Side::Masks && photo) {
                 contents(side, ui);
             } else {
                 let scrolled = egui::ScrollArea::vertical()
@@ -250,11 +213,31 @@ pub(super) fn show(
                 paint::rim(&mut shapes, rect, pointer, t);
             }
             painter.set(bg, Shape::Vec(shapes));
-            if open && t >= 1. && (scope || !compact) {
+            if open && t >= 1. {
                 if photo && side == Side::Left {
-                    resize(ui, dims, rect, side, true, width, previous, max_h);
+                    resize(
+                        ui,
+                        dims,
+                        rect,
+                        side,
+                        true,
+                        width,
+                        previous,
+                        max_h,
+                        margin.into(),
+                    );
                 }
-                resize(ui, dims, rect, side, scope, width, previous, max_h);
+                resize(
+                    ui,
+                    dims,
+                    rect,
+                    side,
+                    scope,
+                    width,
+                    previous,
+                    max_h,
+                    margin.into(),
+                );
             }
         }
     })
@@ -271,10 +254,14 @@ fn resize(
     minimum: f32,
     previous: Option<Vec2>,
     max_h: f32,
+    margin: f32,
 ) {
     let horizontal = scope;
-    let actual = rect.size() - Vec2::splat(32.);
-    for sign in [-1., 1.] {
+    let actual = rect.size() - Vec2::splat(2. * margin);
+    // The photo strip rests on the window's edge, so only its top moves.
+    let strip = id == strip::dimensions();
+    let edges: &[f32] = if strip { &[-1.] } else { &[-1., 1.] };
+    for &sign in edges {
         let center = rect.center()
             + if horizontal {
                 vec2(sign * (rect.width() * 0.5 - 5.), 0.)
@@ -303,7 +290,7 @@ fn resize(
         } else {
             vec2(12., 0.)
         };
-        if sign > 0. || r.hovered() || r.dragged() {
+        if sign > 0. || strip || r.hovered() || r.dragged() {
             ui.painter().line_segment(
                 [center - line, center + line],
                 Stroke::new(
@@ -342,8 +329,9 @@ fn resize(
                 } else {
                     2.
                 };
+                let least = if strip { strip::LEAST } else { 148. };
                 next.y =
-                    (actual.y + factor * sign * r.drag_delta().y).clamp(max_h.min(148.), max_h);
+                    (actual.y + factor * sign * r.drag_delta().y).clamp(max_h.min(least), max_h);
             }
             ui.ctx().data_mut(|d| d.insert_temp(id, next));
             ui.ctx().request_repaint();

@@ -43,7 +43,7 @@ Repeat on Retina macOS, physical touch hardware, and a slower GPU at high interf
 | Import | Open from + or drop folders and individual files. Review and cancel without importing. Check Back and Escape, including with a dropdown open. |
 | Controls | Check padding and hover on editor segments, toolbar icons, context menus, input hints and dropdowns. The pill follows local selection as sections expand. Try Compare without reopening the menu. |
 | Material | Check the crash notice X and red Delete. Inspect tooltips and popup edges over photos and panels. Blur uses sampled imagery and approximates underlying UI with softened shapes. Check custom controls individually. |
-| Lenses | Pin each edge independently. Hover off an unpinned panel with immediate exit on and off. Check the safety margin and Escape in filmstrip menus. Inspect Scopes and Rate headings, chart background and rating groups. |
+| Lenses | Pin each edge independently. Hover off an unpinned panel with immediate exit on and off. Check the safety margin and Escape in filmstrip menus. Inspect Scopes and Info headings, chart background and rating groups. |
 | Gallery | Select while moving within a tile. Sweep across a range and reverse direction. Try Shift and Ctrl/Command, blank space, Escape, collections and filmstrip. Touch drags scroll. Hover and selection should respect Reduce motion. |
 | Framing | Open Compare and close it without changing fit. Check the slight shadow and brush outline beyond the matte. Check title margins, grid lines starting at photo edges, a 230 ms crop wipe in each direction, a late preview and an unchanged crop. |
 
@@ -55,8 +55,8 @@ Check both desktop scales and appearances. These are retest instructions, not a 
 
 | Surface | Retest |
 | --- | --- |
-| Glass | Check Open Recent and Rate tooltips for green text during transitions. Inspect the smooth edge lighting, circular aspect lock, thumbnail borders and non-resizable Manage tags window. |
-| Rate and scopes | Check group selection pills, gaps around arrows and More, label margins and the gap between scope and curved corners. |
+| Glass | Check Open Recent and Info tooltips for green text during transitions. Inspect the smooth edge lighting, circular aspect lock, thumbnail borders and non-resizable Manage tags window. |
+| Ratings and scopes | Check group selection pills, gaps around arrows and More, label margins and the gap between scope and curved corners. |
 | Navigation | Watch the menu open and close from its button. Check the title stays fixed as history changes. Verify File has Undo and Redo, grid actions retain Delete, and the redundant Add menu is gone. |
 | Editing | Check separate Crop, Adjust and Detail lenses, sticky section labels, Color Grading heading, no duplicate Detail label, and spacing on the floating numeric slider. Compare edits from Versions and sweep to the left edge. |
 | Crop | Check the full rotated print casts a shadow and the edge fades over one physical pixel. |
@@ -67,8 +67,8 @@ Check both desktop scales and appearances. These are retest instructions, not a 
 
 ### Design trials
 
-- Open Masks, Photos and Versions from the left. Open Adjust opposite Masks, change a local slider, and verify the whole image stays unchanged. Hovering Crop must preserve the target. One click starts a whole-image crop.
-- Test Undo and Redo flanking Scopes, Previous and Next flanking Rate, and single-panel replacement on narrow windows. Check click, hover, keyboard activation and reduced motion.
+- Open Masks, Info and Versions from the left, and Photos from the bottom. Pin Photos and check that the photo moves above it, side panels stop short of it, and dragging its top edge resizes the previews. In Info, compare a photo with and without a location, and one without ISO. Open Adjust opposite Masks, change a local slider, and verify the whole image stays unchanged. Hovering Crop must preserve the target. One click starts a whole-image crop.
+- Test Undo and Redo flanking Scopes, Previous and Next flanking Photos, and single-panel replacement on narrow windows. Check click, hover, keyboard activation and reduced motion.
 - Try reversible mask groups with Add, Subtract and Intersect. Keep source masks editable. Decide how nested groups, per-component inversion, opacity and context-menu combinations should work before changing saved recipes.
 - Rename Range to describe the coverage refinement and prototype a picker, including luminance and color sampling. This limits the affected pixels independently from the adjustment itself.
 
@@ -214,7 +214,7 @@ Track each row through implementation, automated verification and hands-on check
 | --- | --- |
 | Gallery and Import | Change thumbnail size in the top lens. Try the keys under “Keyboard position and selection” in the README: arrows, Home, End, Page Up and Page Down, alone and with Shift or Ctrl/Command, then Space, Escape and Ctrl/Command+A. Rate with number keys. Enter opens a photo or toggles the highlighted import group. Leave a photo with Back by mouse and by keyboard. Clear an offscreen selection, scroll back and check for flashes. |
 | Browsing | Hold Right across many RAWs, then jump deep into a large grid. Check bounded preview memory and that visible thumbnail requests overtake queued work. |
-| Edits | Compare two edited photos from the context menu. Hold backslash to see originals. Check edited thumbnails in Gallery and Photos. Resize Photos along each axis. |
+| Edits | Compare two edited photos from the context menu. Hold backslash to see originals. Check edited thumbnails in Gallery and Photos. Resize Photos by its top edge. |
 | Properties and rename | Check multi-selection title and tag button. Try the editor pencil and gallery rename on disposable copies. Check extension retention, shared frames and collision refusal. |
 | Import | Check actual dated folders against checked files, no burst warning for ordinary photos, burst extraction warning for applicable options, and minimize/restore progress. |
 | Adjust and Masks | Shift-drag across the full range and hold against a screen edge. Check local temperature and tint beyond ±100. |

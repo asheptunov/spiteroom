@@ -184,7 +184,7 @@ fn icon(p: &egui::Painter, c: Pos2, side: Side, photo: bool, ink: Color32, scale
                 }
             }
         }
-        (Side::Left, true) => {
+        (Side::Bottom, true) => {
             box_at(0., -2., 16., 12.);
             p.add(Shape::line(
                 vec![
@@ -286,15 +286,10 @@ fn icon(p: &egui::Painter, c: Pos2, side: Side, photo: bool, ink: Color32, scale
                 p.circle_stroke(at(x, y), 2. * scale, s);
             }
         }
-        (Side::Bottom, true) => {
-            let points = (0..10)
-                .map(|i| {
-                    c + Vec2::angled(std::f32::consts::PI * (i as f32 / 5. - 0.5))
-                        * scale
-                        * if i % 2 == 0 { 10. } else { 5. }
-                })
-                .collect();
-            p.add(Shape::closed_line(points, s));
+        (Side::Left, true) => {
+            p.circle_stroke(c, 9.5 * scale, s);
+            p.circle_filled(at(0., -4.), 1.4 * scale, ink);
+            line(at(0., -0.5), at(0., 5.));
         }
         (Side::Bottom, false) => {
             p.add(Shape::closed_line(

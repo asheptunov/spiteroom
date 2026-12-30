@@ -90,7 +90,7 @@ fn gallery(n: usize) -> (App, Vec<AssetId>) {
 }
 
 const GALLERY: [&str; 4] = ["File", "Browse", "Filter", "Properties"];
-const DEVELOP: [&str; 6] = ["Back", "File", "Photos", "Scopes", "Adjust", "Rate"];
+const DEVELOP: [&str; 6] = ["Back", "File", "Info", "Scopes", "Adjust", "Photos"];
 
 #[test]
 fn tab_and_shift_tab_reach_every_lens_from_a_faded_gallery() {

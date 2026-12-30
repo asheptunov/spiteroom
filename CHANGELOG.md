@@ -9,6 +9,7 @@ SemVer with `vX.Y.Z` Git tags.
 ### Added
 
 - Compatibility: Drag JPEG or PNG images onto the Send Feedback window to attach them to your report.
+- Develop: In New UI, see a photo’s camera, lens, exposure, date, and location in Info while editing, or in Properties in the Library.
 - Import: Group photos into shoots across memory cards and choose whether to copy or move originals into dated folders.
 - Library: When you reopen a catalog on a drive with a new location, Spiteroom reconnects verified managed originals and returns to the same photo.
 - Performance: In Performance settings, choose Auto or a compatible GPU for faster V2 Exposure drags in Develop, or select CPU only.
@@ -23,6 +24,7 @@ SemVer with `vX.Y.Z` Git tags.
 - Develop: With Camera tone enabled in V2, global Contrast adapts to the brightness of each photo.
 - Develop: Linear gradient masks in V2 now fade more gently at both ends, and the overlay follows the same fade.
 - Develop: With Camera tone enabled in V2, raising Whites brightens dark photos more, while raising Blacks keeps deep shadows from turning gray.
+- Develop: In New UI, the Photos strip now runs along the bottom instead of the left side, and rating controls have moved to Info.
 - Develop: Dehaze in V2 is less likely to pick up a color cast from small bright lights or reflections.
 - Develop: Lowering Highlights in V2 now darkens small bright subjects more against dark backgrounds.
 - Library: Choose V2 image processing once per catalog for new photos and photos without edits, while edited photos keep their look until you switch them.

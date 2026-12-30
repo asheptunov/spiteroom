@@ -11,10 +11,11 @@ pub(crate) mod frost;
 mod panel;
 pub(crate) use frost::{option, outgoing, prepare, tile, tiny, Tile};
 
-pub(crate) fn canvas_inset(ctx: &Context, outer: Rect, photo: bool) -> Rect {
-    let _ = ctx;
-    inset(outer, photo)
-}
+#[path = "v2_glass_header.rs"]
+mod header;
+#[path = "v2_glass_strip.rs"]
+mod strip;
+pub(crate) use strip::canvas_inset;
 
 #[path = "v2_arc.rs"]
 mod arc;

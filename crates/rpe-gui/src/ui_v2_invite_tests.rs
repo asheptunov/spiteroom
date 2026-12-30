@@ -283,7 +283,7 @@ fn stays_over_the_photo_and_leaves_small_windows_alone() {
                 .unwrap();
             assert!(h.ctx.content_rect().contains_rect(card), "{at}: {card:?}");
             let controls: &[&str] = if preview {
-                &["Back", "File", "Photos", "Scopes", "Adjust", "Rate"]
+                &["Back", "File", "Info", "Scopes", "Adjust", "Photos"]
             } else {
                 &["Exposure", "Library", "0.arw"]
             };
