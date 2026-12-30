@@ -248,7 +248,7 @@ impl Reveal {
                 };
             }
         }
-        at
+        self.make_way(ctx, side, outer, photo, at)
     }
 }
 

@@ -31,7 +31,8 @@ impl Layout {
     pub(crate) fn current(ctx: &Context) -> Self {
         ctx.data(|d| d.get_temp(layout_key()).unwrap_or_default())
     }
-    pub(super) fn info_and_photos_pinned(&self) -> [bool; 2] {
+    #[cfg(test)]
+    fn info_and_photos_pinned(&self) -> [bool; 2] {
         [Side::Left, Side::Bottom].map(|side| self.pins[1][side as usize])
     }
     pub(crate) fn restore(mut self, ctx: &Context) {
@@ -42,6 +43,11 @@ impl Layout {
             self.pins[1].swap(left, bottom);
             self.sizes[1][left] = None;
             self.sizes[1][bottom] = None;
+        }
+        // One panel to a side. A layout saved before Info moved to the left
+        // can hold it there together with Masks or Versions.
+        if self.pins[1][Side::Masks as usize] || self.pins[1][Side::Versions as usize] {
+            self.pins[1][Side::Left as usize] = false;
         }
         ctx.data_mut(|d| {
             for (mode, sizes) in self.sizes.iter().enumerate() {
@@ -65,6 +71,10 @@ impl Layout {
         });
     }
 }
+/// Take the pins from the saved layout on the next frame.
+pub(super) fn reload(ctx: &Context) {
+    ctx.data_mut(|d| d.remove::<bool>(key().with("mode")));
+}
 pub(super) fn enter(ctx: &Context, photo: bool, s: &mut Reveal) {
     let mode = key().with("mode");
     let changed = ctx.data_mut(|d| {
@@ -80,6 +90,21 @@ pub(super) fn enter(ctx: &Context, photo: bool, s: &mut Reveal) {
             s.dismiss(Side::Add);
         }
     }
+}
+/// The state that the next pass over this screen starts from.
+pub(super) fn upcoming(ctx: &Context, mode: Mode) -> Reveal {
+    if mode == Mode::Import {
+        return ctx
+            .data(|d| d.get_temp(key().with("import")))
+            .unwrap_or_default();
+    }
+    let photo = mode == Mode::Photo;
+    let mut s = state(ctx);
+    if ctx.data(|d| d.get_temp::<bool>(key().with("mode"))) != Some(photo) {
+        let pins = Layout::current(ctx).pins[usize::from(photo)];
+        s.pinned[..8].copy_from_slice(&pins);
+    }
+    s
 }
 pub(super) fn record(ctx: &Context, photo: bool, pins: [bool; 9]) {
     let mode = usize::from(photo);

@@ -32,7 +32,7 @@ pub(crate) mod picks;
 mod strips;
 #[path = "v2_library_tags.rs"]
 mod tags;
-pub(crate) use strips::{photo_action, photo_actions};
+pub(crate) use strips::{finish_tool, photo_action, photo_actions};
 #[path = "v2_library_sweep.rs"]
 mod sweep;
 pub(crate) use sweep::deselect;

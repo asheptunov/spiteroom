@@ -4,7 +4,7 @@ use super::*;
 use crate::a11y_harness::*;
 use crate::smoke_helpers::{app_with_asset_path, app_with_photos};
 use egui::{accesskit::Role, vec2, Event, Key, Modifiers};
-use egui_kittest::kittest::NodeT;
+use egui_kittest::kittest::{NodeT, Queryable};
 
 /// One key with no idle time around it, as when it is held down.
 fn tap(h: &mut App, key: Key, modifiers: Modifiers) {
@@ -124,21 +124,33 @@ fn tab_reaches_back_and_file_in_develop_and_the_controls_of_a_pinned_lens() {
     click(&mut h, "Keep open");
     idle(&mut h);
     let stops = cycle(&mut h, Modifiers::NONE);
-    has(&stops, &DEVELOP);
+    // The panel stands in for the Adjust lens that it replaced.
+    has(&stops, &["Back", "File", "Info", "Scopes", "Photos"]);
     has(&stops, &["Close", "Unpin", "Exposure"]);
     has(&cycle(&mut h, Modifiers::SHIFT), &["Back", "File", "Close"]);
 }
 
 #[test]
 fn a_lens_that_replaces_its_button_takes_focus() {
-    let (mut h, _) = gallery(2);
-    focus(&mut h, Role::Button, "Filter");
-    press(&mut h, Key::Enter);
-    assert!(
-        matches!(focused(&h), Some((_, label)) if label == "Close"),
-        "{:?}",
-        focused(&h)
-    );
+    for lens in ["Filter", "Properties"] {
+        let (mut h, _) = gallery(2);
+        let on = |h: &App, wanted: &str| {
+            assert!(
+                matches!(focused(h), Some((_, label)) if label == wanted),
+                "{lens}: {:?}",
+                focused(h)
+            );
+        };
+        // Closing the panel hands focus back, by its button or by Escape.
+        for close in [Key::Enter, Key::Escape] {
+            focus(&mut h, Role::Button, lens);
+            press(&mut h, Key::Enter);
+            on(&h, "Close");
+            press(&mut h, close);
+            settle(&mut h);
+            on(&h, lens);
+        }
+    }
 }
 
 #[test]
@@ -346,4 +358,33 @@ fn keyboard_focus_is_ringed_on_painted_and_standard_controls_in_both_themes() {
             assert!(ringed(&h), "{theme:?}: no ring on {:?}", focused(&h));
         }
     }
+}
+
+#[test]
+fn a_panel_kept_open_returns_with_the_next_photo_and_at_launch() {
+    let (app, _) = app_with_photos(3);
+    let mut h = launch(app, true);
+    let pinned = |h: &App| h.query_by_label("Unpin").is_some();
+    click(&mut h, "Adjust");
+    click(&mut h, "Keep open");
+    assert!(pinned(&h));
+    click(&mut h, "Back");
+    assert!(!pinned(&h), "the Gallery has pins of its own");
+    press(&mut h, Key::ArrowRight);
+    press(&mut h, Key::Enter);
+    assert_eq!(h.state().session.module(), Module::Develop);
+    settle(&mut h);
+    assert!(pinned(&h), "after Back");
+
+    // At launch the saved layout is read before the New UI is turned on.
+    let saved = crate::v2_glass::PanelLayout::current(&h.ctx);
+    saved.restore(&h.ctx);
+    crate::v2::enable(&h.ctx, true);
+    settle(&mut h);
+    assert!(pinned(&h), "after launch");
+
+    crate::v2_glass::PanelLayout::default().restore(&h.ctx);
+    crate::v2_glass::close(&h.ctx);
+    settle(&mut h);
+    assert!(!pinned(&h), "after Reset panel layout");
 }

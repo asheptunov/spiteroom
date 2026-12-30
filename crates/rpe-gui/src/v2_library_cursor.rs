@@ -22,7 +22,7 @@ pub(crate) struct Grid {
 }
 
 impl Grid {
-    pub(super) fn strip_shown(&self, ctx: &Context) -> bool {
+    pub(crate) fn strip_shown(&self, ctx: &Context) -> bool {
         self.strip_pass
             .is_some_and(|pass| pass + 1 >= ctx.cumulative_pass_nr())
     }

@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "id": "889",
+  "section": "Changed",
+  "area": "Develop",
+  "surface": "app",
+  "platforms": [
+    "all"
+  ],
+  "summary": "In New UI, side panels open where their buttons were, your photo moves aside for them, and Library and Import thumbnails make room for panels you pin."
+}
