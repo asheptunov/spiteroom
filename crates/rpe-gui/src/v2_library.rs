@@ -56,7 +56,7 @@ const LABELS: [(ColorLabel, &str); 6] = [
 
 pub(crate) fn title(app: &RpeApp, _ctx: &egui::Context) -> (String, String, bool) {
     if comparing(app) {
-        return ("Compare".into(), "Original previews".into(), true);
+        return ("Compare".into(), "2 photos".into(), true);
     }
     let scope = app.browse.library_filter();
     let mut name = match scope {

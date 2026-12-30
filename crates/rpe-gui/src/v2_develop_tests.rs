@@ -103,15 +103,15 @@ fn scopes_survive_editing_and_comparison() {
     for (label, shell) in [
         ("Wipe", ComparisonShell::Wipe),
         ("Split", ComparisonShell::Split),
-        ("Before", ComparisonShell::Single),
+        ("Overlay", ComparisonShell::Single),
     ] {
         click(&mut h, label);
         assert_eq!(h.state().comparison().shell, shell);
     }
     assert!(h.state().comparison().toggled_before);
-    click(&mut h, "After");
+    click(&mut h, "Overlay");
     assert!(!h.state().comparison().toggled_before);
-    for action in ["Before", "Wipe", "Split"] {
+    for action in ["Overlay", "Wipe", "Split"] {
         click(&mut h, action);
         assert!(leave_comparison(h.state_mut()));
         assert!(!leave_comparison(h.state_mut()));

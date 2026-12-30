@@ -253,7 +253,7 @@ fn comparing_two_photos_labels_both_while_before_is_held() {
         let out = ctx.run_ui(input, |ui| select::compare(&mut app, ui, [ids[0], ids[1]]));
         out.shapes
             .iter()
-            .filter(|s| matches!(&s.shape, egui::Shape::Text(t) if t.galley.text() == "Before"))
+            .filter(|s| matches!(&s.shape, egui::Shape::Text(t) if t.galley.text().ends_with("· Before")))
             .count()
     };
     let key = |pressed| egui::Event::Key {
