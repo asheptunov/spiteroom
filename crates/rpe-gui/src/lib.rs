@@ -28,6 +28,7 @@ mod branding;
 mod bulk;
 mod catalog_flow;
 mod catalog_lifecycle;
+mod catalog_reconnect;
 mod catalog_upgrade;
 mod graphics;
 mod recovery_screen;

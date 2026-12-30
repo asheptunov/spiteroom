@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "id": "877",
+  "section": "Added",
+  "area": "Library",
+  "surface": "app",
+  "platforms": [
+    "all"
+  ],
+  "summary": "When you reopen a catalog on a drive with a new location, Spiteroom reconnects verified managed originals and returns to the same photo."
+}
