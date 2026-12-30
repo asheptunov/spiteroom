@@ -60,6 +60,9 @@ impl RpeApp {
         let version = *version;
         let release = release.clone();
         let notes = self.update_flow.last_notes.clone();
+        let expand_key = egui::Id::new(("update_toast_expanded", version.to_string()));
+        let mut expanded =
+            notes.is_some() && ctx.data(|d| d.get_temp::<bool>(expand_key).unwrap_or(false));
 
         let mut open_release_page = false;
         let mut dismiss = false;
@@ -99,9 +102,8 @@ impl RpeApp {
                                 egui::RichText::new(format!("Update available: v{version}"))
                                     .strong(),
                             );
-                            // Right-aligned close, so the title and the
-                            // dismiss affordance sit at the frame's two edges
-                            // instead of the close button floating mid-line.
+                            // Right-aligned controls so the title and dismiss/expand
+                            // affordances sit at the frame's two edges.
                             ui.with_layout(
                                 egui::Layout::right_to_left(egui::Align::Center),
                                 |ui| {
@@ -122,15 +124,21 @@ impl RpeApp {
                                     } else if close.clicked() {
                                         dismiss = true;
                                     }
+                                    if notes.is_some() {
+                                        let (label, glyph) = if expanded {
+                                            ("Hide what’s new", "up")
+                                        } else {
+                                            ("Show what’s new", "down")
+                                        };
+                                        if v2::icon(ui, label, glyph).clicked() {
+                                            expanded = !expanded;
+                                            ui.ctx()
+                                                .data_mut(|d| d.insert_temp(expand_key, expanded));
+                                        }
+                                    }
                                 },
                             );
                         });
-                        if let Some(notes) = &notes {
-                            ui.add_space(6.0);
-                            // Leave room for the title and buttons.
-                            let height = (ctx.content_rect().height() - 220.0).clamp(48.0, 220.0);
-                            release_notes::show(ui, notes, "update_toast", height);
-                        }
                         ui.add_space(8.0);
                         ui.horizontal_wrapped(|ui| {
                             let (install_clicked, release_clicked) =
@@ -139,6 +147,15 @@ impl RpeApp {
                             open_release_page |= release_clicked;
                         });
                         self.update_flow.installer.render_status(ui);
+                        if expanded {
+                            if let Some(notes) = &notes {
+                                ui.add_space(8.0);
+                                // Leave room for the title and buttons.
+                                let height =
+                                    (ctx.content_rect().height() - 220.0).clamp(48.0, 220.0);
+                                release_notes::show(ui, notes, "update_toast", height);
+                            }
+                        }
                     });
                 });
         });
