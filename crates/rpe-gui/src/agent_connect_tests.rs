@@ -127,6 +127,12 @@ fn one_click_connects_and_another_disconnects() {
         }
         let on = Agent::Claude.connected(home.path(), &server);
         assert_eq!(on, press == "Connect Claude");
+        if on {
+            let left = |label: &str| h.get_by_label(label).rect().left();
+            let gap = left("Connected") - h.get_by_label("Claude").rect().right();
+            assert!((0. ..50.).contains(&gap), "beside the name: {gap}");
+            assert!(left("Connected") < left("Disconnect Claude"));
+        }
     }
     assert!(*h.state(), "connecting lets the agent work here");
 }
