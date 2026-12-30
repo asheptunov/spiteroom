@@ -43,6 +43,7 @@ pub(crate) enum CatalogRequest {
 
 #[derive(Default)]
 pub(crate) struct CatalogFlow {
+    pub reconnect: Option<crate::catalog_reconnect::Reconnect>,
     pub albums: rpe_catalog::collections::Collections,
     pub upgrade: Option<Box<crate::catalog_upgrade::Notice>>,
     pub settings_open: bool,
@@ -62,6 +63,8 @@ struct LibraryState {
     browse: LibraryBrowse,
     selection: Vec<AssetId>,
     active: Option<AssetId>,
+    #[serde(default)]
+    cursor: Option<AssetId>,
     #[serde(default)]
     collapsed_folders: std::collections::BTreeSet<PathBuf>,
 }
@@ -86,6 +89,9 @@ pub(crate) fn restore_library(app: &mut RpeApp) {
                         app.session.set_cursor(Some(id));
                     }
                 }
+                if let Some(id) = state.cursor.filter(|id| app.asset(*id).is_some()) {
+                    app.session.set_cursor(Some(id));
+                }
                 app.catalog_flow.saved_library = json;
             }
             Err(e) => app.status = format!("Couldn't restore Library state: {e}"),
@@ -100,6 +106,7 @@ pub(crate) fn save_library(app: &mut RpeApp) -> Result<(), String> {
         browse: app.browse.clone(),
         selection: app.session.selection().to_vec(),
         active: app.session.active_id(),
+        cursor: app.session.cursor(),
         collapsed_folders: app.settings_flow.settings.collapsed_folders.clone(),
     })
     .map_err(|e| e.to_string())?;
@@ -109,6 +116,48 @@ pub(crate) fn save_library(app: &mut RpeApp) -> Result<(), String> {
         app.catalog_flow.saved_library = json;
     }
     Ok(())
+}
+
+/// Translate only the managed folder filter and its expansion state. Treat
+/// separators in a saved Windows binding as Windows separators on other hosts.
+pub(crate) fn remounted_view(json: &str, old: &Path, new: &Path) -> Option<String> {
+    let mut state: LibraryState = serde_json::from_str(json).ok()?;
+    let translate = |path: &mut PathBuf| {
+        let windows = old.to_string_lossy().contains('\\');
+        let normalize = |p: &Path| {
+            if windows {
+                PathBuf::from(p.to_string_lossy().replace('\\', "/"))
+            } else {
+                p.to_owned()
+            }
+        };
+        if let Ok(rest) = normalize(path).strip_prefix(normalize(old)) {
+            if (rest.as_os_str().is_empty() || rest.starts_with("Spiteroom"))
+                && rest
+                    .components()
+                    .all(|c| matches!(c, std::path::Component::Normal(_)))
+            {
+                *path = new.join(rest);
+            }
+        }
+    };
+    if let Some(LibraryFilter::Folder(rpe_catalog::FolderFilter::Known(mut folder))) =
+        state.browse.library_filter().cloned()
+    {
+        translate(&mut folder);
+        state.browse.set_library_filter(Some(LibraryFilter::Folder(
+            rpe_catalog::FolderFilter::Known(folder),
+        )));
+    }
+    state.collapsed_folders = state
+        .collapsed_folders
+        .into_iter()
+        .map(|mut p| {
+            translate(&mut p);
+            p
+        })
+        .collect();
+    serde_json::to_string(&state).ok()
 }
 
 pub(crate) fn prepare_switch(app: &mut RpeApp) -> Result<(), String> {

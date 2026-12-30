@@ -9,6 +9,9 @@ impl RpeApp {
     pub(crate) fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         crate::settings::appearance::sync(self, &ctx);
+        if crate::catalog_reconnect::show(self, &ctx) {
+            return;
+        }
         crate::slider_run::begin_frame(self, &ctx);
         self.sync_working();
         let gallery = v2::enabled(&ctx);
