@@ -82,6 +82,17 @@ pub(crate) fn rows(app: &RpeApp) -> Option<[&DevelopVersion; 2]> {
     ])
 }
 
+pub(crate) fn reference(app: &RpeApp) -> Option<crate::ui_preview::comparison::Reference> {
+    let [a, b] = rows(app)?;
+    Some(crate::ui_preview::comparison::Reference::version(
+        a.id,
+        a.develop.clone(),
+        [a.name.clone(), b.name.clone()],
+        app.develop.working(),
+        app.comparison().shell,
+    ))
+}
+
 #[cfg(test)]
 #[path = "version_compare_tests.rs"]
 mod tests;

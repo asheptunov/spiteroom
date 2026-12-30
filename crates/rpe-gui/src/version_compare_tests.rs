@@ -137,3 +137,101 @@ fn keyboard_compare_and_escape_return_to_the_edited_version() {
     assert_eq!(h.state().develop.working_version, current);
     assert_eq!(h.state().session.module(), Module::Develop);
 }
+
+#[test]
+fn version_lanes_render_their_own_edits_and_only_align_in_overlay_and_wipe() {
+    use crate::edit_fidelity_fixture as fixture;
+    use std::time::{Duration, Instant};
+    let dir = tempfile::tempdir().unwrap();
+    let path = fixture::photo(dir.path());
+    let (mut app, photo) = crate::smoke_helpers::app_with_asset_path(&path);
+    app.session.enter_module(Module::Develop);
+    let first = app.develop.working_version.unwrap();
+    let a = fixture::first_version();
+    let mut b = fixture::second_version();
+    b.crop = Some(rpe_core::Crop {
+        x: 0.2,
+        y: 0.25,
+        width: 0.5,
+        height: 0.5,
+        angle: 0.,
+    });
+    app.session.catalog.update_develop(photo, &a).unwrap();
+    let selected = app.session.catalog.create_develop_version(photo).unwrap();
+    app.session.catalog.update_develop(photo, &b).unwrap();
+    let edited = app.session.catalog.active_develop_version(photo).unwrap();
+    let a = app.session.catalog.primary_version(photo).unwrap().develop;
+    let mut b = edited.develop.clone();
+    app.finish_version_change(photo, edited);
+    assert!(open(&mut app, first));
+    let ctx = egui::Context::default();
+    crate::v2::enable(&ctx, true);
+    let mut last = None;
+    for shell in [
+        ComparisonShell::Split,
+        ComparisonShell::Wipe,
+        ComparisonShell::Single,
+        ComparisonShell::Single,
+    ] {
+        app.set_comparison_shell(shell);
+        if last == Some(ComparisonShell::Single) {
+            app.develop.working_mut().exposure += 0.75;
+            b.exposure += 0.75;
+        }
+        let reference = super::reference(&app).unwrap();
+        let mut expected = a.clone();
+        if shell != ComparisonShell::Split {
+            expected.crop = b.crop;
+            expected.orientation = b.orientation;
+        }
+        assert_eq!(reference.settings, expected);
+        let rows = rows(&app).unwrap();
+        assert!(reference.labels[0].starts_with(&rows[0].name));
+        assert_eq!(
+            reference.labels[0] != rows[0].name,
+            shell != ComparisonShell::Split
+        );
+        assert_eq!(reference.labels[1], rows[1].name);
+        let start = Instant::now();
+        loop {
+            let _ = ctx.run_ui(Default::default(), |ui| {
+                app.photo_surface(ui, &ctx, photo, true)
+            });
+            let lanes = [
+                app.preview_state.before_preview(),
+                app.preview_state.preview(),
+            ];
+            if lanes.iter().all(|lane| {
+                !lane.is_rendering()
+                    && crate::develop_preview::native::comparison_texture(lane).is_some()
+            }) {
+                break;
+            }
+            assert!(
+                start.elapsed() < Duration::from_secs(30),
+                "preview timeout {:?}",
+                lanes.map(|lane| lane.error())
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        for (lane, id, recipe) in [
+            (app.preview_state.before_preview(), first, &expected),
+            (app.preview_state.preview(), selected.id, &b),
+        ] {
+            let (w, h, rgba) = lane.rgba_for(photo, id, &path).expect("missing version");
+            let full = fixture::reference(&path, recipe);
+            fixture::assert_shows(
+                (w, h),
+                rgba,
+                (full.width as usize, full.height as usize),
+                &full,
+                fixture::FULL,
+            );
+        }
+        last = Some(shell);
+    }
+    assert_eq!(
+        app.session.catalog.primary_version(photo).unwrap().develop,
+        a
+    );
+}
