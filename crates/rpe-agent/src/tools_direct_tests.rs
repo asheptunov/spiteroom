@@ -1,0 +1,156 @@
+//! Tools that do what the user asked for right away.
+
+use rpe_catalog::app_link::{self, Request, Showing};
+use rpe_catalog::{compatibility, Flag};
+use rpe_core::ProcessVersion;
+use serde_json::{json, Value};
+
+use super::Agent;
+use crate::testing;
+
+fn two_photos(dir: &std::path::Path) -> (Agent, rpe_catalog::Catalog, [i64; 2]) {
+    let (path, catalog) = testing::catalog(dir);
+    let add = |name| testing::add(&catalog, name, "2026-05-01T10:00:00");
+    let ids = [add("a.CR3"), add("b.CR3")];
+    (Agent::open(&path).unwrap(), catalog, ids)
+}
+
+#[test]
+fn an_edit_after_an_undo_stays_in_the_same_version() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut agent, catalog, ids) = two_photos(dir.path());
+    let mut edit = |amount: f32| {
+        let args = json!({"ids": [ids[0]], "adjust_by": {"saturation": amount}});
+        agent.call("edit_photos", args).unwrap();
+    };
+    edit(-18.0);
+    edit(22.0);
+    agent.call("undo_batch", json!({})).unwrap();
+    let args = json!({"ids": [ids[0]], "adjust_by": {"saturation": 11}});
+    agent.call("edit_photos", args).unwrap();
+    let versions = catalog.develop_versions(ids[0]).unwrap();
+    assert_eq!(versions.len(), 1);
+    assert_eq!(versions[0].develop.saturation, -7.0);
+}
+
+#[test]
+fn v2_waits_for_the_user_before_it_updates_the_catalog() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut agent, catalog, ids) = two_photos(dir.path());
+    let mut mine = catalog.get(ids[1]).unwrap().unwrap().develop;
+    mine.contrast = 20.0;
+    catalog.update_develop(ids[1], &mine).unwrap();
+    let everything = json!({"photos": {}});
+    let error = agent.call("use_v2", everything).unwrap_err().to_string();
+    assert!(error.contains("Nothing has changed yet"), "{error}");
+    assert!(!compatibility::has_stored_v2(&catalog).unwrap());
+
+    let agreed = json!({"photos": {}, "upgrade_catalog": true});
+    assert_eq!(agent.call("use_v2", agreed).unwrap()["changed"], 2);
+    let photo = |id| catalog.get(id).unwrap().unwrap();
+    for id in ids {
+        assert_eq!(photo(id).develop.process_version, ProcessVersion::V2);
+    }
+    // The unedited photo needs no second version. The user's edit is kept.
+    assert_eq!(catalog.develop_versions(ids[0]).unwrap().len(), 1);
+    let versions = catalog.develop_versions(ids[1]).unwrap();
+    assert_eq!((versions.len(), versions[1].name.as_str()), (2, "V2"));
+    assert_eq!(versions[0].develop, mine);
+    assert_eq!(versions[1].develop.contrast, 20.0);
+
+    let again = agent.call("use_v2", json!({"photos": {}})).unwrap();
+    assert_eq!(again["already_on_v2"], 2);
+    // The agent can carry on where V2 left off, and go back to the first version.
+    let edit = json!({"ids": ids, "sliders": {"exposure": 1}});
+    agent.call("edit_photos", edit).unwrap();
+    assert_eq!(catalog.develop_versions(ids[1]).unwrap().len(), 2);
+    let back = json!({"id": ids[1], "name": versions[0].name});
+    let listed = agent.call("show_version", back).unwrap();
+    assert_eq!(listed["versions"][0]["shown"], true);
+    assert_eq!(photo(ids[1]).develop, mine);
+    let missing = json!({"id": ids[1], "name": "nope"});
+    assert!(agent.call("show_version", missing).is_err());
+}
+
+#[test]
+fn marks_the_user_asks_for_replace_older_ones_and_can_be_undone() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut agent, catalog, ids) = two_photos(dir.path());
+    catalog.set_rating(ids[0], 2).unwrap();
+    let args = json!({"ids": [ids[0]], "rating": 5, "flag": "pick"});
+    agent.call("mark_photos", args).unwrap();
+    let cull = || catalog.get(ids[0]).unwrap().unwrap().cull;
+    assert_eq!((cull().rating, cull().flag), (5, Flag::Pick));
+    agent.call("undo_batch", json!({})).unwrap();
+    assert_eq!((cull().rating, cull().flag), (2, Flag::Unflagged));
+    assert!(agent.call("mark_photos", json!({"ids": ids})).is_err());
+}
+
+#[test]
+fn a_request_without_photos_means_the_one_on_screen() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut agent, catalog, ids) = two_photos(dir.path());
+    let path = catalog.path().unwrap().to_owned();
+    let app = std::thread::spawn(move || {
+        let mut asked = Vec::new();
+        while asked.len() < 3 {
+            for (to, request) in app_link::take(&path) {
+                let problem = matches!(&request, Request::Command(c) if c == "undo")
+                    .then(|| "There is nothing to undo".to_string());
+                let showing = Showing {
+                    open: Some(ids[1]),
+                    problem,
+                    ..Default::default()
+                };
+                app_link::answer(&to, &showing).unwrap();
+                asked.push(request);
+            }
+        }
+        asked
+    });
+    agent.call("mark_photos", json!({"rating": 4})).unwrap();
+    assert_eq!(catalog.get(ids[1]).unwrap().unwrap().cull.rating, 4);
+    let panel = json!({"command": "open_panel", "panel": "histogram"});
+    agent.call("app_command", panel).unwrap();
+    let error = agent.call("app_command", json!({"command": "undo"}));
+    assert_eq!(error.unwrap_err().to_string(), "There is nothing to undo");
+    let histogram = Request::Panel {
+        name: "histogram".into(),
+        open: true,
+    };
+    assert_eq!(
+        app.join().unwrap(),
+        [Request::State, histogram, Request::Command("undo".into())]
+    );
+}
+
+#[test]
+fn looking_through_photos_needs_consent_and_comes_in_pages() {
+    use rpe_catalog::agent_sharing::{save, Sharing};
+    let dir = tempfile::tempdir().unwrap();
+    let (path, catalog) = testing::catalog(dir.path());
+    let file = dir.path().join("real.dng");
+    let samples: Vec<u16> = (0..64 * 32).map(|n| 4000 + n * 12).collect();
+    std::fs::write(&file, rpe_core::test_support::mosaic_dng(64, 32, &samples)).unwrap();
+    testing::add_file(&catalog, &file);
+    for n in 0..40 {
+        testing::add(&catalog, &format!("lost{n}.CR3"), "2026-05-02T10:00:00");
+    }
+    let mut agent = Agent::open(&path).unwrap();
+    let error = agent.call("browse_photos", json!({})).unwrap_err();
+    assert!(error.to_string().contains("hasn't turned on"));
+    save(&path, Sharing { previews: true }).unwrap();
+    let page: Value = agent.call("browse_photos", json!({})).unwrap();
+    assert!(
+        page["photos"][0]["jpeg"].is_string(),
+        "{}",
+        page["photos"][0]
+    );
+    assert_eq!(
+        (&page["found"], &page["next_offset"]),
+        (&json!(41), &json!(40))
+    );
+    let rest = agent.call("browse_photos", json!({"offset": 40})).unwrap();
+    assert_eq!(rest["photos"].as_array().unwrap().len(), 1);
+    assert!(rest["next_offset"].is_null());
+}

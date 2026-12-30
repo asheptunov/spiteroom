@@ -79,6 +79,7 @@ pub(super) fn gallery(app: &mut RpeApp, ui: &mut egui::Ui, sections: &[(String, 
         .show_viewport(ui, |ui, viewport| {
             let origin = ui.max_rect().min;
             ui.set_min_height(y + pad);
+            crate::agent_requests::commands::scrolled(ui, viewport, y + pad);
             if let Some(idx) = reveal {
                 ui.scroll_to_rect(
                     Rect::from_min_size(
@@ -94,6 +95,7 @@ pub(super) fn gallery(app: &mut RpeApp, ui: &mut egui::Ui, sections: &[(String, 
             let end = offsets
                 .partition_point(|&at| at < viewport.bottom())
                 .min(rows.len());
+            grid_keys::seen(ui, &rows[start..end]);
             for i in start..end {
                 let rect = Rect::from_min_size(
                     origin + vec2(0., offsets[i]),

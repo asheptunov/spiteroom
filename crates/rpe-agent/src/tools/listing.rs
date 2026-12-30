@@ -56,13 +56,14 @@ pub fn list() -> Value {
         tool(
             "show_in_app",
             "Show in the app",
-            "See or change what the open app shows. look: what is open and selected. open: one photo. next, previous: \
+            "See or change what the open app shows. look: what is open, what is selected and which photos the grid shows, in reading order. open: one photo. next, previous: \
              step from the open photo. grid: back to all photos. select: select photos in the grid. \
-             review: step through just these photos.",
+             review: step through just these photos. scroll_up, scroll_down: move the grid by most of a screen. \
+             top, bottom: the ends of the grid.",
             false,
             object(
                 json!({
-                    "action": {"type": "string", "enum": ["look", "open", "next", "previous", "grid", "select", "review"]},
+                    "action": {"type": "string", "enum": ["look", "open", "next", "previous", "grid", "select", "review", "scroll_up", "scroll_down", "top", "bottom"]},
                     "photos": photos,
                 }),
                 &["action"],
@@ -75,6 +76,81 @@ pub fn list() -> Value {
              Leave ids out to edit the photo open in the app.",
             true,
             object(edit.clone(), &[]),
+        ),
+        tool(
+            "app_command",
+            "Use a control in the app",
+            "Press one of the app's controls. open_panel and close_panel need a panel. With a photo open the panels are \
+             photos, histogram, adjust, rate, versions and detail. In the grid they are browse, filter, properties and review. \
+             before_after, zoom_toggle, fullscreen and clipping_warnings each switch between on and off. \
+             undo and redo step through the user's own history. copy_edits asks the user what to copy, and paste_edits pastes it onto the open or selected photos.",
+            true,
+            object(
+                json!({
+                    "command": {"type": "string", "enum": [
+                        "open_panel", "close_panel", "before_after", "zoom_in", "zoom_out", "zoom_toggle", "fullscreen",
+                        "clipping_warnings", "undo", "redo", "back", "forward", "select_all", "copy_edits", "paste_edits",
+                        "rotate_left", "rotate_right", "mirror_horizontal", "mirror_vertical"
+                    ]},
+                    "panel": {"type": "string", "enum": [
+                        "photos", "histogram", "adjust", "rate", "versions", "detail", "browse", "filter", "properties", "review"
+                    ]},
+                }),
+                &["command"],
+            ),
+        ),
+        tool(
+            "mark_photos",
+            "Rate, flag, label or tag",
+            "Set a flag, rating, label, tag or collection the user asked for, right away. Up to 10 photos. \
+             Leave ids out for the photo open in the app. Replaces what was set before.",
+            true,
+            object(
+                json!({
+                    "ids": ids,
+                    "flag": {"type": "string", "enum": ["pick", "reject", "none"]},
+                    "rating": {"type": "integer", "minimum": 0, "maximum": 5},
+                    "label": {"type": "string", "enum": ["none", "red", "yellow", "green", "blue", "purple"]},
+                    "add_tag": {"type": "string"},
+                    "add_to_collection": {"type": "string", "description": "Created if it doesn't exist"},
+                }),
+                &[],
+            ),
+        ),
+        tool(
+            "show_version",
+            "Choose a version",
+            "List a photo's versions, or switch it to one by name. Leave id out for the photo open in the app. \
+             Switch back and forth to compare two versions on screen.",
+            true,
+            object(json!({"id": {"type": "integer"}, "name": {"type": "string"}}), &[]),
+        ),
+        tool(
+            "use_v2",
+            "Use V2 image processing",
+            "Switch photos to V2, Spiteroom's newer color, noise and detail processing. Leave photos out for the photo open \
+             in the app. Slider values stay, but the photo can look different. A photo the user edited keeps that version \
+             and gets another called V2. More than 10 photos return a plan.",
+            true,
+            object(
+                json!({
+                    "photos": photos,
+                    "upgrade_catalog": {"type": "boolean", "description": "Only after the user agrees to update the catalog. The tool says when that is needed"},
+                }),
+                &[],
+            ),
+        ),
+        tool(
+            "browse_photos",
+            "Look through photos",
+            "See up to 40 photos at a time as tiny pictures, to find something by how it looks, such as a pose, a place or a subject. \
+             Narrow the photos down first if you can. Each picture is sent to the AI service. \
+             Works only if the user has turned previews on in Spiteroom's settings.",
+            false,
+            object(
+                json!({"photos": photos, "offset": {"type": "integer", "minimum": 0}}),
+                &[],
+            ),
         ),
         tool(
             "library_overview",

@@ -44,6 +44,7 @@ impl RpeApp {
                     for (tab, label) in [
                         (SettingsTab::Interface, "Interface"),
                         (SettingsTab::Performance, "Performance"),
+                        (SettingsTab::Agents, "AI agents"),
                         (SettingsTab::Keybindings, "Keybindings"),
                         (SettingsTab::Updates, "Updates"),
                         (SettingsTab::Support, "Support"),
@@ -71,6 +72,7 @@ impl RpeApp {
                             SettingsTab::Interface => "Interface",
                             SettingsTab::Performance => "Performance",
                             SettingsTab::Catalog => "Catalog",
+                            SettingsTab::Agents => "AI agents",
                             SettingsTab::Updates => "Updates",
                             SettingsTab::Support => "Support",
                             SettingsTab::Keybindings => "Keyboard",
@@ -95,9 +97,8 @@ impl RpeApp {
                         }
                         scrolling::controls(ui, &mut overlay);
                     }
-                    SettingsTab::Catalog => {
-                        self.catalog_preferences(ui, Some(&mut overlay.agent_previews))
-                    }
+                    SettingsTab::Catalog => self.catalog_preferences(ui),
+                    SettingsTab::Agents => crate::ui_agents::page(self, ui),
                     SettingsTab::Performance => {
                         crate::graphics::Edit::show(ui, &mut overlay.performance)
                     }
@@ -301,10 +302,6 @@ impl RpeApp {
                                 Some(format!("Could not save performance settings. {error}"));
                             return;
                         }
-                    }
-                    if let Err(error) = crate::ui_agent_sharing::save(&overlay.agent_previews) {
-                        overlay.error = Some(error);
-                        return;
                     }
                     overlay.mark_saved();
                 }

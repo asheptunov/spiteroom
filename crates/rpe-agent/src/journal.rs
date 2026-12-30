@@ -147,11 +147,16 @@ pub struct Ours {
 impl Ours {
     pub fn read(folder: &Path) -> Result<Ours> {
         let mut out = Ours::default();
-        for entry in list(folder)?.into_iter().flat_map(|b| b.entries) {
-            match entry.done {
-                Done::Version { version, .. } => drop(out.made.insert(version)),
-                Done::Edit { version, to, .. } => drop(out.left.insert(version, *to)),
-                _ => {}
+        for batch in list(folder)? {
+            for entry in batch.entries {
+                match entry.done {
+                    Done::Version { version, .. } => drop(out.made.insert(version)),
+                    // Undoing puts back what an earlier batch left, so that still counts.
+                    Done::Edit { version, to, .. } if !batch.undone => {
+                        drop(out.left.insert(version, *to))
+                    }
+                    _ => {}
+                }
             }
         }
         Ok(out)

@@ -6,7 +6,10 @@ mod drafts;
 mod edits;
 mod listing;
 mod looking;
+mod marks;
 mod previews;
+mod process;
+mod versions;
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -68,15 +71,20 @@ impl Agent {
 
     pub fn call(&mut self, tool: &str, args: Value) -> Result<Value> {
         match tool {
-            "library_overview" => self.library_overview(),
-            "find_photos" => self.find_photos(read(args)?),
-            "inspect_photos" => self.inspect_photos(read(args)?),
-            "view_photos" => self.view_photos(read(args)?),
+            "library_overview" => looking::library_overview(self),
+            "find_photos" => looking::find_photos(self, read(args)?),
+            "browse_photos" => previews::browse_photos(self, read(args)?),
+            "inspect_photos" => looking::inspect_photos(self, read(args)?),
+            "view_photos" => previews::view_photos(self, read(args)?),
             "plan_cull" => self.plan_cull(read(args)?),
             "plan_baseline_edits" => self.plan_baseline_edits(read(args)?),
             "plan_edits" => self.plan_edits(read(args)?),
             "edit_photos" => self.edit_photos(read(args)?),
-            "show_in_app" => self.show_in_app(read(args)?),
+            "show_in_app" => app::show_in_app(self, read(args)?),
+            "mark_photos" => marks::mark_photos(self, read(args)?),
+            "use_v2" => process::use_v2(self, read(args)?),
+            "show_version" => versions::show_version(self, read(args)?),
+            "app_command" => app::app_command(self, read(args)?),
             "plan_organize" => self.plan_organize(read(args)?),
             "apply_plan" => self.apply_plan(read(args)?),
             "list_batches" => self.list_batches(),
@@ -140,6 +148,9 @@ fn progress(done: usize, waiting: usize) -> Value {
     })
 }
 
+#[cfg(test)]
+#[path = "tools_direct_tests.rs"]
+mod direct_tests;
 #[cfg(test)]
 #[path = "tools_tests.rs"]
 mod tests;

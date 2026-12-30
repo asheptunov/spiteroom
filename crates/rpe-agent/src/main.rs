@@ -1,23 +1,28 @@
-//! `rpe-mcp <catalog>` serves one catalog to an AI agent over MCP.
+//! `rpe-mcp` lets an AI agent use the open Spiteroom over MCP. With a catalog's
+//! path it serves that catalog instead, whether or not an app has it open.
 
-use std::path::Path;
 use std::process::ExitCode;
+
+use rpe_agent::session::{Session, Source};
 
 fn main() -> ExitCode {
     let mut args = std::env::args_os().skip(1);
-    let (Some(catalog), None) = (args.next(), args.next()) else {
-        eprintln!("Usage: rpe-mcp <catalog.rpedb>");
+    let source = match (args.next(), args.next()) {
+        (None, _) => rpe_catalog::open_apps::folder().map(Source::OpenApp),
+        (Some(catalog), None) => Some(Source::Fixed(catalog.into())),
+        _ => None,
+    };
+    let Some(source) = source else {
+        eprintln!("Usage: rpe-mcp [catalog.rpedb]");
         return ExitCode::from(2);
     };
     // Standard output carries the protocol, so messages for people go to standard error.
-    let result = rpe_agent::tools::Agent::open(Path::new(&catalog)).and_then(|mut agent| {
-        rpe_agent::mcp::serve(
-            &mut agent,
-            std::io::stdin().lock(),
-            std::io::stdout().lock(),
-        )
-    });
-    match result {
+    let served = rpe_agent::mcp::serve(
+        &mut Session::new(source),
+        std::io::stdin().lock(),
+        std::io::stdout().lock(),
+    );
+    match served {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
             eprintln!("rpe-mcp: {e:#}");

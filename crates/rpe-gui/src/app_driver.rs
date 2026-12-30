@@ -127,7 +127,7 @@ impl RpeApp {
             return;
         }
 
-        for action in keymap::grid::unowned(&self.settings_flow.keymap, InputContext::App, ctx) {
+        for action in keymap::grid::asked(&self.settings_flow.keymap, InputContext::App, ctx) {
             cull_toast::shortcut(self, ctx, InputContext::App, action);
             if matches!(action, Action::InterfaceLarger | Action::InterfaceSmaller)
                 && v2::enabled(ctx)
@@ -218,7 +218,7 @@ impl RpeApp {
                 .keymap
                 .action_active(context, i, Action::HoldBefore)
         });
-        let actions = keymap::grid::unowned(&self.settings_flow.keymap, context, ctx);
+        let actions = keymap::grid::asked(&self.settings_flow.keymap, context, ctx);
         let pointer = ctx.input(|i| i.pointer.latest_pos());
         for action in actions {
             if v2_library::grid_keys::is_mark(action) {

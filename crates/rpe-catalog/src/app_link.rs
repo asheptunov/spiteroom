@@ -26,6 +26,16 @@ pub enum Request {
     Select(Vec<AssetId>),
     /// Step through just these photos.
     Review(Vec<AssetId>),
+    /// Move the grid by this many screens, up if negative. A number past the
+    /// end stops there.
+    Scroll(i32),
+    /// Show or hide a panel by name.
+    Panel {
+        name: String,
+        open: bool,
+    },
+    /// Run one of the app's own commands by name.
+    Command(String),
 }
 
 /// What the app shows after a request.
@@ -34,6 +44,9 @@ pub struct Showing {
     /// The photo that fills the window. None in the grid.
     pub open: Option<AssetId>,
     pub selected: Vec<AssetId>,
+    /// The photos the grid shows right now, in reading order.
+    #[serde(default)]
+    pub on_screen: Vec<AssetId>,
     /// Why the request wasn't carried out, or not fully.
     pub problem: Option<String>,
 }

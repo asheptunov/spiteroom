@@ -144,6 +144,8 @@ fn the_server_answers_a_client() {
         .collect();
     assert_eq!(replies.len(), 5, "the notification gets no reply");
     assert_eq!(replies[0]["result"]["protocolVersion"], "2025-03-26");
+    // Agents may cut off longer ones.
+    assert!(replies[0]["result"]["instructions"].as_str().unwrap().len() <= 2048);
     for tool in replies[1]["result"]["tools"].as_array().unwrap() {
         // Every advertised tool exists: with bad arguments it complains about those.
         let name = tool["name"].as_str().unwrap();
@@ -333,7 +335,7 @@ fn no_picture_is_handed_over_unless_the_user_allows_it() {
         assert_eq!(answer.to_string().contains("image/jpeg"), allowed);
         if !allowed {
             let why = answer["content"][0]["text"].as_str().unwrap();
-            assert!(why.contains("in Settings under Catalog"), "{why}");
+            assert!(why.contains("in Settings under AI agents"), "{why}");
         }
     }
 }

@@ -25,6 +25,20 @@ enum Action {
     Grid,
     Select,
     Review,
+    ScrollUp,
+    ScrollDown,
+    Top,
+    Bottom,
+}
+
+/// More screens than any grid has.
+const ALL_THE_WAY: i32 = 1_000_000;
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Command {
+    command: String,
+    panel: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -50,6 +64,10 @@ impl Show {
             Action::Next => Request::Next,
             Action::Previous => Request::Previous,
             Action::Grid => Request::Grid,
+            Action::ScrollUp => Request::Scroll(-1),
+            Action::ScrollDown => Request::Scroll(1),
+            Action::Top => Request::Scroll(-ALL_THE_WAY),
+            Action::Bottom => Request::Scroll(ALL_THE_WAY),
             Action::Select => Request::Select(ids()?),
             Action::Review => Request::Review(ids()?),
             Action::Open => match ids()?.as_slice() {
@@ -70,20 +88,48 @@ impl Agent {
         })
     }
 
-    pub(super) fn show_in_app(&mut self, args: Show) -> Result<Value> {
-        let showing = self.ask_app(&args.request(&self.catalog)?)?;
-        let name = |id: &i64| -> Result<Value> {
-            let asset = self.catalog.get(*id)?;
-            Ok(json!([id, asset.map(|a| a.display_name())]))
-        };
-        let mut out = json!({"open_photo": showing.open.as_ref().map(name).transpose()?});
-        if showing.selected.len() > 1 {
-            let rows = showing.selected.iter().map(name).collect::<Result<_>>()?;
-            out["selected"] = shorten(rows);
+    /// The photos a request names, or else the one open in the app.
+    pub(super) fn or_open_photo(&self, ids: Vec<i64>) -> Result<Vec<i64>> {
+        if !ids.is_empty() {
+            return Ok(ids);
         }
-        if let Some(problem) = showing.problem {
-            out["problem"] = json!(problem);
-        }
-        Ok(out)
+        let open = self.ask_app(&Request::State)?.open;
+        let open = open.ok_or_else(|| anyhow!("No photo is open in the app. Say which photo"))?;
+        Ok(vec![open])
     }
+}
+
+pub(super) fn app_command(agent: &mut Agent, args: Command) -> Result<Value> {
+    let open = args.command == "open_panel";
+    let request = if open || args.command == "close_panel" {
+        let name = args.panel.ok_or_else(|| anyhow!("Say which panel"))?;
+        Request::Panel { name, open }
+    } else {
+        Request::Command(args.command)
+    };
+    match agent.ask_app(&request)?.problem {
+        Some(problem) => Err(anyhow!(problem)),
+        None => Ok(json!({"done": true})),
+    }
+}
+
+pub(super) fn show_in_app(agent: &mut Agent, args: Show) -> Result<Value> {
+    let showing = agent.ask_app(&args.request(&agent.catalog)?)?;
+    let name = |id: &i64| -> Result<Value> {
+        let asset = agent.catalog.get(*id)?;
+        Ok(json!([id, asset.map(|a| a.display_name())]))
+    };
+    let mut out = json!({"open_photo": showing.open.as_ref().map(name).transpose()?});
+    if showing.selected.len() > 1 {
+        let rows = showing.selected.iter().map(name).collect::<Result<_>>()?;
+        out["selected"] = shorten(rows);
+    }
+    if !showing.on_screen.is_empty() {
+        let rows = showing.on_screen.iter().map(name).collect::<Result<_>>()?;
+        out["grid_shows_in_reading_order"] = shorten(rows);
+    }
+    if let Some(problem) = showing.problem {
+        out["problem"] = json!(problem);
+    }
+    Ok(out)
 }

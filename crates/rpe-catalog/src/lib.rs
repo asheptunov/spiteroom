@@ -26,6 +26,7 @@ pub mod look;
 pub mod management;
 mod migration;
 pub mod model;
+pub mod open_apps;
 pub mod organization;
 pub mod originals;
 pub mod portable;

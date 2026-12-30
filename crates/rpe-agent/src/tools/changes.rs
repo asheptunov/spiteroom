@@ -62,16 +62,16 @@ pub(super) struct Baseline {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Organize {
-    photos: Selection,
-    flag: Option<String>,
-    rating: Option<u8>,
-    label: Option<String>,
-    add_tag: Option<String>,
-    add_to_collection: Option<String>,
+    pub(super) photos: Selection,
+    pub(super) flag: Option<String>,
+    pub(super) rating: Option<u8>,
+    pub(super) label: Option<String>,
+    pub(super) add_tag: Option<String>,
+    pub(super) add_to_collection: Option<String>,
 }
 
 impl Organize {
-    fn changes(&self) -> Result<Vec<Change>> {
+    pub(super) fn changes(&self) -> Result<Vec<Change>> {
         let mut changes = Vec::new();
         if let Some(to) = &self.flag {
             changes.push(Change::Flag(flag(to)?));

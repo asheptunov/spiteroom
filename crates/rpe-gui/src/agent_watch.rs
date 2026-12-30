@@ -8,6 +8,9 @@ use super::*;
 use rpe_catalog::app_link::{Request, Showing};
 use std::path::PathBuf;
 
+#[path = "agent_presence.rs"]
+pub(crate) mod presence;
+
 /// Seconds between looks. A change must also hold still this long, so a batch
 /// of many saves causes one reload.
 const EVERY: f64 = 0.7;
@@ -33,6 +36,7 @@ pub(crate) fn poll(app: &mut RpeApp, ctx: &egui::Context) {
     let Some(path) = app.session.catalog.path().map(PathBuf::from) else {
         return;
     };
+    presence::update(app, ctx, &path);
     let id = egui::Id::new("agent_watch");
     let mut watch: Watch = ctx.data(|d| d.get_temp(id)).unwrap_or_default();
     let now = ctx.input(|i| i.time);
@@ -64,6 +68,8 @@ pub(crate) fn poll(app: &mut RpeApp, ctx: &egui::Context) {
     let wait = match agent {
         true if now < watch.lively_until => LIVELY,
         true => EVERY,
+        // An agent may be about to ask for the first time.
+        false if presence::allowed(app) => EVERY,
         false => IDLE,
     };
     watch.next = now + wait;

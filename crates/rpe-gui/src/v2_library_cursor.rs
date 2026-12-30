@@ -8,7 +8,7 @@ pub(crate) struct Grid {
     /// The sections last on screen, to find the nearest surviving photo.
     pub(super) shown: Vec<(String, Vec<AssetId>)>,
     /// Scroll the cursor into view on the next draw.
-    pub(super) reveal: bool,
+    pub(crate) reveal: bool,
     /// The cursor's row and the column count on the last draw.
     pub(super) row: usize,
     pub(super) cols: usize,

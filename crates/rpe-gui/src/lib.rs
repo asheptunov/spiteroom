@@ -35,7 +35,7 @@ mod catalog_upgrade;
 mod graphics;
 mod recovery_screen;
 mod rename_flow;
-mod ui_agent_sharing;
+mod ui_agents;
 use recovery_screen::{restore_and_reopen, RecoveryOutcome, RecoveryScreen};
 mod app_shell;
 #[cfg(test)]
@@ -264,6 +264,7 @@ pub fn run() -> eframe::Result<()> {
     graphics::loss::run(options, move |cc| {
         configure_egui(&cc.egui_ctx);
         v2::enable(&cc.egui_ctx, gallery);
+        agent_watch::presence::start(&cc.egui_ctx);
         graphics.install(cc);
         crate::develop_preview::install_gpu(cc);
         if gallery && matches!(&state, RpeAppState::Recovery(_)) {

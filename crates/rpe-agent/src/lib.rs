@@ -23,6 +23,7 @@ pub mod measure;
 pub mod pixels;
 pub mod plan;
 pub mod select;
+pub mod session;
 pub mod sliders;
 #[cfg(test)]
 mod testing;

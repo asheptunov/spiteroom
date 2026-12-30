@@ -3,7 +3,6 @@
 use std::collections::{BTreeMap, HashMap};
 
 use anyhow::{anyhow, Result};
-use rpe_catalog::app_link::Request;
 use rpe_catalog::Asset;
 use rpe_core::DevelopSettings;
 use serde::Deserialize;
@@ -16,7 +15,7 @@ use crate::plan::{Change, Item, Plan};
 use crate::sliders::{self, difference};
 
 /// Most photos that can be edited without showing a plan first.
-const AT_ONCE: usize = 10;
+pub(super) const AT_ONCE: usize = 10;
 const DEFAULT_NAME: &str = "Agent edits";
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Deserialize)]
@@ -175,12 +174,7 @@ impl Agent {
 
     /// The quick way: a few photos, no plan, and undoable like any other batch.
     pub(super) fn edit_photos(&mut self, mut edit: Edit) -> Result<Value> {
-        if edit.ids.is_empty() {
-            let showing = self.ask_app(&Request::State)?;
-            edit.ids = vec![showing
-                .open
-                .ok_or_else(|| anyhow!("No photo is open in the app. Say which photo to edit"))?];
-        }
+        edit.ids = self.or_open_photo(edit.ids)?;
         edit.ids.sort_unstable();
         edit.ids.dedup();
         if edit.ids.len() > AT_ONCE {

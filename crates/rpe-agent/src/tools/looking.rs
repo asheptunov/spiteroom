@@ -101,6 +101,7 @@ fn details(a: &Asset, measured: &Measured) -> Value {
     row["shutter_seconds"] = json!(m.shutter_speed);
     row["focal_length"] = json!(m.focal_length);
     row["version"] = json!(a.versions.active_version_name);
+    row["image_processing"] = json!(format!("{:?}", a.develop.process_version));
     row["edits"] = difference(&DevelopSettings::default(), &a.develop);
     if !a.develop.masks.is_empty() {
         row["masks"] = crate::masks::describe(&a.develop);
@@ -118,32 +119,38 @@ fn details(a: &Asset, measured: &Measured) -> Value {
     row
 }
 
-impl Agent {
-    pub(super) fn library_overview(&mut self) -> Result<Value> {
-        overview(&self.catalog)
-    }
+pub(super) fn library_overview(agent: &mut Agent) -> Result<Value> {
+    overview(&agent.catalog)
+}
 
-    pub(super) fn find_photos(&mut self, args: Find) -> Result<Value> {
-        let found = args.photos.photos(&self.catalog)?;
-        let rows = found.iter().skip(args.offset).map(brief).collect();
-        Ok(json!({"found": found.len(), "offset": args.offset, "photos": shorten(rows)}))
-    }
+pub(super) fn find_photos(agent: &mut Agent, args: Find) -> Result<Value> {
+    let found = args.photos.photos(&agent.catalog)?;
+    let rows = found.iter().skip(args.offset).map(brief).collect();
+    Ok(json!({"found": found.len(), "offset": args.offset, "photos": shorten(rows)}))
+}
 
-    pub(super) fn inspect_photos(&mut self, args: Inspect) -> Result<Value> {
-        let photos = Selection {
-            ids: Some(args.ids.into_iter().take(super::SHOWN).collect()),
-            ..Default::default()
-        }
-        .photos(&self.catalog)?;
-        let wanted: Vec<&Asset> = photos.iter().collect();
-        let measured = self.measurements.photos(&wanted, TIME_LIMIT)?;
-        if measured.waiting > 0 {
-            return Ok(progress(photos.len() - measured.waiting, measured.waiting));
-        }
-        let rows = photos.iter().map(|a| details(a, &measured));
-        Ok(json!({
-            "photos": rows.collect::<Vec<_>>(),
-            "note": "Measured from the camera's preview, before edits. Compare sharpness between similar photos only."
-        }))
+pub(super) fn inspect_photos(agent: &mut Agent, args: Inspect) -> Result<Value> {
+    let photos = Selection {
+        ids: Some(args.ids.into_iter().take(super::SHOWN).collect()),
+        ..Default::default()
     }
+    .photos(&agent.catalog)?;
+    let wanted: Vec<&Asset> = photos.iter().collect();
+    let measured = agent.measurements.photos(&wanted, TIME_LIMIT)?;
+    if measured.waiting > 0 {
+        return Ok(progress(photos.len() - measured.waiting, measured.waiting));
+    }
+    let mut rows = Vec::new();
+    for asset in &photos {
+        let mut row = details(asset, &measured);
+        let versions = agent.catalog.develop_versions(asset.id)?;
+        if versions.len() > 1 {
+            row["versions"] = versions.into_iter().map(|v| json!(v.name)).collect();
+        }
+        rows.push(row);
+    }
+    Ok(json!({
+        "photos": rows,
+        "note": "Measured from the camera's preview, before edits. Compare sharpness between similar photos only."
+    }))
 }

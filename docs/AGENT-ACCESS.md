@@ -1,29 +1,55 @@
-# Letting an AI agent work on a catalog
+# Letting an AI agent work in Spiteroom
 
-`rpe-mcp` lets an AI agent such as Claude Code search a Spiteroom catalog, cull
-bursts and make edits. It uses the Model Context Protocol (MCP), which lets an
-agent call tools from another program. This is an experiment (#643) and isn't
-part of a release.
+An AI agent such as Claude can find, rate and edit photos in the open catalog,
+and use the app's own controls. The agent runs `rpe-mcp`, a small program that
+speaks the Model Context Protocol (MCP), which lets an agent call tools from
+another program. This is an experiment (#643) and isn't part of a release.
 
 ## Try it
 
 Work on a copy of a catalog until you trust it. The copy still points at your
 original photo files, and nothing here writes to those.
 
-1. Build it: `cargo build --release -p rpe-agent`
-2. Connect Claude Code, using full paths:
-   `claude mcp add spiteroom -- <path>/rpe-mcp <path>/copy.rpedb`
-3. Open the same catalog in Spiteroom to watch the changes arrive. To let the agent
-   see photos, turn on previews in Settings, on the Catalog page.
-4. Ask for something:
+1. Build both programs into the same folder:
+   `cargo build --release -p rpe-gui -p rpe-agent`
+2. Open Spiteroom, then Settings > AI agents, and select "Connect" next to your agent.
+   This also turns on "Let AI agents work with Spiteroom".
+3. Start a new session in the agent and ask for something:
    - "What's in this catalog?"
    - "Cull the bursts from Saturday. Show me the plan first."
-   - "Fix photos that are clearly too dark or noisy, and leave the rest."
    - "Open the next photo and make it a bit warmer."
+   - "Show me the histogram."
    - "Darken everything around the bird."
-   - "Which of these has the best expression?"
-   - "Give me three different looks for photo 12."
+   - "Find the photo where the dog is lying flat."
+   - "Rate this one five stars."
+   - "Switch this photo to V2."
    - "Undo the last thing you did."
+
+Finding photos by how they look needs photo previews, which have their own switch
+on the same page.
+
+### How Connect works
+
+It runs the agent's own command, so that program keeps its settings in order:
+
+| Agent | Command |
+| --- | --- |
+| Claude Code, in the terminal or the desktop app | `claude mcp add --scope user spiteroom -- <path>\/rpe-mcp` |
+| Codex and the ChatGPT desktop app | `codex mcp add spiteroom -- <path>\/rpe-mcp` |
+| Antigravity | `agy mcp add spiteroom <path>\/rpe-mcp` |
+
+An agent whose command isn't installed is shown as "Not installed". For any other
+agent, "Copy setup" copies the usual `mcpServers` settings.
+
+### Which catalog it works on
+
+`rpe-mcp` follows the Spiteroom window you used last. Open another catalog and the
+next request goes there. An agent that still holds photo ids or a plan from the
+earlier catalog is refused once and told to look again. Several windows and several
+agents can be open at the same time.
+
+For development, `rpe-mcp <path>\/copy.rpedb` stays on one catalog whether or not an
+app has it open. It ignores the "Let AI agents work with Spiteroom" switch.
 
 ## What it can't do
 
@@ -36,10 +62,13 @@ original photo files, and nothing here writes to those.
 - Replace your edits unasked. If you have edited a photo, the agent makes one new
   version and carries on in it. An unedited photo is edited as it is. Ask for the
   current version or a new one to choose yourself.
-- Replace a flag, rating or label you set. A burst where you flagged or rated
+- Replace a flag, rating or label you set, unless you ask for that photo. A burst where you flagged or rated
   any frame is left alone.
 - Overwrite newer work. A photo you changed after the plan was made is skipped.
-- Upgrade a catalog's format, which could lock out your installed Spiteroom.
+- Upgrade a catalog's format unasked. The first V2 photo needs that, and older
+  versions of Spiteroom can't open the catalog afterwards. `use_v2` changes nothing until the
+  agent says you agreed.
+- Scroll, open panels or copy edits in Classic UI.
 
 The catalog is backed up to `<catalog>.agent/backups` before the first change in
 each session, and the last three are kept. Every edit and applied plan can be
@@ -51,10 +80,10 @@ list because nothing here deletes.
 The agent gets file names, folder paths, camera data and measurements. These go to
 whichever AI service runs the agent.
 
-**Previews are off until you turn them on.** In Spiteroom, open the Catalog page in
-Settings and switch on "Let your AI agent see photo previews". `view_photos` can
+**Previews are off until you turn them on.** In Spiteroom, open Settings > AI agents
+and switch on "Let your AI agent see photo previews". `view_photos` can
 then send small JPEGs to the same AI service, at most 1024 pixels on the longer
-side and 6 at a time. They show your edits and contain no camera data or
+side and 6 at a time. `browse_photos` sends up to 40 at a time at about 256 pixels. They show your edits and contain no camera data or
 location. The agent is told to look only when a request needs it. The choice
 applies to one catalog, takes effect at once, and a copied catalog starts with
 previews off. It limits these tools only: an agent that can also read your files
@@ -78,14 +107,18 @@ Culling and baseline plans use measurements.
 | Path | What it holds |
 | --- | --- |
 | `crates/rpe-agent/src/tools.rs` | The tools and their answers |
-| `crates/rpe-agent/src/plan.rs` | The only code that changes a catalog |
+| `crates/rpe-agent/src/session.rs` | Following the open catalog |
+| `crates/rpe-agent/src/plan.rs` | The only code that changes photos in a catalog |
 | `crates/rpe-agent/src/journal.rs` | The record of applied plans, and undo |
 | `crates/rpe-agent/src/cull.rs`, `baseline.rs` | How photos are judged |
 | `crates/rpe-agent/src/tools/previews.rs` | The only code that hands over a picture |
 | `crates/rpe-agent/src/masks.rs` | Radial and linear masks |
 | `crates/rpe-catalog/src/agent_sharing.rs` | What the user lets an agent send |
+| `crates/rpe-catalog/src/open_apps.rs` | How open apps say which catalog they show |
 | `crates/rpe-catalog/src/app_link.rs` | How an agent asks the open app to show something |
 | `crates/rpe-gui/src/agent_watch.rs`, `agent_requests.rs` | Showing changes and carrying out requests in the open app |
+| `crates/rpe-gui/src/ui_agents.rs`, `agent_connect.rs` | The settings page and Connect |
+| `~/.spiteroom/open/` | One small file for each open app |
 | `<catalog>.agent/` | Measurements and applied plans for one catalog |
 
 The open app looks for outside changes only when the `<catalog>.agent` folder

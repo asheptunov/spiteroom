@@ -2,6 +2,8 @@
 //! Like arrows in a text field these are widget gestures, scoped to the grid.
 //! Select all follows the configured app binding.
 use super::{Action, InputContext, Keymap};
+/// The configured actions and what an agent asked for.
+pub(crate) use crate::agent_requests::commands::actions as asked;
 use egui::{Context, Key};
 /// The configured actions, minus keys that a focused button or slider owns.
 pub(crate) fn unowned(map: &Keymap, context: InputContext, ctx: &Context) -> Vec<Action> {

@@ -3,13 +3,23 @@
 use super::*;
 use rpe_catalog::app_link::{Request, Showing};
 
+#[path = "agent_commands.rs"]
+pub(crate) mod commands;
+
 pub(crate) fn carry_out(app: &mut RpeApp, ctx: &egui::Context, request: Request) -> Showing {
+    // Anything else may move the grid, which shows only in the next frame.
+    let looking = request == Request::State;
     let problem = act(app, ctx, request).err();
     ctx.request_repaint();
     let develop = app.session.module() == Module::Develop;
     Showing {
         open: app.session.active_id().filter(|_| develop),
         selected: app.session.selection().to_vec(),
+        on_screen: if looking && !develop {
+            commands::on_screen(ctx)
+        } else {
+            Vec::new()
+        },
         problem,
     }
 }
@@ -40,6 +50,9 @@ fn act(app: &mut RpeApp, ctx: &egui::Context, request: Request) -> Result<(), St
             let (found, hidden) = shown(app, &ids);
             to_grid(app);
             app.session.select_all(&found);
+            // Bring the first one into view.
+            app.session.set_cursor(found.first().copied());
+            app.review.grid.reveal = true;
             return hidden;
         }
         Request::Review(ids) => {
@@ -56,6 +69,12 @@ fn act(app: &mut RpeApp, ctx: &egui::Context, request: Request) -> Result<(), St
             }
             return hidden;
         }
+        Request::Scroll(screens) => return commands::scroll(app, ctx, screens),
+        Request::Panel { name, open } => {
+            let photo = app.session.module() == Module::Develop;
+            return v2_glass::panel(ctx, photo, &name, open);
+        }
+        Request::Command(name) => return commands::run(app, ctx, &name),
     }
     Ok(())
 }
