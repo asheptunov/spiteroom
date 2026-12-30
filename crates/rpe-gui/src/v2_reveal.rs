@@ -14,10 +14,10 @@ pub(super) fn header_focused(ctx: &Context) -> bool {
 
 fn named(photo: bool, name: &str) -> Option<Side> {
     Some(match (photo, name) {
-        (true, "photos") | (false, "browse") => Side::Left,
+        (true, "info") | (false, "browse") => Side::Left,
         (true, "histogram") | (false, "filter") => Side::Top,
         (true, "adjust") | (false, "properties") => Side::Right,
-        (true, "rate") | (false, "review") => Side::Bottom,
+        (true, "photos") | (false, "review") => Side::Bottom,
         (true, "versions") => Side::Versions,
         (true, "detail") => Side::Detail,
         _ => return None,

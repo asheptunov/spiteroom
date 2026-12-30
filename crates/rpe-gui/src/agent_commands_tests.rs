@@ -1,6 +1,7 @@
 use crate::a11y_harness::{launch, settle, App};
 use crate::agent_requests::carry_out;
 use crate::smoke_helpers::{app_in_develop, app_with_photos};
+use egui_kittest::kittest::Queryable;
 use rpe_catalog::app_link::{Request, Showing};
 
 /// Ask as an agent would, at the start of a frame.
@@ -59,6 +60,14 @@ fn panels_open_and_close_by_name() {
     assert!(pinned(&h, "adjust") && pinned(&h, "histogram"));
     ask(&mut h, panel("adjust", false));
     assert!(!pinned(&h, "adjust") && pinned(&h, "histogram"));
+    // Named for what they show: the strip of photos, and ratings with details.
+    ask(&mut h, panel("photos", true));
+    settle(&mut h);
+    assert!(h.state().review.grid.strip_shown(&h.ctx));
+    assert!(h.query_by_label("Reset rating").is_none());
+    ask(&mut h, panel("info", true));
+    settle(&mut h);
+    assert!(h.query_by_label("Reset rating").is_some());
     // The other view's panels aren't here.
     assert!(ask(&mut h, panel("browse", true)).problem.is_some());
     let mut h = launch(app_in_develop().0, false);
