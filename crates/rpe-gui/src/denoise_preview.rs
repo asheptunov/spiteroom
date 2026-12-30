@@ -157,13 +157,13 @@ pub(crate) fn controls(ui: &mut egui::Ui, status: &DenoiseStatus) {
                 },
             );
             ui.label(&error.reason);
-            ui.small("Showing image with manual noise reduction.");
+            crate::v2::note(ui, "Showing image with manual noise reduction.");
             ui.collapsing("Denoise details", |ui| {
                 ui.label(&error.details);
             });
         }
         DenoiseStatus::Pending => {
-            ui.small("Preparing AI denoise.");
+            crate::v2::note(ui, "Preparing AI denoise.");
         }
         DenoiseStatus::NeedsDownload => {
             let size =
@@ -171,7 +171,6 @@ pub(crate) fn controls(ui: &mut egui::Ui, status: &DenoiseStatus) {
             ui.label(format!(
                 "Download up to {size} MB to use AI noise reduction."
             ));
-            ui.small("After the download, you can reduce noise offline.");
         }
         DenoiseStatus::Downloading { downloaded, total } => {
             progress(ui, *downloaded, *total, "MB", 1_000_000.);

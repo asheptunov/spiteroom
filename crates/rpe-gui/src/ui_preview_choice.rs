@@ -67,7 +67,7 @@ pub(crate) fn controls(app: &mut RpeApp, ui: &mut Ui, clean: bool) -> bool {
         save(app, DEFAULT, choice);
     }
     if !clean {
-        ui.weak("Apply changes before switching interfaces.");
+        crate::v2::note(ui, "Apply changes before switching interfaces.");
     }
     ui.add_space(12.);
     clicked

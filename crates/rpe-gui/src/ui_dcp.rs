@@ -165,7 +165,7 @@ fn local_menu(app: &RpeApp, ui: &mut Ui, key: Id, choice: &mut Profile) {
         return;
     };
     let Ok(store) = store(app) else {
-        ui.weak(NO_STORE);
+        crate::v2::note(ui, NO_STORE);
         return;
     };
     let ctx = ui.ctx().clone();
@@ -204,10 +204,10 @@ fn local_menu(app: &RpeApp, ui: &mut Ui, key: Id, choice: &mut Profile) {
             }
         }
         Some(Ok(_)) => {
-            ui.weak("No local profiles for this camera.");
+            crate::v2::note(ui, "No local profiles for this camera.");
         }
         Some(Err(message)) => {
-            ui.weak(message);
+            crate::v2::note(ui, message);
         }
         None => {
             // The popup's scroll viewport keeps its opening height. Reserve
@@ -252,7 +252,7 @@ pub(crate) fn controls(app: &mut RpeApp, ui: &mut Ui, picker: impl FnOnce() -> O
                     if v2 {
                         local_menu(app, ui, key, &mut choice);
                     } else {
-                        ui.weak("Use V2 to import DCP profiles.");
+                        crate::v2::note(ui, "Use V2 to import DCP profiles.");
                     }
                 });
             if combo.inner.is_none() {

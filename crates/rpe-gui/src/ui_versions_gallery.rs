@@ -224,7 +224,7 @@ fn history(app: &mut RpeApp, ui: &mut Ui) {
         });
     }
     if app.develop.develop_history.is_empty() {
-        ui.weak("No edits yet");
+        crate::v2::note(ui, "No edits yet");
     }
     if let Some(id) = app.develop.pending_restore {
         if ui.button("Retry restore").clicked() {

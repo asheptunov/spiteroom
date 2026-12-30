@@ -113,7 +113,7 @@ pub(super) fn show(flow: &mut FeedbackFlow, ctx: &Context) {
                 }
             });
         if let Some(news) = &flow.delivered {
-            ui.weak(news);
+            crate::v2::note(ui, news);
         }
         if let Some(notice) = &flow.notice {
             ui.colored_label(ui.visuals().warn_fg_color, notice);
@@ -224,7 +224,10 @@ fn room(ui: &mut Ui, field: &str, text: &str, max: usize, left_out: bool) {
             format!("The {field} is full. Some text didn't fit."),
         );
     } else if text.len() * 5 >= max * 4 {
-        ui.weak(format!("The {field} is {}% full.", text.len() * 100 / max));
+        crate::v2::note(
+            ui,
+            format!("The {field} is {}% full.", text.len() * 100 / max),
+        );
     }
 }
 
@@ -272,7 +275,7 @@ fn shared(flow: &FeedbackFlow, log: Option<&str>, ui: &mut Ui) {
                 )
                 .labelled_by(label.id);
             });
-        ui.weak(
+        ui.label(
             "Photo names, folder names, email addresses and your user name are removed \
              from the log.",
         );
@@ -303,7 +306,7 @@ fn footer(flow: &mut FeedbackFlow, ui: &mut Ui) -> bool {
                 .clicked();
             close = ui.button("Close").clicked();
             if let Some(reason) = blocker {
-                ui.weak(reason);
+                crate::v2::note(ui, reason);
             }
         }
         Phase::Sending(_) => close = ui.button("Close").clicked(),
