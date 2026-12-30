@@ -224,7 +224,10 @@ fn room(ui: &mut Ui, field: &str, text: &str, max: usize, left_out: bool) {
             format!("The {field} is full. Some text didn't fit."),
         );
     } else if text.len() * 5 >= max * 4 {
-        crate::v2::note(ui, format!("The {field} is {}% full.", text.len() * 100 / max));
+        crate::v2::note(
+            ui,
+            format!("The {field} is {}% full.", text.len() * 100 / max),
+        );
     }
 }
 

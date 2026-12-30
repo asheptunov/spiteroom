@@ -279,7 +279,10 @@ pub(super) fn updates(ui: &mut egui::Ui, busy: bool, last: Option<&str>, current
         crate::v2::note(ui, crate::catalog_upgrade::build_label());
     });
     if rpe_catalog::compatibility::KIND == "development" {
-        crate::v2::note(ui, "This development build may create catalogs that older releases can’t open.");
+        crate::v2::note(
+            ui,
+            "This development build may create catalogs that older releases can’t open.",
+        );
     }
     ui.horizontal(|ui| {
         if busy {
@@ -289,10 +292,13 @@ pub(super) fn updates(ui: &mut egui::Ui, busy: bool, last: Option<&str>, current
             if current && age.is_some_and(|d| d.num_hours() < 24) {
                 ui.strong("Up to date");
             }
-            crate::v2::note(ui, age.map_or_else(
-                || "No recent check".into(),
-                |d| format!("Last checked {}", crate::ui_catalog::relative(d)),
-            ));
+            crate::v2::note(
+                ui,
+                age.map_or_else(
+                    || "No recent check".into(),
+                    |d| format!("Last checked {}", crate::ui_catalog::relative(d)),
+                ),
+            );
         }
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             ui.add_enabled_ui(!busy, |ui| v2::icon(ui, "Check now", "refresh").clicked())

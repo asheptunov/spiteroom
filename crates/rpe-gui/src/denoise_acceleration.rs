@@ -178,7 +178,10 @@ mod runtime {
             }
             Phase::Idle => {}
         }
-        crate::v2::note(ui, "Download the optional NVIDIA runtime (120 MB) to speed up noise reduction.");
+        crate::v2::note(
+            ui,
+            "Download the optional NVIDIA runtime (120 MB) to speed up noise reduction.",
+        );
         ui.hyperlink_to(
             "NVIDIA runtime terms",
             "https://docs.nvidia.com/deeplearning/tensorrt-rtx/latest/reference/sla.html",
