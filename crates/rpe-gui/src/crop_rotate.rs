@@ -9,9 +9,7 @@
 
 use eframe::egui;
 
-/// Straighten range, degrees either side of level (Lightroom's crop-mode
-/// limit; anything past 45° is better expressed as a 90° orientation turn).
-pub const MAX_STRAIGHTEN: f32 = 45.0;
+pub use rpe_core::crop::MAX_STRAIGHTEN;
 
 /// Minimum on-screen ruler-line length, in pixels, for a straighten line to
 /// carry a readable direction; shorter lines are discarded as pointer noise.

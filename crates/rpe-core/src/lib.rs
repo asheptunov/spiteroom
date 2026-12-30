@@ -14,6 +14,7 @@ pub mod brand {
 }
 pub mod calibration;
 pub mod color;
+pub mod crop;
 pub mod dcp;
 mod denoise;
 pub mod denoise_color;

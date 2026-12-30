@@ -259,7 +259,7 @@ fn a_cull_points_out_rejects_the_user_has_edited() {
 }
 
 /// A catalog with one tiny photo that can really be developed.
-fn one_real_photo(dir: &Path) -> (Agent, i64) {
+pub(super) fn one_real_photo(dir: &Path) -> (Agent, i64) {
     let (path, catalog) = testing::catalog(dir);
     let file = dir.join("real.dng");
     let samples: Vec<u16> = (0..64 * 32).map(|n| 4000 + n * 12).collect();
@@ -270,7 +270,7 @@ fn one_real_photo(dir: &Path) -> (Agent, i64) {
     (Agent::open(&path).unwrap(), id)
 }
 
-fn request(agent: &mut Agent, tool: &str, args: Value) -> Value {
+pub(super) fn request(agent: &mut Agent, tool: &str, args: Value) -> Value {
     let ask = json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": tool, "arguments": args}});
     let mut output = Vec::new();
     crate::mcp::serve(agent, ask.to_string().as_bytes(), &mut output).unwrap();

@@ -100,6 +100,11 @@ fn details(a: &Asset, measured: &Measured) -> Value {
     row["aperture"] = json!(m.aperture);
     row["shutter_seconds"] = json!(m.shutter_speed);
     row["focal_length"] = json!(m.focal_length);
+    row["crop"] = json!(a.develop.crop.unwrap_or_default());
+    row["full_frame_pixels"] = json!(rpe_core::crop::oriented_size(
+        &a.metadata,
+        a.develop.orientation
+    ));
     row["version"] = json!(a.versions.active_version_name);
     row["image_processing"] = json!(format!("{:?}", a.develop.process_version));
     row["edits"] = difference(&DevelopSettings::default(), &a.develop);

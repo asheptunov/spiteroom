@@ -2,14 +2,17 @@
 
 mod app;
 mod changes;
+mod crop;
 mod drafts;
 mod edits;
 mod export;
 mod listing;
 mod looking;
+pub(crate) mod looks;
 mod marks;
 mod previews;
 mod process;
+mod subject;
 mod versions;
 
 use std::collections::HashMap;
@@ -41,6 +44,7 @@ pub struct Agent {
     plans: HashMap<String, Plan>,
     next_plan: u32,
     backed_up: bool,
+    subject_loader: subject::Loader,
 }
 
 impl Agent {
@@ -68,6 +72,7 @@ impl Agent {
             plans: HashMap::new(),
             next_plan: 1,
             backed_up: false,
+            subject_loader: subject::installed,
         })
     }
 
@@ -85,6 +90,8 @@ impl Agent {
             "plan_baseline_edits" => self.plan_baseline_edits(read(args)?),
             "plan_edits" => self.plan_edits(read(args)?),
             "edit_photos" => self.edit_photos(read(args)?),
+            "list_camera_looks" => looks::list(self, read(args)?),
+            "apply_camera_look" => looks::apply(self, read(args)?),
             "configure_grid" => app::configure_grid(self, read(args)?),
             "show_in_app" => app::show_in_app(self, read(args)?),
             "mark_photos" => marks::mark_photos(self, read(args)?),

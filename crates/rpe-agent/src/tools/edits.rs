@@ -8,7 +8,7 @@ use rpe_core::DevelopSettings;
 use serde::Deserialize;
 use serde_json::{json, Value};
 
-use super::{shorten, Agent};
+use super::{shorten, subject::Selector, Agent};
 use crate::journal::Ours;
 use crate::masks::{self, MaskEdit};
 use crate::plan::{Change, Item, Plan};
@@ -46,6 +46,7 @@ pub(super) struct Edit {
     adjust_by: BTreeMap<String, f32>,
     #[serde(default)]
     masks: Vec<MaskEdit>,
+    crop: Option<super::crop::CropEdit>,
     #[serde(default)]
     version: Target,
     #[serde(default)]
@@ -102,10 +103,17 @@ impl Edit {
         Ok(name)
     }
 
-    fn settings(&self, asset: &Asset) -> Result<DevelopSettings> {
+    fn settings(
+        &self,
+        asset: &Asset,
+        catalog: Option<&std::path::Path>,
+        subject: &mut Selector,
+    ) -> Result<DevelopSettings> {
         let nothing = self.sliders.is_empty() && self.adjust_by.is_empty() && self.masks.is_empty();
-        if nothing && !self.start_fresh {
-            return Err(anyhow!("Say what to change: sliders, adjust_by or masks"));
+        if nothing && self.crop.is_none() && !self.start_fresh {
+            return Err(anyhow!(
+                "Say what to change: sliders, adjust_by, crop or masks"
+            ));
         }
         let mut out = asset.develop.clone();
         if self.start_fresh {
@@ -116,8 +124,13 @@ impl Edit {
             }
         }
         let out = sliders::set(&out, &self.sliders)?;
-        let out = sliders::adjust(&out, &self.adjust_by)?;
-        masks::set(&out, &self.masks)
+        let mut out = sliders::adjust(&out, &self.adjust_by)?;
+        if let Some(crop) = &self.crop {
+            crop.apply(&asset.metadata, &mut out)?;
+        }
+        masks::set_with_subject(&out, &self.masks, |settings| {
+            subject.select(catalog, asset, settings)
+        })
     }
 }
 
@@ -130,6 +143,7 @@ impl Agent {
 
     pub(super) fn plan_edits(&mut self, args: Edits) -> Result<Value> {
         let ours = Ours::read(&self.folder)?;
+        let mut subject = Selector::new(self.subject_loader);
         let mut uses: HashMap<i64, usize> = HashMap::new();
         for id in args.edits.iter().flat_map(|e| &e.ids) {
             *uses.entry(*id).or_default() += 1;
@@ -142,7 +156,8 @@ impl Agent {
             }
             for id in &edit.ids {
                 let asset = self.photo(*id)?;
-                let settings = edit.settings(&asset)?;
+                let settings = edit.settings(&asset, self.catalog.path(), &mut subject)?;
+                let crop = settings.crop.unwrap_or_default();
                 let sliders = difference(&asset.develop, &settings);
                 // Several edits of one photo are choices, so each gets a
                 // version and none is chosen.
@@ -160,6 +175,7 @@ impl Agent {
                     "name": asset.display_name(),
                     "goes_into": place(&asset, &change),
                     "sliders": sliders,
+                    "crop": crop,
                 }));
                 items.push(Item::new(&asset, change, name));
             }
@@ -183,11 +199,13 @@ impl Agent {
             ));
         }
         let ours = Ours::read(&self.folder)?;
+        let mut subject = Selector::new(self.subject_loader);
         let name = edit.name()?;
         let (mut items, mut shown) = (Vec::new(), Vec::new());
         for id in &edit.ids {
             let asset = self.photo(*id)?;
-            let settings = edit.settings(&asset)?;
+            let settings = edit.settings(&asset, self.catalog.path(), &mut subject)?;
+            let crop = settings.crop.unwrap_or_default();
             let sliders = difference(&asset.develop, &settings);
             let change = change(&asset, &ours, edit.version, name, settings);
             shown.push(json!({
@@ -195,6 +213,7 @@ impl Agent {
                 "name": asset.display_name(),
                 "went_into": place(&asset, &change),
                 "sliders": sliders,
+                "crop": crop,
             }));
             items.push(Item::new(&asset, change, name));
         }

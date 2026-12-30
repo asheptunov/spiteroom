@@ -23,13 +23,17 @@ original photo files, and nothing here writes to those.
    - "Show only my picks with at least four stars, newest first."
    - "Find the dog among the photos on my screen."
    - "Show me the histogram."
-   - "Darken everything around the bird."
+   - "Show me a square crop with the horizon straightened."
+   - "Which camera looks work with this photo? Preview monochrome."
+   - "Select the bird and brighten it. Brush the branch out of the mask."
    - "Find the photo where the dog is lying flat."
    - "Rate this one five stars."
    - "Switch this photo to V2."
    - "Undo the last thing you did."
 
 An agent can read the current view, selection, open panels, editing tool and dialog without a screenshot. In New UI, it can also read the visible grid in order. Use `configure_grid` to filter, sort or group photos within the current view. An empty filter clears the criteria and keeps the current sort. Filtering does not select the matching photos.
+
+Subject selection runs locally. If the model is missing, use Select Subject in Spiteroom to review the download first. The agent can still paint a brush mask without that model.
 
 Finding photos by how they look needs photo previews, which have their own switch
 on the same page.
@@ -151,7 +155,7 @@ Culling and baseline plans use measurements.
 | `crates/rpe-agent/src/journal.rs` | The record of applied plans, and undo |
 | `crates/rpe-agent/src/cull.rs`, `baseline.rs` | How photos are judged |
 | `crates/rpe-agent/src/tools/previews.rs` | The only code that hands over a picture |
-| `crates/rpe-agent/src/masks.rs` | Radial and linear masks |
+| `crates/rpe-agent/src/masks.rs` | Radial, linear, subject and brush masks |
 | `crates/rpe-catalog/src/agent_sharing.rs` | What the user lets an agent send |
 | `crates/rpe-catalog/src/open_apps.rs` | How open apps say which catalog they show |
 | `crates/rpe-catalog/src/app_link.rs` | How an agent asks the open app to show something |

@@ -70,26 +70,35 @@ impl LookStore {
 
     /// List verified looks stored beside this catalog.
     pub fn available(&self) -> Result<Vec<(LookId, String)>> {
-        match self.check_root() {
-            Err(LookError::Io(e)) if e.kind() == io::ErrorKind::NotFound => return Ok(vec![]),
-            other => other?,
-        }
         let mut choices = Vec::new();
-        for entry in fs::read_dir(&self.root)? {
-            let file = entry?.file_name();
-            let Some(id) = file
-                .to_str()
-                .and_then(|s| s.strip_suffix(".xmp"))
-                .and_then(|s| s.parse::<LookId>().ok())
-            else {
-                continue;
-            };
+        for id in self.ids()? {
             if let Ok(name) = self.name(id) {
                 choices.push((id, name));
             }
         }
         choices.sort_by_cached_key(|(id, name)| (name.to_lowercase(), id.to_string()));
         Ok(choices)
+    }
+
+    /// Registered IDs, including copies that fail validation, for diagnostics.
+    pub fn ids(&self) -> Result<Vec<LookId>> {
+        match self.check_root() {
+            Err(LookError::Io(e)) if e.kind() == io::ErrorKind::NotFound => return Ok(vec![]),
+            other => other?,
+        }
+        let mut ids = Vec::new();
+        for entry in fs::read_dir(&self.root)? {
+            let file = entry?.file_name();
+            if let Some(id) = file
+                .to_str()
+                .and_then(|s| s.strip_suffix(".xmp"))
+                .and_then(|s| s.parse().ok())
+            {
+                ids.push(id);
+            }
+        }
+        ids.sort_by_key(|id: &LookId| id.to_string());
+        Ok(ids)
     }
 
     /// Resolve a saved creative look for rendering. Returns `Ok(None)` when absent.
