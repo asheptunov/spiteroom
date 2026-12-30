@@ -108,7 +108,7 @@ pub fn schema() -> Value {
                         "to": point("Where it reaches full strength, and stays full beyond"),
                     },
                 },
-                "subject": {"type": "boolean", "enum": [true], "description": "Select the main subject with the model already installed in Spiteroom"},
+                "subject": {"type": "boolean", "enum": [true], "description": "Select the main subject with the model already installed in the app"},
                 "brush": brush::schema(),
                 "combine": {"type": "string", "enum": ["add", "subtract", "intersect"], "description": "Refine an existing named mask with one shape. Without combine a supplied shape replaces all shapes. Leave shapes out to keep them."},
                 "outside": {"type": "boolean", "description": "Change everything except the shape"},

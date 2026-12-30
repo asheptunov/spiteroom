@@ -17,15 +17,19 @@ use crate::ModelSpec;
 /// Per-user selection models shared by the app and its local agent.
 pub fn selection_models_dir() -> PathBuf {
     #[cfg(target_os = "windows")]
-    let dir = std::env::var_os("LOCALAPPDATA").map(|base| PathBuf::from(base).join("Spiteroom"));
+    let dir = std::env::var_os("LOCALAPPDATA")
+        .map(|base| PathBuf::from(base).join(env!("RPE_BRAND_APP_DIR")));
     #[cfg(target_os = "macos")]
-    let dir = std::env::var_os("HOME")
-        .map(|base| PathBuf::from(base).join("Library/Application Support/Spiteroom"));
+    let dir = std::env::var_os("HOME").map(|base| {
+        PathBuf::from(base)
+            .join("Library/Application Support")
+            .join(env!("RPE_BRAND_APP_DIR"))
+    });
     #[cfg(not(any(target_os = "windows", target_os = "macos")))]
     let dir = std::env::var_os("XDG_DATA_HOME")
         .map(PathBuf::from)
         .or_else(|| std::env::var_os("HOME").map(|base| PathBuf::from(base).join(".local/share")))
-        .map(|base| base.join("spiteroom"));
+        .map(|base| base.join(env!("RPE_BRAND_UNIX_APP_DIR")));
     dir.unwrap_or_else(|| PathBuf::from(".")).join("models")
 }
 

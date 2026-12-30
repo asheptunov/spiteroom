@@ -16,11 +16,11 @@ pub(super) fn installed() -> Result<Box<dyn SubjectBackend>> {
 
 fn load(dir: &Path) -> Result<Box<dyn SubjectBackend>> {
     let path = fetch::verify_model(&SUBJECT_MODEL, dir).map_err(|_| anyhow!(
-        "The Subject model is missing or damaged. Ask the user to select Subject in Spiteroom and approve the model download there, then try again."
+        "The Subject model is missing or damaged. Ask the user to select Subject in the app and approve the model download there, then try again."
     ))?;
     Ok(Box::new(
         SubjectModel::load(&path, SUBJECT_MODEL.side)
-            .context("Spiteroom couldn't load the Subject model")?,
+            .context("The app couldn't load the Subject model")?,
     ))
 }
 
