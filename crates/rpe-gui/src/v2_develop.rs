@@ -152,7 +152,7 @@ fn editor(app: &mut RpeApp, id: AssetId, side: Side, ui: &mut Ui) {
         return;
     }
     if app.crop_edit().is_some() {
-        ui.weak("Select this tool to finish cropping.");
+        crate::v2_library::finish_tool(app, side, ui, "Finish cropping");
         return;
     }
     let local = if masking(app) {

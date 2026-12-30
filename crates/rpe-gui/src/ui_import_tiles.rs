@@ -9,6 +9,9 @@ struct Highlights {
     picks: Picks<usize, usize>,
     focus: Focus<usize>,
     drag: Option<Drag>,
+    /// Columns, the first photo in the topmost whole row, and how far the row
+    /// stands below the scroll position.
+    top: (usize, usize, f32),
 }
 #[derive(Clone)]
 struct Drag {
@@ -133,7 +136,14 @@ pub(super) fn grid(
     }
     let mut hit = false;
 
-    let scroll = egui::ScrollArea::vertical()
+    let mut scroll = egui::ScrollArea::vertical();
+    if h.top.0 != cols && h.top.0 > 0 {
+        // Stay at the same photos when a panel kept open narrows the grid.
+        if let Some(row) = layout.row_of(h.top.1) {
+            scroll = scroll.vertical_scroll_offset((layout.offsets[row] - h.top.2).max(0.));
+        }
+    }
+    let scroll = scroll
         .auto_shrink([false, false])
         .scroll_source(egui::scroll_area::ScrollSource {
             drag: touch,
@@ -142,12 +152,10 @@ pub(super) fn grid(
         .show_viewport(ui, |ui, viewport| {
             let origin = ui.max_rect().min;
             ui.set_min_height(2. * pad + layout.height);
-            if let Some(row) = target.and_then(|id| {
-                layout
-                    .rows
-                    .iter()
-                    .position(|r| matches!(r,groups::Row::Photos(ids) if ids.contains(&id)))
-            }) {
+            if let Some((id, y)) = layout.first_from(viewport.top() - pad) {
+                h.top = (cols, id, y - viewport.top());
+            }
+            if let Some(row) = target.and_then(|id| layout.row_of(id)) {
                 ui.scroll_to_rect(
                     Rect::from_min_size(
                         origin + vec2(0., layout.offsets[row]),

@@ -124,21 +124,33 @@ fn tab_reaches_back_and_file_in_develop_and_the_controls_of_a_pinned_lens() {
     click(&mut h, "Keep open");
     idle(&mut h);
     let stops = cycle(&mut h, Modifiers::NONE);
-    has(&stops, &DEVELOP);
+    // The panel stands in for the Adjust lens that it replaced.
+    has(&stops, &["Back", "File", "Info", "Scopes", "Photos"]);
     has(&stops, &["Close", "Unpin", "Exposure"]);
     has(&cycle(&mut h, Modifiers::SHIFT), &["Back", "File", "Close"]);
 }
 
 #[test]
 fn a_lens_that_replaces_its_button_takes_focus() {
-    let (mut h, _) = gallery(2);
-    focus(&mut h, Role::Button, "Filter");
-    press(&mut h, Key::Enter);
-    assert!(
-        matches!(focused(&h), Some((_, label)) if label == "Close"),
-        "{:?}",
-        focused(&h)
-    );
+    for lens in ["Filter", "Properties"] {
+        let (mut h, _) = gallery(2);
+        let on = |h: &App, wanted: &str| {
+            assert!(
+                matches!(focused(h), Some((_, label)) if label == wanted),
+                "{lens}: {:?}",
+                focused(h)
+            );
+        };
+        // Closing the panel hands focus back, by its button or by Escape.
+        for close in [Key::Enter, Key::Escape] {
+            focus(&mut h, Role::Button, lens);
+            press(&mut h, Key::Enter);
+            on(&h, "Close");
+            press(&mut h, close);
+            settle(&mut h);
+            on(&h, lens);
+        }
+    }
 }
 
 #[test]

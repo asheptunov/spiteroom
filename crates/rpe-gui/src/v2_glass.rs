@@ -13,9 +13,11 @@ pub(crate) use frost::{option, outgoing, prepare, tile, tiny, Tile};
 
 #[path = "v2_glass_header.rs"]
 mod header;
+#[path = "v2_glass_room.rs"]
+mod room;
 #[path = "v2_glass_strip.rs"]
 mod strip;
-pub(crate) use strip::canvas_inset;
+pub(crate) use room::{canvas_inset, inset, notice_corner};
 
 #[path = "v2_arc.rs"]
 mod arc;
@@ -25,24 +27,15 @@ pub(crate) fn activated(ctx: &Context, side: Side) -> bool {
     ctx.data(|d| d.get_temp::<Side>(key().with("activation")) == Some(side))
 }
 
-pub(crate) fn inset(rect: Rect, photo: bool) -> Rect {
-    let size = rect.size();
-    let pad = if photo { 0.087 } else { 0.059 };
-    rect.shrink2(
-        vec2(
-            (size.x * pad).clamp(68., 148.),
-            (size.y * pad).clamp(if photo { 142. } else { 78. }, 148.),
-        )
-        .min(size * 0.35),
-    )
-}
-
 #[derive(Clone, Default)]
 struct Reveal {
     active: Option<Side>,
     pinned: [bool; 9],
     hover: Option<(Side, f64)>,
     leave: Option<f64>,
+    /// Clicked open from a lens that had moved aside, so the panel is some way
+    /// off. It waits for the pointer to arrive before leaving can close it.
+    awaited: bool,
     moved: Option<(Pos2, f64)>,
     blocked: Option<Side>,
 
@@ -98,8 +91,8 @@ pub(crate) fn escape(ctx: &Context) -> bool {
     else {
         return false;
     };
+    reveal::escaped(ctx, side);
     s.dismiss(side);
-
     store(ctx, s);
     ctx.request_repaint();
     true
@@ -180,7 +173,7 @@ pub(crate) fn show(
     let mut focus_side = None;
     for &side in sides {
         let label = side.label(labels, masking);
-        if s.open(side) && matches!(side, Side::Top | Side::Bottom | Side::Add) {
+        if s.open(side) {
             continue;
         }
         let hit = Rect::from_center_size(
@@ -200,6 +193,7 @@ pub(crate) fn show(
             .interact(hit, mode.widget(side), egui::Sense::click())
             .on_hover_cursor(egui::CursorIcon::PointingHand);
         r.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, label));
+        reveal::take_focus(&ctx, side, &r);
         if r.clicked() {
             clicked = Some(side);
             // Opened from the keyboard or a screen reader: there is no pointer
@@ -207,9 +201,7 @@ pub(crate) fn show(
             if !ctx.input(|i| i.pointer.any_click()) {
                 s.direct = true;
                 // This lens button makes way for its panel. Follow with focus.
-                if matches!(side, Side::Top | Side::Bottom | Side::Add) {
-                    ctx.data_mut(|d| d.insert_temp(key().with("focus panel"), side));
-                }
+                ctx.data_mut(|d| d.insert_temp(key().with("focus panel"), side));
             }
         }
         if r.hovered() && !touch && !down {
@@ -288,7 +280,6 @@ pub(crate) fn show(
         };
         let anchor = s.location(&ctx, side, outer, inner, photo || import);
         let open = side.action().is_none() && s.open(side);
-        let stays = matches!(side.direction(), Side::Left | Side::Right);
         let linear = ctx.animate_bool_with_time(
             if import {
                 side.id().with("import grow")
@@ -299,20 +290,13 @@ pub(crate) fn show(
             if crate::v2::motion(&ctx) { 0.18 } else { 0. },
         );
         let t = linear * linear * (3. - 2. * linear);
-        if (stays || t < 1.) && alpha > 0. {
+        if t < 1. && alpha > 0. {
             paint::lens(
                 ui,
                 anchor,
                 side,
                 mode,
-                alpha
-                    * if !enabled(side) {
-                        0.38
-                    } else if stays {
-                        1. - 0.35 * t
-                    } else {
-                        1. - t
-                    },
+                alpha * if enabled(side) { 1. - t } else { 0.38 },
                 focus_side == Some(side),
                 label,
             );
@@ -337,18 +321,23 @@ pub(crate) fn show(
             &mut contents,
         );
         if s.active == Some(side) {
-            let inside =
-                pointer.is_some_and(|p| rect.expand(16.).contains(p) || anchor.distance(p) < 34.);
-            let panel_focus = ctx
-                .memory(|m| m.focused())
-                .and_then(|id| ctx.read_response(id))
-                .is_some_and(|r| r.layer_id.id == mode.widget(side).with("panel"));
+            // A neighbor must not slide back while the pointer is on it.
+            let near = |lens: Option<Side>| lens.is_some_and(|l| l.direction() == side.direction());
+            let inside = near(over)
+                || near(focus_side.filter(|_| !s.direct))
+                || pointer
+                    .is_some_and(|p| rect.expand(16.).contains(p) || anchor.distance(p) < 34.);
+            if pointer.is_some_and(|p| rect.contains(p)) {
+                s.awaited = false;
+            }
+            let panel_focus = reveal::focused(&ctx, mode.widget(side));
             if !inside
                 && !popup
                 && !ctx.any_popup_open()
                 && (pressed
                     || (!down
                         && !s.direct
+                        && !s.awaited
                         && !panel_focus
                         && (crate::v2::instant(&ctx)
                             || elapsed(&ctx, *s.leave.get_or_insert(now) + 0.32 - now))))

@@ -64,6 +64,9 @@ impl Header<'_> {
             ctx.data_mut(|d| d.remove::<Side>(wanted));
         }
         if close.clicked() {
+            if !ctx.input(|i| i.pointer.any_click()) {
+                reveal::return_focus(ctx, side);
+            }
             s.close_by_click(ctx, side);
             ctx.request_repaint();
         }

@@ -12,6 +12,30 @@ pub(super) fn header_focused(ctx: &Context) -> bool {
     ctx.data(|d| d.get_temp(key().with("header")).unwrap_or(false))
 }
 
+/// The keyboard is on a control inside this panel.
+pub(super) fn focused(ctx: &Context, widget: Id) -> bool {
+    ctx.memory(|m| m.focused())
+        .and_then(|id| ctx.read_response(id))
+        .is_some_and(|r| r.layer_id.id == widget.with("panel"))
+}
+/// egui drops focus as Escape arrives, so ask where it was a frame ago.
+pub(super) fn escaped(ctx: &Context, side: Side) {
+    if ctx.data(|d| d.get_temp(side.id().with("had focus"))) == Some(true) {
+        return_focus(ctx, side);
+    }
+}
+/// A panel closed from the keyboard hands focus back to the lens it replaced.
+pub(super) fn return_focus(ctx: &Context, side: Side) {
+    ctx.data_mut(|d| d.insert_temp(key().with("focus lens"), side));
+}
+pub(super) fn take_focus(ctx: &Context, side: Side, lens: &egui::Response) {
+    let wanted = key().with("focus lens");
+    if ctx.data(|d| d.get_temp::<Side>(wanted)) == Some(side) {
+        ctx.data_mut(|d| d.remove::<Side>(wanted));
+        lens.request_focus();
+    }
+}
+
 impl Reveal {
     pub(super) fn dismiss(&mut self, side: Side) {
         if let Some(pin) = self.pinned.get_mut(side as usize) {
@@ -62,6 +86,7 @@ impl Reveal {
                 self.pinned[peer as usize] = false;
             }
             self.active = Some(side);
+            self.awaited = clicked.is_some();
             self.hover = None;
             self.leave = None;
             ctx.request_repaint();

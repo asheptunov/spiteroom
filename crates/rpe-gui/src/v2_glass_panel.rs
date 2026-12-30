@@ -31,24 +31,16 @@ pub(super) fn show(
         open,
     } = p;
     let (width, pivot, offset) = match side {
-        Side::Left if photo => (380., Align2::LEFT_CENTER, vec2(42., 0.)),
-        Side::Masks | Side::Versions => (
-            408.,
+        Side::Left | Side::Masks | Side::Versions => (
+            room::width(side, photo),
             Align2::LEFT_CENTER,
-            vec2(42., outer.center().y - anchor.y),
+            room::offset(side, outer, anchor),
         ),
-        Side::Right | Side::Detail | Side::Crop if photo => (
-            if side == Side::Crop {
-                320.
-            } else if side == Side::Right {
-                435.
-            } else {
-                350.
-            },
+        Side::Right | Side::Detail | Side::Crop => (
+            room::width(side, photo),
             Align2::RIGHT_CENTER,
-            vec2(-42., outer.center().y - anchor.y),
+            room::offset(side, outer, anchor),
         ),
-        Side::Left => (305., Align2::LEFT_CENTER, vec2(42., 0.)),
         Side::Top if photo => (
             320.,
             Align2::CENTER_TOP,
@@ -60,7 +52,6 @@ pub(super) fn show(
             vec2(0., outer.bottom() - 8. - anchor.y),
         ),
         Side::Top => (388., Align2::CENTER_TOP, vec2(0., -23.)),
-        Side::Right => (408., Align2::RIGHT_CENTER, vec2(-42., 0.)),
         Side::Add => (super::arc::ADD_WIDTH, Align2::CENTER_BOTTOM, vec2(0., 23.)),
         Side::Bottom => (
             super::arc::REVIEW_WIDTH,
@@ -70,18 +61,17 @@ pub(super) fn show(
         _ => unreachable!("actions have no panel"),
     };
     let strip = photo && side == Side::Bottom;
-    let mut bounds = outer.shrink(8.);
-    if photo && s.open(Side::Bottom) && matches!(side.direction(), Side::Left | Side::Right) {
-        // Side panels end above the photo strip instead of covering it.
-        bounds.max.y -= strip::height(ctx, outer) + 8.;
-    }
+    let (bounds, _) = room::bounds(ctx, outer, side, photo, s);
     let dims = widget.with(("panel dimensions", photo));
     let scope = photo && side == Side::Top;
     let previous = ctx.data(|d| d.get_temp::<Vec2>(dims));
     let width = if strip {
         strip::width(outer)
     } else {
-        previous.map_or(width, |v| v.x)
+        // Sizes saved while the other panels were wider keep only their height.
+        previous
+            .filter(|_| scope || photo && side == Side::Left)
+            .map_or(width, |v| v.x)
     };
     let compact = photo && side == Side::Top;
     let margin = if strip { strip::MARGIN } else { 16 };
@@ -110,6 +100,8 @@ pub(super) fn show(
         .sense(crate::v2_focus::SURFACE)
         .fade_in(false)
         .interactable(open);
+    let keyboard = open && reveal::focused(ctx, widget);
+    ctx.data_mut(|d| d.insert_temp(widget.with("had focus"), keyboard));
     area.show(ctx, |ui| {
         ui.spacing_mut().interact_size.y = 40.;
         let bg = ui.painter().add(Shape::Noop);
