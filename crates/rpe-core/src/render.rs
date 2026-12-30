@@ -1183,6 +1183,7 @@ fn contrast_blend(v: f32, strength: f32) -> f32 {
 /// composes cleanly atop the base profile curve.
 struct ToneCurve {
     contrast_position: Option<f32>,
+    black_relief: f32,
     contrast: f32,
     highlights: f32,
     shadows: f32,
@@ -1195,7 +1196,7 @@ impl ToneCurve {
     fn from_settings(
         s: &DevelopSettings,
         calib: &Calibration,
-        scene_tone: bool,
+        scene_floor: Option<f32>,
         position: impl FnOnce() -> Option<f32>,
     ) -> Option<ToneCurve> {
         let (highlights, shadows) = if s.uses_adaptive_tone() {
@@ -1205,8 +1206,10 @@ impl ToneCurve {
         };
         // Positive levels already ran in scene light. Keep negative levels
         // and profiles without scene Camera tone on the display curve.
-        let levels = scene_tone && s.v2_minor == crate::V2Minor::V2_2;
-        let display = |v: f32| if levels { v.min(0.) } else { v };
+        let floor = scene_floor.filter(|_| {
+            s.process_version == ProcessVersion::V2 && s.v2_minor == crate::V2Minor::V2_2
+        });
+        let display = |v: f32| if floor.is_some() { v.min(0.) } else { v };
         let mut curve = ToneCurve::from_sliders(
             [
                 s.contrast,
@@ -1223,6 +1226,9 @@ impl ToneCurve {
         {
             curve.contrast_position = position();
         }
+        if s.blacks < 0. {
+            curve.black_relief = floor.map_or(0., scene_black::relief);
+        }
         Some(curve)
     }
 
@@ -1233,6 +1239,7 @@ impl ToneCurve {
     fn from_sliders(v: [f32; 5], calib: &Calibration) -> Option<ToneCurve> {
         v.iter().any(|&v| v != 0.0).then(|| ToneCurve {
             contrast_position: None,
+            black_relief: 0.,
             contrast: v[0] / 100.0,
             highlights: v[1] / 100.0,
             shadows: v[2] / 100.0,
@@ -1256,6 +1263,9 @@ impl ToneCurve {
         let bp = -bl * Calibration::signed(c.blacks_range, bl);
         let wp = 1.0 - wh * Calibration::signed(c.whites_range, wh);
         let mut v = ((v - bp) / (wp - bp).max(1e-3)).clamp(0.0, 1.0);
+        if self.black_relief > 0. {
+            v = scene_black::preserve_midtones(v, bp, self.black_relief);
+        }
         // 2. Region-weighted lift; +brightens, −recovers. Weights are localized
         // to each end so midtones stay put.
         v += hi
@@ -2585,13 +2595,16 @@ impl<'a> DisplayPipeline<'a> {
             look.exposure_ev
         };
         let blocks = scene_tone.then(|| scene_black::sample_blocks(raw));
-        if let Some((transform, samples)) = dcp.as_mut().zip(blocks.as_deref()) {
+        let scene_floor = if let Some((transform, samples)) = dcp.as_mut().zip(blocks.as_deref()) {
             let gain = raw.display_gain(settings.profile, look_ev);
-            transform.tone = Some(scene_black::camera_tone(
-                raw, transform, creative, settings, gain, samples,
-            ));
+            let (tone, dark) =
+                scene_black::camera_tone(raw, transform, creative, settings, gain, samples);
+            transform.tone = Some(tone);
             creative_curve = None;
-        }
+            Some(dark)
+        } else {
+            None
+        };
         let exposure_gain = match settings.process_version {
             ProcessVersion::V1 => 2.0f32.powf(look_ev + settings.exposure),
             ProcessVersion::V2 => raw.display_gain(settings.profile, look_ev + settings.exposure),
@@ -2610,7 +2623,7 @@ impl<'a> DisplayPipeline<'a> {
         if let Some(weights) = look.mono {
             cam2rgb = color::mat3_mul(&[weights, weights, weights], &cam2rgb);
         }
-        let slider_tone = ToneCurve::from_settings(settings, calib, scene_tone, || {
+        let slider_tone = ToneCurve::from_settings(settings, calib, scene_floor, || {
             // Only the scene Camera tone path has calibrated display values.
             blocks.as_deref().map(|samples| {
                 scene_balance::contrast::position(raw, normalized.map(|w| w.gains), samples)
