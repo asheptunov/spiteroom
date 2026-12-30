@@ -52,6 +52,11 @@ the enums in `release-notes/config.json`; `all` cannot be combined with an
 individual platform. The summary excludes its area prefix because the renderer
 adds that consistently.
 
+For an `Added` fragment, include `"mcp": {"tool": "<name>", "test": "<Rust path>::<test_name>"}`.
+The PR gate checks that the server lists and handles the tool and that the named
+test exists in the agent or app bridge. If agent access is inappropriate, explain
+why in `"mcp": {"reason": "<reason>"}`. This field stays out of published notes.
+
 The paired passing review lives at
 `release-notes/reviews/fragments/<issue-or-pr>.json`. Do not copy a prior
 approval: the subject hashes bind it to the exact fragment and the release

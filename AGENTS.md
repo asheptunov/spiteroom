@@ -40,6 +40,12 @@ engine behavior stays headlessly testable.
   `Cmd/Ctrl+V`, `+C`, or `+X` (with any modifiers)** — `egui-winit` swallows
   them into `Event::Paste`/`Copy`/`Cut` (ignoring Shift), so `key_pressed` never
   fires.
+- **MCP coverage:** new photographer capabilities, even mouse-only, need a
+  shipped MCP path with a test, or an explicit reason why MCP access is
+  inappropriate. Add `"mcp": {"tool": "<tool name>", "test": "<Rust path>::<test_name>"}`
+  to their Added release-note fragment (or `"mcp": {"reason": "<reason>"}`).
+  The PR gate verifies the named tool and test. Classify new `Action` and
+  `MouseGesture` variants in `crates/rpe-gui/src/keymap_mcp_tests.rs`.
 - **GUI slider tooltips:** every develop/masking slider through `slider` /
   `slider_with_response` needs a `slider_description` entry
   (`"<Name> — <what it does>"`), verified by `smoke::slider_description_is_complete`.

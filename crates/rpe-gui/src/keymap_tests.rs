@@ -1,5 +1,8 @@
 use super::*;
 
+#[path = "keymap_mcp_tests.rs"]
+mod mcp_tests;
+
 #[test]
 fn action_strings_round_trip() {
     for action in [
