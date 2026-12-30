@@ -91,6 +91,7 @@ impl Agent {
             "edit_photos" => self.edit_photos(read(args)?),
             "list_camera_looks" => looks::list(self, read(args)?),
             "apply_camera_look" => looks::apply(self, read(args)?),
+            "configure_grid" => app::configure_grid(self, read(args)?),
             "show_in_app" => app::show_in_app(self, read(args)?),
             "mark_photos" => marks::mark_photos(self, read(args)?),
             "use_v2" => process::use_v2(self, read(args)?),

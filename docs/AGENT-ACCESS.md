@@ -20,6 +20,7 @@ original photo files, and nothing here writes to those.
    - "Cull the bursts from Saturday. Show me the plan first."
    - "Open the next photo and make it a bit warmer."
    - "What am I adjusting right now?"
+   - "Show only my picks with at least four stars, newest first."
    - "Find the dog among the photos on my screen."
    - "Show me the histogram."
    - "Show me a square crop with the horizon straightened."
@@ -30,7 +31,7 @@ original photo files, and nothing here writes to those.
    - "Switch this photo to V2."
    - "Undo the last thing you did."
 
-An agent can read the current view, selection, open panels, editing tool and dialog without a screenshot. In New UI, it can also read the visible grid in order.
+An agent can read the current view, selection, open panels, editing tool and dialog without a screenshot. In New UI, it can also read the visible grid in order. Use `configure_grid` to filter, sort or group photos within the current view. An empty filter clears the criteria and keeps the current sort. Filtering does not select the matching photos.
 
 Subject selection runs locally. If the model is missing, use Select Subject in Spiteroom to review the download first. The agent can still paint a brush mask without that model.
 

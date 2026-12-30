@@ -55,6 +55,25 @@ pub fn list() -> Value {
     });
     json!([
         tool(
+            "configure_grid",
+            "Filter and sort the grid",
+            "Read the visible New UI grid with {} or change its view within the current folder, import or album. Omitted sections stay unchanged. A filter replaces all filter criteria, combined with AND. Use filter:{} to clear them, sort_by:capture_time and order:asc to reset sorting, group_by:none to ungroup. Sorting is within groups. This does not select matches. Use show_in_app look or view_grid afterwards for visible photos.",
+            true,
+            object(json!({
+                "filter": object(json!({
+                    "stars":{"type":"integer","minimum":0,"maximum":5,"description":"Defaults to at least this many stars. 0 means unrated only."},
+                    "comparison":{"type":"string","enum":["at_least","exactly","at_most","greater","less","not_equal"]},
+                    "flag":{"type":"string","enum":["pick","reject","none"]},
+                    "label":{"type":"string","enum":["red","yellow","green","blue","purple","none"]},
+                    "tag":{"type":"string","minLength":1}
+                }), &[]),
+                "sort_by":{"type":"string","enum":["capture_time","import_time","filename","rating","iso","focal_length"]},
+                "order":{"type":"string","enum":["asc","desc"]},
+                "group_by":{"type":"string","enum":["none","date","rating","label","flag","make","model","lens","tag","folder","import"]},
+                "group_order":{"type":"string","enum":["asc","desc"]}
+            }), &[]),
+        ),
+        tool(
             "show_in_app",
             "Show in the app",
             "See or change what the open app shows. look: the screen view, editing tool, panels, dialog, what is selected and which photos the grid shows, in reading order. open: one photo. next, previous: \
