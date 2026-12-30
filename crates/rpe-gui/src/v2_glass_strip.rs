@@ -122,8 +122,5 @@ fn the_strip_gives_its_height_to_the_photos() {
         });
     });
     assert_eq!(photos, full, "no title above the photos");
-    assert!(
-        LEAST >= 2. * 34. + 8.,
-        "both buttons fit in the lowest strip"
-    );
+    const { assert!(LEAST >= 2. * 34. + 8., "both buttons fit") };
 }
