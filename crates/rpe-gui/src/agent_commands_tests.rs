@@ -151,7 +151,7 @@ fn grid_filters_and_sort_follow_the_view_without_selecting_matches() {
         order: Some("desc".into()),
         ..Default::default()
     };
-    let update = Request::ConfigureGrid(options.clone());
+    let update = Request::ConfigureGrid(options);
     assert!(ask(&mut h, update.clone()).problem.is_some());
     ask(&mut h, Request::Grid);
     ask(&mut h, Request::Select(vec![ids[2]]));
@@ -193,7 +193,30 @@ fn grid_filters_and_sort_follow_the_view_without_selecting_matches() {
     ask(&mut h, Request::ConfigureGrid(clear));
     assert_eq!(
         ask(&mut h, Request::State).on_screen,
-        ids.into_iter().rev().collect::<Vec<_>>()
+        ids.iter().rev().copied().collect::<Vec<_>>()
+    );
+    let grouped = GridOptions {
+        group_by: Some("rating".into()),
+        group_order: Some("desc".into()),
+        ..Default::default()
+    };
+    let result = ask(&mut h, Request::ConfigureGrid(grouped));
+    assert_eq!(result.problem, None);
+    assert_eq!(
+        h.state().browse.grouping(),
+        (
+            Some(rpe_catalog::GroupBy::Rating),
+            rpe_catalog::SortOrder::Desc
+        )
+    );
+    let state = ask(&mut h, Request::State);
+    let options = state.screen.unwrap().grid.unwrap().options;
+    assert_eq!(options.group_by.as_deref(), Some("rating"));
+    assert_eq!(options.order.as_deref(), Some("desc"));
+    assert_eq!(state.on_screen, h.state().selection_order());
+    assert_ne!(
+        state.on_screen,
+        ids.iter().rev().copied().collect::<Vec<_>>()
     );
 }
 
