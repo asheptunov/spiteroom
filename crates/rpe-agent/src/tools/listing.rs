@@ -135,7 +135,7 @@ pub fn list() -> Value {
             object(
                 json!({
                     "photos": photos,
-                    "upgrade_catalog": {"type": "boolean", "description": "Only after the user agrees to update the catalog. The tool says when that is needed"},
+                    "upgrade_catalog": {"type": "boolean", "description": "Only after the user agrees to use V2 for this catalog. The tool says when that is needed"},
                 }),
                 &[],
             ),

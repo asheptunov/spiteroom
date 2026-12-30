@@ -67,7 +67,8 @@ app has it open. It ignores the "Let AI agents work with Spiteroom" switch.
 - Overwrite newer work. A photo you changed after the plan was made is skipped.
 - Upgrade a catalog's format unasked. The first V2 photo needs that, and older
   versions of Spiteroom can't open the catalog afterwards. `use_v2` changes nothing until the
-  agent says you agreed.
+  agent says you agreed. After that, new photos and photos without edits use V2
+  too, as they do when you agree in the app. Undo doesn't reverse that part.
 - Scroll, open panels or copy edits in Classic UI.
 
 The catalog is backed up to `<catalog>.agent/backups` before the first change in

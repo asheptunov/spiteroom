@@ -1,7 +1,7 @@
 //! Tools that do what the user asked for right away.
 
 use rpe_catalog::app_link::{self, Request, Showing};
-use rpe_catalog::{compatibility, Flag};
+use rpe_catalog::{compatibility, v2_choice, Flag};
 use rpe_core::ProcessVersion;
 use serde_json::{json, Value};
 
@@ -46,7 +46,10 @@ fn v2_waits_for_the_user_before_it_updates_the_catalog() {
     assert!(!compatibility::has_stored_v2(&catalog).unwrap());
 
     let agreed = json!({"photos": {}, "upgrade_catalog": true});
-    assert_eq!(agent.call("use_v2", agreed).unwrap()["changed"], 2);
+    let done = agent.call("use_v2", agreed).unwrap();
+    assert_eq!(done["changed"], 1);
+    assert_eq!(done["photos_without_edits_switched"], 1);
+    assert_eq!(v2_choice::read(&catalog).unwrap(), Some(true));
     let photo = |id| catalog.get(id).unwrap().unwrap();
     for id in ids {
         assert_eq!(photo(id).develop.process_version, ProcessVersion::V2);
