@@ -19,7 +19,8 @@ pub(super) fn disconnect(ui: &mut Ui, agent: Agent, enabled: bool) -> bool {
         button = button.stroke((1., red));
     }
     let button = ui.add_enabled(enabled, button);
-    ui.data_mut(|d| d.insert_temp(id, button.has_focus()));
+    let focused = button.has_focus();
+    ui.data_mut(|d| d.insert_temp(id, focused));
     name(&button, &format!("Disconnect {}", agent.name()));
     button.clicked()
 }
