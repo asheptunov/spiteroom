@@ -89,13 +89,23 @@ fn a_pinch_zooms_about_the_pointer() {
     let zoom = |d: &Develop| d.h.state().preview_state.zoom().percent().unwrap();
     d.h.state_mut().preview_state.zoom_mut().zoom_by(0.75, None);
     settle(&mut d.h);
-    let (before, centre) = (zoom(&d), d.center());
-    // Near the top left corner of the photo, so the view moves that way.
-    d.hover(pos2(300., 300.));
-    frame(&mut d, &[Touch::Zoom(1.25)]);
-    assert!((zoom(&d) / before - 1.25).abs() < 1e-3);
-    let moved = d.center() - centre;
-    assert!(moved.x < -0.01 && moved.y < -0.01, "{moved:?}");
+    let mut pinch_at = |at| {
+        d.hover(at);
+        let (before, centre) = (zoom(&d), d.center());
+        frame(&mut d, &[Touch::Zoom(1.25)]);
+        assert!((zoom(&d) / before - 1.25).abs() < 1e-3);
+        let moved = travelled(&d, centre);
+        frame(&mut d, &[Touch::Zoom(0.8)]);
+        moved
+    };
+    // Up and left of the middle, so the photo moves down and right.
+    let (near, far) = (pos2(400., 350.), pos2(300., 300.));
+    let (less, more) = (pinch_at(near), pinch_at(far));
+    assert!(less.x > 0. && less.y > 0., "{less:?}");
+    // Growing by a quarter, a photo pinned to the pointer moves a quarter of
+    // the pointer's distance from the middle. On screen, any zoom level agrees.
+    let gap = (more - less) - (near - far) * 0.25;
+    assert!(gap.length() < 0.1, "{less:?} {more:?}");
 }
 
 #[test]
