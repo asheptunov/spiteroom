@@ -12,15 +12,72 @@ pub(crate) fn carry_out(app: &mut RpeApp, ctx: &egui::Context, request: Request)
     let problem = act(app, ctx, request).err();
     ctx.request_repaint();
     let develop = app.session.module() == Module::Develop;
+    let screen = describe(app, ctx);
+    let grid = screen.view == "grid" && screen.dialog.is_none() && screen.new_ui;
     Showing {
+        screen: Some(screen),
         open: app.session.active_id().filter(|_| develop),
         selected: app.session.selection().to_vec(),
-        on_screen: if looking && !develop {
+        on_screen: if looking && grid {
             commands::on_screen(ctx)
         } else {
             Vec::new()
         },
         problem,
+    }
+}
+
+fn describe(app: &RpeApp, ctx: &egui::Context) -> rpe_catalog::app_link::Screen {
+    let new_ui = v2::enabled(ctx);
+    let photo = app.session.module() == Module::Develop;
+    let view = if photo {
+        "photo"
+    } else if new_ui && v2_library::comparing(app) {
+        "compare"
+    } else if new_ui && app.review.collections && app.browse.library_filter().is_none() {
+        "collections"
+    } else {
+        "grid"
+    };
+    let dialog = if app.overlays.settings.is_some() {
+        Some("settings")
+    } else if app.export_flow.dialog.is_some() {
+        Some("export")
+    } else if app.import_flow.overlay.is_some() {
+        Some("import")
+    } else if crate::input_owner::dialog_open(app, ctx) {
+        Some("other")
+    } else {
+        None
+    };
+    let before = app.comparison();
+    let comparison = match before.shell {
+        ComparisonShell::Wipe => Some("wipe"),
+        ComparisonShell::Split => Some("split"),
+        ComparisonShell::Single if before.holding_before || before.toggled_before => Some("before"),
+        ComparisonShell::Single => None,
+    };
+    rpe_catalog::app_link::Screen {
+        view: view.into(),
+        new_ui,
+        dialog: dialog.map(String::from),
+        panels: if new_ui && dialog.is_none() {
+            v2_glass::open_panels(ctx, photo)
+        } else {
+            vec![]
+        },
+        tool: photo.then(|| {
+            match app.tool_mode() {
+                DevelopToolMode::Edit => "edit",
+                DevelopToolMode::Crop => "crop",
+                DevelopToolMode::Mask => "mask",
+                DevelopToolMode::Versions => "versions",
+            }
+            .into()
+        }),
+        comparison: comparison.filter(|_| photo).map(String::from),
+        comparing_photos: app.review.pair.filter(|_| view == "compare"),
+        reviewing: photo && app.review.reviewing(),
     }
 }
 

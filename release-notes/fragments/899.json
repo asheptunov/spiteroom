@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "id": "899",
+  "section": "Added",
+  "area": "Library",
+  "surface": "app",
+  "platforms": [
+    "all"
+  ],
+  "summary": "Ask your agent what’s open in New UI or, with photo previews enabled, find a photo among the thumbnails on screen."
+}

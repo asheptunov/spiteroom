@@ -105,7 +105,7 @@ mod reveal;
 pub(crate) use arc::Mode;
 #[cfg(test)]
 pub(crate) use reveal::panel_open;
-pub(crate) use reveal::{hold_header, panel};
+pub(crate) use reveal::{hold_header, open_panels, panel};
 pub(crate) fn reset_import(ctx: &Context) {
     ctx.data_mut(|d| d.remove::<Reveal>(key().with("import")));
 }

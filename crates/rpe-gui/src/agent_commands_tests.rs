@@ -98,3 +98,31 @@ fn the_grid_scrolls_and_says_what_it_shows() {
     assert!(ask(&mut h, Request::Scroll(1)).problem.is_some());
     assert!(ask(&mut h, Request::State).on_screen.is_empty());
 }
+
+#[test]
+fn look_reports_the_workspace_and_hides_the_grid_behind_dialogs() {
+    let mut h = launch(app_with_photos(6).0, true);
+    ask(&mut h, Request::Grid);
+    let state = ask(&mut h, Request::State);
+    let screen = state.screen.unwrap();
+    assert_eq!(screen.view, "grid");
+    assert!(screen.new_ui && screen.tool.is_none());
+    let id = state.on_screen[0];
+    h.state_mut().open_export_dialog_for(vec![id]);
+    let covered = ask(&mut h, Request::State);
+    assert_eq!(covered.screen.unwrap().dialog.as_deref(), Some("export"));
+    assert!(covered.on_screen.is_empty());
+    h.state_mut().export_flow.dialog = None;
+    ask(&mut h, Request::Open(id));
+    ask(&mut h, panel("adjust", true));
+    let screen = ask(&mut h, Request::State).screen.unwrap();
+    assert_eq!(screen.view, "photo");
+    assert_eq!(screen.tool.as_deref(), Some("edit"));
+    assert!(screen.panels.iter().any(|name| name == "adjust"));
+    h.state_mut()
+        .set_develop_tool_mode(crate::DevelopToolMode::Crop);
+    assert_eq!(
+        ask(&mut h, Request::State).screen.unwrap().tool.as_deref(),
+        Some("crop")
+    );
+}
