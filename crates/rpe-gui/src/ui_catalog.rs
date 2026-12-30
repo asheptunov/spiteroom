@@ -104,6 +104,7 @@ impl RpeApp {
             }
         });
         crate::catalog_lifecycle::schedule::row(ui, self, &path, "deep", "Deep integrity check");
+        crate::ui_process::setting(self, ui);
         crate::ui_settings_overlay::heading(ui, "Scheduled backups");
         crate::catalog_lifecycle::schedule::row(ui, self, &path, "backup", "Backup frequency");
         let directory = rpe_catalog::backup::backups_dir(&path);

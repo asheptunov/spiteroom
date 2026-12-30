@@ -121,7 +121,7 @@ fn source(app: &RpeApp, id: AssetId) -> Option<&DevelopSettings> {
     }
 }
 pub(crate) fn menu(app: &mut RpeApp, ui: &mut Ui, id: AssetId) {
-    let edited = source(app, id).is_some_and(|x| x != &DevelopSettings::default());
+    let edited = source(app, id).is_some_and(|x| !x.is_identity());
     let ready = ui.ctx().data(|d| d.get_temp::<Recipe>(key()).is_some());
     for (copy, label, enabled) in [(true, "Copy edits…", edited), (false, "Paste edits", ready)] {
         if ui.add_enabled(enabled, egui::Button::new(label)).clicked() {

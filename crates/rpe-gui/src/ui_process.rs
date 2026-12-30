@@ -1,20 +1,24 @@
-//! A process change is opt-in for the active Develop version only. Never
-//! stage it as a live edit: record_history would retry a failed save.
+//! V2 is opt-in, once for a whole catalog or for one photo. Never stage a
+//! switch as a live edit: record_history would retry a failed save.
 use crate::{egui, v2, DevelopVersionId, Module, RpeApp};
 use egui::{Context, Id, Ui};
+use rpe_catalog::{compatibility::needs_process_upgrade, v2_choice};
 use rpe_core::{develop::offers_v2_switch, ProcessVersion};
 
 #[path = "ui_v2_invite.rs"]
 pub(crate) mod invite;
+#[path = "ui_v2_switch.rs"]
+mod switch;
 
 pub(crate) struct Prompt {
-    version: DevelopVersionId,
+    /// The photo version this was opened from, which switches too.
+    version: Option<DevelopVersionId>,
+    /// That version has edits, so it stays and a new one is made.
+    edited: bool,
     opener: Id,
     first_save: bool,
     opening: bool,
     error: Option<String>,
-    /// Opened by the invitation, which stops asking once the photo switches.
-    invited: bool,
 }
 
 pub(crate) fn target(app: &RpeApp) -> Option<DevelopVersionId> {
@@ -33,10 +37,8 @@ pub(crate) fn target(app: &RpeApp) -> Option<DevelopVersionId> {
     }
 }
 
-/// Short enough for the Classic UI status line at the default window size.
-const SWITCHED: &str = "Switched 1 photo to V2. To report a problem, use File > Send Feedback.";
-
-const HELP: &str = "See what V2 changes before you switch this photo.";
+const HELP: &str = "See what V2 changes before you switch.";
+const HELP_NOW: &str = "Use V2 for this photo. An edited photo gets a new version.";
 
 pub(crate) fn recover_detail(app: &mut RpeApp, ui: &mut Ui) -> bool {
     let w = app.develop.working();
@@ -157,9 +159,15 @@ pub(crate) fn controls(app: &mut RpeApp, ui: &mut Ui) {
         };
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             let version = target(app);
+            let agreed = switch::agreed(app);
+            let (label, help) = if agreed {
+                ("Use V2", HELP_NOW)
+            } else {
+                ("Use V2…", HELP)
+            };
             let button = ui
-                .add_enabled(version.is_some(), egui::Button::new("Use V2…"))
-                .on_hover_text(HELP)
+                .add_enabled(version.is_some(), egui::Button::new(label))
+                .on_hover_text(help)
                 .on_disabled_hover_text("Save your current edits before switching to V2.");
             // Only a rendered control can appear as focus in Windows' accessibility tree.
             let restore = button.id.with("process return");
@@ -168,44 +176,76 @@ pub(crate) fn controls(app: &mut RpeApp, ui: &mut Ui) {
             {
                 button.request_focus();
             }
-            if let Some(version) = version.filter(|_| button.clicked()) {
+            if version.is_none() || !button.clicked() {
+                return;
+            }
+            if agreed {
+                if let Err(error) = switch::photo(app) {
+                    app.status = format!("Couldn’t switch this photo to V2. {error}");
+                }
+            } else {
                 open(app, version, button.id);
             }
         });
     });
 }
 
-/// Ask before switching `version` to V2. Focus returns to `opener`.
-pub(crate) fn open(app: &mut RpeApp, version: DevelopVersionId, opener: Id) {
+/// Ask before using V2. With a `version`, that photo can switch on its own.
+/// Focus returns to `opener`.
+pub(crate) fn open(app: &mut RpeApp, version: Option<DevelopVersionId>, opener: Id) {
     app.develop.process_prompt = Some(Prompt {
         version,
+        edited: version.is_some() && !app.develop.working().is_identity(),
         opener,
-        first_save: rpe_catalog::compatibility::needs_process_upgrade(&app.session.catalog)
-            .unwrap_or(true),
+        first_save: needs_process_upgrade(&app.session.catalog).unwrap_or(true),
         opening: true,
         error: None,
-        invited: false,
     });
 }
 
+/// Answer the question with no, or stop using V2 for new photos.
+pub(crate) fn keep_v1(app: &mut RpeApp) {
+    app.status = match v2_choice::turn_off(&app.session.catalog) {
+        Ok(()) => "New photos will use V1. To change this, open the catalog settings.".into(),
+        Err(error) => format!("Couldn’t save your choice. {error}"),
+    };
+}
+
+/// The catalog's choice, in its settings.
+pub(crate) fn setting(app: &mut RpeApp, ui: &mut Ui) {
+    crate::ui_settings_overlay::heading(ui, "Image processing");
+    let mut on = switch::chosen(app);
+    let toggle = v2::help(v2::toggle(ui, &mut on, "Use V2 for new photos"), SCOPE);
+    if toggle.changed() {
+        if on {
+            open(app, None, toggle.id);
+        } else {
+            keep_v1(app);
+        }
+    }
+}
+
+const SCOPE: &str = "Use V2 for new photos and photos without edits in this catalog. Switch edited photos one at a time in Develop.";
 const CLOSE_OLDER: &str = "Close older versions of Spiteroom first.";
+const CATALOG: &str = "Use V2 for this catalog";
+const PHOTO: &str = "Only this photo";
 
 fn explanation(ui: &mut Ui, prompt: &Prompt) {
-    ui.label(
-        "Switch only this version of the current photo to V2 without changing the slider values.",
-    );
-    ui.label("V2 shows more fine detail and changes how the light, color and noise sliders work. Some DNG photos may look brighter or darker.");
-    ui.label("You can also import DCP camera profiles.");
+    ui.label("V2 shows more fine detail and changes how the light, color and noise sliders work. Some DNG photos may look brighter or darker. You can also import DCP camera profiles.");
+    ui.add_space(8.);
+    ui.label(SCOPE);
+    if prompt.edited {
+        ui.add_space(8.);
+        ui.label("This photo has edits, so it will get a new version for V2.");
+    }
     if prompt.first_save {
         ui.add_space(8.);
         ui.strong(CLOSE_OLDER);
-        ui.label("Spiteroom will back up and update this catalog. Older versions won’t be able to open it, even if you undo the photo edit.");
-    } else {
-        ui.label("You can undo this change.");
+        ui.label("Spiteroom will back up and update this catalog. Older versions won’t be able to open it, even if you go back to V1.");
     }
     if let Some(error) = &prompt.error {
         ui.add_space(8.);
-        ui.strong("Couldn’t save the change. This photo still uses V1.");
+        ui.strong("Couldn’t save the change.");
         ui.collapsing("Show details", |ui| ui.label(error));
     }
 }
@@ -214,10 +254,11 @@ pub(crate) fn dialog(app: &mut RpeApp, ctx: &Context) {
     let Some(mut prompt) = app.develop.process_prompt.take() else {
         return;
     };
-    if target(app) != Some(prompt.version) {
+    if prompt.version.is_some() && target(app) != prompt.version {
         return;
     }
     let mut confirm = false;
+    let mut only_photo = false;
     let mut cancel = false;
     let frame = egui::Frame::window(&ctx.global_style())
         .inner_margin(18)
@@ -228,7 +269,7 @@ pub(crate) fn dialog(app: &mut RpeApp, ctx: &Context) {
         .show(ctx, |ui| {
             ui.set_width((ctx.content_rect().width() - 64.).clamp(180., 410.));
             ui.horizontal(|ui| {
-                ui.heading("Use V2 for this photo?");
+                ui.heading("Use V2 image processing?");
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     cancel = v2::icon(ui, "Close", "close").clicked();
                 });
@@ -239,14 +280,17 @@ pub(crate) fn dialog(app: &mut RpeApp, ctx: &Context) {
                 .auto_shrink([false, true])
                 .show(ui, |ui| explanation(ui, &prompt));
             ui.add_space(12.);
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 let neutral = ui.button("Cancel");
                 if prompt.opening {
                     neutral.request_focus();
                     prompt.opening = false;
                 }
                 cancel |= neutral.clicked();
-                confirm = ui.button("Use V2").clicked();
+                if prompt.version.is_some() {
+                    only_photo = ui.button(PHOTO).clicked();
+                }
+                confirm = ui.button(CATALOG).clicked();
             });
         });
     if let Some(pointer) = ctx.pointer_hover_pos().filter(|_| v2::enabled(ctx)) {
@@ -260,25 +304,17 @@ pub(crate) fn dialog(app: &mut RpeApp, ctx: &Context) {
         ctx.request_repaint();
         return;
     }
-    if confirm {
-        match app.session.catalog.upgrade_process(prompt.version) {
-            Ok(Some(entry)) => {
-                app.accept_saved_edit(entry);
-                app.status = SWITCHED.into();
-                if prompt.invited {
-                    invite::accepted(app);
-                }
-                ctx.request_repaint();
-                return;
-            }
-            Ok(None) => {
-                app.status = "This photo already uses V2. Reopen it to refresh the preview.".into();
-                return;
-            }
-            Err(error) => {
-                prompt.error = Some(error.to_string());
-                ctx.request_repaint();
-            }
+    if confirm || only_photo {
+        let result = if only_photo {
+            invite::hide_for_session(ctx);
+            switch::photo(app)
+        } else {
+            switch::catalog(app, prompt.version.is_some())
+        };
+        ctx.request_repaint();
+        match result {
+            Ok(()) => return,
+            Err(error) => prompt.error = Some(error.to_string()),
         }
     }
     app.develop.process_prompt = Some(prompt);

@@ -1,7 +1,7 @@
 use super::*;
 use crate::a11y_harness::*;
 use crate::smoke_helpers::fake_asset_n;
-use crate::{settings, Module};
+use crate::Module;
 use egui::{accesskit::Role, Key};
 use egui_kittest::kittest::{NodeT, Queryable};
 
@@ -57,10 +57,6 @@ fn version(h: &App) -> ProcessVersion {
     h.state().develop.working().process_version
 }
 
-fn saved(h: &App) -> settings::Settings {
-    settings::Settings::load_from(h.state().settings_flow.settings_path.as_ref().unwrap())
-}
-
 #[test]
 fn invites_only_on_a_v1_photo_in_develop() {
     for preview in UIS {
@@ -79,18 +75,35 @@ fn invites_only_on_a_v1_photo_in_develop() {
     }
 }
 
+fn answer(h: &App) -> Option<bool> {
+    rpe_catalog::v2_choice::read(&h.state().session.catalog).unwrap()
+}
+
+/// 0.6.1 stopped asking after one photo, and saved that like KEEP.
 #[test]
-fn a_catalog_with_a_v2_photo_is_not_invited_again() {
-    // Saving V2.2 would still raise the format of a catalog with a V2.1 edit.
-    for (preview, minor) in UIS.into_iter().flat_map(|ui| [(ui, 1), (ui, 2)]) {
-        let (app, ids) = app_with_photos(2);
-        let mut edit = rpe_core::DevelopSettings::default();
-        edit.upgrade_process();
-        edit.v2_minor = minor.try_into().unwrap();
-        app.session.catalog.update_develop(ids[1], &edit).unwrap();
-        let h = start(app, preview);
-        assert_eq!(version(&h), ProcessVersion::V1);
-        assert!(!shown(&h), "{} V2.{minor}", name(preview));
+fn a_catalog_with_one_v2_photo_is_still_asked() {
+    for preview in UIS {
+        for used in [false, true] {
+            let (app, ids) = app_with_photos(2);
+            if used {
+                app.session
+                    .catalog
+                    .upgrade_process(
+                        app.session
+                            .catalog
+                            .active_develop_version(ids[1])
+                            .unwrap()
+                            .id,
+                    )
+                    .unwrap();
+            }
+            let mut h = start(app, preview);
+            assert!(shown(&h), "{}", name(preview));
+            let extra = &mut h.state_mut().settings_flow.settings.extra;
+            extra.insert(DISMISS.into(), true.into());
+            settle(&mut h);
+            assert_eq!(shown(&h), used, "{}", name(preview));
+        }
     }
 }
 
@@ -112,64 +125,62 @@ fn not_now_hides_it_until_the_next_start() {
         let (mut h, _) = develop(preview);
         click(&mut h, "Not now");
         assert!(!shown(&h), "{why}");
-        assert!(!h.state().settings_flow.settings.extra.contains_key(DISMISS));
+        assert_eq!(answer(&h), None, "{why}");
         assert!(shown(&develop(preview).0), "{why}: next start");
     }
 }
 
 #[test]
-fn never_show_again_survives_a_restart() {
-    for preview in UIS {
-        let why = name(preview);
-        let (mut h, _) = develop(preview);
-        click(&mut h, "Never show again");
-        assert!(!shown(&h), "{why}");
-        let prefs = saved(&h);
-        assert_eq!(prefs.extra[DISMISS], true, "{why}");
-
-        let (app, _) = app_with_photos(1);
-        let mut restarted = start(app, preview);
-        assert!(shown(&restarted), "{why}");
-        restarted.state_mut().settings_flow.settings = prefs;
-        // The session flag lives in the context, which is new here.
-        settle(&mut restarted);
-        assert!(!shown(&restarted), "{why}");
-    }
-}
-
-#[test]
-fn a_failed_save_keeps_the_invitation_and_says_so() {
-    for preview in UIS {
-        let (mut h, _) = develop(preview);
-        let folder = tempfile::tempdir().unwrap();
-        h.state_mut().settings_flow.settings_path = Some(folder.path().to_owned());
-        click(&mut h, "Never show again");
-        assert!(shown(&h), "{}", name(preview));
-        assert!(h.state().status.starts_with("Could not save"));
-        assert!(!h.state().settings_flow.settings.extra.contains_key(DISMISS));
-    }
-}
-
-#[test]
-fn trying_it_asks_first_and_switches_only_this_photo() {
+fn keep_v1_is_remembered_in_the_catalog() {
     for preview in UIS {
         let why = name(preview);
         let (mut h, ids) = develop(preview);
-        click(&mut h, TRY);
+        click(&mut h, KEEP);
+        assert!(!shown(&h), "{why}");
+        assert_eq!(answer(&h), Some(false), "{why}");
+        assert_eq!(version(&h), ProcessVersion::V1, "{why}");
+        h.state_mut().session.set_active(ids[1]);
+        settle(&mut h);
+        assert!(!shown(&h), "{why}: next photo");
+        // Another catalog has its own answer.
+        assert!(shown(&develop(preview).0), "{why}");
+    }
+}
+
+#[test]
+fn a_yes_asks_first_and_covers_the_catalog() {
+    for preview in UIS {
+        let why = name(preview);
+        let (mut h, ids) = develop(preview);
+        click(&mut h, USE);
         assert_eq!(version(&h), ProcessVersion::V1, "{why}");
         assert!(h.query_by_label(OLDER).is_some(), "{why}: warning");
         assert!(!shown(&h), "{why}: behind the dialog");
-        click(&mut h, "Use V2");
+        click(&mut h, USE);
         assert_eq!(version(&h), ProcessVersion::V2, "{why}");
-        let other = h.state().session.catalog.get(ids[1]).unwrap().unwrap();
-        assert_eq!(other.develop.process_version, ProcessVersion::V1);
-        assert!(h.state().status.contains("Switched 1 photo to V2"));
-        assert!(h.state().status.contains("Send Feedback"));
-        undo(&mut h);
-        assert_eq!(version(&h), ProcessVersion::V1, "{why}");
-        assert!(!shown(&h), "{why}: already used");
-        assert_eq!(saved(&h).extra[DISMISS], true, "{why}");
+        for id in ids {
+            let photo = h.state().session.catalog.get(id).unwrap().unwrap();
+            assert_eq!(photo.develop.process_version, ProcessVersion::V2);
+            assert!(!photo.is_edited(), "{why}");
+        }
+        assert_eq!(answer(&h), Some(true), "{why}");
+        assert!(h.state().status.contains("Switched 2 photos to V2"));
     }
+}
+
+/// The question is about photos without edits, whichever photo is open.
+#[test]
+fn a_yes_leaves_the_open_photo_alone_if_it_has_edits() {
+    let (mut h, _) = develop(true);
+    h.state_mut().develop.working_mut().exposure = 1.;
+    h.state_mut().commit_edit();
+    settle(&mut h);
+    click(&mut h, USE);
+    click(&mut h, USE);
+    assert_eq!(answer(&h), Some(true));
+    assert_eq!(version(&h), ProcessVersion::V1);
+    assert_eq!(h.state().develop.develop_versions.len(), 1);
+    assert!(!shown(&h));
 }
 
 #[test]
@@ -177,12 +188,11 @@ fn accepting_then_cancelling_asks_again_only_after_a_restart() {
     for preview in UIS {
         let why = name(preview);
         let (mut h, _) = develop(preview);
-        click(&mut h, TRY);
+        click(&mut h, USE);
         click(&mut h, "Cancel");
         assert_eq!(version(&h), ProcessVersion::V1, "{why}");
         assert!(!shown(&h), "{why}");
-        assert!(!saved(&h).extra.contains_key(DISMISS), "{why}");
-        assert!(!h.state().settings_flow.settings.extra.contains_key(DISMISS));
+        assert_eq!(answer(&h), None, "{why}");
         assert!(shown(&develop(preview).0), "{why}: next start");
     }
 }
@@ -192,8 +202,8 @@ fn the_route_named_after_switching_exists_in_that_interface() {
     for preview in UIS {
         let why = name(preview);
         let (mut h, _) = develop(preview);
-        click(&mut h, TRY);
-        click(&mut h, "Use V2");
+        click(&mut h, USE);
+        click(&mut h, USE);
         let said = "use File > Send Feedback.";
         assert!(h.state().status.ends_with(said), "{why}: {said}");
         click(&mut h, "File");
@@ -243,11 +253,8 @@ fn keyboard_and_screen_reader_can_use_it_without_losing_shortcuts() {
 
         focus(&mut h, Role::Button, "Not now");
         press(&mut h, Key::Tab);
-        assert!(h
-            .get_by_label("Never show again")
-            .accesskit_node()
-            .is_focused());
-        focus(&mut h, Role::Button, TRY);
+        assert!(h.get_by_label(KEEP).accesskit_node().is_focused());
+        focus(&mut h, Role::Button, USE);
         press(&mut h, Key::Enter);
         assert!(h.query_by_label(OLDER).is_some(), "{why}");
         press(&mut h, Key::Escape);
@@ -269,7 +276,7 @@ fn stays_over_the_photo_and_leaves_small_windows_alone() {
                 assert!(narrow, "{at}");
                 continue;
             }
-            let card = [TITLE, TRY, "Not now", "Never show again"]
+            let card = [TITLE, USE, "Not now", KEEP]
                 .map(|label| h.get_by_label(label).rect())
                 .into_iter()
                 .reduce(|a, b| a.union(b))

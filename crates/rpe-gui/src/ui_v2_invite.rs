@@ -1,16 +1,19 @@
-//! Invites people to try V2 image processing on a photo still using V1. It only
-//! opens the confirmation in [`crate::ui_process`], which does the switch.
+//! Asks once per catalog whether to use V2 image processing, on a photo still
+//! using V1. A yes opens the confirmation in [`crate::ui_process`], which does
+//! the switch. The answer is saved in the catalog.
 use crate::{effective_missing, egui, input_owner, ui_preview_choice, ui_process, v2, RpeApp};
 use egui::{accesskit::Live, pos2, Context, Id, Rect, Sense, Ui, UiBuilder};
+use rpe_catalog::{compatibility::has_stored_v2, v2_choice};
 use rpe_core::ProcessVersion;
 
-/// Saved permanently by "Never show again", and once an accepted invitation
-/// has switched a photo.
+/// Spiteroom 0.6.1 saved this for "Never show again", and also after it had
+/// switched a photo. So it only counts in a catalog without V2 photos.
 const DISMISS: &str = "v2_invite_dismissed";
 const TITLE: &str = "V2 image processing";
 const BODY: &str = "V2 has newer color, noise and detail processing. \
                     It will become the default in version 1.0.";
-const TRY: &str = "Try it on this photo";
+const USE: &str = "Use V2 for this catalog";
+const KEEP: &str = "Keep V1";
 
 fn session() -> Id {
     Id::new("v2 invite hidden this session")
@@ -21,13 +24,14 @@ fn drawn() -> Id {
     Id::new("v2 invite drawn")
 }
 
-fn hide_for_session(ctx: &Context) {
+pub(super) fn hide_for_session(ctx: &Context) {
     ctx.data_mut(|d| d.insert_temp(session(), true));
 }
 
 fn dismissed(app: &RpeApp, ctx: &Context) -> bool {
     ctx.data(|d| d.get_temp(session()).unwrap_or(false))
         || app.settings_flow.settings.extra.get(DISMISS) == Some(&true.into())
+            && !has_stored_v2(&app.session.catalog).unwrap_or(false)
 }
 
 fn busy(app: &RpeApp, ctx: &Context) -> bool {
@@ -59,12 +63,8 @@ fn offer(app: &RpeApp, ctx: &Context) -> Option<bool> {
         .working_id
         .and_then(|id| app.asset(id))
         .is_none_or(effective_missing);
-    // A catalog that has never stored V2 has no V2 photo, and nobody has
-    // confirmed the switch in it.
-    ((ready || dragging)
-        && !missing
-        && !rpe_catalog::compatibility::has_stored_v2(&app.session.catalog).unwrap_or(true))
-    .then_some(ready)
+    let unanswered = matches!(v2_choice::read(&app.session.catalog), Ok(None));
+    ((ready || dragging) && !missing && unanswered).then_some(ready)
 }
 
 /// Draw over the top left of the photo, where no control lives. Panels and
@@ -103,35 +103,20 @@ pub(crate) fn show(app: &mut RpeApp, ui: &mut Ui, photo: Rect) {
             }
             ui.add_space(6.);
             ui.horizontal_wrapped(|ui| {
-                if ui.add_enabled(ready, egui::Button::new(TRY)).clicked() {
-                    accept(app, &ctx, ui.id());
+                if ui.add_enabled(ready, egui::Button::new(USE)).clicked() {
+                    // Someone who cancels the dialog is asked again after a restart.
+                    hide_for_session(&ctx);
+                    ui_process::open(app, None, ui.id());
+                    ctx.request_repaint();
                 }
                 if ui.button("Not now").clicked() {
                     hide_for_session(&ctx);
                 }
-                if ui.button("Never show again").clicked() {
-                    ui_preview_choice::save(app, DISMISS, true);
+                if ui.button(KEEP).clicked() {
+                    ui_process::keep_v1(app);
                 }
             });
         });
-}
-
-fn accept(app: &mut RpeApp, ctx: &Context, opener: Id) {
-    let Some(version) = ui_process::target(app) else {
-        return;
-    };
-    // Someone who cancels the dialog is asked again after a restart.
-    hide_for_session(ctx);
-    ui_process::open(app, version, opener);
-    if let Some(prompt) = &mut app.develop.process_prompt {
-        prompt.invited = true;
-    }
-    ctx.request_repaint();
-}
-
-/// The invited photo now uses V2.
-pub(super) fn accepted(app: &mut RpeApp) {
-    ui_preview_choice::save(app, DISMISS, true);
 }
 
 #[cfg(test)]

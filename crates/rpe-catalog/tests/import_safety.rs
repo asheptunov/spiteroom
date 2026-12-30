@@ -486,3 +486,23 @@ fn only_unpacked_bursts_are_extracted() {
     assert_eq!(report.imported_count(), 2);
     assert!(report.extracted_bursts.is_empty() && report.not_extracted.is_empty());
 }
+
+#[test]
+fn new_photos_use_v2_once_the_catalog_does() {
+    use rpe_catalog::v2_choice;
+    use rpe_core::ProcessVersion;
+    let dir = tempfile::tempdir().unwrap();
+    let cat = Catalog::open_in_memory().unwrap();
+    let photo = |n: u8| {
+        let path = write(dir.path().join(format!("{n}.arw")), &[n]);
+        let report = import(&cat, &[path], plan(&cat, add(), FakeBackend::default()));
+        cat.get(report.imported[0]).unwrap().unwrap()
+    };
+    assert_eq!(photo(1).develop.process_version, ProcessVersion::V1);
+    v2_choice::turn_on(&cat).unwrap();
+    let new = photo(2);
+    assert_eq!(new.develop.process_version, ProcessVersion::V2);
+    assert!(!new.is_edited());
+    v2_choice::turn_off(&cat).unwrap();
+    assert_eq!(photo(3).develop.process_version, ProcessVersion::V1);
+}

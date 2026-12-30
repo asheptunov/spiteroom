@@ -1208,6 +1208,9 @@ fn apply_set(settings: &mut DevelopSettings, set: &[String]) -> Result<()> {
 
 fn print_develop(d: &DevelopSettings) {
     if d.is_identity() {
+        if d.process_version == rpe_core::ProcessVersion::V2 {
+            println!("  process       : V2");
+        }
         println!("  (default / no edits)");
         return;
     }
