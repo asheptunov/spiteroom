@@ -10,6 +10,7 @@ SemVer with `vX.Y.Z` Git tags.
 
 - Compatibility: Drag JPEG or PNG images onto the Send Feedback window to attach them to your report.
 - Develop: In New UI, see a photo’s camera, lens, exposure, date, and location in Info while editing, or in Properties in the Library.
+- Export: Save JPEGs beside each original or in a remembered folder, and let an agent preview proposed edits and export to an approved destination.
 - Import: Group photos into shoots across memory cards and choose whether to copy or move originals into dated folders.
 - Library: When you reopen a catalog on a drive with a new location, Spiteroom reconnects verified managed originals and returns to the same photo.
 - Library: In preview, connect Claude, ChatGPT, or Antigravity in Settings > AI agents to find, rate, and edit photos; file names and photo details go to its AI service.

@@ -4,6 +4,7 @@ mod app;
 mod changes;
 mod drafts;
 mod edits;
+mod export;
 mod listing;
 mod looking;
 mod marks;
@@ -71,6 +72,8 @@ impl Agent {
 
     pub fn call(&mut self, tool: &str, args: Value) -> Result<Value> {
         match tool {
+            "export_photos" => export::start(self, read(args)?),
+            "export_status" => export::status(self, read(args)?),
             "library_overview" => looking::library_overview(self),
             "find_photos" => looking::find_photos(self, read(args)?),
             "view_grid" => previews::view_grid(self, read(args)?),

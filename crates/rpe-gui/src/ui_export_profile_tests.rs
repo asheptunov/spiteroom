@@ -27,7 +27,7 @@ fn escape_closes_intent_before_export_and_reopening_resets_color() {
         crate::v2::enable(&h.ctx, preview);
         h.run();
         h.get_by_label("custom.icc");
-        h.get_by_label("Export…");
+        h.get_by_role_and_label(egui::accesskit::Role::Button, "Export");
         let intent = h.get_by_role(egui::accesskit::Role::ComboBox).rect();
         // AccessKit bounds are physical pixels. Pointer input uses points.
         let center = (intent.center().to_vec2() / h.ctx.pixels_per_point()).to_pos2();

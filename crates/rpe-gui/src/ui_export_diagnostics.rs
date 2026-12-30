@@ -32,8 +32,10 @@ impl RpeApp {
 
         let mut keep_open = true;
         let mut do_export = false;
+        let mut save_as = false;
         let mut cancel = false;
         let window = egui::Window::new("Export")
+            .frame(v2::workspace_frame(ctx))
             .title_bar(false)
             .collapsible(false)
             .resizable(false)
@@ -48,35 +50,45 @@ impl RpeApp {
                         }
                     });
                 });
-                egui::Grid::new("export_options")
-                    .num_columns(2)
-                    .spacing([16.0, 8.0])
+                let popup_open = egui::Popup::is_any_open(ctx);
+                egui::ScrollArea::vertical()
+                    .id_salt("export body")
+                    .max_height((ctx.content_rect().height() - 165.).max(80.))
+                    .auto_shrink([false, true])
                     .show(ui, |ui| {
-                        ui.label(if dialog.assets.len() == 1 {
+                        let label = if dialog.assets.len() == 1 {
                             "Image"
                         } else {
                             "Images"
+                        };
+                        v2::setting_row(
+                            ui,
+                            label,
+                            "Save the current edits for these photos.",
+                            |ui| {
+                                ui.add(egui::Label::new(subject).truncate());
+                            },
+                        );
+                        v2::setting_row(ui, "Format", "Save full-resolution JPEGs.", |ui| {
+                            ui.label("JPEG")
                         });
-                        ui.label(subject);
-                        ui.end_row();
-
-                        ui.label("Format");
-                        ui.label("JPEG");
-                        ui.end_row();
+                        dialog.destination.controls(ui);
+                        let quality = egui::Slider::new(&mut dialog.quality, 1..=100);
+                        if v2::enabled(ctx) {
+                            crate::v2_develop::adjustment_row(ui, "Quality", quality);
+                        } else {
+                            ui.add(quality.text("Quality"));
+                        }
+                        // A combo can close while painting. This Escape belongs to it.
+                        dialog.output.controls(
+                            ui,
+                            self.preview_state.screen.proof(),
+                            platform::pick_rgb_profile,
+                        );
+                        if let Some(e) = &dialog.destination.error {
+                            ui.colored_label(ui.visuals().error_fg_color, e);
+                        }
                     });
-                let quality = egui::Slider::new(&mut dialog.quality, 1..=100);
-                if v2::enabled(ctx) {
-                    crate::v2_develop::adjustment_row(ui, "Quality", quality);
-                } else {
-                    ui.add(quality.text("Quality"));
-                }
-                // A combo can close while painting. This Escape belongs to it.
-                let popup_open = egui::Popup::is_any_open(ctx);
-                dialog.output.controls(
-                    ui,
-                    self.preview_state.screen.proof(),
-                    platform::pick_rgb_profile,
-                );
                 if !popup_open
                     && !egui::Popup::is_any_open(ctx)
                     && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
@@ -85,16 +97,27 @@ impl RpeApp {
                 }
 
                 ui.separator();
-                ui.horizontal(|ui| {
+                ui.horizontal_wrapped(|ui| {
                     if ui
                         .add_enabled(
-                            !busy && !renaming && dialog.output.ready(),
-                            egui::Button::new("Export…"),
+                            !busy
+                                && !renaming
+                                && dialog.output.ready()
+                                && dialog.destination.ready(),
+                            egui::Button::new("Export"),
                         )
-                        .on_hover_text("Choose a destination and render the full-resolution file")
+                        .on_hover_text("Save full-resolution JPEGs with unique names")
                         .clicked()
                     {
                         do_export = true;
+                    }
+                    if dialog.assets.len() == 1 && !dialog.destination.is_agent() {
+                        save_as = ui
+                            .add_enabled(
+                                !busy && !renaming && dialog.output.ready(),
+                                egui::Button::new("Save as…"),
+                            )
+                            .clicked();
                     }
                     if ui.button("Cancel").clicked() {
                         cancel = true;
@@ -115,12 +138,23 @@ impl RpeApp {
         // `assets` is cloned only on the frame the user actually clicks
         // Export, not every frame the dialog is open.
         let format = dialog.format();
-        let assets = if do_export {
+        let assets = if do_export || save_as {
             dialog.assets.clone()
         } else {
             Vec::new()
         };
         if do_export {
+            let profile = dialog.output.selected.clone();
+            let choice = dialog.destination.clone();
+            match export_destination::launch(self, ctx, &assets, format, profile, &choice) {
+                Ok(()) => self.export_flow.dialog = None,
+                Err(e) => {
+                    if let Some(d) = self.export_flow.dialog.as_mut() {
+                        d.destination.error = Some(e)
+                    }
+                }
+            }
+        } else if save_as {
             // Hand the jobs to the exporter; keep the overlay open if the user
             // backs out of the destination picker so their options survive.
             let ctx = ctx.clone();
@@ -129,6 +163,7 @@ impl RpeApp {
                 self.export_flow.dialog = None;
             }
         } else if !keep_open || cancel {
+            export_destination::canceled(self);
             self.export_flow.dialog = None;
         }
     }

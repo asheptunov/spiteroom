@@ -278,6 +278,7 @@ impl RpeApp {
             return;
         }
         self.export_flow.dialog = Some(ExportDialog {
+            destination: export_destination::Choice::new(self),
             assets: ids,
             quality: DEFAULT_JPEG_QUALITY,
             output: Default::default(),

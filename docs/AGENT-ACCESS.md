@@ -57,9 +57,28 @@ agents can be open at the same time.
 For development, `rpe-mcp <path>/copy.rpedb` stays on one catalog whether or not an
 app has it open. It ignores the "Let AI agents work with Spiteroom" switch.
 
+## Exporting JPEGs
+
+Ask for “Export this photo” or “Export my picks into a Proofs subfolder”.
+Spiteroom saves each full-resolution JPEG beside its original by default. In
+File > Export, choose a different folder or enter a subfolder name. Exporting
+from that dialog remembers the destination for this catalog. Use Save as for
+a single custom filename.
+
+The first agent export opens the Export dialog. Turn on “Allow future exports
+here” before exporting to approve this destination for the catalog. Change
+that permission under Settings > AI agents. Changing the saved destination
+requires fresh approval. A different folder suggested in chat needs confirmation
+for that export only. The app adds a number to avoid replacing an existing file.
+
+`export_photos` returns an export ID. Use `export_status` to check the latest
+request, including the number exported, up to 40 output paths and 10 errors.
+These details go to the agent's AI service. Exporting needs no photo previews.
+Undo applies to catalog edits and cannot remove exported files.
+
 ## What it can't do
 
-- Delete, move, rename, export or write any photo file. No such tool exists.
+- Delete, move, rename or write to an original photo.
   Rejecting a photo only sets its flag.
 - Change many photos without a plan. For culls and edits to more than 10 photos,
   Spiteroom returns a plan and changes nothing until the agent calls
@@ -99,7 +118,10 @@ whichever AI service runs the agent.
 **Previews are off until you turn them on.** In Spiteroom, open Settings > AI agents
 and switch on "Let your AI agent see photo previews". `view_photos` can
 then send small JPEGs to the same AI service, at most 1024 pixels on the longer
-side and 6 at a time. `browse_photos` sends up to 40 at a time at about 256 pixels. With the same permission, `view_grid` sends up to 40 small previews of just the visible grid in reading order. These pictures show your edits and contain no camera data or
+side and 6 at a time. Supply a `plan_id` to see a proposed edit or alternative
+versions before applying them. `browse_photos` sends up to 40 photos at a time
+at about 256 pixels. With the same permission, `view_grid` sends up to 40 small
+previews of the visible grid in reading order. These pictures contain no camera data or
 location. The agent is told to look only when a request needs it. The choice
 applies to one catalog, takes effect at once, and a copied catalog starts with
 previews off. It limits these tools only: an agent that can also read your files
