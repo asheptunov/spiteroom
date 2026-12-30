@@ -16,7 +16,7 @@ pub(crate) fn page(app: &mut RpeApp, ui: &mut egui::Ui) {
     let hint = "Ask an agent such as Claude to find, rate and edit photos or control the app.";
     v2::preview::toggle(ui, &mut on, ALLOW, v2::preview::Feature::Agents, hint);
     // What is sent sits beside the switch, because it is what the user agrees to.
-    ui.label(
+    v2::note(ui,
         "The agent sends file names, folders, tags, dates, camera settings, edits and measurements to its AI service.",
     );
     ui.add_space(12.);
@@ -44,7 +44,7 @@ fn previews(ui: &mut egui::Ui, catalog: &Path, allowed: bool) -> Result<(), Stri
             v2::toggle(ui, &mut previews, PREVIEWS).changed()
         })
         .inner;
-    ui.label(
+    v2::note(ui,
         "Your agent sends small previews from this catalog to its AI service to judge a look, find a photo or place a mask.",
     );
     if !changed {

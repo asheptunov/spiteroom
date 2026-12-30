@@ -58,6 +58,11 @@ engine behavior stays headlessly testable.
   — split it instead. Move >200-line inline tests to
   `#[cfg(test)] #[path = "<stem>_<mod>.rs"] mod <mod>;` or `crates/<crate>/tests/`.
   See `docs/architecture-budgets.md`.
+- **Ship to `main` early, as a preview if needed:** avoid extended work on
+  feature branches and cherry-picking. Merge small, working pieces. Mark a
+  feature that isn't ready with the Preview badge: add it to `Feature` and
+  `PREVIEWS` in `crates/rpe-gui/src/v2_preview.rs` and draw its control through
+  that module. When it is ready, remove it from `PREVIEWS`.
 - **Release notes:** photographer-visible changes to the app, installer, or
   updater need `release-notes/fragments/<PR>.json` (**keyed by PR number, not
   issue number**), regenerated via `python scripts/release_notes.py
