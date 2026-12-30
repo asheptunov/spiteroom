@@ -43,6 +43,7 @@ fn picker_lists_only_usable_registered_profiles_for_the_current_camera() {
     settings.upgrade_process();
     let id = store.bind(&mut settings, &input(), &source).unwrap();
     fs::copy(&source, root.join("unregistered.dcp")).unwrap();
+    assert_eq!(store.ids().unwrap(), vec![id]);
     assert_eq!(store.name(id).unwrap(), "Test Profile");
     assert_eq!(
         store.compatible(&input()).unwrap(),
@@ -55,6 +56,8 @@ fn picker_lists_only_usable_registered_profiles_for_the_current_camera() {
     ));
     assert!(store.compatible(&other).unwrap().is_empty());
     fs::write(root.join(format!("{id}.dcp")), b"changed").unwrap();
+    // Keep the ID for diagnostics even when the picker must hide it.
+    assert_eq!(store.ids().unwrap(), vec![id]);
     assert!(store.compatible(&input()).unwrap().is_empty());
     assert!(matches!(
         store.validate(id, &input()),
@@ -396,6 +399,8 @@ fn look_store_binds_verifies_detects_tamper_and_renders_over_dcp() {
     let mut bytes = fs::read(&stored).unwrap();
     bytes.push(b' ');
     fs::write(&stored, &bytes).unwrap();
+    assert_eq!(look_store.ids().unwrap(), vec![id]);
+    assert!(look_store.available().unwrap().is_empty());
     assert!(matches!(
         look_store.resolve(&settings),
         Err(LookError::Changed(bad)) if bad == id
@@ -403,6 +408,7 @@ fn look_store_binds_verifies_detects_tamper_and_renders_over_dcp() {
 
     // Missing file fails closed with LookError::Missing.
     fs::remove_file(&stored).unwrap();
+    assert!(look_store.ids().unwrap().is_empty());
     assert!(matches!(
         look_store.resolve(&settings),
         Err(LookError::Missing(missing)) if missing == id

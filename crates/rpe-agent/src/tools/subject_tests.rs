@@ -125,3 +125,58 @@ fn unavailable_model_leaves_the_photo_and_model_directory_alone() {
         .masks
         .is_empty());
 }
+
+#[test]
+fn preview_and_undo_a_crop_with_masks_over_a_camera_look() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut agent, id) = one_real_photo(dir.path());
+    let original = agent.photo(id).unwrap().develop;
+    let choices = call(&mut agent, "list_camera_looks", json!({"id":id}));
+    assert!(choices["looks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|row| row["look"] == "monochrome" && row["available"] == true));
+    call(
+        &mut agent,
+        "apply_camera_look",
+        json!({"id":id,"look":"monochrome","version":"current"}),
+    );
+    let monochrome = agent.photo(id).unwrap().develop;
+    assert_eq!(monochrome.profile, rpe_core::Profile::Monochrome);
+    agent.subject_loader = || Ok(Box::new(LeftHalf));
+    let plan = call(
+        &mut agent,
+        "plan_edits",
+        json!({"edits":[{
+            "ids":[id],"version":"current","crop":{"aspect":"1:1","angle":2},
+            "masks":[{"name":"Subject","subject":true,"sliders":{"exposure":0.5}},
+                {"name":"Subject","combine":"subtract","brush":{"points":[[0.1,0.2]],"radius":0.1}}]
+        }]}),
+    );
+    let preview = request(
+        &mut agent,
+        "view_photos",
+        json!({"ids":[id],"plan_id":plan["plan_id"]}),
+    );
+    assert!(preview["content"][2]["data"].is_string(), "{preview}");
+    assert_eq!(agent.photo(id).unwrap().develop, monochrome);
+    call(&mut agent, "apply_plan", json!({"plan_id":plan["plan_id"]}));
+    let applied = agent.photo(id).unwrap().develop;
+    assert_eq!(applied.profile, monochrome.profile);
+    assert_eq!(applied.crop.unwrap().angle, 2.);
+    assert_eq!(applied.masks[0].components.len(), 2);
+    assert!(applied.masks[0]
+        .components
+        .iter()
+        .all(|c| c.anchor == applied.crop));
+    let rendered = request(&mut agent, "view_photos", json!({"ids":[id]}));
+    assert_eq!(
+        preview["content"][2]["data"],
+        rendered["content"][2]["data"]
+    );
+    call(&mut agent, "undo_batch", json!({}));
+    assert_eq!(agent.photo(id).unwrap().develop, monochrome);
+    call(&mut agent, "undo_batch", json!({}));
+    assert_eq!(agent.photo(id).unwrap().develop, original);
+}
