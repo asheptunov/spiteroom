@@ -68,7 +68,16 @@ impl Review {
     }
 }
 
-pub(super) fn start(app: &mut RpeApp, ids: Vec<AssetId>) {
+/// Open one photo. A review it isn't part of ends.
+pub(crate) fn open(app: &mut RpeApp, id: AssetId) {
+    if !app.review.queue.contains(&id) {
+        app.review.finish();
+    }
+    app.session.select_single(id);
+    app.session.enter_module(Module::Develop);
+}
+
+pub(crate) fn start(app: &mut RpeApp, ids: Vec<AssetId>) {
     if let Some(&first) = ids.first() {
         app.review.finish();
         app.review.queue = ids;

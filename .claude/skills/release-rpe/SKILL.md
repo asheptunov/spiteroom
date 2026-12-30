@@ -169,7 +169,7 @@ Produces `Spiteroom-X.Y.Z-x64.msi`. Needs WiX Toolset 7.
 $version = "X.Y.Z"
 $wix = "wix"   # or "C:\Program Files\WiX Toolset v7.0\bin\wix.exe" if not on PATH
 
-cargo build -p rpe-gui --release
+cargo build -p rpe-gui -p rpe-agent --release
 $targetDir = (cargo metadata --no-deps --format-version 1 | ConvertFrom-Json).target_directory
 $sourceExe = Join-Path $targetDir "release\rpe-gui.exe"
 
@@ -211,7 +211,7 @@ version="X.Y.Z"
 export MACOSX_DEPLOYMENT_TARGET=11.0
 rustup target add aarch64-apple-darwin
 
-cargo build -p rpe-gui --release --target aarch64-apple-darwin
+cargo build -p rpe-gui -p rpe-agent --release --target aarch64-apple-darwin
 
 cargo_target="$(cargo metadata --no-deps --format-version 1 |
   python3 -c 'import json,sys; print(json.load(sys.stdin)["target_directory"])')"

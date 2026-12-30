@@ -273,6 +273,7 @@ pub(crate) enum SettingsTab {
     Updates,
     Support,
     Performance,
+    Agents,
 }
 
 #[derive(Clone)]

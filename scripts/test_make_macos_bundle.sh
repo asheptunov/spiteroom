@@ -66,6 +66,7 @@ run_bundle() {
 	mkdir -p "$case_dir"
 	make_stubs "$case_dir/bin" "$lipo_out" "$lipo_status"
 	printf 'not a real Mach-O\n' >"$case_dir/rpe-gui"
+	[[ -n "${NO_AGENT:-}" ]] || printf 'not a real Mach-O\n' >"$case_dir/rpe-mcp"
 	OUT_DIR="$case_dir/out"
 	mkdir -p "$case_dir/models"
 	printf graph >"$case_dir/models/scunet_color_real_psnr.onnx"
@@ -91,6 +92,13 @@ run_bundle x86_64 x86_64
 expect_status "x86_64 build succeeds" 0
 [[ -f "$OUT_DIR/Spiteroom-9.9.9-x86_64.dmg" ]] ||
 	fail "x86_64 binary must produce -x86_64.dmg, got: $(ls "$OUT_DIR" 2>&1)"
+
+[[ -f "$OUT_DIR/dmg-stage/Spiteroom.app/Contents/MacOS/rpe-mcp" ]] ||
+	fail "the app must include the agent connection"
+
+NO_AGENT=1 run_bundle noagent arm64
+expect_status "a missing agent connection is a usage error" 2
+expect_contains "a missing agent connection explains itself" "$LAST_OUTPUT" "agent connection not found"
 
 # --- a fat binary keeps the "universal" name -------------------------------
 run_bundle fat "x86_64 arm64"
