@@ -3,7 +3,8 @@
 An AI agent such as Claude can find, rate and edit photos in the open catalog,
 and use the app's own controls. The agent runs `rpe-mcp`, a small program that
 speaks the Model Context Protocol (MCP), which lets an agent call tools from
-another program. This is an experiment (#643) and isn't part of a release.
+another program. This feature is a preview (#643): it is off until you turn it on,
+and it can still change.
 
 ## Try it
 
@@ -34,12 +35,13 @@ It runs the agent's own command, so that program keeps its settings in order:
 
 | Agent | Command |
 | --- | --- |
-| Claude Code, in the terminal or the desktop app | `claude mcp add --scope user spiteroom -- <path>\/rpe-mcp` |
-| Codex and the ChatGPT desktop app | `codex mcp add spiteroom -- <path>\/rpe-mcp` |
-| Antigravity | `agy mcp add spiteroom <path>\/rpe-mcp` |
+| Claude Code, in the terminal or the desktop app | `claude mcp add --scope user spiteroom -- <path>/rpe-mcp` |
+| Codex and the ChatGPT desktop app | `codex mcp add spiteroom -- <path>/rpe-mcp` |
+| Antigravity | `agy mcp add spiteroom <path>/rpe-mcp` |
 
-An agent whose command isn't installed is shown as "Not installed". For any other
-agent, "Copy setup" copies the usual `mcpServers` settings.
+An agent whose command isn't installed is shown as "Not installed", with a button
+that opens its download page. For any other agent, the page shows the usual
+`mcpServers` settings with a copy button.
 
 ### Which catalog it works on
 
@@ -48,7 +50,7 @@ next request goes there. An agent that still holds photo ids or a plan from the
 earlier catalog is refused once and told to look again. Several windows and several
 agents can be open at the same time.
 
-For development, `rpe-mcp <path>\/copy.rpedb` stays on one catalog whether or not an
+For development, `rpe-mcp <path>/copy.rpedb` stays on one catalog whether or not an
 app has it open. It ignores the "Let AI agents work with Spiteroom" switch.
 
 ## What it can't do

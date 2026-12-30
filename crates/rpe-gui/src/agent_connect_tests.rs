@@ -146,7 +146,7 @@ fn a_failure_says_which_agent_and_why() {
 fn another_agent_sees_what_it_copies() {
     for new in crate::a11y_harness::UIS {
         let home = tempfile::tempdir().unwrap();
-        let mut h = Harness::new_ui(|ui| drop(rows(ui)));
+        let mut h = Harness::new_ui(|ui| _ = rows(ui));
         v2::enable(&h.ctx, new);
         let places = Places {
             home: home.path().into(),
@@ -163,10 +163,15 @@ fn another_agent_sees_what_it_copies() {
             .or(shown.accesskit_node().value());
         h.get_by_label("Copy setup").click();
         h.step();
-        let copied = h.output().platform_output.commands.iter().find_map(|c| match c {
-            egui::OutputCommand::CopyText(text) => Some(text.clone()),
-            _ => None,
-        });
+        let copied = h
+            .output()
+            .platform_output
+            .commands
+            .iter()
+            .find_map(|c| match c {
+                egui::OutputCommand::CopyText(text) => Some(text.clone()),
+                _ => None,
+            });
         assert_eq!(copied, shown);
         assert!(copied.is_some());
         h.run_steps(1);

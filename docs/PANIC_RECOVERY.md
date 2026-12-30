@@ -53,7 +53,7 @@ hardware is available.
 
    ```powershell
    Remove-Item Env:RPE_INTAKE_ENDPOINT -ErrorAction SilentlyContinue
-   cargo build -p rpe-gui --release
+   cargo build -p rpe-gui -p rpe-agent --release
    $targetDir = (cargo metadata --no-deps --format-version 1 | ConvertFrom-Json).target_directory
    $sourceExe = Join-Path $targetDir "release\rpe-gui.exe"
    python scripts/check_git_sha.py $sourceExe
@@ -95,7 +95,7 @@ rejected by the transport.
 
    ```powershell
    $env:RPE_INTAKE_ENDPOINT = "http://127.0.0.1:8787"
-   cargo build -p rpe-gui --release
+   cargo build -p rpe-gui -p rpe-agent --release
    Remove-Item Env:RPE_INTAKE_ENDPOINT
    ```
 

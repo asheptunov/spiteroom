@@ -7,6 +7,8 @@
 #   scripts/make_macos_bundle.sh --version X.Y.Z \
 #     --binary <path-to-rpe-gui> --out-dir <dir>
 #
+# rpe-mcp, which AI agents connect to, must be next to rpe-gui.
+#
 # Produces:
 #   <out-dir>/Spiteroom.app          (staged, signed)
 #   <out-dir>/Spiteroom-X.Y.Z-<arch>.dmg
@@ -69,6 +71,12 @@ if [[ ! -f "$binary" ]]; then
 	exit 2
 fi
 
+agent="$(dirname "$binary")/rpe-mcp"
+if [[ ! -f "$agent" ]]; then
+	echo "agent connection not found: $agent; build it with -p rpe-agent" >&2
+	exit 2
+fi
+
 # Name the DMG for the arch the binary actually contains rather than assuming
 # one. `lipo -archs` prints the slices space-separated on a single line, so more
 # than one word means a fat binary. Resolved up front: a binary lipo cannot read
@@ -121,6 +129,7 @@ fi
 # install preserves the executable bit; a non-executable binary makes the app
 # silently fail to launch.
 install -m 0755 "$binary" "$app/Contents/MacOS/rpe-gui"
+install -m 0755 "$agent" "$app/Contents/MacOS/rpe-mcp"
 if [[ -n "$models" ]]; then
 	for file in scunet_color_real_psnr.onnx scunet_color_real_psnr.onnx.data; do
 		install -m 0644 "$models/$file" "$app/Contents/Resources/$file"
@@ -140,8 +149,9 @@ fi
 install -m 0644 "$icon" "$app/Contents/Resources/Spiteroom.icns"
 
 # Sign LAST: any modification to the bundle after signing invalidates it. Not
-# --deep: the bundle has exactly one Mach-O, so ad-hoc signing the bundle root
-# is sufficient.
+# --deep: sign the inner program first, then the bundle root, which covers
+# rpe-gui.
+codesign --force --sign - "$app/Contents/MacOS/rpe-mcp"
 codesign --force --sign - "$app"
 codesign --verify --strict --verbose=2 "$app"
 
