@@ -25,6 +25,7 @@ SemVer with `vX.Y.Z` Git tags.
 - Develop: With Camera tone enabled in V2, raising Whites brightens dark photos more, while raising Blacks keeps deep shadows from turning gray.
 - Develop: Dehaze in V2 is less likely to pick up a color cast from small bright lights or reflections.
 - Develop: Lowering Highlights in V2 now darkens small bright subjects more against dark backgrounds.
+- Library: Choose V2 image processing once per catalog for new photos and photos without edits, while edited photos keep their look until you switch them.
 - Performance: In Develop, V2 previews update more often as you drag sliders and show fine detail sooner when you release them.
 - Performance: See fine detail sooner when opening a RAW photo at Fit in Develop after switching it to V2.
 - Performance: Fine detail returns sooner as you pan at 100% in Develop or move back to a previous view.
