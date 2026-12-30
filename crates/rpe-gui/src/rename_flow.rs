@@ -37,6 +37,7 @@ enum Kind {
     Undo(Vec<Renamed>),
     Redo(Vec<Renamed>),
     Retry,
+    Move(String),
 }
 
 enum Event {
@@ -48,6 +49,11 @@ enum Event {
 type Work = Box<dyn FnOnce(&Catalog, &AtomicBool, &Sender<Event>) + Send>;
 
 impl RenameFlow {
+    pub(crate) fn moving(&self) -> bool {
+        self.running
+            .as_ref()
+            .is_some_and(|r| matches!(r.kind, Kind::Move(_)))
+    }
     pub(crate) fn is_busy(&self) -> bool {
         self.running.is_some()
     }
@@ -191,6 +197,9 @@ pub(crate) fn travel(app: &mut RpeApp, renamed: Vec<Renamed>, undo: bool) -> Res
     )
 }
 
+#[path = "rename_move.rs"]
+mod moves;
+pub(crate) use moves::organize;
 /// Try interrupted renames again.
 pub(crate) fn retry(app: &mut RpeApp) {
     let started = start(
@@ -247,7 +256,7 @@ pub(crate) fn pump(app: &mut RpeApp) {
             match running.kind {
                 Kind::Undo(renamed) => v2_library::record_rename(app, renamed, true),
                 Kind::Redo(renamed) => v2_library::record_rename(app, renamed, false),
-                Kind::Rename { .. } | Kind::Retry => {}
+                Kind::Rename { .. } | Kind::Retry | Kind::Move(_) => {}
             }
         }
         Event::Batch(Ok(outcome)) => {
@@ -293,6 +302,10 @@ fn finish(app: &mut RpeApp, kind: Kind, outcome: Outcome) {
             v2_library::record_rename(app, renamed, !undo);
         }
         Kind::Retry => {}
+        Kind::Move(previous) => {
+            app.status = format!("{previous} {}", app.status);
+            v2_library::clear_redo(app);
+        }
     }
     app.overlays.rename.pending.extend(pending);
 }
@@ -300,6 +313,7 @@ fn finish(app: &mut RpeApp, kind: Kind, outcome: Outcome) {
 fn summary(kind: &Kind, outcome: &Outcome) -> String {
     let photos = |n: usize| format!("{n} photo{}", if n == 1 { "" } else { "s" });
     let verb = match kind {
+        Kind::Move(_) => "move",
         Kind::Undo(_) => "undo",
         Kind::Redo(_) => "redo",
         _ => "rename",
@@ -307,6 +321,7 @@ fn summary(kind: &Kind, outcome: &Outcome) -> String {
     let mut parts = Vec::new();
     match (kind, &outcome.renamed[..]) {
         (_, []) => {}
+        (Kind::Move(_), many) => parts.push(format!("Moved {}.", photos(many.len()))),
         (_, [one]) => {
             let name = one.to.file_name().unwrap_or_default().to_string_lossy();
             parts.push(format!("Renamed to {name}."));

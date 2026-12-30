@@ -25,6 +25,7 @@ mod import_hardening;
 mod import_safety;
 mod import_scan;
 mod link_indexes;
+mod organized_import;
 mod query_sql;
 mod reconnect;
 mod removal;
@@ -63,6 +64,7 @@ fn all_integration_test_files_are_wired() {
         "import_safety.rs",
         "import_scan.rs",
         "link_indexes.rs",
+        "organized_import.rs",
         "query_sql.rs",
         "reconnect.rs",
         "removal.rs",

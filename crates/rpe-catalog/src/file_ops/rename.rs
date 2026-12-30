@@ -65,6 +65,9 @@ pub fn rename_noreplace(src: &Path, dst: &Path) -> Result<(), RenameError> {
         Err(source) => return Err(classify(src, dst, source)),
     }
     sys::sync_parent(dst);
+    if src.parent() != dst.parent() {
+        sys::sync_parent(src);
+    }
     Ok(())
 }
 

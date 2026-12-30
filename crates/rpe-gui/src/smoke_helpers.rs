@@ -510,6 +510,12 @@ pub(crate) fn import_source() -> tempfile::TempDir {
 /// A fresh overlay scanned over `dir`, on an app with an empty catalog.
 pub(crate) fn scanned_overlay(app: &mut RpeApp, dir: &std::path::Path) -> ImportOverlay {
     let mut ov = ImportOverlay {
+        gap: rpe_catalog::shoots::DEFAULT_GAP_MINUTES,
+        gallery: Default::default(),
+        move_files: false,
+        shoots: Default::default(),
+        organization: Default::default(),
+        settings_message: None,
         dir: dir.display().to_string(),
         recursive: true,
         rolls: rpe_catalog::RollPolicy::Unpack,
@@ -528,7 +534,8 @@ pub(crate) fn scanned_overlay(app: &mut RpeApp, dir: &std::path::Path) -> Import
 /// Drive a background import to completion — the test-side stand-in for
 /// the frame loop (probing is fast, but it still crosses a thread).
 pub(crate) fn pump_import_until_done(app: &mut RpeApp) {
-    for _ in 0..1000 {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    while std::time::Instant::now() < deadline {
         app.pump_import();
         if !app.import_flow.importer.is_busy() {
             return;

@@ -378,7 +378,12 @@ impl RpeApp {
             rename_task = Some(active.len());
             let (label, count) = crate::rename_flow::task(progress);
             active.push(TaskStatus {
-                label: label.into(),
+                label: if self.overlays.rename.moving() {
+                    "Moving originals"
+                } else {
+                    label
+                }
+                .into(),
                 progress: count,
                 cancelable: progress.1 > 1,
             });

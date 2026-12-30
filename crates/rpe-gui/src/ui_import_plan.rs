@@ -5,7 +5,8 @@ use std::{
     path::PathBuf,
     sync::{Arc, Mutex},
 };
-type Probe = (PathBuf, Option<(PathBuf, usize)>);
+type Capture = (i64, String);
+type Probe = (PathBuf, Option<(PathBuf, usize, Option<Capture>)>);
 #[derive(Clone)]
 struct Plan {
     key: egui::Id,
@@ -17,15 +18,29 @@ fn key() -> egui::Id {
 pub(crate) fn clear(ctx: &egui::Context) {
     ctx.data_mut(|d| d.remove::<Plan>(key()));
 }
+pub(crate) struct Shoot {
+    pub members: Vec<(usize, i64)>,
+    pub hovered_time: Option<String>,
+    pub date: String,
+    pub existing: Option<String>,
+    pub start: String,
+    pub end: String,
+    pub count: usize,
+}
 #[derive(Default)]
-pub(super) struct Summary {
+pub(crate) struct Summary {
     pub dates: BTreeSet<PathBuf>,
+    pub shoots: Vec<Shoot>,
+    pub undated: usize,
     pub bursts: usize,
     pub missing: usize,
     pub pending: usize,
 }
-pub(super) fn selected(ui: &egui::Ui, ov: &ImportOverlay) -> Summary {
-    let dates = ov.copy && ov.dated;
+pub(crate) fn selected(ui: &egui::Ui, ov: &ImportOverlay) -> Summary {
+    let dates = ov.gallery.by_shoot(ov)
+        || ov.organization.group
+        || ov.organization.managed
+        || (ov.copy && ov.dated);
     let id = egui::Id::new((
         dates,
         &ov.dir,
@@ -53,12 +68,15 @@ pub(super) fn selected(ui: &egui::Ui, ov: &ImportOverlay) -> Summary {
                     let result = std::panic::catch_unwind(|| {
                         let n = rpe_core::frame_count(&path).ok()?;
                         if !dates {
-                            return Some((PathBuf::new(), n));
+                            return Some((PathBuf::new(), n, None));
                         }
                         let meta = rpe_core::probe_frame(&path, 0).ok()?;
                         Some((
                             rpe_catalog::import::dated_subdir(meta.captured_at.as_deref(), &path),
                             n,
+                            meta.captured_at.as_deref().and_then(|s| {
+                                rpe_catalog::shoots::instant(s).map(|t| (t, s.to_owned()))
+                            }),
                         ))
                     })
                     .ok()
@@ -80,25 +98,87 @@ pub(super) fn selected(ui: &egui::Ui, ov: &ImportOverlay) -> Summary {
         });
     let mut summary = Summary::default();
     let rows = plan.rows.lock().unwrap();
+    let mut times = Vec::new();
     for (i, (c, checked)) in ov.rows.iter().enumerate() {
         if !checked {
             continue;
         }
         match rows.get(i) {
-            Some((path, Some((dir, n)))) if path == &c.path => {
+            Some((path, Some((dir, n, day)))) if path == &c.path => {
                 if *n > 1 {
                     summary.bursts += 1;
                     if ov.rolls == rpe_catalog::RollPolicy::Skip {
                         continue;
                     }
                 }
-                summary.dates.insert(dir.clone());
+                if ov.organization.group || ov.gallery.by_shoot(ov) {
+                    if let Some((t, ts)) = day {
+                        times.push((*t, ts.as_str(), i));
+                    } else {
+                        summary.undated += 1;
+                    }
+                }
+                if !summary.dates.contains(dir) {
+                    summary.dates.insert(dir.clone());
+                }
             }
             Some(_) => summary.missing += 1,
             None => summary.pending += 1,
         }
     }
+    cluster(&mut summary, times, ov);
     summary
+}
+pub(in crate::ui_import_overlay) fn cluster(
+    summary: &mut Summary,
+    mut times: Vec<(i64, &str, usize)>,
+    ov: &ImportOverlay,
+) {
+    times.sort_unstable();
+    let mut last = None;
+    let mut previous = None;
+    for (t, ts, i) in times {
+        let hovered_time = (ov.gallery.hovered == Some(i)).then(|| ts[11..19].to_owned());
+        let block = ov.gallery.edits.groups.get(&i);
+        let existing = if block.is_none() {
+            ov.shoots.at(t, ov.gap)
+        } else {
+            None
+        };
+        if let Some(prev) = summary.shoots.last_mut().filter(|s| {
+            if block.is_some() || previous.is_some() {
+                return block == previous;
+            }
+            last.is_some_and(|a| !rpe_catalog::shoots::separated(a, t, ov.gap))
+                && (existing.is_none() || s.existing.is_none() || s.existing.as_deref() == existing)
+        }) {
+            if hovered_time.is_some() {
+                prev.hovered_time = hovered_time;
+            }
+            prev.members.push((i, t));
+            prev.count += 1;
+            if prev.existing.is_none() {
+                prev.existing = existing.map(str::to_owned);
+            }
+            prev.end = if ts[..10] == prev.date {
+                ts[11..16].to_owned()
+            } else {
+                ts[..16].replace('T', " ")
+            };
+        } else {
+            summary.shoots.push(Shoot {
+                hovered_time,
+                members: vec![(i, t)],
+                date: ts[..10].to_owned(),
+                existing: existing.map(str::to_owned),
+                start: ts[11..16].into(),
+                end: ts[11..16].into(),
+                count: 1,
+            });
+        }
+        previous = block;
+        last = Some(t);
+    }
 }
 
 pub(super) fn folders(ui: &mut egui::Ui, ov: &ImportOverlay) {
@@ -142,7 +222,7 @@ pub(super) fn warning(ui: &mut egui::Ui, ov: &ImportOverlay) -> bool {
         if summary.missing > 0 {
             ui.weak(format!("Couldn’t check {} file(s) for RAW bursts. Any burst frames will be extracted as separate DNG files.", summary.missing));
         }
-        if !ov.copy {
+        if !ov.copy && !ov.organization.managed {
             ui.label("Separate DNGs need extra space. After the import, you can choose whether to delete the original bursts.");
         }
     }

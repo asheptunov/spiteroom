@@ -234,7 +234,8 @@ pub(super) fn tile(
     if let Some(tex) = tex {
         let fitted = Rect::from_center_size(
             image.center(),
-            fit_size(tex.size_vec2(), image.size()) * (1. + hover * 0.025 - selection * 0.016),
+            grid_keys::image_size(tex.size_vec2(), image.size())
+                * (1. + hover * 0.025 - selection * 0.016),
         );
         if app.session.module() == Module::Library {
             v2_glass::tile(ui, tex.id(), fitted);

@@ -194,6 +194,7 @@ fn resize_short_panels_uses_manual_height_until_double_click() {
                     rect = panel::show(
                         &ctx,
                         panel::Surface {
+                            parent: None,
                             widget: side.id(),
                             outer,
                             anchor: side.anchor(outer, inset(outer, true)),

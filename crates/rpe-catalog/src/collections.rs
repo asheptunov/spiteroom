@@ -22,13 +22,23 @@ pub(crate) fn install(db: &Connection) -> Result<()> {
 }
 #[derive(Default, Debug, PartialEq)]
 pub struct Collections {
+    pub shoots: BTreeSet<i64>,
     pub groups: BTreeMap<i64, (String, BTreeSet<AssetId>)>,
     pub aliases: BTreeMap<String, String>,
 }
 
 pub fn list(catalog: &Catalog) -> Result<Collections> {
     let db = &catalog.conn;
-    let mut out = Collections::default();
+    let mut out = Collections {
+        shoots: if crate::organization::enabled(db)? {
+            db.prepare("SELECT DISTINCT collection_id FROM shoot_ranges")?
+                .query_map([], |r| r.get(0))?
+                .collect::<rusqlite::Result<_>>()?
+        } else {
+            BTreeSet::new()
+        },
+        ..Default::default()
+    };
     let mut stmt=db.prepare("SELECT c.id,c.name,m.asset_id FROM collections c LEFT JOIN collection_assets m ON c.id=m.collection_id")?;
     let mut rows = stmt.query([])?;
     while let Some(row) = rows.next()? {

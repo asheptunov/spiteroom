@@ -148,7 +148,7 @@ pub fn relink_with(catalog: &Catalog, options: &RelinkOptions) -> Result<RelinkR
         }
         match picked.or_else(|| closest(&asset.path, matches)) {
             Some(path) if owners.claim(path, asset) => {
-                catalog.relink_path(asset.id, path)?;
+                crate::organization::locations::relink_verified(catalog, asset.id, path)?;
                 report.relinked.push((asset.id, path.clone()));
             }
             _ => waiting.push((asset, matches)),
@@ -165,7 +165,7 @@ pub fn relink_with(catalog: &Catalog, options: &RelinkOptions) -> Result<RelinkR
             1 => {
                 let path = free.remove(0);
                 owners.claim(&path, asset);
-                catalog.relink_path(asset.id, &path)?;
+                crate::organization::locations::relink_verified(catalog, asset.id, &path)?;
                 report.relinked.push((asset.id, path));
             }
             _ => report.ambiguous.push((asset.id, free)),
