@@ -14,7 +14,7 @@ fn switching_interfaces_from_settings_survives_a_screen_reader() {
         open_adjust(&mut h, preview);
         focus(&mut h, Role::Slider, "Exposure");
         if preview {
-            focus(&mut h, Role::Button, "Adjust");
+            focus(&mut h, Role::Button, "Scopes");
         }
         h.state_mut().open_settings_overlay();
         h.state_mut().overlays.settings.as_mut().unwrap().tab = SettingsTab::Interface;

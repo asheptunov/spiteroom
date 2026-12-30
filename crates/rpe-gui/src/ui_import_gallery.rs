@@ -255,7 +255,7 @@ pub(super) fn show(app: &mut RpeApp, ctx: &Context) {
     let esc = ctx.input(|i| i.key_pressed(egui::Key::Escape));
     let back = ui_settings_overlay::page(ctx, &title, |ui| {
         let outer = ctx.content_rect();
-        let inner = v2_glass::inset(outer, true);
+        let inner = v2_glass::canvas_inset(ctx, outer, v2_glass::Mode::Import);
         let mut viewport = inner;
         let mut pad = 0.;
         if !ov.rows.is_empty() && ov.error.is_none() {
