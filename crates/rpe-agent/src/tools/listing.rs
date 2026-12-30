@@ -44,6 +44,7 @@ pub fn list() -> Value {
         "sliders": {"type": "object", "properties": sliders, "additionalProperties": false, "description": "Values to set"},
         "adjust_by": {"type": "object", "additionalProperties": {"type": "number"}, "description": "Amounts to add to the current values, with the same slider names. Use it for requests like a bit brighter"},
         "masks": masks::schema(),
+        "crop": super::crop::schema(),
         "version": {
             "type": "string",
             "enum": ["auto", "new", "current"],
