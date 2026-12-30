@@ -77,3 +77,47 @@ fn review_opens_pending_report_without_sending() {
     assert!(h.query_by_label("Working…").is_none());
     assert!(commands.try_recv().is_err());
 }
+
+#[test]
+fn catalog_settings_uses_static_general_heading_and_clamps_subnav() {
+    let dir = tempfile::tempdir().unwrap();
+    let long_stem = "spiteroom-very-long-catalog-name-that-would-clip-the-sidebar";
+    let path = dir.path().join(format!("{long_stem}.rpedb"));
+    let mut app = RpeApp::new_with_settings_path(rpe_catalog::Catalog::open(&path).unwrap(), None);
+    app.open_settings_overlay();
+    app.overlays.settings.as_mut().unwrap().tab = SettingsTab::Catalog;
+    let mut h = Harness::new_ui_state(
+        |ui, app: &mut RpeApp| {
+            if !v2::enabled(ui.ctx()) {
+                v2::enable(ui.ctx(), true);
+            }
+            app.settings_overlay_ui(ui.ctx());
+        },
+        app,
+    );
+    h.set_size(egui::vec2(1280., 820.));
+    h.run_steps(12);
+    // Sidebar uses static "General" section instead of the dynamic catalog filename.
+    assert!(h
+        .query_by_role_and_label(egui::accesskit::Role::Button, long_stem)
+        .is_none());
+    let general = h.get_by_role_and_label(egui::accesskit::Role::Button, "General");
+    // Left rail starts at x=24 and is clamped to at most 220 pt wide.
+    let rail_right = 24. + ((1280. - 48.) * 0.2_f32).clamp(145., 220.);
+    assert!(
+        general.rect().right() <= rail_right + 1.,
+        "General subnav button {:?} overflowed rail right {rail_right}",
+        general.rect()
+    );
+    // Narrow window: long static headings (e.g. "Logs and crash reports") clamp inside the rail.
+    h.get_by_label("Support").click();
+    h.set_size(egui::vec2(660., 700.));
+    h.run_steps(12);
+    let narrow_rail_right = 24. + ((660. - 48.) * 0.2_f32).clamp(145., 220.);
+    let logs = h.get_by_role_and_label(egui::accesskit::Role::Button, "Logs and crash reports");
+    assert!(
+        logs.rect().right() <= narrow_rail_right + 1.,
+        "Logs and crash reports subnav button {:?} overflowed narrow rail right {narrow_rail_right}",
+        logs.rect()
+    );
+}

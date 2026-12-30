@@ -79,10 +79,7 @@ impl RpeApp {
             return;
         };
         let ctx = ui.ctx().clone();
-        crate::ui_settings_overlay::heading(
-            ui,
-            &path.file_stem().unwrap_or_default().to_string_lossy(),
-        );
+        crate::ui_settings_overlay::heading(ui, "General");
         ui.horizontal_wrapped(|ui| {
             location(ui, &path);
             if v2::icon(ui, "Copy path", "copy").clicked() {

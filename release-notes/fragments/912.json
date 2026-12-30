@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "id": "912",
+  "section": "Fixed",
+  "area": "Library",
+  "surface": "app",
+  "platforms": [
+    "all"
+  ],
+  "summary": "In the New UI, Catalog settings start with General instead of the catalog name, and long Settings sidebar labels shorten to fit narrow windows."
+}
