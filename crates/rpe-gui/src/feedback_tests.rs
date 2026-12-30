@@ -704,3 +704,64 @@ fn an_assigned_shortcut_opens_it() {
         assert!(is_open(&h), "{}", app_harness::name(preview));
     }
 }
+
+#[test]
+fn description_box_keeps_width_and_concentric_focus_ring_when_overflowing() {
+    let (dir, server) = (tempfile::tempdir().unwrap(), Server::start(ACCEPT));
+    let mut h = app(true, dir.path(), &server);
+    h.state_mut().support_flow.feedback.open();
+    app_harness::settle(&mut h);
+    let title_w = h
+        .get_by_role_and_label(Role::TextInput, "Title")
+        .rect()
+        .width();
+    app_harness::press(&mut h, Key::Tab);
+    let desc = h.get_by_role_and_label(Role::MultilineTextInput, "Description");
+    assert!(desc.accesskit_node().is_focused());
+    let short_w = desc.rect().width();
+    let ring_colors = [
+        egui::Color32::from_rgb(130, 190, 255),
+        egui::Color32::from_rgb(0, 90, 200),
+    ];
+    let find_ring = |h: &App| {
+        h.output()
+            .shapes
+            .iter()
+            .find_map(|s| match &s.shape {
+                egui::Shape::Rect(r) if ring_colors.contains(&r.stroke.color) => Some(r.clone()),
+                _ => None,
+            })
+            .expect("keyboard focus ring on Description")
+    };
+    let short_ring = find_ring(&h);
+    assert!(
+        (short_ring.rect.width() - (title_w + 4.)).abs() < 2.,
+        "description frame width {} should match title width {}",
+        short_ring.rect.width() - 4.,
+        title_w
+    );
+    assert_eq!(short_ring.corner_radius, egui::CornerRadius::same(20));
+
+    h.state_mut().support_flow.feedback.draft.description = (0..25)
+        .map(|i| format!("Line {i}: long description line that overflows the 160pt box."))
+        .collect::<Vec<_>>()
+        .join("\n");
+    h.run_steps(15);
+    let long_w = h
+        .get_by_role_and_label(Role::MultilineTextInput, "Description")
+        .rect()
+        .width();
+    let long_ring = find_ring(&h);
+    assert!(
+        (short_w - long_w).abs() < 0.5,
+        "text width shifted on overflow: {short_w} -> {long_w}"
+    );
+    assert!(
+        (short_ring.rect.width() - long_ring.rect.width()).abs() < 0.5
+            && (short_ring.rect.height() - long_ring.rect.height()).abs() < 0.5,
+        "outer frame changed on overflow: {:?} -> {:?}",
+        short_ring.rect,
+        long_ring.rect
+    );
+    assert_eq!(long_ring.corner_radius, egui::CornerRadius::same(20));
+}
