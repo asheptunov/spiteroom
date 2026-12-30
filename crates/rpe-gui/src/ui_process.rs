@@ -89,7 +89,7 @@ pub(crate) fn recover_detail(app: &mut RpeApp, ui: &mut Ui) -> bool {
         app.develop.working_mut().set_edge_demosaic(enabled);
     }
     if !available {
-        ui.small(help);
+        crate::v2::note(ui, help);
     }
     v2::help(response, help).changed()
 }

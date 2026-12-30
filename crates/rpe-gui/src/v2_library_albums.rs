@@ -312,7 +312,7 @@ pub(crate) fn dialog(app: &mut RpeApp, ctx: &Context) {
                     Some(Key::Album(i)) != *target && n.eq_ignore_ascii_case(clean)
                 });
                 if duplicate {
-                    ui.weak("Choose a different name.");
+                    crate::v2::note(ui, "Choose a different name.");
                 }
                 if ui
                     .add_enabled(

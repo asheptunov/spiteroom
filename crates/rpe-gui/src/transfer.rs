@@ -336,9 +336,8 @@ pub(crate) fn dialog(ctx: &Context) {
                 cancel = v2::icon(ui, "Cancel", "close").clicked();
             });
         });
-        ui.weak("Pasting will replace only the selected settings.");
         if r.includes_local_profile() {
-            ui.weak("Only V2 photos from a matching camera can use this profile.");
+            crate::v2::note(ui, "Only V2 photos from a matching camera can use this profile.");
         }
         egui::ScrollArea::vertical()
             .max_height((ctx.content_rect().height() - 260.).clamp(85., 480.))

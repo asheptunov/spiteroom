@@ -89,7 +89,6 @@ impl RpeApp {
                             full::heading(ui, "Appearance");
                             v2::appearance(ui);
                             v2::interface_size(ui);
-                            ui.weak("Appearance and size changes save automatically.");
                             ui.add_space(12.);
                             v2::lens_settings(ui, |ui| {
                                 full::clipping(ui, &mut overlay.clip_overlay_flash)

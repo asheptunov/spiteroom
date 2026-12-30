@@ -278,9 +278,7 @@ impl RpeApp {
                         if n == 1 { "" } else { "s" }
                     ));
                     ui.add_space(6.0);
-                    ui.label(
-                        egui::RichText::new(crate::ui_import_overlay::dialog::DELETE_HELP).weak(),
-                    );
+                    ui.label(crate::ui_import_overlay::dialog::DELETE_HELP);
                     ui.add_space(10.0);
                     ui.horizontal(|ui| {
                         if ui.button("Remove from Catalog").clicked() {

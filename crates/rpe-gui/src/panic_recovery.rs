@@ -245,7 +245,7 @@ impl PanicRecoveryFlow {
                             .clicked();
                     });
                     if self.pending.len() > 1 {
-                        ui.weak(format!(
+                        crate::v2::note(ui, format!(
                             "{} additional crash report(s)",
                             self.pending.len() - 1
                         ));

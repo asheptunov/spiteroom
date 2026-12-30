@@ -139,7 +139,7 @@ impl UpdateInstaller {
                     } else {
                         ui.label("Downloading update…");
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            ui.weak(format!("{done_mb:.1} / {total_mb:.1} MB · {pct}%"));
+                            crate::v2::note(ui, format!("{done_mb:.1} / {total_mb:.1} MB · {pct}%"));
                         });
                     }
                 });
@@ -161,7 +161,7 @@ impl UpdateInstaller {
             None => {
                 ui.horizontal(|ui| {
                     ui.add(egui::Spinner::new().size(spinner_size));
-                    ui.weak("Preparing update…");
+                    crate::v2::note(ui, "Preparing update…");
                 });
             }
         }
