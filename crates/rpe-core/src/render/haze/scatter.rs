@@ -101,6 +101,7 @@ pub(super) struct Scatter {
     /// weaker edge guidance. Cache both so masks can vary the amount.
     map: Vec<[f32; 4]>,
     depth: f32,
+    clear_bias: f32,
     /// How far a channel brighter than the haze can fall toward it.
     highlight_mix: f32,
 }
@@ -157,6 +158,11 @@ impl Scatter {
             .into_iter()
             .map(|v| v.min(1.5).sqrt())
             .collect();
+        // A uniform dark channel is a weak cue for clearing. Limit the
+        // influence of scene variation to ten percent in either direction.
+        let ratio_mean = ratio.iter().sum::<f32>() / n;
+        let variance = ratio.iter().map(|v| (v - ratio_mean).powi(2)).sum::<f32>() / n;
+        let clear_bias = (variance.sqrt() - 0.17).clamp(-0.1, 0.1);
         // A dark subject against a dim sky picks up the sky color
         // along its silhouette. Increase the regularizer from EDGE
         // at 1/4 luminance to 3 * EDGE at 1/12 and below.
@@ -183,6 +189,7 @@ impl Scatter {
             weights,
             inverse_luma: unit / luma,
             map,
+            clear_bias,
             depth: DEPTH * gain,
             // Fade the signed blend from full at 0.25 to none at 0.5.
             // Bright atmospheric estimates otherwise flatten glints in
@@ -215,7 +222,13 @@ impl Scatter {
         if amount == 0. || !amount.is_finite() {
             return rgb;
         }
-        let strength = (amount.abs() * 0.01).min(1.);
+        // Divide when clearing so a full mask at +50 (50 * 1.2) and
+        // global +60 round to the same strength. Keep the veil unchanged.
+        let strength = if amount > 0. {
+            (amount / 100.).min(1.)
+        } else {
+            (-amount * 0.01).min(1.)
+        };
         let [slope, offset, slope_delta, offset_delta] = self.at(uv);
         let light = (luminance(rgb, self.weights) * self.inverse_luma).clamp(0., 1.5);
         let guide = light.sqrt();
@@ -240,7 +253,10 @@ impl Scatter {
                 rgb[i] + haze * (missing[i] + self.highlight_mix * diff.min(0.))
             });
         }
-        let gain = 1. / decay(strength * (CLEAR * map).min(MAX_CLEAR)) - 1.;
+        // Clear less in shallow regions and more in dense haze. Apply
+        // the same cap at all slider positions, including mask feathers.
+        let depth = CLEAR * map * (1. + self.clear_bias + 0.25 * (map - 0.35));
+        let gain = 1. / decay(strength * depth.min(MAX_CLEAR)) - 1.;
         std::array::from_fn(|i| (rgb[i] - gain * missing[i]).max(rgb[i].min(0.)))
     }
 }
