@@ -799,3 +799,41 @@ fn dropping_images_in_send_feedback_works_in_both_interfaces_without_triggering_
         assert_eq!(uploads(&server), 2, "{why}");
     }
 }
+
+#[test]
+fn drop_zone_centers_buttons_and_hint_in_both_interfaces() {
+    for preview in UIS {
+        let why = app_harness::name(preview);
+        let (dir, server) = (tempfile::tempdir().unwrap(), Server::start());
+        let h = app_ready(preview, dir.path(), &server);
+        let title = h
+            .get_by_role_and_label(egui::accesskit::Role::TextInput, "Title")
+            .rect();
+        let shot = h.get_by_label("Take screenshot").rect();
+        let choose = h.get_by_label("Choose images…").rect();
+        let hint = h.get_by_label("Or drop JPEG or PNG files here.").rect();
+
+        // Both buttons sit side by side on one centered row.
+        assert!(
+            (shot.center().y - choose.center().y).abs() <= 2.,
+            "{why}: {shot:?} {choose:?}"
+        );
+        let row_center_x = (shot.left() + choose.right()) * 0.5;
+        assert!(
+            (row_center_x - title.center().x).abs() <= 4.,
+            "{why}: buttons center {row_center_x} vs title center {}",
+            title.center().x
+        );
+        // The drop hint sits centered directly below the buttons.
+        assert!(
+            hint.top() >= shot.bottom(),
+            "{why}: hint {hint:?} above buttons {shot:?}"
+        );
+        assert!(
+            (hint.center().x - title.center().x).abs() <= 4.,
+            "{why}: hint center {} vs title center {}",
+            hint.center().x,
+            title.center().x
+        );
+    }
+}
