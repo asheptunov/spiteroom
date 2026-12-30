@@ -297,8 +297,8 @@ fn the_sensor_offset_adds_no_color_to_a_lifted_gray() {
 fn positive_levels_leave_the_display_curve_only_with_v2_2_camera_tone() {
     use crate::render::ToneCurve;
     let cpu = CpuRenderer::default();
-    let curve = |edit: &DevelopSettings, scene| {
-        ToneCurve::from_settings(edit, &cpu.calibration, scene, || None)
+    let curve = |edit: &DevelopSettings, scene: bool| {
+        ToneCurve::from_settings(edit, &cpu.calibration, scene.then_some(0.04), || None)
     };
     for minor in [V2Minor::V2_0, V2Minor::V2_1, V2Minor::V2_2] {
         let mut edit = DevelopSettings {

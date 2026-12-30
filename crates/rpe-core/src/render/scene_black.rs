@@ -11,7 +11,7 @@ const BLOCK: usize = 12;
 const ACROSS: usize = 128;
 const DOWN: usize = 86;
 
-/// Camera tone for this photo, at a profile gain of `exposure`.
+/// Camera tone and first percentile of scene light at a profile gain of `exposure`.
 pub(super) fn camera_tone(
     raw: &DecodedRaw,
     transform: &CameraTransform<'_>,
@@ -19,7 +19,7 @@ pub(super) fn camera_tone(
     edit: &DevelopSettings,
     exposure: f32,
     blocks: &[[f32; 3]],
-) -> CameraTone {
+) -> (CameraTone, f32) {
     let (dark, bright) = endpoints(
         blocks,
         transform,
@@ -29,7 +29,7 @@ pub(super) fn camera_tone(
     let iso = raw.metadata.iso;
     let points = look.map(|l| l.tone_curve.iter().map(|p| (p[0], p[1])).unzip());
     let points: Option<(Vec<f32>, Vec<f32>)> = points;
-    match edit.v2_minor {
+    let tone = match edit.v2_minor {
         V2Minor::V2_0 | V2Minor::V2_1 => {
             let finish = points.map(|(xs, ys)| MonotoneSpline::new(&xs, &ys));
             let black = crate::dcp::black(dark, iso).map(|v| v / exposure);
@@ -46,7 +46,26 @@ pub(super) fn camera_tone(
             })
             .with_levels(edit.whites, edit.blacks, bright)
         }
-    }
+    };
+    (tone, dark)
+}
+
+/// Negative Blacks clips the floor correctly in photos with deep shadows,
+/// but a straight levels stretch also pulls the midtones too far down.
+/// Fade the correction out for scenes with raised blacks, where a lighter
+/// midtone would move away from the reference. Reuse the sensor percentile
+/// so the result stays fixed across zoom, crop and exposure changes.
+pub(super) fn relief(dark: f32) -> f32 {
+    0.085 * ((0.035 - dark) / 0.020).clamp(0., 1.)
+}
+
+/// Preserve both clipping points. The initial two percent of black cut
+/// already matches gentle mixed edits. Above it, limit the gain's slope
+/// to 0.85 so even a negative Whites adjustment cannot reverse the drag.
+pub(super) fn preserve_midtones(value: f32, black_point: f32, strength: f32) -> f32 {
+    let cut = (black_point - 0.02).max(0.);
+    let gain = strength * cut / (cut + 0.10);
+    value + gain * value * (1. - value)
 }
 
 /// The first percentile of scene luminance and, for positive Whites,
@@ -103,4 +122,79 @@ pub(super) fn sample_blocks(raw: &DecodedRaw) -> Vec<[f32; 3]> {
             frame.block_mean::<true>(x, y, block, block)
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::{Calibration, DevelopSettings, ProcessVersion, ToneCurve};
+    use crate::V2Minor;
+
+    fn edit(blacks: f32, whites: f32) -> DevelopSettings {
+        DevelopSettings {
+            process_version: ProcessVersion::V2,
+            v2_minor: V2Minor::V2_2,
+            blacks,
+            whites,
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn only_negative_global_blacks_with_deep_shadows_get_midtone_relief() {
+        let calib = Calibration::default();
+        let curve = |s: &DevelopSettings, floor| {
+            ToneCurve::from_settings(s, &calib, floor, || None).unwrap()
+        };
+        let mut settings = edit(-100., 0.);
+        let mask = ToneCurve::from_sliders([0., 0., 0., 0., -100.], &calib).unwrap();
+        let deep = curve(&settings, Some(0.));
+        for x in [0., 0.1, 0.2, 1.] {
+            assert_eq!(deep.apply(x), mask.apply(x));
+        }
+        let mid = 0.6;
+        let old = mask.apply(mid);
+        assert!((0.013..0.016).contains(&(deep.apply(mid) - old)));
+        let partial = curve(&settings, Some(0.025)).apply(mid);
+        assert!(old < partial && partial < deep.apply(mid));
+        assert_eq!(curve(&settings, Some(0.04)).apply(mid), old);
+        assert_eq!(curve(&settings, None).apply(mid), old);
+        for (version, minor) in [
+            (ProcessVersion::V1, V2Minor::V2_2),
+            (ProcessVersion::V2, V2Minor::V2_0),
+            (ProcessVersion::V2, V2Minor::V2_1),
+        ] {
+            settings.process_version = version;
+            settings.v2_minor = minor;
+            assert_eq!(curve(&settings, Some(0.)).apply(mid), old);
+        }
+        for blacks in [-15., 0., 50., 100.] {
+            let mixed = edit(blacks, -50.);
+            assert_eq!(
+                curve(&mixed, Some(0.)).apply(mid),
+                curve(&mixed, Some(0.04)).apply(mid)
+            );
+        }
+    }
+
+    #[test]
+    fn negative_blacks_preserve_ramps_and_drag_order_with_whites() {
+        let calib = Calibration::default();
+        for floor in [0., 0.025, 0.04] {
+            for whites in [-100., -50., 0., 50., 100.] {
+                let mut previous = [1.; 257];
+                for amount in 1..=100 {
+                    let settings = edit(-(amount as f32), whites);
+                    let curve =
+                        ToneCurve::from_settings(&settings, &calib, Some(floor), || None).unwrap();
+                    let mut last = 0.;
+                    for (i, prior) in previous.iter_mut().enumerate() {
+                        let value = curve.apply(i as f32 / 256.);
+                        assert!(value >= last && value <= *prior + 1e-6);
+                        last = value;
+                        *prior = value;
+                    }
+                }
+            }
+        }
+    }
 }
