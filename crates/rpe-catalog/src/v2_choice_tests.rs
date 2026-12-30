@@ -200,8 +200,11 @@ fn a_second_connection_upgrades_while_the_app_has_it_open() {
     assert!(backup
         .iter()
         .all(|p| matches!(p, Progress::Backup(done, total) if done <= total)));
-    let photos = [0, 100, 200, 250].map(|n| Progress::Photos(n, 250));
-    assert_eq!(seen[reading + 1..], photos);
+    let mut rest = [0, 100, 200, 250]
+        .map(|n| Progress::Photos(n, 250))
+        .to_vec();
+    rest.push(Progress::Finishing);
+    assert_eq!(seen[reading + 1..], rest);
     // A copy made in steps is complete.
     let copy = crate::list_backups(&path).unwrap().remove(0).path;
     let copy = Catalog::open(copy).unwrap();

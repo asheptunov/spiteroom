@@ -4,7 +4,7 @@ use crate::RpeApp;
 use rpe_catalog::{
     compatibility::needs_process_upgrade,
     v2_choice::{self, Switched},
-    AssetId, Result,
+    AssetId, DevelopVersion, Result,
 };
 
 /// Short enough for the Classic UI status line at the default window size.
@@ -30,17 +30,41 @@ pub(super) fn photo(app: &mut RpeApp) -> Result<()> {
 
 /// Show what an upgrade changed in the catalog.
 pub(super) fn finish(app: &mut RpeApp, done: Done) {
-    match done {
-        Done::Catalog {
-            switched,
-            and_photo,
-        } => show_catalog(app, switched, and_photo),
-        Done::Photo(id, switched) if app.develop.working_id == Some(id) => {
-            show_photo(app, id, switched);
-        }
-        // An agent opened another photo in the meantime.
-        Done::Photo(..) => app.reload_assets(),
+    app.show_assets(done.assets);
+    let open = app.develop.working_id;
+    let mut said = None;
+    if let Some(switched) = done.catalog {
+        let photos = if switched == 1 { "photo" } else { "photos" };
+        said = Some(format!("Upgraded {switched} {photos} to V2. {FEEDBACK}"));
     }
+    match done.photo {
+        Some((id, Ok(Switched::InPlace(entry)))) if open == Some(id) => {
+            app.accept_saved_edit(entry);
+            said.get_or_insert(format!("Upgraded 1 photo to V2. {FEEDBACK}"));
+        }
+        Some((_, Ok(Switched::NewVersion(version)))) => said = Some(added(&version)),
+        Some((_, Err(error))) => {
+            let done = said.unwrap_or_default();
+            said = Some(format!("{done} Couldn’t upgrade this photo. {error}"));
+        }
+        _ => {}
+    }
+    // The editor would otherwise save its old settings over the new ones.
+    let version = open.and_then(|id| app.session.catalog.active_develop_version(id).ok());
+    if let (Some(id), Some(version)) = (open, version) {
+        let same = app.develop.working_version == Some(version.id);
+        if !same || &version.develop != app.develop.working() {
+            app.open_version(id, version);
+        }
+    }
+    if let Some(said) = said {
+        app.status = said;
+    }
+}
+
+fn added(version: &DevelopVersion) -> String {
+    let name = &version.name;
+    format!("Added version \"{name}\". Find the earlier one in Versions.")
 }
 
 fn show_photo(app: &mut RpeApp, id: AssetId, switched: Switched) {
@@ -50,33 +74,12 @@ fn show_photo(app: &mut RpeApp, id: AssetId, switched: Switched) {
             app.status = format!("Upgraded 1 photo to V2. {FEEDBACK}");
         }
         Switched::NewVersion(version) => {
-            let name = version.name.clone();
+            let said = added(&version);
             app.finish_version_change(id, version);
-            app.status = format!("Added version \"{name}\". Find the earlier one in Versions.");
+            app.status = said;
         }
         Switched::Already => {
             app.status = "This photo already uses V2. Reopen it to refresh the preview.".into();
         }
     }
-}
-
-fn show_catalog(app: &mut RpeApp, switched: usize, and_photo: bool) {
-    let open = app.develop.working_id;
-    let version = open.and_then(|id| app.session.catalog.active_develop_version(id).ok());
-    match (open, version) {
-        // The editor would otherwise save its old settings over the new ones.
-        (Some(id), Some(version)) if &version.develop != app.develop.working() => {
-            app.finish_version_change(id, version);
-        }
-        _ => app.reload_assets(),
-    }
-    let photos = if switched == 1 { "photo" } else { "photos" };
-    let done = format!("Upgraded {switched} {photos} to V2. {FEEDBACK}");
-    if and_photo && super::target(app).is_some() {
-        if let Err(error) = photo(app) {
-            app.status = format!("{done} Couldn’t upgrade this photo. {error}");
-        }
-        return;
-    }
-    app.status = done;
 }

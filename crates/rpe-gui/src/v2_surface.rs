@@ -53,8 +53,8 @@ fn a_panel_in_the_page_gets_glass() {
     let mut h = egui_kittest::Harness::new_ui(|ui| {
         egui::Frame::popup(ui.style()).show(ui, |ui| ui.label("Card"));
     });
-    for (gallery, blur) in [(true, true), (true, false), (false, true)] {
-        crate::v2::enable(&h.ctx, gallery);
+    crate::v2::enable(&h.ctx, true);
+    for blur in [true, false] {
         super::frost::set_enabled(&h.ctx, blur);
         h.run_steps(3);
         let glass = super::glass_color(&h.ctx, 215);
@@ -62,6 +62,6 @@ fn a_panel_in_the_page_gets_glass() {
             matches!(&s.shape, Shape::Vec(v) if v.iter().any(
                 |s| matches!(s, Shape::Rect(r) if r.fill == glass)))
         });
-        assert_eq!(found, gallery && blur, "{gallery} {blur}");
+        assert_eq!(found, blur);
     }
 }

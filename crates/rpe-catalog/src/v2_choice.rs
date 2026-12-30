@@ -31,6 +31,8 @@ pub enum Progress {
     /// Finding the photos without edits. The total isn't known yet.
     Reading,
     Photos(usize, usize),
+    /// Saving the change.
+    Finishing,
 }
 
 /// A second connection to a catalog that is open already, for a background
@@ -142,6 +144,7 @@ pub fn turn_on_with(catalog: &Catalog, report: &mut dyn FnMut(Progress)) -> Resu
         }
         report(Progress::Photos(photos.len(), photos.len()));
     }
+    report(Progress::Finishing);
     save(&tx, true)?;
     tx.commit()?;
     Ok(photos.len())

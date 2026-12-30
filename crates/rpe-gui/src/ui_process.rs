@@ -351,10 +351,14 @@ pub(crate) fn dialog(app: &mut RpeApp, ctx: &Context) {
         let task = match app.develop.working_id.filter(|_| only_photo) {
             Some(photo) => {
                 invite::hide_for_session(ctx);
-                upgrade::Task::Photo(photo)
+                upgrade::Task {
+                    catalog: false,
+                    photo: Some(photo),
+                }
             }
-            None => upgrade::Task::Catalog {
-                and_photo: prompt.version.is_some(),
+            None => upgrade::Task {
+                catalog: true,
+                photo: app.develop.working_id.filter(|_| prompt.version.is_some()),
             },
         };
         app.commit_edit();

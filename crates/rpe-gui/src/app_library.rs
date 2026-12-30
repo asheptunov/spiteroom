@@ -8,8 +8,14 @@ use super::*;
 
 impl RpeApp {
     pub(crate) fn reload_assets(&mut self) {
-        self.assets
-            .replace_all(self.session.catalog.all_assets().unwrap_or_default());
+        let assets = self.session.catalog.all_assets().unwrap_or_default();
+        self.show_assets(assets);
+    }
+
+    /// Show photos that were just read from this catalog. Reading a large one
+    /// takes long enough to belong on a background thread.
+    pub(crate) fn show_assets(&mut self, assets: Vec<Asset>) {
+        self.assets.replace_all(assets);
         if let Some(queue) = develop_preview::background(self.preview_state.preview()) {
             queue.retain(|job| {
                 self.asset(job.id)
