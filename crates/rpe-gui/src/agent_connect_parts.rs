@@ -11,7 +11,12 @@ pub(super) fn row(ui: &mut Ui, label: &str, value: impl FnOnce(&mut Ui)) {
 
 /// Red, because it ends something that works.
 pub(super) fn disconnect(ui: &mut Ui, agent: Agent, enabled: bool) -> bool {
-    let red = ui.visuals().error_fg_color;
+    // Pure red is hard to read on a dark background.
+    let red = if ui.visuals().dark_mode {
+        egui::Color32::from_rgb(255, 132, 129)
+    } else {
+        ui.visuals().error_fg_color
+    };
     let id = Id::new("disconnect agent").with(agent.name());
     let mut button = egui::Button::new(egui::RichText::new("Disconnect").color(red));
     // A fixed outline would hide the one that shows keyboard focus.
