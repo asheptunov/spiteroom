@@ -338,25 +338,25 @@ fn subnav(ui: &mut Ui, tab: SettingsTab, t: f32, open: bool) {
     let ui = &mut child;
     ui.spacing_mut().interact_size = vec2(24., 31.);
     ui.spacing_mut().item_spacing.y = 0.;
+    ui.spacing_mut().button_padding = vec2(13., 0.);
     for (i, name) in o.names.iter().enumerate() {
         let active = i == o.clicked.unwrap_or(o.active);
         let r = ui
             .horizontal(|ui| {
                 ui.add_space(20.);
-                let r = ui.add(
-                    egui::Button::new(name).frame(false).min_size(vec2(
-                        ui.painter()
-                            .layout_no_wrap(
-                                name.to_string(),
-                                egui::TextStyle::Button.resolve(ui.style()),
-                                Color32::WHITE,
-                            )
-                            .size()
-                            .x
-                            + 26.,
-                        31.,
-                    )),
-                );
+                let font = egui::TextStyle::Button.resolve(ui.style());
+                let need = ui
+                    .painter()
+                    .layout_no_wrap(name.into(), font, Color32::WHITE)
+                    .size()
+                    .x
+                    + 26.;
+                let max = ui.available_width().max(24.);
+                let button = egui::Button::new(name)
+                    .fill(Color32::TRANSPARENT)
+                    .stroke(egui::Stroke::NONE);
+                let r = ui.add_sized(vec2(need.min(max), 31.), button.truncate());
+                let r = if need > max { r.on_hover_text(name) } else { r };
                 let lit = if v2::motion(ui.ctx()) {
                     ui.ctx()
                         .animate_bool_with_time(r.id.with("hover"), r.hovered(), 0.12)
