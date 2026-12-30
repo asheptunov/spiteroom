@@ -115,7 +115,15 @@ fn take_pictures(value: &mut Value) -> Vec<Value> {
         let Some(jpeg) = photo.as_object_mut().and_then(|p| p.remove("jpeg")) else {
             continue;
         };
-        out.push(json!({"type": "text", "text": format!("{} (id {})", photo["name"].as_str().unwrap_or_default(), photo["id"])}));
+        let mut caption = format!(
+            "{} (id {})",
+            photo["name"].as_str().unwrap_or_default(),
+            photo["id"]
+        );
+        if let Some(version) = photo["goes_into"].as_str() {
+            caption.push_str(&format!(" — planned edit, {version}"));
+        }
+        out.push(json!({"type": "text", "text": caption}));
         out.push(json!({"type": "image", "data": jpeg, "mimeType": "image/jpeg"}));
     }
     out

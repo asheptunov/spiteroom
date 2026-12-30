@@ -95,7 +95,9 @@ whichever AI service runs the agent.
 **Previews are off until you turn them on.** In Spiteroom, open Settings > AI agents
 and switch on "Let your AI agent see photo previews". `view_photos` can
 then send small JPEGs to the same AI service, at most 1024 pixels on the longer
-side and 6 at a time. `browse_photos` sends up to 40 at a time at about 256 pixels. They show your edits and contain no camera data or
+side and 6 at a time. With a `plan_id`, `view_photos` shows a proposed edit or
+alternative versions before you agree to apply them. It leaves your catalog and
+versions untouched. `browse_photos` sends up to 40 at a time at about 256 pixels. They show your edits and contain no camera data or
 location. The agent is told to look only when a request needs it. The choice
 applies to one catalog, takes effect at once, and a copied catalog starts with
 previews off. It limits these tools only: an agent that can also read your files

@@ -58,6 +58,11 @@ impl Seen {
 }
 
 impl Item {
+    /// A planned Develop change is valid only for the version and settings it saw.
+    pub fn edit_is_current(&self, asset: &Asset) -> bool {
+        asset.versions.active_version_id == self.seen.version && asset.develop == *self.seen.develop
+    }
+
     pub fn new(asset: &Asset, change: Change, reason: impl Into<String>) -> Item {
         Item {
             id: asset.id,
@@ -180,7 +185,7 @@ fn apply_one(
             Done::Collection { collection }
         }
         Change::Edit { settings } => {
-            if now.version != item.seen.version || now.develop != item.seen.develop {
+            if !item.edit_is_current(asset) {
                 return changed("Edit");
             }
             let saved =
@@ -199,7 +204,7 @@ fn apply_one(
             settings,
             show,
         } => {
-            if now.version != item.seen.version || now.develop != item.seen.develop {
+            if !item.edit_is_current(asset) {
                 return changed("Edit");
             }
             let made = catalog.create_develop_version(id)?;
