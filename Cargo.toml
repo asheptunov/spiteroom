@@ -103,6 +103,9 @@ criterion = "0.8"
 opt-level = 3
 debug = "line-tables-only"
 
+[profile.dev.package.rpe-agent]
+opt-level = 1
+
 [profile.dev.package.rpe-ai]
 opt-level = 1
 [profile.dev.package.rpe-catalog]
