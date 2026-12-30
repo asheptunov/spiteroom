@@ -13,6 +13,45 @@ use std::{
 fn open(root: &Path) -> Catalog {
     Catalog::open(root.join("travel.rpedb")).unwrap()
 }
+
+#[test]
+fn ambiguous_roots_need_a_choice_and_old_drive_can_be_retried() {
+    let (_tmp, old, new, _) = move_drive();
+    let c = open(&new);
+    let plan = Plan::pending(&c).unwrap().unwrap();
+    let duplicate = new.join("old/Spiteroom");
+    fs::create_dir_all(&duplicate).unwrap();
+    fs::copy(
+        new.join("Spiteroom/.library-id"),
+        duplicate.join(".library-id"),
+    )
+    .unwrap();
+    assert!(plan.verify(None, |_| true).is_err());
+    assert!(plan.verify(Some(&new), |_| true).is_ok());
+    fs::rename(new.join("Spiteroom"), {
+        fs::create_dir(&old).unwrap();
+        old.join("Spiteroom")
+    })
+    .unwrap();
+    let checked = plan.verify(None, |_| true).unwrap();
+    assert_eq!(checked.root(), old);
+    checked.apply(&c, None).unwrap();
+    assert!(Plan::pending(&c).unwrap().is_none());
+}
+
+#[cfg(unix)]
+#[test]
+fn a_linked_originals_directory_cannot_redirect_the_library() {
+    let (tmp, _, new, _) = move_drive();
+    let c = open(&new);
+    let originals = new.join("Spiteroom/Originals");
+    let outside = tmp.path().join("outside");
+    fs::rename(&originals, &outside).unwrap();
+    std::os::unix::fs::symlink(&outside, &originals).unwrap();
+    let plan = Plan::pending(&c).unwrap().unwrap();
+    assert!(plan.verify(None, |_| true).is_err());
+    assert!(Plan::pending(&c).unwrap().is_some());
+}
 fn library(root: &Path) -> PathBuf {
     root.join("Spiteroom/Originals/day")
 }

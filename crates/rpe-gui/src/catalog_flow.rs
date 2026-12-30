@@ -89,7 +89,10 @@ pub(crate) fn restore_library(app: &mut RpeApp) {
                         app.session.set_cursor(Some(id));
                     }
                 }
-                if let Some(id) = state.cursor.filter(|id| app.asset(*id).is_some()) {
+                if let Some(id) = state
+                    .cursor
+                    .filter(|id| Some(*id) != app.session.cursor() && app.asset(*id).is_some())
+                {
                     app.session.set_cursor(Some(id));
                 }
                 app.catalog_flow.saved_library = json;

@@ -114,7 +114,7 @@ impl Plan {
         }
         let mut query = c.conn.prepare(
             "SELECT a.id, i.uid, a.path, m.relative_path, a.content_hash FROM managed_files m
-             JOIN assets a ON a.id=m.asset_id JOIN assets_identity i ON i.id=a.id
+             LEFT JOIN assets a ON a.id=m.asset_id LEFT JOIN assets_identity i ON i.id=a.id
              WHERE m.token=? ORDER BY a.id",
         )?;
         let photos = query
