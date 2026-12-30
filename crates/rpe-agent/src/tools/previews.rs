@@ -2,10 +2,9 @@
 //! over a picture.
 
 use anyhow::{anyhow, Context, Result};
-use base64::{engine::general_purpose::STANDARD, Engine};
 use rayon::prelude::*;
 use rpe_catalog::{agent_sharing, Asset};
-use rpe_core::export::{encode, ExportFormat};
+use rpe_core::export::{encode_base64, ExportFormat};
 use rpe_core::render::{RenderParams, RenderedImage, Renderer};
 use rpe_core::PreviewImage;
 use serde::Deserialize;
@@ -51,23 +50,35 @@ pub(super) struct Browse {
 
 /// The current version of a photo as a JPEG. It is encoded from pixels alone,
 /// so it carries no camera data or location.
-fn picture(catalog: &Path, asset: &Asset, long_side: usize) -> Result<Vec<u8>> {
+fn picture(catalog: &Path, asset: &Asset, long_side: usize) -> Result<String> {
     let mut settings = asset.develop.clone();
     // Too slow here, and its effect can't be seen at this size.
     settings.ai_denoise.enabled = false;
-    let raw = rpe_core::raw::decode_editable(&asset.path, asset.frame_index as usize)?;
-    let renderer = rpe_catalog::dcp::renderer_for(Some(catalog), &raw, &asset.path, &settings)?;
-    let size = RenderParams::for_max_dim(&raw, long_side);
-    jpeg(&renderer.render(&raw, &settings, &size)?.image)
+    jpeg(&render(Some(catalog), asset, &settings, long_side)?)
 }
 
-fn jpeg(image: &RenderedImage) -> Result<Vec<u8>> {
-    Ok(encode(image, ExportFormat::Jpeg { quality: QUALITY })?)
+pub(super) fn render(
+    catalog: Option<&Path>,
+    asset: &Asset,
+    settings: &rpe_core::DevelopSettings,
+    long_side: usize,
+) -> Result<RenderedImage> {
+    let raw = rpe_core::raw::decode_editable(&asset.path, asset.frame_index as usize)?;
+    let renderer = rpe_catalog::dcp::renderer_for(catalog, &raw, &asset.path, settings)?;
+    let size = RenderParams::for_max_dim(&raw, long_side);
+    Ok(renderer.render(&raw, settings, &size)?.image)
+}
+
+fn jpeg(image: &RenderedImage) -> Result<String> {
+    Ok(encode_base64(
+        image,
+        ExportFormat::Jpeg { quality: QUALITY },
+    )?)
 }
 
 /// A quick small picture. The camera's own is much faster, and right for a
 /// photo without edits.
-fn glimpse(catalog: &Path, asset: &Asset) -> Result<Vec<u8>> {
+fn glimpse(catalog: &Path, asset: &Asset) -> Result<String> {
     if asset.is_edited() || asset.frame_index > 0 {
         return picture(catalog, asset, TINY);
     }
@@ -110,7 +121,7 @@ fn shrink(p: &PreviewImage, long_side: usize) -> RenderedImage {
 fn show(
     photos: &[Asset],
     measurements: &Measurements,
-    make: impl Fn(usize, &Asset) -> Result<Vec<u8>> + Sync,
+    make: impl Fn(usize, &Asset) -> Result<String> + Sync,
 ) -> Value {
     let pictures: Vec<_> = measurements.run(|| {
         photos
@@ -123,7 +134,7 @@ fn show(
     for (asset, made) in photos.iter().zip(pictures) {
         let mut row = json!({"id": asset.id, "name": asset.display_name()});
         match made.with_context(|| format!("couldn't show {}", asset.display_name())) {
-            Ok(jpeg) => row["jpeg"] = json!(STANDARD.encode(jpeg)),
+            Ok(jpeg) => row["jpeg"] = json!(jpeg),
             Err(e) => row["problem"] = json!(format!("{e:#}")),
         }
         shown.push(row);

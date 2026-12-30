@@ -3994,6 +3994,7 @@ dependencies = [
  "base64",
  "chrono",
  "rayon",
+ "rpe-ai",
  "rpe-catalog",
  "rpe-core",
  "serde",

@@ -2,10 +2,7 @@
 //! use, render the photo's final frame, run inference, and hand back a baked
 //! [`MaskGeometry::Raster`] component.
 //!
-//! Same one-shot worker shape as [`crate::update_check::UpdateChecker`] and
-//! [`crate::export::Exporter`]: at most one in-flight job, `std::thread` +
-//! `mpsc`, progress messages drained per-frame, the outcome surfaced exactly
-//! once via `poll`. No async runtime.
+//! One job runs at a time, with progress and a single result drained by poll.
 //!
 //! The worker renders its own final-frame RGB (decode + [`rpe_core::CpuRenderer`] at a
 //! ~[`INFER_MAX_DIM`] downsample, the same self-contained pattern as
@@ -277,8 +274,10 @@ impl SubjectSelector {
     }
 }
 
-/// Where model weights live: a machine-local data dir (they're redownloadable
-/// caches, not roaming preferences).
+#[cfg(not(test))]
+use rpe_ai::fetch::selection_models_dir as models_dir;
+
+#[cfg(test)]
 fn models_dir() -> PathBuf {
     crate::app_paths::data_dir().join("models")
 }
@@ -404,6 +403,17 @@ mod tests {
 
     fn raster_1x1() -> MaskGeometry {
         MaskGeometry::raster_from_coverage(1, 1, &[1.0])
+    }
+
+    #[test]
+    fn shared_selection_cache_matches_the_app_data_directory() {
+        let data = crate::app_paths::data_dir_from(
+            std::env::var_os("LOCALAPPDATA"),
+            std::env::var_os("XDG_DATA_HOME"),
+            std::env::var_os("HOME"),
+        );
+        assert_eq!(rpe_ai::fetch::selection_models_dir(), data.join("models"));
+        assert_eq!(models_dir(), crate::app_paths::data_dir().join("models"));
     }
 
     #[test]
