@@ -10,6 +10,7 @@ mod looking;
 mod marks;
 mod previews;
 mod process;
+mod subject;
 mod versions;
 
 use std::collections::HashMap;
@@ -41,6 +42,7 @@ pub struct Agent {
     plans: HashMap<String, Plan>,
     next_plan: u32,
     backed_up: bool,
+    subject_loader: subject::Loader,
 }
 
 impl Agent {
@@ -67,6 +69,7 @@ impl Agent {
             plans: HashMap::new(),
             next_plan: 1,
             backed_up: false,
+            subject_loader: subject::installed,
         })
     }
 

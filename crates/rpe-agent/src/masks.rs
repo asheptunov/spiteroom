@@ -1,12 +1,16 @@
-//! Radial and linear masks an agent may add or adjust.
+//! Local masks an agent may add or adjust.
 //!
 //! Positions are fractions of the picture as cropped: 0,0 is the top left
 //! corner and 1,1 the bottom right.
 
+mod brush;
+
 use std::collections::BTreeMap;
 
-use anyhow::{anyhow, Result};
-use rpe_core::{DevelopSettings, LocalAdjustments, Mask, MaskGeometry};
+use anyhow::{anyhow, ensure, Result};
+use rpe_core::{
+    CombineOp, DevelopSettings, LocalAdjustments, Mask, MaskComponent, MaskGeometry, RasterSource,
+};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
@@ -34,6 +38,9 @@ pub struct MaskEdit {
     name: String,
     radial: Option<Radial>,
     linear: Option<Linear>,
+    subject: Option<bool>,
+    brush: Option<brush::Brush>,
+    combine: Option<CombineOp>,
     outside: Option<bool>,
     #[serde(default)]
     sliders: BTreeMap<String, f32>,
@@ -101,6 +108,9 @@ pub fn schema() -> Value {
                         "to": point("Where it reaches full strength, and stays full beyond"),
                     },
                 },
+                "subject": {"type": "boolean", "enum": [true], "description": "Select the main subject with the model already installed in Spiteroom"},
+                "brush": brush::schema(),
+                "combine": {"type": "string", "enum": ["add", "subtract", "intersect"], "description": "Refine an existing named mask with one shape. Without combine a supplied shape replaces all shapes. Leave shapes out to keep them."},
                 "outside": {"type": "boolean", "description": "Change everything except the shape"},
                 "sliders": {"type": "object", "properties": sliders, "additionalProperties": false},
                 "remove": {"type": "boolean", "description": "Remove the mask with this name"},
@@ -111,43 +121,90 @@ pub fn schema() -> Value {
 
 /// Add or adjust masks. Fails without a partial result.
 pub fn set(settings: &DevelopSettings, edits: &[MaskEdit]) -> Result<DevelopSettings> {
+    set_with_subject(settings, edits, |_| {
+        Err(anyhow!("Select Subject needs a photo"))
+    })
+}
+
+pub(crate) fn set_with_subject(
+    settings: &DevelopSettings,
+    edits: &[MaskEdit],
+    mut select: impl FnMut(&DevelopSettings) -> Result<MaskGeometry>,
+) -> Result<DevelopSettings> {
     let mut out = settings.clone();
     for edit in edits {
         let name = edit.name.trim();
         if name.is_empty() {
             return Err(anyhow!("A mask needs a name"));
         }
-        let at = out.masks.iter().position(|m| {
+        let mut matching = out.masks.iter().enumerate().filter(|(_, m)| {
             m.name
                 .as_deref()
-                .is_some_and(|n| n.eq_ignore_ascii_case(name))
+                .is_some_and(|n| n.trim().eq_ignore_ascii_case(name))
         });
+        let at = matching.next().map(|(i, _)| i);
+        ensure!(
+            matching.next().is_none(),
+            "More than one mask is called {name}. Give them different names first"
+        );
+        let shapes = [
+            edit.subject.is_some(),
+            edit.brush.is_some(),
+            edit.radial.is_some(),
+            edit.linear.is_some(),
+        ]
+        .into_iter()
+        .filter(|&v| v)
+        .count();
+        ensure!(shapes <= 1, "Supply one mask shape at a time");
         if edit.remove {
+            ensure!(
+                shapes == 0
+                    && edit.combine.is_none()
+                    && edit.outside.is_none()
+                    && edit.sliders.is_empty(),
+                "Remove a mask separately from changing it"
+            );
             let at = at.ok_or_else(|| anyhow!("There is no mask called \"{name}\""))?;
             out.masks.remove(at);
             continue;
         }
-        let shape = edit.shape()?;
-        let at = match (at, &shape) {
-            (Some(at), _) => at,
-            (None, Some(shape)) => {
-                let mut mask = Mask::from_geometry(shape.clone());
-                mask.name = Some(name.into());
-                out.masks.push(mask);
-                out.masks.len() - 1
+        if edit.combine.is_some() {
+            ensure!(at.is_some(), "There is no mask called {name} to refine");
+            ensure!(shapes == 1, "Supply a shape to combine with {name}");
+        }
+        let shape = match (edit.subject, &edit.brush) {
+            (Some(false), _) => return Err(anyhow!("Use subject true to select the subject")),
+            (Some(true), _) => Some(select(&out)?),
+            (_, Some(brush)) => Some(brush.shape()?),
+            _ => edit.shape()?,
+        };
+        let anchor = Some(out.crop.unwrap_or_default());
+        let mask = match at {
+            Some(at) => {
+                let mask = &mut out.masks[at];
+                if let Some(shape) = shape {
+                    if edit.combine.is_none() {
+                        mask.components.clear();
+                    }
+                    let mut component =
+                        MaskComponent::with_op(shape, edit.combine.unwrap_or_default());
+                    component.anchor = anchor;
+                    mask.components.push(component);
+                }
+                mask
             }
-            (None, None) => {
-                return Err(anyhow!(
-                    "The new mask \"{name}\" needs a radial or linear shape"
-                ))
+            None => {
+                let shape = shape.ok_or_else(|| {
+                    anyhow!("The new mask {name} needs a subject, brush, radial or linear shape")
+                })?;
+                let mut mask = Mask::from_geometry(shape);
+                mask.name = Some(name.into());
+                mask.components[0].anchor = anchor;
+                out.masks.push(mask);
+                out.masks.last_mut().unwrap()
             }
         };
-        let anchor = out.crop.unwrap_or_default();
-        let mask = &mut out.masks[at];
-        if let Some(shape) = shape {
-            mask.components = Mask::from_geometry(shape).components;
-            mask.components[0].anchor = Some(anchor);
-        }
         if let Some(outside) = edit.outside {
             mask.invert = outside;
         }
@@ -218,26 +275,41 @@ fn field<'a>(a: &'a mut LocalAdjustments, slider: &str) -> &'a mut f32 {
     }
 }
 
+fn describe_shape(index: usize, c: &MaskComponent) -> Value {
+    let mut shape = match &c.geometry {
+        MaskGeometry::Radial {
+            center,
+            radius,
+            feather,
+            angle,
+        } => json!({"radial": {
+            "center": center.map(number),
+            "size": radius.map(|r| number(r * 2.0)),
+            "angle": number(*angle),
+            "feather": number(feather * 100.0),
+        }}),
+        MaskGeometry::Linear { start, end } => {
+            json!({"linear": {"from": start.map(number), "to": end.map(number)}})
+        }
+        MaskGeometry::Raster {
+            source: None | Some(RasterSource::Subject),
+            ..
+        } => json!({"subject":true}),
+        MaskGeometry::Brush { strokes } => {
+            json!({"brush": {"strokes":strokes.len(), "points":strokes.iter().map(|s| s.points.len()).sum::<usize>()}})
+        }
+        _ => json!("made in the app"),
+    };
+    if index > 0 && shape.is_object() {
+        shape["combine"] = json!(c.op);
+    }
+    shape
+}
+
 /// Every mask on a photo, including those the user made.
 pub fn describe(settings: &DevelopSettings) -> Value {
     let rows = settings.masks.iter().map(|m| {
-        let shapes = m.components.iter().map(|c| match &c.geometry {
-            MaskGeometry::Radial {
-                center,
-                radius,
-                feather,
-                angle,
-            } => json!({"radial": {
-                "center": center.map(number),
-                "size": radius.map(|r| number(r * 2.0)),
-                "angle": number(*angle),
-                "feather": number(feather * 100.0),
-            }}),
-            MaskGeometry::Linear { start, end } => {
-                json!({"linear": {"from": start.map(number), "to": end.map(number)}})
-            }
-            _ => json!("made in the app"),
-        });
+        let shapes = m.components.iter().enumerate().map(|(i,c)| describe_shape(i,c));
         let mut adjustments = m.adjustments;
         let sliders: serde_json::Map<_, _> = SLIDERS
             .iter()
@@ -284,6 +356,39 @@ mod tests {
 
         let gone = set(&two, &edit(json!({"name": "Bird", "remove": true}))).unwrap();
         assert!(gone.masks.is_empty());
+    }
+
+    #[test]
+    fn invalid_strokes_and_ambiguous_refinements_are_rejected() {
+        let mut plain = DevelopSettings::default();
+        for bad in [
+            json!({"points": [], "radius": 0.1}),
+            json!({"points": [[0.2, 0.3]], "radius": 0}),
+            json!({"points": [[0.2, 0.3]], "radius": 1.1}),
+            json!({"points": [[500, 300]], "radius": 0.1}),
+            json!({"points": [[0.2, 0.3]], "radius": 0.1, "density": 101}),
+        ] {
+            assert!(
+                set(&plain, &edit(json!({"name":"Brush", "brush":bad}))).is_err(),
+                "{bad}"
+            );
+        }
+        let dab = json!({"points":[[0.5,0.5]],"radius":0.1});
+        let refine = edit(json!({"name":"Bird","brush":dab,"combine":"intersect"}));
+        assert!(set(&plain, &refine).is_err());
+        plain = set(&plain, &edit(json!({"name":"bird", "brush":dab}))).unwrap();
+        assert!(set(&plain, &edit(json!({"name":"bird", "combine":"subtract"}))).is_err());
+        assert!(set(
+            &plain,
+            &edit(json!({"name":"bird", "brush":dab, "subject":true}))
+        )
+        .is_err());
+        assert_eq!(
+            set(&plain, &refine).unwrap().masks[0].components[1].op,
+            CombineOp::Intersect
+        );
+        plain.masks.push(plain.masks[0].clone());
+        assert!(set(&plain, &refine).is_err());
     }
 
     #[test]

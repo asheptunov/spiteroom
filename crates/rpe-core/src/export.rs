@@ -40,6 +40,12 @@ pub fn encode(image: &RenderedImage, format: ExportFormat) -> Result<Vec<u8>> {
     }
 }
 
+/// Encode the same file for a text transport such as MCP.
+pub fn encode_base64(image: &RenderedImage, format: ExportFormat) -> Result<String> {
+    use base64::{engine::general_purpose::STANDARD, Engine};
+    Ok(STANDARD.encode(encode(image, format)?))
+}
+
 /// Embed the original ICC bytes for an image already converted to the matching
 /// device RGB. This function only tags the data. It never converts it again.
 pub fn encode_profiled_jpeg(image: &RenderedImage, quality: u8, icc: Vec<u8>) -> Result<Vec<u8>> {
@@ -86,6 +92,18 @@ mod tests {
                 .take(width * height * 4)
                 .collect(),
         }
+    }
+
+    #[test]
+    fn text_transport_preserves_the_exact_jpeg() {
+        use base64::{engine::general_purpose::STANDARD, Engine};
+        let image = solid(8, 4, [200, 100, 50, 255]);
+        let format = ExportFormat::Jpeg { quality: 80 };
+        let text = encode_base64(&image, format).unwrap();
+        assert_eq!(
+            STANDARD.decode(text).unwrap(),
+            encode(&image, format).unwrap()
+        );
     }
 
     #[test]

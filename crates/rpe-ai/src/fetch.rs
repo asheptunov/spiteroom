@@ -14,6 +14,21 @@ use sha2::{Digest, Sha256};
 
 use crate::ModelSpec;
 
+/// Per-user selection models shared by the app and its local agent.
+pub fn selection_models_dir() -> PathBuf {
+    #[cfg(target_os = "windows")]
+    let dir = std::env::var_os("LOCALAPPDATA").map(|base| PathBuf::from(base).join("Spiteroom"));
+    #[cfg(target_os = "macos")]
+    let dir = std::env::var_os("HOME")
+        .map(|base| PathBuf::from(base).join("Library/Application Support/Spiteroom"));
+    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
+    let dir = std::env::var_os("XDG_DATA_HOME")
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(|base| PathBuf::from(base).join(".local/share")))
+        .map(|base| base.join("spiteroom"));
+    dir.unwrap_or_else(|| PathBuf::from(".")).join("models")
+}
+
 /// Download progress, reported after each chunk is written to disk.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Progress {
@@ -198,6 +213,21 @@ mod tests {
     use std::thread;
 
     use super::*;
+
+    #[test]
+    fn verifying_an_unavailable_subject_model_never_installs_or_replaces_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let spec = crate::SUBJECT_MODEL;
+        let file = model_path(&spec, dir.path());
+        assert!(verify_model(&spec, dir.path()).is_err());
+        assert!(!file.exists());
+        std::fs::write(&file, b"incomplete").unwrap();
+        assert!(matches!(
+            verify_model(&spec, dir.path()),
+            Err(FetchError::ChecksumMismatch { .. })
+        ));
+        assert_eq!(std::fs::read(file).unwrap(), b"incomplete");
+    }
 
     /// Minimal single-request HTTP server (same pattern as rpe-update's
     /// download tests): discard the request, write a 200 + body, close.
