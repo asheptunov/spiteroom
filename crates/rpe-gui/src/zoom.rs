@@ -117,11 +117,7 @@ impl PreviewZoom {
         self.image_rect_in(viewport, viewport.size(), full, ppp)
     }
 
-    /// Where to paint the image: refreshes the cached geometry, re-clamps the
-    /// pan (the viewport or active photo may have changed since the last
-    /// frame), and returns the image rect in UI points. `fit_bounds` is the
-    /// unexpanded Fit area so gallery expansion over the matte never shifts
-    /// Fit-relative zoom levels. May exceed `viewport` — the caller clips.
+    /// The same with a Fit area smaller than the viewport, on one center.
     #[cfg(test)]
     pub fn image_rect_in(
         &mut self,
@@ -130,31 +126,27 @@ impl PreviewZoom {
         full: Vec2,
         ppp: f32,
     ) -> Rect {
-        self.lay_out(Frame {
-            viewport,
-            window: viewport,
-            fit_bounds,
-            full,
-            ppp,
-        })
+        let room = Rect::from_center_size(viewport.center(), fit_bounds);
+        self.image_rect_beside(room, viewport, full, ppp)
     }
 
-    /// Where to paint the image in a `window` whose panels leave `room` clear.
-    /// At every zoom level the photo centers on that room. It is held there
-    /// until it reaches the nearer edge of the window on each axis.
+    /// Where to paint the image in a `window` whose panels leave `room` clear:
+    /// refreshes the cached geometry, re-clamps the pan (the room or active
+    /// photo may have changed since the last frame), and returns the image
+    /// rect in UI points. At every zoom level the photo centers on the room,
+    /// and stays there until it reaches the nearer edge of the window on each
+    /// axis. Fit fills the room, so painting over the matte never shifts
+    /// Fit-relative zoom levels. May exceed `window` — the caller clips.
     pub fn image_rect_beside(&mut self, room: Rect, window: Rect, full: Vec2, ppp: f32) -> Rect {
         let center = room.center();
         let half = (center - window.min).min(window.max - center);
-        self.lay_out(Frame {
+        let frame = Frame {
             viewport: Rect::from_center_size(center, (2.0 * half).max(room.size())),
             window,
             fit_bounds: room.size(),
             full,
             ppp,
-        })
-    }
-
-    fn lay_out(&mut self, frame: Frame) -> Rect {
+        };
         self.frame = Some(frame);
         self.clamp_center(frame);
         self.display_rect(frame)
