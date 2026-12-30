@@ -56,7 +56,7 @@ pub fn list() -> Value {
         tool(
             "show_in_app",
             "Show in the app",
-            "See or change what the open app shows. look: what is open, what is selected and which photos the grid shows, in reading order. open: one photo. next, previous: \
+            "See or change what the open app shows. look: the screen view, editing tool, panels, dialog, what is selected and which photos the grid shows, in reading order. open: one photo. next, previous: \
              step from the open photo. grid: back to all photos. select: select photos in the grid. \
              review: step through just these photos. scroll_up, scroll_down: move the grid by most of a screen. \
              top, bottom: the ends of the grid.",
@@ -139,6 +139,13 @@ pub fn list() -> Value {
                 }),
                 &[],
             ),
+        ),
+        tool(
+            "view_grid",
+            "See the visible grid",
+            "See only the photos visible in the New UI grid, in reading order. Up to 40 small previews per page. Each goes to the AI service and requires photo previews to be enabled. For screen state without images use show_in_app with look.",
+            false,
+            object(json!({"offset":{"type":"integer","minimum":0}}), &[]),
         ),
         tool(
             "browse_photos",

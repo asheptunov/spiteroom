@@ -20,6 +20,10 @@ pub(crate) struct Review {
 }
 
 impl Review {
+    pub(crate) fn reviewing(&self) -> bool {
+        !self.queue.is_empty()
+    }
+
     pub(crate) fn tags_changed(&mut self) {
         self.tags.cached = None;
     }

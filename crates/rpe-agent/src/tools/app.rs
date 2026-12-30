@@ -120,7 +120,8 @@ pub(super) fn show_in_app(agent: &mut Agent, args: Show) -> Result<Value> {
         Ok(json!([id, asset.map(|a| a.display_name())]))
     };
     let mut out = json!({"open_photo": showing.open.as_ref().map(name).transpose()?});
-    if showing.selected.len() > 1 {
+    out["screen"] = json!(showing.screen);
+    if !showing.selected.is_empty() {
         let rows = showing.selected.iter().map(name).collect::<Result<_>>()?;
         out["selected"] = shorten(rows);
     }

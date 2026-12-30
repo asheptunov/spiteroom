@@ -157,3 +157,80 @@ fn looking_through_photos_needs_consent_and_comes_in_pages() {
     assert_eq!(rest["photos"].as_array().unwrap().len(), 1);
     assert!(rest["next_offset"].is_null());
 }
+
+#[test]
+fn grid_previews_follow_the_visible_order_and_never_fall_back_to_the_catalog() {
+    use rpe_catalog::{
+        agent_sharing::{save, Sharing},
+        app_link::Screen,
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let (path, catalog) = testing::catalog(dir.path());
+    let file = dir.path().join("frame.dng");
+    let samples: Vec<u16> = (0..64 * 32).map(|n| 4000 + n * 12).collect();
+    std::fs::write(&file, rpe_core::test_support::mosaic_dng(64, 32, &samples)).unwrap();
+    let first = testing::add_file(&catalog, &file);
+    let other = testing::add(&catalog, "missing.ARW", "2026-05-02T10:00:00");
+    testing::add(&catalog, "hidden.ARW", "2026-05-02T10:00:01");
+    let mut agent = Agent::open(&path).unwrap();
+    assert!(agent
+        .call("view_grid", json!({}))
+        .unwrap_err()
+        .to_string()
+        .contains("hasn't turned on"));
+    let respond = |view: &str, order: Vec<i64>| {
+        let path = path.clone();
+        let state = Showing {
+            screen: Some(Screen {
+                new_ui: true,
+                view: view.into(),
+                ..Default::default()
+            }),
+            on_screen: order,
+            selected: vec![first],
+            ..Default::default()
+        };
+        std::thread::spawn(move || {
+            let start = std::time::Instant::now();
+            loop {
+                if let Some((to, request)) = app_link::take(&path).pop() {
+                    assert_eq!(request, Request::State);
+                    app_link::answer(&to, &state).unwrap();
+                    break;
+                }
+                assert!(start.elapsed().as_secs() < 10);
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+        })
+    };
+    let app = respond("grid", vec![other, first]);
+    let look = agent.call("show_in_app", json!({"action":"look"})).unwrap();
+    app.join().unwrap();
+    assert_eq!(look["screen"]["view"], "grid");
+    assert_eq!(look["selected"]["shown"][0][0], first);
+    assert!(!look.to_string().contains("jpeg"));
+    save(&path, Sharing { previews: true }).unwrap();
+    for (order, offset, expected) in [
+        (vec![other, first], 0, vec![other, first]),
+        (vec![other, first], 1, vec![first]),
+        (vec![], 0, vec![]),
+    ] {
+        let app = respond("grid", order);
+        let out = agent.call("view_grid", json!({"offset":offset})).unwrap();
+        app.join().unwrap();
+        let photos = out["photos"].as_array().unwrap();
+        assert_eq!(
+            photos
+                .iter()
+                .map(|p| p["id"].as_i64().unwrap())
+                .collect::<Vec<_>>(),
+            expected
+        );
+        if let Some(photo) = photos.last() {
+            assert!(photo["jpeg"].is_string());
+        }
+    }
+    let app = respond("photo", vec![first]);
+    assert!(agent.call("view_grid", json!({})).is_err());
+    app.join().unwrap();
+}
