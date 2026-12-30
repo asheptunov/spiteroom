@@ -434,6 +434,19 @@ fn asset_preview_full_size_respects_orientation() {
     asset.metadata.orientation = rpe_core::Orientation::Rotate90;
     assert_eq!(asset_preview_full_size(&asset), egui::vec2(4000.0, 6000.0));
 }
+
+#[test]
+fn asset_preview_full_size_prefers_crop_and_active_area() {
+    let (app, ids) = app_with_photos(1);
+    let mut asset = app.asset(ids[0]).unwrap().clone();
+    asset.metadata.width = 6048;
+    asset.metadata.height = 4024;
+    asset.metadata.active_area = Some([12, 8, 6024, 4008]);
+    assert_eq!(asset_preview_full_size(&asset), egui::vec2(6024.0, 4008.0));
+    asset.metadata.crop_area = Some([1024, 672, 4000, 2680]);
+    asset.metadata.orientation = rpe_core::Orientation::Rotate90;
+    assert_eq!(asset_preview_full_size(&asset), egui::vec2(2680.0, 4000.0));
+}
 #[test]
 fn navigation_walks_library_order_and_stops_at_the_ends() {
     let (mut app, ids) = app_with_photos(3);

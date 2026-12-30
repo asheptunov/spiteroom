@@ -173,6 +173,18 @@ pub(crate) fn icon(ui: &mut Ui, label: &str, glyph: &str) -> Response {
             line(&[(-2., -7.), (2., -7.)]);
             line(&[(-5., -3.), (-4., 7.), (4., 7.), (5., -3.)]);
         }
+        "save" => {
+            line(&[
+                (-7., -7.),
+                (4., -7.),
+                (7., -4.),
+                (7., 7.),
+                (-7., 7.),
+                (-7., -7.),
+            ]);
+            line(&[(-4., -7.), (-4., -2.), (3., -2.), (3., -7.)]);
+            line(&[(-4., 7.), (-4., 2.), (4., 2.), (4., 7.)]);
+        }
         "pencil" => {
             line(&[
                 (-7., 7.),
@@ -251,7 +263,7 @@ pub(crate) fn toggle(
         return ui.checkbox(checked, label);
     }
     let caption = label.text().to_owned();
-    draw_switch(ui, checked, label, &caption, true)
+    draw_switch(ui, checked, label, &caption, true, false)
 }
 
 /// Compact trailing switch for a row that already draws a label or heading.
@@ -264,25 +276,31 @@ pub(crate) fn switch(ui: &mut Ui, checked: &mut bool, caption: &str) -> Response
         });
         return r;
     }
-    draw_switch(ui, checked, "".into(), caption, false)
+    draw_switch(ui, checked, "".into(), caption, false, false)
 }
 
-fn draw_switch(
+pub(super) fn draw_switch(
     ui: &mut Ui,
     checked: &mut bool,
     label: egui::WidgetText,
     caption: &str,
     full: bool,
+    preview: bool,
 ) -> Response {
     let width = if full {
         ui.available_width().max(54.)
     } else {
         44.
     };
+    let extra = if preview {
+        super::preview::width(ui) + 6.
+    } else {
+        0.
+    };
     let galley = label.into_galley(
         ui,
         Some(egui::TextWrapMode::Wrap),
-        (width - 54.).max(1.),
+        (width - 54. - extra).max(1.),
         egui::TextStyle::Body,
     );
     let (rect, mut r) =
@@ -306,6 +324,9 @@ fn draw_switch(
     );
     let p = ui.painter();
     let ink = ui.visuals().text_color();
+    if preview {
+        super::preview::paint(ui, rect.left_center() + vec2(galley.size().x + 6., 0.), &r);
+    }
     p.galley(
         rect.left_center() - vec2(0., galley.size().y / 2.),
         galley,

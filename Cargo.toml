@@ -57,11 +57,11 @@ sha2 = "0.10"
 # develop_json, zlib-compressed + base64 so the render never needs the model.
 # flate2's pure-Rust backend avoids a C zlib build on the Windows target.
 flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
-base64 = "0.22"
+base64 = "0.23"
 
 # AI mask inference (issue #176): ONNX Runtime via ort, sync API to match the
 # std::thread worker pattern; CoreML EP on macOS with CPU fallback everywhere.
-ort = { version = "2.0.0-rc.12", features = ["coreml", "directml"] }
+ort = "2.0.0-rc.13"
 
 # Misc
 chrono = { version = "0.4", default-features = false, features = ["clock", "serde"] }

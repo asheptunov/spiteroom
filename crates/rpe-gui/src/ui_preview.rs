@@ -174,10 +174,10 @@ impl RpeApp {
             } else {
                 inner
             };
-            let rect = self
-                .preview_state
-                .zoom_mut()
-                .image_rect(viewport, full, ppp);
+            let rect =
+                self.preview_state
+                    .zoom_mut()
+                    .image_rect_in(viewport, inner.size(), full, ppp);
             (
                 rect,
                 self.preview_state.zoom().percent().unwrap_or(100.0),

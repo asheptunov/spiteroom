@@ -101,6 +101,10 @@ impl FeedbackFlow {
         self.log_read = false;
     }
 
+    pub(crate) fn is_open(&self) -> bool {
+        self.open
+    }
+
     /// Read the log once each time the window opens, so that what is shown is
     /// what gets sent.
     fn read_log(&mut self, ctx: &Context) {

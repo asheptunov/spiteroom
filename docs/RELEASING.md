@@ -32,8 +32,7 @@ The website and app use public [GitHub Releases](https://github.com/asheptunov/s
 
 The versioned `CHANGELOG.md` section is the source for published release notes,
 but PR authors do not edit its prose directly. Each user-visible PR adds a
-structured fragment and an independent semantic review under `release-notes/`;
-all other PRs declare `release-impact: none - <reason>`.
+structured fragment and an independent semantic review under `release-notes/`.
 
 The dependency-free compiler enforces the objective contract and renders
 `Unreleased`:

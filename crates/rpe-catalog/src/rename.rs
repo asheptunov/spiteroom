@@ -13,11 +13,12 @@ mod group;
 mod journal;
 mod locate;
 mod order;
+pub mod organize;
 mod plan;
 mod problem;
 mod rows;
 mod settle;
-mod sidecar;
+pub(crate) mod sidecar;
 
 pub use journal::journal_dir;
 pub use problem::{Failure, Problem};

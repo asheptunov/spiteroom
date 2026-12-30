@@ -178,8 +178,18 @@ pub(crate) fn show(app: &mut RpeApp, ctx: &Context) {
                     if let Some((done, total)) = rename {
                         ui.push_id("rename", |ui| {
                             let (label, count) = crate::rename_flow::task((done, total));
+                            let moving = app.overlays.rename.moving();
+                            let label = if moving { "Moving originals" } else { label };
                             task(ui, label, count, "photos");
-                            if total > 1 && ui.button("Cancel rename").clicked() {
+                            if total > 1
+                                && ui
+                                    .button(if moving {
+                                        "Cancel move"
+                                    } else {
+                                        "Cancel rename"
+                                    })
+                                    .clicked()
+                            {
                                 app.overlays.rename.cancel();
                             }
                         });

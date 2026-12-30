@@ -13,6 +13,61 @@ use super::{dated_subdir, ProbePlan, ProbedFile};
 pub(super) struct Known {
     pub(super) path: PathBuf,
     pub(super) created: Option<Arc<CreatedFile>>,
+    pub(super) companions: Vec<Arc<CreatedFile>>,
+}
+
+#[derive(Default)]
+pub(super) struct ManagedCopies {
+    reservations: crate::rename::organize::Reservations,
+    sources: crate::rename::sidecar::Folders,
+}
+
+fn land(src: &Path, dir: &Path, hash: &str, plan: &ProbePlan) -> Result<Known, String> {
+    let mut companions = vec![];
+    let mut target = dir.to_owned();
+    if let Some(dest) = &plan.destination {
+        let mut batch = plan.copies.lock().unwrap();
+        target = batch
+            .reservations
+            .reserve(dest, src, dir)
+            .map_err(|e| e.to_string())?;
+        let folder = src.parent().ok_or("Missing source folder.")?;
+        let photo = file_name(src);
+        let sidecars = batch.sources.sidecars(folder, &photo);
+        if sidecars.by_stem.len() > 1 || sidecars.by_name.len() > 1 {
+            return Err(format!("Check the matching XMP files for {photo}."));
+        }
+        // Publish companions first. The same cleanup guards as the RAW
+        // remove our copies on cancellation, duplicate or insert failure.
+        for name in sidecars.all() {
+            let from = folder.join(name);
+            if !std::fs::symlink_metadata(&from)
+                .map_err(|e| e.to_string())?
+                .is_file()
+            {
+                return Err(format!("Check the linked companion {name}."));
+            }
+            let digest = super::hash_file(&from).map_err(|e| e.to_string())?;
+            let expected = target.join(name);
+            match copy_into(&from, &target, &digest, plan)? {
+                Landed::Created(file) if file.path() == expected => companions.push(file),
+                Landed::Existing(path) if path == expected => {}
+                _ => return Err(format!("Another file took the name {name}.")),
+            }
+        }
+    }
+    let (path, created) = match copy_into(src, &target, hash, plan)? {
+        Landed::Existing(path) => (path, None),
+        Landed::Created(file) => (file.path().to_owned(), Some(file)),
+    };
+    if plan.destination.is_some() && path.file_name() != src.file_name() {
+        return Err("Another file took the destination name. Try importing again.".into());
+    }
+    Ok(Known {
+        path,
+        created,
+        companions,
+    })
 }
 
 /// Land a probed file at its Copy destination and re-point every candidate
@@ -41,15 +96,8 @@ pub(super) fn stage_copy(file: &mut ProbedFile, dest: &Path, dated: bool, plan: 
     } else {
         dest.to_path_buf()
     };
-    let home = match copy_into(&file.path, &dir, &hash, plan) {
-        Ok(Landed::Existing(path)) => Known {
-            path,
-            created: None,
-        },
-        Ok(Landed::Created(created)) => Known {
-            path: created.path().to_path_buf(),
-            created: Some(created),
-        },
+    let home = match land(&file.path, &dir, &hash, plan) {
+        Ok(home) => home,
         Err(reason) => {
             file.candidates.clear();
             file.failed
@@ -66,6 +114,7 @@ pub(super) fn stage_copy(file: &mut ProbedFile, dest: &Path, dated: bool, plan: 
 /// library's existing home for these bytes).
 fn repoint(file: &mut ProbedFile, home: &Known) {
     file.copied = home.created.is_some();
+    file.companions.clone_from(&home.companions);
     for cand in &mut file.candidates {
         cand.new.path = home.path.clone();
         cand.new.filename = file_name(&home.path);

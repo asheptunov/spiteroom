@@ -53,7 +53,7 @@ new_repo() {
 		fetch-sample.sh test_fetch_sample.sh \
 		test_reap_lanes.sh test_check_hooks.sh \
 		test_make_macos_bundle.sh test_cpu_semaphore.sh \
-		test_toolchain_warning.sh test_setup_sccache.sh; do
+		test_toolchain_warning.sh test_setup_sccache.sh test_setup.sh; do
 		cat >"$dir/scripts/$stub_script" <<'SH'
 #!/usr/bin/env bash
 exit 0
@@ -214,8 +214,8 @@ check_contains "python resolver selected 3.10" "$tmp/out" "$r/bin/python3.10"
 
 r="$tmp/repo-no-pr"
 new_repo "$r"
-check "absent pr metadata blocks" 3 run_ci "$r" gate
-check_contains "absent pr guidance" "$tmp/err" ".git/pr-body.md"
+check "gate works before opening a PR" 0 run_ci "$r" gate
+check_contains "default empty body" "$r/gate-env.txt" "BODY="
 
 r="$tmp/repo-body"
 new_repo "$r"
@@ -227,7 +227,7 @@ check_contains "explicit title captured" "$r/gate-env.txt" "TITLE=docs: local bo
 r="$tmp/repo-empty-body"
 new_repo "$r"
 : >"$r/empty.md"
-check "empty explicit body exits usage" 2 run_ci "$r" --pr-body-file empty.md gate
+check "empty explicit body accepted" 0 run_ci "$r" --pr-body-file empty.md gate
 check "missing explicit body exits usage" 2 run_ci "$r" --pr-body-file missing.md gate
 
 r="$tmp/repo-base"

@@ -97,8 +97,13 @@ pub(super) enum Landed {
 }
 
 /// Start a private file in `dir`, creating the folder if needed.
-pub(super) fn start(dir: &Path) -> Outcome<PendingFile> {
-    fs::create_dir_all(dir).map_err(|e| format!("creating {}: {e}", dir.display()))?;
+pub(super) fn start(dir: &Path, plan: &ProbePlan) -> Outcome<PendingFile> {
+    if let Some(dest) = &plan.destination {
+        dest.prepare(dir)
+    } else {
+        fs::create_dir_all(dir)
+    }
+    .map_err(|e| format!("creating {}: {e}", dir.display()))?;
     PendingFile::create(dir).map_err(|e| e.to_string())
 }
 
@@ -125,7 +130,7 @@ pub(super) fn publish(
 
 /// Copy `src`, whose content is known to be `hash`, into `dir`.
 pub(super) fn copy_into(src: &Path, dir: &Path, hash: &str, plan: &ProbePlan) -> Outcome<Landed> {
-    let mut pending = start(dir)?;
+    let mut pending = start(dir, plan)?;
     let copied = plan.backend.copy(src, pending.path());
     // Copies inherit a camera's write protection, which would block both the
     // cleanup of a failed copy and publishing a good one.

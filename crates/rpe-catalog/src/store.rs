@@ -111,7 +111,8 @@ pub const SCHEMA_VERSION: i32 = 8;
 /// Format 9 has the same tables as 8 but can contain V2 edits that readers
 /// predating process versioning would silently interpret as V1. Format 10 can
 /// also contain V2.2 edits, which older readers of V2 fail to load.
-pub const MAX_READABLE_SCHEMA: i32 = 10;
+/// Format 11 adds durable library identities, shoots and managed locations.
+pub const MAX_READABLE_SCHEMA: i32 = 11;
 
 /// A catalog database.
 pub struct Catalog {
@@ -319,6 +320,7 @@ impl Catalog {
 
         crate::schema::index_links(&self.conn)?;
         crate::compatibility::attach(&self.conn, version)?;
+        crate::organization::upgrade_trial(self, version)?;
         report.renames = crate::rename::recover(self);
         report.scheduled_backup = interval.and_then(|age| self.maybe_scheduled_backup(age));
         Ok(report)

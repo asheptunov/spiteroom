@@ -137,10 +137,10 @@ impl RpeApp {
                             );
                         });
                         if let Some(outcome) = &*last_check {
-                            ui.add_space(8.0);
                             match outcome {
                                 UpdateCheckOutcome::UpToDate => {}
                                 UpdateCheckOutcome::Available { version, release } => {
+                                    ui.add_space(if gallery { 12.0 } else { 8.0 });
                                     let choice = ui_update_notice::update_callout(
                                         ui,
                                         version,
@@ -157,6 +157,7 @@ impl RpeApp {
                                     }
                                 }
                                 UpdateCheckOutcome::Failed(e) => {
+                                    ui.add_space(8.0);
                                     ui.colored_label(
                                         ui.visuals().error_fg_color,
                                         format!("Check failed: {e}"),

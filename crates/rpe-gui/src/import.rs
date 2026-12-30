@@ -40,6 +40,7 @@ pub enum ImportOutcome {
 /// What one [`Importer::pump`] call did this frame.
 #[derive(Default)]
 pub struct ImportPump {
+    pub sources: Vec<(PathBuf, Vec<AssetId>)>,
     /// Frames were inserted — the caller should refresh its asset snapshot.
     pub catalog_changed: bool,
     /// Ids of the assets inserted this frame, in insertion order. Lets the
@@ -161,6 +162,7 @@ impl Importer {
                 Ok(file) => {
                     job.done += 1;
                     let before = job.report.imported.len();
+                    let source = file.path.clone();
                     if let Err(e) =
                         rpe_catalog::insert_probed(catalog, file, job.import_id, &mut job.report)
                     {
@@ -169,6 +171,9 @@ impl Importer {
                         continue;
                     }
                     let new = &job.report.imported[before..];
+                    if !new.is_empty() {
+                        pump.sources.push((source, new.to_vec()));
+                    }
                     pump.catalog_changed |= !new.is_empty();
                     pump.newly_imported.extend_from_slice(new);
                 }

@@ -69,7 +69,11 @@ pub(super) fn settle(
             Settled::Gone
         });
     }
+    super::organize::validate(&tx, files, true)?;
     let mut found = Found::locate(files)?;
+    if !found.lost.is_empty() && files.iter().any(|f| f.from.parent() != f.to.parent()) {
+        return Err(Problem::ChangedMeanwhile(name(&found.lost[0])));
+    }
     if files
         .iter()
         .all(|f| !f.from.exists() && !f.to.exists() && !f.aside.exists())
@@ -164,6 +168,15 @@ pub(super) fn converge(
         };
         let from = at[i].clone().unwrap_or_default();
         observe(Step::BeforeMove)?;
+        // A writer can replace the contents in place while the journal is
+        // being synced. File identity alone cannot detect that change.
+        if from.parent() != target.parent()
+            && crate::file_ops::FileIdentity::read_with_hash(&from)
+                .map(|actual| actual.sha256() != files[i].identity.sha256())
+                .unwrap_or(true)
+        {
+            return Err(Problem::ChangedMeanwhile(name(&from)).into());
+        }
         move_file(&files[i].identity, &from, target)?;
         at[i] = Some(target.into());
         observe(Step::AfterMove)?;
@@ -214,7 +227,7 @@ pub(super) fn write_rows(
     at: &[Option<PathBuf>],
 ) -> Result<(), Problem> {
     tx.execute_batch("SAVEPOINT rename_rows")?;
-    let result = update_rows(tx, files, at);
+    let result = update_rows(tx, files, at).and_then(|()| super::organize::record(tx, files, at));
     if result.is_err() {
         tx.execute_batch("ROLLBACK TO rename_rows")?;
     }

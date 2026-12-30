@@ -48,17 +48,22 @@ pub(crate) fn display_index(edit: &MaskEdit) -> Option<usize> {
 
 /// Cache a small geometry preview while the existing worker computes full
 /// pixel-aware coverage. Range and Auto Mask gates need the worker's pixels.
-fn coverage(mask: &Mask, size: egui::Vec2, view: Crop, limit: f32) -> RenderedMaskCoverage {
+fn coverage(
+    mask: &Mask,
+    size: egui::Vec2,
+    edit: &DevelopSettings,
+    limit: f32,
+) -> RenderedMaskCoverage {
     let scale = limit / size.max_elem().max(1.);
     let width = (size.x * scale).round().max(1.) as usize;
     let height = (size.y * scale).round().max(1.) as usize;
-    let (w, h) = oriented_from_view(size, view);
-    let mut coverage = rpe_core::coverage_in_frame(
+    let (w, h) = oriented_from_view(size, edit.crop.unwrap_or_default());
+    let mut coverage = rpe_core::coverage_for_edit(
         mask,
         width,
         height,
         (w.round() as usize, h.round() as usize),
-        view,
+        edit,
     );
     for value in &mut coverage {
         *value *= mask.opacity;
@@ -79,7 +84,7 @@ pub(crate) fn paint_proxy(app: &mut RpeApp, ui: &Ui, idx: usize, image: Rect) {
             let Some(mask) = working.masks.get(idx) else {
                 return;
             };
-            let proxy = coverage(mask, image.size(), working.crop.unwrap_or_default(), 192.);
+            let proxy = coverage(mask, image.size(), working, 192.);
             let tex =
                 crate::textures::overlay(ui.ctx(), "mask-gesture", mask_overlay_image(&proxy));
             if let Some(edit) = app.mask_edit_mut() {
@@ -131,12 +136,7 @@ pub(super) fn thumbnail_for(
                 solo.components[0] = mask.components[c].clone();
                 solo
             });
-            let image = coverage(
-                solo.as_ref().unwrap_or(mask),
-                size,
-                working.crop.unwrap_or_default(),
-                68.,
-            );
+            let image = coverage(solo.as_ref().unwrap_or(mask), size, working, 68.);
             let pixels = image
                 .coverage
                 .into_iter()
@@ -172,6 +172,27 @@ mod tests {
     use super::*;
 
     #[test]
+    fn gradient_proxy_tracks_the_edit_version() {
+        use rpe_core::{ProcessVersion, V2Minor};
+        let mut mask = Mask::from_geometry(MaskGeometry::Linear {
+            start: [0., 0.5],
+            end: [1., 0.5],
+        });
+        mask.opacity = 0.5;
+        let mut edit = DevelopSettings {
+            process_version: ProcessVersion::V2,
+            v2_minor: V2Minor::V2_1,
+            ..Default::default()
+        };
+        // First pixel center lies one quarter of the way across the gradient.
+        let sample =
+            |edit: &DevelopSettings| coverage(&mask, egui::vec2(2., 2.), edit, 2.).coverage[0];
+        assert_eq!(sample(&edit), 0.125);
+        edit.v2_minor = V2Minor::V2_2;
+        assert_eq!(sample(&edit), 0.078125);
+    }
+
+    #[test]
     fn unfinished_brush_keeps_previous_paint_while_extending() {
         let (mut app, _) = crate::smoke_helpers::app_in_develop();
         app.enter_mask_mode();
@@ -181,7 +202,7 @@ mod tests {
             coverage(
                 &app.develop.working().masks[0],
                 rect.size(),
-                Crop::default(),
+                app.develop.working(),
                 192.,
             )
         };

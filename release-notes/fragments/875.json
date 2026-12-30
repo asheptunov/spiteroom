@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "id": "875",
+  "section": "Added",
+  "area": "Import",
+  "surface": "app",
+  "platforms": [
+    "all"
+  ],
+  "summary": "Group photos into shoots across memory cards and choose whether to copy or move originals into dated folders."
+}
