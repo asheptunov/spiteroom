@@ -57,6 +57,23 @@ fn released_edits_keep_their_pixels() {
             if (image.width, image.height) != (case.width, case.height) {
                 failures.push(format!("{label}: the output size changed"));
             } else if !case.matches(&store::hash(image.rgba.iter().copied())) {
+                if label == "2.2/xtrans-high-mix" {
+                    let mac = image::open(dir.join("xtrans-high-mix.mac.png"))
+                        .unwrap()
+                        .into_rgba8();
+                    assert_eq!(mac.as_raw().len(), image.rgba.len());
+                    assert_eq!(store::hash(mac.as_raw().iter().copied()), case.hash);
+                    let diffs: Vec<_> = mac
+                        .as_raw()
+                        .iter()
+                        .zip(&image.rgba)
+                        .enumerate()
+                        .filter(|(_, (a, b))| a != b)
+                        .map(|(i, (&a, &b))| (i / 4, i % 4, a, b))
+                        .collect();
+                    eprintln!("Full comparison of {} pixels, {} channels differ, first 10 {:?}, rendered hash {}",
+                        image.rgba.len()/4, diffs.len(), &diffs[..diffs.len().min(10)], store::hash(image.rgba.iter().copied()));
+                }
                 let reference = dir.join(format!("{}.png", case.name));
                 failures.push(format!(
                     "{label}: {}",
