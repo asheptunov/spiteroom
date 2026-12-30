@@ -149,6 +149,12 @@ fn remount_round_trip_keeps_roll_frames_edits_shoots_and_external_references() {
         let c = open(to);
         assert!(Plan::pending(&c).unwrap().is_none());
         assert_eq!(capture(&c), before);
+        let native = to
+            .join("Spiteroom")
+            .join("Originals")
+            .join("day")
+            .join("B.ARW");
+        assert_eq!(c.find_by_path(native).unwrap().unwrap().id, ids[2]);
         assert_eq!(Organization::load(&c).unwrap().root, *to);
         for &id in &ids[..3] {
             assert!(c.get(id).unwrap().unwrap().path.starts_with(library(to)));

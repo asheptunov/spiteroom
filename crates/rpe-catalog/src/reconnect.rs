@@ -246,7 +246,10 @@ impl Verified {
             crate::management::save_library_state(c, updated)?;
         }
         for photo in plan.photos.iter() {
-            let path = dest.base.join(&photo.relative);
+            // SQLite path lookups compare literal strings. Rebuild the portable
+            // slash-separated suffix with the same separators as a local scan.
+            let mut path = dest.base.clone();
+            path.extend(Path::new(&photo.relative).components());
             c.relink_path(photo.id, &path)?;
             // The path change trigger detaches arbitrary external relinks.
             tx.execute(

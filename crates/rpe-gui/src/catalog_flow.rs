@@ -140,7 +140,8 @@ pub(crate) fn remounted_view(json: &str, old: &Path, new: &Path) -> Option<Strin
                     .components()
                     .all(|c| matches!(c, std::path::Component::Normal(_)))
             {
-                *path = new.join(rest);
+                *path = new.to_owned();
+                path.extend(rest.components());
             }
         }
     };
