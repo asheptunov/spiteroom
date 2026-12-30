@@ -121,6 +121,18 @@ fn apply_one(
     let now = Seen::of(asset);
     let changed = |what: &str| Ok(Err(format!("{what} changed since this was planned")));
     let same = || Ok(Err("Already set".to_string()));
+    if let Change::Edit { settings } | Change::Version { settings, .. } = &item.change {
+        if !item.edit_is_current(asset) {
+            return changed("Edit");
+        }
+        if settings.profile != asset.develop.profile
+            || settings.creative_look != asset.develop.creative_look
+        {
+            if let Err(error) = crate::tools::looks::validate(catalog, asset, settings) {
+                return Ok(Err(format!("{error:#}")));
+            }
+        }
+    }
     Ok(Ok(match &item.change {
         Change::Flag(to) => {
             if now.flag != item.seen.flag {
@@ -185,9 +197,6 @@ fn apply_one(
             Done::Collection { collection }
         }
         Change::Edit { settings } => {
-            if !item.edit_is_current(asset) {
-                return changed("Edit");
-            }
             let saved =
                 catalog.commit_develop(now.version, settings, DevelopAction::ExternalUpdate)?;
             if saved.is_none() {
@@ -204,9 +213,6 @@ fn apply_one(
             settings,
             show,
         } => {
-            if !item.edit_is_current(asset) {
-                return changed("Edit");
-            }
             let made = catalog.create_develop_version(id)?;
             // Creating a version selects it. Go back at once unless it should show,
             // including when a later step fails.

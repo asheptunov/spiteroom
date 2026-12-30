@@ -92,6 +92,20 @@ pub fn list() -> Value {
             object(edit.clone(), &[]),
         ),
         tool(
+            "list_camera_looks",
+            "List camera looks",
+            "List built-in profiles and registered local camera profiles and creative looks for one photo, with reasons for unavailable choices. Omit id for the open photo. Use the returned look ID to apply a choice.",
+            false,
+            object(json!({"id":{"type":"integer"}}), &[]),
+        ),
+        tool(
+            "apply_camera_look",
+            "Apply a camera look",
+            "Apply a look from list_camera_looks to one photo. Omit id for the open photo. Set plan to true to preview with view_photos before applying the plan. The edit is undoable. Local camera profiles require V2; creative looks require a compatible local camera profile.",
+            true,
+            object(json!({"id":{"type":"integer"}, "look":{"type":"string"}, "version":{"type":"string","enum":["auto","new","current"],"description":"Leave out to preserve the user's existing edit in its own version"}, "plan":{"type":"boolean"}}), &["look"]),
+        ),
+        tool(
             "app_command",
             "Use a control in the app",
             "Press one of the app's controls. open_panel and close_panel need a panel. With a photo open the panels are \
