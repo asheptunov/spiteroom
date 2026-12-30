@@ -88,8 +88,8 @@ check(
 with tempfile.TemporaryDirectory() as d:
     root = Path(d)
     for source, content in (
-        (mcp_coverage.LISTING, 'tool("edit_photos", ...); tool("listed_only", ...);'),
-        (mcp_coverage.DISPATCH, '    "edit_photos" => run(),\n    "dispatch_only" => run(),'),
+        (mcp_coverage.LISTING, 'tool("edit_photos", ...); tool("listed_only", ...); tool("use_v2", ...);'),
+        (mcp_coverage.DISPATCH, '    "edit_photos" => run(),\n    "dispatch_only" => run(),\n    "use_v2" => run(),'),
         (mcp_coverage.ACTIONS, 'Action::FineAdjust => Covered("edit_photos"),'),
         (Path("crates/rpe-agent/src/tools_tests.rs"), '#[test]\nfn edits() {}\nfn helper() {}\n'),
     ):
@@ -108,6 +108,7 @@ with tempfile.TemporaryDirectory() as d:
 
     for name, declaration, valid in (
         ("named tool and test", {"tool": "edit_photos", "test": "crates/rpe-agent/src/tools_tests.rs::edits"}, True),
+        ("numbered tool", {"tool": "use_v2", "test": "crates/rpe-agent/src/tools_tests.rs::edits"}, True),
         ("explicit exclusion", {"reason": "Transient pointer feedback."}, True),
         ("empty exclusion", {"reason": "  "}, False),
         ("mixed forms", {"tool": "edit_photos", "reason": "Reason."}, False),

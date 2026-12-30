@@ -13,8 +13,8 @@ ACTIONS = Path("crates/rpe-gui/src/keymap_mcp_tests.rs")
 
 def available_tools(root: Path) -> set[str]:
     """Tool names that are both advertised and dispatched by the MCP server."""
-    advertised = set(re.findall(r'\btool\(\s*"([a-z_]+)"', (root / LISTING).read_text(encoding="utf-8")))
-    dispatched = set(re.findall(r'^\s*"([a-z_]+)"\s*=>', (root / DISPATCH).read_text(encoding="utf-8"), re.M))
+    advertised = set(re.findall(r'\btool\(\s*"([a-z][a-z0-9_]*)"', (root / LISTING).read_text(encoding="utf-8")))
+    dispatched = set(re.findall(r'^\s*"([a-z][a-z0-9_]*)"\s*=>', (root / DISPATCH).read_text(encoding="utf-8"), re.M))
     return advertised & dispatched
 
 
@@ -24,8 +24,7 @@ def valid_test(root: Path, reference: str) -> bool:
     path = Path(filename)
     if not sep or not re.fullmatch(r"\w+", name) or path.is_absolute() or ".." in path.parts:
         return False
-    if not (filename.startswith("crates/rpe-agent/") or
-            filename.startswith("crates/rpe-gui/src/agent_")):
+    if not filename.startswith(("crates/rpe-agent/", "crates/rpe-gui/src/agent_")):
         return False
     if path.suffix != ".rs" or not (root / path).is_file():
         return False
@@ -65,6 +64,8 @@ def validate(root: Path, changed: list[str]) -> list[str]:
             fragment = release_notes.load_json(root / path)
         except ValueError:
             continue  # The release-note gate reports malformed JSON.
+        if not isinstance(fragment, dict):
+            continue  # The release-note gate reports invalid fragments.
         if fragment.get("section") != "Added" and "mcp" not in fragment:
             continue
         error = declaration_error(root, fragment.get("mcp"), tools)

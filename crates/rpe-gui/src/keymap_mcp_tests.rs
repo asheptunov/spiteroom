@@ -32,7 +32,7 @@ fn action_coverage(action: Action) -> Coverage {
         Action::NavigatePrevious | Action::NavigateNext => Covered("show_in_app"),
         Action::Rate(_) | Action::Flag(_) | Action::Label(_) => Covered("mark_photos"),
         Action::CropCommit | Action::CropCancel | Action::CropFlipRatio | Action::EnterCropMode => {
-            Unavailable("Existing gap: MCP cannot enter, adjust or commit a crop.")
+            Unavailable("Crop and straighten are tracked in #900.")
         }
         Action::ToggleMaskMode | Action::FinishMask => {
             Unavailable("Mask edits are covered by edit_photos; these controls manage a manual editing session.")
@@ -45,7 +45,7 @@ fn action_coverage(action: Action) -> Coverage {
         Action::OpenImport => Unavailable("Existing gap: import requires opening a local file chooser."),
         Action::CheckForUpdates => Unavailable("Local application maintenance and update consent."),
         Action::SendFeedback => Unavailable("Opens a feedback form for the user."),
-        Action::DeletePhotos => Unavailable("Existing gap: deletion requires a user confirmation dialog."),
+        Action::DeletePhotos => Unavailable("Deleting originals is outside agent permissions."),
         Action::FocusTagField => Unavailable("Keyboard focus only; tags can be set through mark_photos."),
         Action::PanDrag => Unavailable("Transient modifier for direct pointer manipulation."),
     }
@@ -56,7 +56,7 @@ fn gesture_coverage(gesture: MouseGesture) -> Coverage {
         MouseGesture::FineAdjust => Covered("edit_photos"),
         MouseGesture::ScrollPhotos => Covered("show_in_app"),
         MouseGesture::RulerStraighten | MouseGesture::ConstrainAspect => {
-            Unavailable("Existing gap: MCP cannot adjust a crop.")
+            Unavailable("Crop and straighten are tracked in #900.")
         }
         MouseGesture::SharpenMaskPreview | MouseGesture::ClippingPreview => {
             Unavailable("Transient overlay while dragging a slider.")
