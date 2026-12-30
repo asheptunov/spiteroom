@@ -13,6 +13,12 @@ impl RpeApp {
         self.sync_working();
         crate::agent_watch::poll(self, &ctx);
         let gallery = v2::enabled(&ctx);
+        if gallery && crate::agent_requests::versions::show(self, ui) {
+            return;
+        }
+        if !gallery {
+            self.preview_state.agent_pair = None;
+        }
         if !gallery {
             self.review.grid = Default::default();
         }

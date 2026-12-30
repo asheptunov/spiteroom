@@ -227,6 +227,34 @@ pub(crate) fn edited(
     )
 }
 
+/// An explicitly named version with the comparison's framing.
+pub(crate) fn version(
+    ui: &Ui,
+    app: &RpeApp,
+    asset: &Asset,
+    id: rpe_catalog::DevelopVersionId,
+    recipe: &DevelopSettings,
+) -> Option<Option<TextureHandle>> {
+    let catalog = app.session.catalog.path();
+    let key = Id::new((
+        catalog,
+        &asset.path,
+        asset.frame_index,
+        id,
+        app.assets.revision(asset.id).0,
+    ));
+    request(
+        ui,
+        key,
+        catalog,
+        &asset.path,
+        recipe,
+        asset.frame_index as usize,
+        Size::Compare as usize,
+        true,
+    )
+}
+
 /// `None` while it renders, `Some(None)` when it cannot be rendered.
 #[allow(clippy::too_many_arguments)]
 fn request(

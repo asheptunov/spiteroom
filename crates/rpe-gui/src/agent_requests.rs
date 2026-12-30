@@ -7,13 +7,15 @@ use rpe_catalog::app_link::{Request, Showing};
 pub(crate) mod commands;
 #[path = "agent_grid.rs"]
 mod grid;
+#[path = "agent_comparison.rs"]
+pub(crate) mod versions;
 
 pub(crate) fn carry_out(app: &mut RpeApp, ctx: &egui::Context, request: Request) -> Showing {
     // Anything else may move the grid, which shows only in the next frame.
     let looking = request == Request::State;
     let problem = act(app, ctx, request).err();
     ctx.request_repaint();
-    let develop = app.session.module() == Module::Develop;
+    let develop = app.session.module() == Module::Develop && app.preview_state.agent_pair.is_none();
     let screen = describe(app, ctx);
     let grid = screen.view == "grid" && screen.dialog.is_none() && screen.new_ui;
     Showing {
@@ -32,6 +34,14 @@ pub(crate) fn carry_out(app: &mut RpeApp, ctx: &egui::Context, request: Request)
 
 fn describe(app: &RpeApp, ctx: &egui::Context) -> rpe_catalog::app_link::Screen {
     let new_ui = v2::enabled(ctx);
+    if new_ui && app.preview_state.agent_pair.is_some() {
+        return rpe_catalog::app_link::Screen {
+            new_ui,
+            view: "compare".into(),
+            comparing_versions: versions::state(app, ctx),
+            ..Default::default()
+        };
+    }
     let photo = app.session.module() == Module::Develop;
     let view = if photo {
         "photo"
@@ -80,6 +90,7 @@ fn describe(app: &RpeApp, ctx: &egui::Context) -> rpe_catalog::app_link::Screen 
             .into()
         }),
         comparison: comparison.filter(|_| photo).map(String::from),
+        comparing_versions: versions::state(app, ctx),
         comparing_photos: app.review.pair.filter(|_| view == "compare"),
         reviewing: photo && app.review.reviewing(),
     }
@@ -88,6 +99,18 @@ fn describe(app: &RpeApp, ctx: &egui::Context) -> rpe_catalog::app_link::Screen 
 fn act(app: &mut RpeApp, ctx: &egui::Context, request: Request) -> Result<(), String> {
     match request {
         Request::State => {}
+        Request::CompareVersions {
+            id,
+            versions: ids,
+            mode,
+        } => return versions::open(app, ctx, id, ids, mode),
+        Request::CloseVersionComparison => return versions::close(app),
+        Request::Command(ref name) if name == "back" && app.preview_state.agent_pair.is_some() => {
+            return versions::close(app)
+        }
+        _ if app.preview_state.agent_pair.is_some() => {
+            return Err("Close the version comparison first".into())
+        }
         Request::Export {
             ids,
             folder,

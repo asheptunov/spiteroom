@@ -56,6 +56,7 @@ pub struct PreviewState {
     preview: LivePreview,
     /// Separate render lane for comparison views that need the unedited source.
     before_preview: LivePreview,
+    pub(crate) agent_pair: Option<Box<crate::agent_requests::versions::View>>,
     /// View-only before/after comparison shell state.
     ///
     /// This stays a separate field rather than folding into [`crate::CanvasMode`]

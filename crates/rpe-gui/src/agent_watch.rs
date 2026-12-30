@@ -121,6 +121,7 @@ fn blocked(app: &mut RpeApp, ctx: &egui::Context) -> bool {
 
 fn reload(app: &mut RpeApp) {
     app.reload_assets();
+    crate::agent_requests::versions::refresh(app);
     if let Some(id) = app.develop.working_id {
         if let Ok(version) = app.session.catalog.active_develop_version(id) {
             if app.develop.working_version != Some(version.id) {
