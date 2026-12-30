@@ -9,6 +9,8 @@ use rpe_core::{develop::offers_v2_switch, ProcessVersion};
 pub(crate) mod invite;
 #[path = "ui_v2_switch.rs"]
 mod switch;
+#[path = "ui_v2_upgrade.rs"]
+mod upgrade;
 
 pub(crate) struct Prompt {
     /// The photo version this was opened from, which switches too.
@@ -19,6 +21,13 @@ pub(crate) struct Prompt {
     first_save: bool,
     opening: bool,
     error: Option<String>,
+    job: Option<upgrade::Job>,
+}
+
+impl Prompt {
+    pub(crate) fn upgrading(&self) -> bool {
+        self.job.is_some()
+    }
 }
 
 pub(crate) fn target(app: &RpeApp) -> Option<DevelopVersionId> {
@@ -37,7 +46,7 @@ pub(crate) fn target(app: &RpeApp) -> Option<DevelopVersionId> {
     }
 }
 
-const HELP: &str = "See what V2 changes before you switch.";
+const HELP: &str = "See what V2 changes before you upgrade.";
 const HELP_NOW: &str = "Use V2 for this photo. An edited photo gets a new version.";
 
 pub(crate) fn recover_detail(app: &mut RpeApp, ui: &mut Ui) -> bool {
@@ -161,14 +170,14 @@ pub(crate) fn controls(app: &mut RpeApp, ui: &mut Ui) {
             let version = target(app);
             let agreed = switch::agreed(app);
             let (label, help) = if agreed {
-                ("Use V2", HELP_NOW)
+                (UPGRADE_NOW, HELP_NOW)
             } else {
-                ("Use V2…", HELP)
+                (UPGRADE, HELP)
             };
             let button = ui
                 .add_enabled(version.is_some(), egui::Button::new(label))
                 .on_hover_text(help)
-                .on_disabled_hover_text("Save your current edits before switching to V2.");
+                .on_disabled_hover_text("Save your current edits before you upgrade.");
             // Only a rendered control can appear as focus in Windows' accessibility tree.
             let restore = button.id.with("process return");
             if ui.data_mut(|d| d.remove_temp::<u64>(restore))
@@ -181,13 +190,32 @@ pub(crate) fn controls(app: &mut RpeApp, ui: &mut Ui) {
             }
             if agreed {
                 if let Err(error) = switch::photo(app) {
-                    app.status = format!("Couldn’t switch this photo to V2. {error}");
+                    app.status = format!("Couldn’t upgrade this photo to V2. {error}");
                 }
             } else {
                 open(app, version, button.id);
             }
         });
     });
+}
+
+fn modal(ctx: &Context, body: impl FnOnce(&mut Ui)) -> egui::ModalResponse<()> {
+    let frame = egui::Frame::window(&ctx.global_style())
+        .inner_margin(18)
+        .corner_radius(v2::rounding(ctx, 22))
+        .fill(v2::glass_color(ctx, 247));
+    let modal = egui::Modal::new(Id::new("process upgrade"))
+        .frame(frame)
+        .show(ctx, |ui| {
+            ui.set_width((ctx.content_rect().width() - 64.).clamp(180., 410.));
+            body(ui);
+        });
+    if let Some(pointer) = ctx.pointer_hover_pos().filter(|_| v2::enabled(ctx)) {
+        let mut shapes = Vec::new();
+        crate::v2_glass::rim(&mut shapes, modal.response.rect, pointer, 0.5);
+        ctx.layer_painter(modal.response.layer_id).extend(shapes);
+    }
+    modal
 }
 
 /// Ask before using V2. With a `version`, that photo can switch on its own.
@@ -200,13 +228,19 @@ pub(crate) fn open(app: &mut RpeApp, version: Option<DevelopVersionId>, opener: 
         first_save: needs_process_upgrade(&app.session.catalog).unwrap_or(true),
         opening: true,
         error: None,
+        job: None,
     });
 }
 
-/// Answer the question with no, or stop using V2 for new photos.
-pub(crate) fn keep_v1(app: &mut RpeApp) {
+/// Answer the question with no. The catalog isn't asked about again.
+fn not_now(app: &mut RpeApp) {
+    keep_v1(app, "To upgrade to V2 later, open the catalog settings.");
+}
+
+/// Use V1 for new photos.
+fn keep_v1(app: &mut RpeApp, done: &str) {
     app.status = match v2_choice::turn_off(&app.session.catalog) {
-        Ok(()) => "New photos will use V1. To change this, open the catalog settings.".into(),
+        Ok(()) => done.into(),
         Err(error) => format!("Couldn’t save your choice. {error}"),
     };
 }
@@ -220,14 +254,16 @@ pub(crate) fn setting(app: &mut RpeApp, ui: &mut Ui) {
         if on {
             open(app, None, toggle.id);
         } else {
-            keep_v1(app);
+            keep_v1(app, "New photos will use V1.");
         }
     }
 }
 
-const SCOPE: &str = "Use V2 for new photos and photos without edits in this catalog. Switch edited photos one at a time in Develop.";
+const SCOPE: &str = "Use V2 for new photos and photos without edits in this catalog. Upgrade edited photos one at a time in Develop.";
 const CLOSE_OLDER: &str = "Close older versions of Spiteroom first.";
-const CATALOG: &str = "Use V2 for this catalog";
+const UPGRADE: &str = "Upgrade to V2…";
+const UPGRADE_NOW: &str = "Upgrade to V2";
+const CATALOG: &str = "Upgrade catalog";
 const PHOTO: &str = "Only this photo";
 
 fn explanation(ui: &mut Ui, prompt: &Prompt) {
@@ -254,67 +290,82 @@ pub(crate) fn dialog(app: &mut RpeApp, ctx: &Context) {
     let Some(mut prompt) = app.develop.process_prompt.take() else {
         return;
     };
+    if let Some(job) = &mut prompt.job {
+        match job.poll() {
+            None => job.show(ctx),
+            Some(Ok(done)) => {
+                switch::finish(app, done);
+                ctx.request_repaint();
+                return;
+            }
+            Some(Err(error)) => {
+                prompt.error = Some(error);
+                prompt.job = None;
+                ctx.request_repaint();
+            }
+        }
+        app.develop.process_prompt = Some(prompt);
+        return;
+    }
     if prompt.version.is_some() && target(app) != prompt.version {
         return;
     }
     let mut confirm = false;
     let mut only_photo = false;
     let mut cancel = false;
-    let frame = egui::Frame::window(&ctx.global_style())
-        .inner_margin(18)
-        .corner_radius(v2::rounding(ctx, 22))
-        .fill(v2::glass_color(ctx, 247));
-    let modal = egui::Modal::new(Id::new("process upgrade"))
-        .frame(frame)
-        .show(ctx, |ui| {
-            ui.set_width((ctx.content_rect().width() - 64.).clamp(180., 410.));
-            ui.horizontal(|ui| {
-                ui.heading("Use V2 image processing?");
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    cancel = v2::icon(ui, "Close", "close").clicked();
-                });
-            });
-            ui.add_space(8.);
-            egui::ScrollArea::vertical()
-                .max_height((ctx.content_rect().height() - 165.).max(65.))
-                .auto_shrink([false, true])
-                .show(ui, |ui| explanation(ui, &prompt));
-            ui.add_space(12.);
-            ui.horizontal_wrapped(|ui| {
-                let neutral = ui.button("Cancel");
-                if prompt.opening {
-                    neutral.request_focus();
-                    prompt.opening = false;
-                }
-                cancel |= neutral.clicked();
-                if prompt.version.is_some() {
-                    only_photo = ui.button(PHOTO).clicked();
-                }
-                confirm = ui.button(CATALOG).clicked();
+    let response = modal(ctx, |ui| {
+        ui.horizontal(|ui| {
+            ui.heading("Upgrade to V2 image processing?");
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                cancel = v2::icon(ui, "Close", "close").clicked();
             });
         });
-    if let Some(pointer) = ctx.pointer_hover_pos().filter(|_| v2::enabled(ctx)) {
-        let mut shapes = Vec::new();
-        crate::v2_glass::rim(&mut shapes, modal.response.rect, pointer, 0.5);
-        ctx.layer_painter(modal.response.layer_id).extend(shapes);
-    }
-    if cancel || modal.should_close() {
+        ui.add_space(8.);
+        egui::ScrollArea::vertical()
+            .max_height((ctx.content_rect().height() - 165.).max(65.))
+            .auto_shrink([false, true])
+            .show(ui, |ui| explanation(ui, &prompt));
+        ui.add_space(12.);
+        ui.horizontal_wrapped(|ui| {
+            let neutral = ui.button("Cancel");
+            if prompt.opening {
+                neutral.request_focus();
+                prompt.opening = false;
+            }
+            cancel |= neutral.clicked();
+            if prompt.version.is_some() {
+                only_photo = ui.button(PHOTO).clicked();
+            }
+            confirm = ui.button(CATALOG).clicked();
+        });
+    });
+    if cancel || response.should_close() {
         let next = ctx.cumulative_frame_nr() + 1;
         ctx.data_mut(|d| d.insert_temp(prompt.opener.with("process return"), next));
         ctx.request_repaint();
         return;
     }
     if confirm || only_photo {
-        let result = if only_photo {
-            invite::hide_for_session(ctx);
-            switch::photo(app)
-        } else {
-            switch::catalog(app, prompt.version.is_some())
-        };
         ctx.request_repaint();
-        match result {
-            Ok(()) => return,
-            Err(error) => prompt.error = Some(error.to_string()),
+        prompt.error = None;
+        let task = match app.develop.working_id.filter(|_| only_photo) {
+            Some(photo) => {
+                invite::hide_for_session(ctx);
+                upgrade::Task {
+                    catalog: false,
+                    photo: Some(photo),
+                }
+            }
+            None => upgrade::Task {
+                catalog: true,
+                photo: app.develop.working_id.filter(|_| prompt.version.is_some()),
+            },
+        };
+        app.commit_edit();
+        match upgrade::start(&app.session.catalog, task) {
+            Ok(upgrade::Started::Done(done)) => return switch::finish(app, *done),
+            Ok(upgrade::Started::Running(job)) => prompt.job = Some(job),
+            Err(error) => prompt.error = Some(error),
         }
     }
     app.develop.process_prompt = Some(prompt);

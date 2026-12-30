@@ -1,0 +1,40 @@
+name: CodeQL
+
+on:
+  schedule:
+    - cron: '17 8 * * 0' # Sunday at 08:17 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  security-events: write
+
+jobs:
+  analyze:
+    name: Analyze (${{ matrix.language }})
+    runs-on: ${{ matrix.language == 'swift' && 'macos-15' || 'ubuntu-latest' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        language: [actions, python, rust, swift]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: github/codeql-action/init@v4
+        with:
+          languages: ${{ matrix.language }}
+          build-mode: ${{ matrix.language == 'swift' && 'manual' || 'none' }}
+
+      # The bridge and standalone utilities have no Xcode project for autobuild.
+      - name: Compile Swift sources
+        if: matrix.language == 'swift'
+        run: |
+          swiftc -parse-as-library -emit-library -static crates/rpe-ai/src/coreml_bridge.swift -o "$RUNNER_TEMP/libbridge.a"
+          for source in .claude/skills/run-rpe/*.swift; do
+            swiftc "$source" -o "$RUNNER_TEMP/$(basename "$source" .swift)"
+          done
+
+      - uses: github/codeql-action/analyze@v4
+        with:
+          category: "/language:${{ matrix.language }}"

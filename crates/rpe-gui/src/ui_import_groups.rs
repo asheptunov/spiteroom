@@ -294,6 +294,22 @@ pub(super) struct Layout {
     pub order: Vec<usize>,
 }
 impl Layout {
+    pub fn row_of(&self, photo: usize) -> Option<usize> {
+        let holds = |r: &Row| matches!(r, Row::Photos(ids) if ids.contains(&photo));
+        self.rows.iter().position(holds)
+    }
+    /// The first photo in a row that starts at `y` or below, and where it is.
+    pub fn first_from(&self, y: f32) -> Option<(usize, f32)> {
+        let at = self.offsets.partition_point(|&o| o < y);
+        self.rows
+            .iter()
+            .zip(&self.offsets)
+            .skip(at)
+            .find_map(|(row, &y)| match row {
+                Row::Photos(ids) => Some((*ids.first()?, y)),
+                Row::Header(_) => None,
+            })
+    }
     /// Lift the previous heading away as the next reaches the top margin.
     pub fn pinned(&self, scroll: f32) -> Option<(usize, f32)> {
         let end = self

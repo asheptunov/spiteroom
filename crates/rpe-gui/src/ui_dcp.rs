@@ -252,7 +252,7 @@ pub(crate) fn controls(app: &mut RpeApp, ui: &mut Ui, picker: impl FnOnce() -> O
                     if v2 {
                         local_menu(app, ui, key, &mut choice);
                     } else {
-                        crate::v2::note(ui, "Use V2 to import DCP profiles.");
+                        crate::v2::note(ui, "Upgrade to V2 to import DCP profiles.");
                     }
                 });
             if combo.inner.is_none() {

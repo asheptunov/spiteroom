@@ -41,9 +41,13 @@ pub(crate) fn upgrade(
         // catalogs (no path) skip this — nothing to back up to, and
         // tests use them throughout.
         if let Some(path) = path {
-            let info = backup::perform_backup_with(db, path, BackupReason::PreMigration, |copy| {
-                observe(Boundary::BackupDestination(copy))
-            })?;
+            let info = backup::perform_backup_with(
+                db,
+                path,
+                BackupReason::PreMigration,
+                |copy| observe(Boundary::BackupDestination(copy)),
+                None,
+            )?;
             report.premigration_backup = Some(info);
             observe(Boundary::BackedUp)?;
         }

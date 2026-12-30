@@ -1,6 +1,6 @@
 # Spatial Dehaze comparison (#495)
 
-**Use V2** turns on Adaptive Dehaze, and new V2 edits have no switch for it.
+**Upgrade to V2** turns on Adaptive Dehaze, and new V2 edits have no switch for it.
 Photos edited in 0.6.0 keep their choice and the switch above Dehaze.
 It changes how the global and masked Dehaze sliders work.
 Existing edits keep their saved behavior. To try the current response on a

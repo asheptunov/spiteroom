@@ -1,9 +1,15 @@
 //! How a connected agent, its buttons and the setup code look.
 use super::*;
 
-pub(super) fn row(ui: &mut Ui, label: &str, value: impl FnOnce(&mut Ui)) {
+/// The agent and its state on the left, and what you can do on the right.
+pub(super) fn row(ui: &mut Ui, agent: Agent, state: State, value: impl FnOnce(&mut Ui)) {
     ui.horizontal(|ui| {
-        ui.label(label);
+        ui.label(agent.name());
+        match state {
+            State::On => connected(ui),
+            State::Missing => drop(ui.weak("Not installed")),
+            State::Off => {}
+        }
         let right = egui::Layout::right_to_left(egui::Align::Center);
         ui.with_layout(right, value);
     });
@@ -30,13 +36,13 @@ pub(super) fn disconnect(ui: &mut Ui, agent: Agent, enabled: bool) -> bool {
     button.clicked()
 }
 
-pub(super) fn connected(ui: &mut Ui) {
+fn connected(ui: &mut Ui) {
     let green = crate::update_notice::accent(ui.visuals());
-    ui.colored_label(green, "Connected");
     let (rect, _) = ui.allocate_exact_size(egui::vec2(16., 16.), egui::Sense::hover());
     let points = [(-6., 0.), (-2., 4.), (6., -5.)].map(|(x, y)| rect.center() + egui::vec2(x, y));
     let stroke = egui::epaint::PathStroke::new(2., green);
     ui.painter().add(egui::Shape::line(points.into(), stroke));
+    ui.colored_label(green, "Connected");
 }
 
 /// The settings for any other agent, shown so people see what they copy.

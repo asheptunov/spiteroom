@@ -28,6 +28,8 @@ SemVer with `vX.Y.Z` Git tags.
 - Develop: In New UI, the Photos strip now runs along the bottom instead of the left side, and rating controls have moved to Info.
 - Develop: Dehaze in V2 is less likely to pick up a color cast from small bright lights or reflections.
 - Develop: Lowering Highlights in V2 now darkens small bright subjects more against dark backgrounds.
+- Develop: In New UI, side panels open where their buttons were, your photo moves aside for them, and Library and Import thumbnails make room for panels you pin.
+- Develop: In V2, strong negative Dehaze softens dark silhouettes and fades bright details such as sunlit branches against a dim sky.
 - Library: Choose V2 image processing once per catalog for new photos and photos without edits, while edited photos keep their look until you switch them.
 - Library: Screens are less cluttered: repeated hints are removed or moved to tooltips, and remaining helper text is smaller and more subtle.
 - Performance: In Develop, V2 previews update more often as you drag sliders and show fine detail sooner when you release them.
@@ -40,6 +42,7 @@ SemVer with `vX.Y.Z` Git tags.
 
 - Develop: Color noise reduction on photos switched to V2 in this version no longer bleeds a background’s color into an equally bright subject’s outline.
 - Develop: Switching from a zoomed-in photo to a smaller or cropped photo in Develop now keeps the view zoomed in instead of zooming out.
+- Develop: In the New UI, panels set to Keep open now reappear when you open another photo from the Library, and after a restart.
 - Updates: In the New UI, update notices, checks, and downloads now match the interface layout and show a progress bar.
 
 ## 0.6.1 - 2026-12-27
