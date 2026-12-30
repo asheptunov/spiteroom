@@ -113,6 +113,23 @@ pub(super) fn app_command(agent: &mut Agent, args: Command) -> Result<Value> {
     }
 }
 
+pub(super) fn configure_grid(agent: &mut Agent, options: app_link::GridOptions) -> Result<Value> {
+    let request = if options == app_link::GridOptions::default() {
+        Request::State
+    } else {
+        Request::ConfigureGrid(options)
+    };
+    let showing = agent.ask_app(&request)?;
+    if let Some(problem) = showing.problem {
+        return Err(anyhow!(problem));
+    }
+    let grid = showing
+        .screen
+        .and_then(|s| s.grid)
+        .context("Open the New UI grid first")?;
+    Ok(json!(grid))
+}
+
 pub(super) fn show_in_app(agent: &mut Agent, args: Show) -> Result<Value> {
     let showing = agent.ask_app(&args.request(&agent.catalog)?)?;
     let name = |id: &i64| -> Result<Value> {

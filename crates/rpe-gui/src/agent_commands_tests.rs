@@ -126,3 +126,102 @@ fn look_reports_the_workspace_and_hides_the_grid_behind_dialogs() {
         Some("crop")
     );
 }
+
+#[test]
+fn grid_filters_and_sort_follow_the_view_without_selecting_matches() {
+    use rpe_catalog::app_link::{GridFilter, GridOptions};
+    let (mut app, ids) = app_with_photos(8);
+    for &id in &ids[1..4] {
+        let cull = &mut app.asset_mut(id).unwrap().cull;
+        cull.rating = 4;
+        cull.flag = rpe_catalog::Flag::Pick;
+        cull.label = rpe_catalog::ColorLabel::Red;
+        cull.tags = vec!["Sunset".into()];
+    }
+    let mut h = launch(app, true);
+    let options = GridOptions {
+        filter: Some(GridFilter {
+            stars: Some(3),
+            flag: Some("pick".into()),
+            label: Some("red".into()),
+            tag: Some("sunset".into()),
+            ..Default::default()
+        }),
+        sort_by: Some("filename".into()),
+        order: Some("desc".into()),
+        ..Default::default()
+    };
+    let update = Request::ConfigureGrid(options.clone());
+    assert!(ask(&mut h, update.clone()).problem.is_some());
+    ask(&mut h, Request::Grid);
+    ask(&mut h, Request::Select(vec![ids[2]]));
+    let result = ask(&mut h, update);
+    assert_eq!(result.problem, None);
+    let grid = result.screen.unwrap().grid.unwrap();
+    assert_eq!(grid.matching, 3);
+    assert_eq!(
+        grid.options.filter.unwrap().comparison.as_deref(),
+        Some("at_least")
+    );
+    let look = ask(&mut h, Request::State);
+    assert_eq!(look.selected, vec![ids[2]]);
+    assert_eq!(look.on_screen, vec![ids[3], ids[2], ids[1]]);
+    let invalid = GridOptions {
+        filter: Some(GridFilter::default()),
+        order: Some("invalid".into()),
+        ..Default::default()
+    };
+    assert!(ask(&mut h, Request::ConfigureGrid(invalid))
+        .problem
+        .is_some());
+    assert_eq!(ask(&mut h, Request::State).on_screen, look.on_screen);
+    let empty = GridOptions {
+        filter: Some(GridFilter {
+            stars: Some(5),
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    ask(&mut h, Request::ConfigureGrid(empty));
+    let state = ask(&mut h, Request::State);
+    assert!(state.on_screen.is_empty() && state.selected.is_empty());
+    assert_eq!(state.screen.unwrap().grid.unwrap().matching, 0);
+    let clear = GridOptions {
+        filter: Some(GridFilter::default()),
+        ..Default::default()
+    };
+    ask(&mut h, Request::ConfigureGrid(clear));
+    assert_eq!(
+        ask(&mut h, Request::State).on_screen,
+        ids.into_iter().rev().collect::<Vec<_>>()
+    );
+}
+
+#[test]
+fn filtered_grid_scrolls_in_sort_order_and_rejects_classic() {
+    use rpe_catalog::app_link::{GridFilter, GridOptions};
+    let update = Request::ConfigureGrid(GridOptions {
+        filter: Some(GridFilter {
+            stars: Some(0),
+            ..Default::default()
+        }),
+        sort_by: Some("filename".into()),
+        order: Some("desc".into()),
+        ..Default::default()
+    });
+    for new_ui in [false, true] {
+        let mut h = launch(app_with_photos(140).0, new_ui);
+        ask(&mut h, Request::Grid);
+        let reply = ask(&mut h, update.clone());
+        assert_eq!(reply.problem.is_none(), new_ui);
+        if new_ui {
+            let order = h.state().selection_order();
+            ask(&mut h, Request::Scroll(1_000_000));
+            for _ in 0..4 {
+                settle(&mut h);
+            }
+            let look = ask(&mut h, Request::State);
+            assert!(!look.on_screen.is_empty() && order.ends_with(&look.on_screen));
+        }
+    }
+}
