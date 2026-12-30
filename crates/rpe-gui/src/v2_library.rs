@@ -35,7 +35,16 @@ mod tags;
 pub(crate) use strips::{finish_tool, photo_action, photo_actions};
 #[path = "v2_library_sweep.rs"]
 mod sweep;
-pub(crate) use sweep::deselect;
+/// Escape closes the pair first, leaving its gallery selection intact.
+pub(crate) fn escape(app: &mut RpeApp) -> bool {
+    if app.session.module() != Module::Library {
+        return false;
+    }
+    if app.review.pair.take().is_none() {
+        sweep::deselect(app);
+    }
+    true
+}
 #[path = "v2_library_filmstrip.rs"]
 mod filmstrip;
 #[path = "v2_library_tiles.rs"]
