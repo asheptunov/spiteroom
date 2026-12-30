@@ -144,7 +144,7 @@ fn open(screen: &str, preview: bool) -> App {
                 click(&mut h, "Adjust");
                 click(&mut h, "Color adjustments");
             }
-            h.get_by_label("Use V2…").click();
+            h.get_by_label("Upgrade to V2…").click();
         }
         "message" => app.status = "Could not save the file".into(),
         "crash notice" => app.support_flow.panic_recovery = crash(),

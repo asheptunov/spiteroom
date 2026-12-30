@@ -123,10 +123,15 @@ impl RpeApp {
     /// this asset don't read stale data if the user switches away before
     /// anything else would have refreshed it).
     pub(crate) fn finish_version_change(&mut self, asset_id: AssetId, version: DevelopVersion) {
+        self.open_version(asset_id, version);
+        self.reload_assets();
+    }
+
+    /// [`Self::finish_version_change`] when the photo list is up to date.
+    pub(crate) fn open_version(&mut self, asset_id: AssetId, version: DevelopVersion) {
         self.develop.clear_version_selection();
         self.load_version_state(asset_id, version);
         self.develop.reset_edit_history();
-        self.reload_assets();
     }
 
     /// Switch the active Develop version for the active asset (Versions mode

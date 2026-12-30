@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use chrono::NaiveDateTime;
-use rusqlite::backup::Backup;
+use rusqlite::backup::{Backup, StepResult};
 use rusqlite::Connection;
 
 use crate::error::Result;
@@ -122,7 +122,40 @@ pub(crate) fn perform_backup(
     catalog_path: &Path,
     reason: BackupReason,
 ) -> Result<BackupInfo> {
-    perform_backup_with(conn, catalog_path, reason, |_| Ok(()))
+    perform_backup_with(conn, catalog_path, reason, |_| Ok(()), None)
+}
+
+/// Called with the pages copied so far and the pages in all.
+pub(crate) type Report<'a> = &'a mut dyn FnMut(usize, usize);
+
+/// 4 MB at a time, so that a large catalog reports often enough.
+const REPORT_EVERY: i32 = 1024;
+
+fn copy_all(backup: &Backup<'_, '_>, report: Option<Report<'_>>) -> Result<()> {
+    let wait = Duration::from_millis(50);
+    // Copy everything in one step. Pausing between small steps held up the
+    // launch of a large catalog for a minute (#576), and gains nothing: in
+    // WAL mode, which catalogs use wherever the file system supports it,
+    // the copy does not block writers, and a write between two steps would
+    // restart it. The pause only applies while another connection holds a
+    // lock.
+    let Some(report) = report else {
+        return Ok(backup.run_to_completion(i32::MAX, wait, None)?);
+    };
+    // Reporting needs steps. They follow each other without a pause, and the
+    // caller reads in a transaction, so a write elsewhere restarts nothing.
+    loop {
+        match backup.step(REPORT_EVERY)? {
+            StepResult::Done => return Ok(()),
+            StepResult::Busy | StepResult::Locked => std::thread::sleep(wait),
+            _ => {
+                let at = backup.progress();
+                let pages = |n: i32| usize::try_from(n).unwrap_or(0);
+                let total = pages(at.pagecount);
+                report(total.saturating_sub(pages(at.remaining)), total);
+            }
+        }
+    }
 }
 
 /// [`perform_backup`] with a look at the destination before the copy.
@@ -131,6 +164,7 @@ pub(crate) fn perform_backup_with(
     catalog_path: &Path,
     reason: BackupReason,
     prepare: impl FnOnce(&Connection) -> Result<()>,
+    report: Option<Report<'_>>,
 ) -> Result<BackupInfo> {
     let dir = backups_dir(catalog_path);
     std::fs::create_dir_all(&dir)?;
@@ -150,14 +184,7 @@ pub(crate) fn perform_backup_with(
         let mut dst_conn = Connection::open(&partial)?;
         prepare(&dst_conn)?;
         let backup = Backup::new(conn, &mut dst_conn)?;
-        // Copy everything in one step. Pausing between small steps held up the
-        // launch of a large catalog for a minute (#576), and gains nothing: in
-        // WAL mode, which catalogs use wherever the file system supports it,
-        // the copy does not block writers, and a write between two steps would
-        // restart it. The pause only applies while another connection holds a
-        // lock.
-        backup.run_to_completion(i32::MAX, Duration::from_millis(50), None)?;
-        Ok(())
+        copy_all(&backup, report)
     })()
     .and_then(|()| Ok(std::fs::rename(&partial, &dest)?));
     if let Err(error) = copied {
