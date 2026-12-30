@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "id": "891",
+  "section": "Changed",
+  "area": "Develop",
+  "surface": "app",
+  "platforms": [
+    "all"
+  ],
+  "summary": "In V2, strong negative Dehaze softens dark silhouettes and fades bright details such as sunlit branches against a dim sky."
+}

@@ -29,6 +29,7 @@ SemVer with `vX.Y.Z` Git tags.
 - Develop: Dehaze in V2 is less likely to pick up a color cast from small bright lights or reflections.
 - Develop: Lowering Highlights in V2 now darkens small bright subjects more against dark backgrounds.
 - Develop: In New UI, side panels open where their buttons were, your photo moves aside for them, and Library and Import thumbnails make room for panels you pin.
+- Develop: In V2, strong negative Dehaze softens dark silhouettes and fades bright details such as sunlit branches against a dim sky.
 - Library: Choose V2 image processing once per catalog for new photos and photos without edits, while edited photos keep their look until you switch them.
 - Library: Screens are less cluttered: repeated hints are removed or moved to tooltips, and remaining helper text is smaller and more subtle.
 - Performance: In Develop, V2 previews update more often as you drag sliders and show fine detail sooner when you release them.
