@@ -257,3 +257,37 @@ fn collections_with_a_shared_cover_hover_independently() {
     );
     assert!(!hovered(second), "the other card should not highlight");
 }
+
+#[test]
+fn gallery_header_counts_matching_and_selected_photos_within_the_collection() {
+    let (mut app, ids) = app_with_photos(4);
+    app.session.enter_module(Module::Library);
+    app.session.select([]);
+    let collection = db::create(&app.session.catalog, "Weekend", &ids[..3]).unwrap();
+    app.asset_mut(ids[0]).unwrap().cull.flag = Flag::Pick;
+    app.asset_mut(ids[3]).unwrap().cull.flag = Flag::Pick;
+    app.set_library_filter(Some(LibraryFilter::Album {
+        collection: Some(collection),
+        name: "Weekend".into(),
+        ids: ids[..3].iter().copied().collect(),
+    }));
+    let mut h = launch(app, true);
+    h.get_by_label("3 photos");
+
+    h.state_mut().set_cull_filter(CullFilter {
+        flag: Some(Flag::Pick),
+        ..Default::default()
+    });
+    // Even a retained selection from another scope or hidden by the cull
+    // filter should not appear in this view's count.
+    h.state_mut().session.select([ids[0], ids[1], ids[3]]);
+    settle(&mut h);
+    h.get_by_label("1 of 3 photos · 1 selected");
+
+    h.state_mut().set_cull_filter(CullFilter {
+        flag: Some(Flag::Reject),
+        ..Default::default()
+    });
+    settle(&mut h);
+    h.get_by_label("0 of 3 photos");
+}
