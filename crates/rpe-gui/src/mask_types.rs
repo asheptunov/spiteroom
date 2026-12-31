@@ -106,9 +106,11 @@ impl Default for BrushParams {
 /// changes (masks are per-photo). `M` toggles it.
 pub(crate) struct MaskEdit {
     pub(crate) review: crate::ui_masking_list::MaskReview,
-    /// Index into `working.masks`, or `None` until the first mask is created
-    /// (on the first paint stroke or the "+ Add" button).
+    /// Index into `working.masks`, or `None` if no mask is selected.
     pub(crate) active: Option<usize>,
+    /// A fresh session can create its first brush mask on the preview. After
+    /// deleting the final mask, the user must explicitly choose another.
+    pub(crate) allow_lazy_brush: bool,
     /// The live brush, carried across strokes for the session.
     pub(crate) brush: BrushParams,
     /// Whether a paint drag is in progress (so extends append to the current
@@ -140,6 +142,12 @@ pub(crate) struct MaskEdit {
     pub(crate) active_component: usize,
 }
 
+impl MaskEdit {
+    pub(crate) fn accepts_preview_input(&self) -> bool {
+        self.active.is_some() || self.allow_lazy_brush
+    }
+}
+
 /// Anchor state for a mask-body move drag (see [`MaskEdit::body_drag`]):
 /// the pointer's normalized-frame position and the geometry's own anchor
 /// (e.g. a radial's `center`) at the moment the drag was grabbed.
@@ -147,6 +155,14 @@ pub(crate) struct MaskEdit {
 pub(crate) struct BodyDrag {
     pub(crate) anchor_uv: [f32; 2],
     pub(crate) origin: [f32; 2],
+}
+
+/// Geometry and screen pointer angle at the start of a radial rotation.
+#[derive(Clone, Copy)]
+pub(crate) struct RadialRotation {
+    pub(crate) pointer_angle: f32,
+    pub(crate) radius: [f32; 2],
+    pub(crate) angle: f32,
 }
 
 /// A draggable handle on a gradient mask, in the develop preview.

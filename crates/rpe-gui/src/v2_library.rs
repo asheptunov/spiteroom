@@ -91,17 +91,9 @@ pub(crate) fn title(app: &RpeApp, _ctx: &egui::Context) -> (String, String, bool
             name = alias;
         }
     }
-    let filtered = app.browse.cull_filter().is_active();
-    let count = if scope.is_none() && !filtered {
-        app.assets.len()
-    } else {
-        app.browse.visible_count(&app.assets)
-    };
-    let unit = if count == 1 { "photo" } else { "photos" };
-    let suffix = if filtered { "   ·   Filtered" } else { "" };
     (
         name,
-        format!("{count} {unit}{suffix}"),
+        filter::subtitle(app),
         scope.is_some() || app.review.collections,
     )
 }

@@ -116,11 +116,12 @@ impl RpeApp {
         // once the import settles, below, to reconcile counts and ordering.
         self.import_flow.titles.track(pump.sources);
         if !pump.newly_imported.is_empty() {
-            for id in &pump.newly_imported {
-                if let Ok(Some(asset)) = self.session.catalog.get(*id) {
-                    self.assets.insert_sorted(asset);
-                }
-            }
+            let imported = pump
+                .newly_imported
+                .iter()
+                .filter_map(|&id| self.session.catalog.get(id).ok().flatten())
+                .collect();
+            self.assets.extend_sorted(imported);
             self.imports = self.session.catalog.list_imports().unwrap_or_default();
             self.untracked_count = self.session.catalog.count_untracked().unwrap_or(0);
         }

@@ -128,8 +128,8 @@ fn slots(rect: Rect) -> Slots {
 }
 
 fn toggle(view: &mut View, s: &Section) {
-    if !view.closed.remove(&s.key) {
-        view.closed.insert(s.key);
+    if !view.closed.remove(&s.collapse_key) {
+        view.closed.insert(s.collapse_key);
     }
 }
 fn title(ui: &mut Ui, rect: Rect, view: &mut View, s: &Section) {
@@ -243,7 +243,7 @@ Taller ticks show more photos. Long pauses are compressed.",
     if button.clicked() {
         toggle(view, s);
     }
-    let open = !view.closed.contains(&s.key);
+    let open = !view.closed.contains(&s.collapse_key);
     button.widget_info(|| {
         egui::WidgetInfo::selected(egui::WidgetType::CollapsingHeader, true, open, &s.title)
     });

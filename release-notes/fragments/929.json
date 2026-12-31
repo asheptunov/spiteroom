@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "id": "929",
+  "section": "Fixed",
+  "area": "Library",
+  "surface": "app",
+  "platforms": [
+    "all"
+  ],
+  "summary": "See photo counts for the current collection, highlight shared-cover cards separately on hover, and follow moves to the Trash or Recycle Bin without misleading missing-file badges."
+}

@@ -179,6 +179,7 @@ fn deleting_from_disk_leaves_the_window_free() {
     app.delete_from_disk(&ctx, &[id]);
     app.pump_deletion();
     assert!(app.overlays.deletion.is_busy() && app.asset(id).is_some());
+    assert!(app.overlays.deletion.is_pending(id));
     assert!(app.status.contains("Deleting 1 photo"));
     assert!(crate::catalog_flow::prepare_switch(&mut app).is_err());
     app.delete_from_disk(&ctx, &[id]);
@@ -190,6 +191,7 @@ fn deleting_from_disk_leaves_the_window_free() {
         app.pump_deletion();
         std::thread::yield_now();
     }
+    assert!(!app.overlays.deletion.is_pending(id));
     assert!(app.asset(id).is_none());
     assert!(app.overlays.delete_prompt.is_none(), "its photo is gone");
     assert_eq!(*seen.lock().unwrap(), [path]);

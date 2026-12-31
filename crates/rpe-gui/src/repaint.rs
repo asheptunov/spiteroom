@@ -115,7 +115,7 @@ mod tests {
         let (mut app, _) = app_with_photos(1);
         let ctx = egui::Context::default();
         settle(&mut app, &ctx);
-        let results = app.overlays.deletion.hand_driven();
+        let results = app.overlays.deletion.hand_driven(&[]);
         let pumped = |app: &mut RpeApp| delay(&frame(&ctx, |ui| pump(app, ui.ctx(), false)));
         assert_eq!(pumped(&mut app), Duration::ZERO, "a running deletion");
         // The worker dies without a result or a request for a frame.

@@ -217,11 +217,11 @@ fn alt_scrolling_changes_photos_on_either_axis() {
             assert_eq!(d.center(), centre, "{ui} {delta:?}");
         }
         // Points add up to one photo, on whichever axis moved furthest.
-        d.swipe(vec2(0., -70.), ALT);
+        d.swipe(vec2(0., -15.), ALT);
         assert_eq!(d.photo(), 1, "{ui}");
-        d.swipe(vec2(-60., 5.), ALT);
+        d.swipe(vec2(-15., 5.), ALT);
         assert_eq!(d.photo(), 2, "{ui}");
-        d.swipe(vec2(130., 0.), ALT);
+        d.swipe(vec2(30., 0.), ALT);
         assert_eq!(d.photo(), 1, "{ui}");
         // A Windows precision touchpad reports fractions of a line.
         for _ in 0..3 {
@@ -319,7 +319,7 @@ fn momentum_after_the_key_is_released_neither_moves_nor_skips() {
         let mut d = Develop::open(ui);
         d.zoom_in();
         let ui = name(ui);
-        d.send(MouseWheelUnit::Point, vec2(0., -130.), ALT);
+        d.send(MouseWheelUnit::Point, vec2(0., -30.), ALT);
         assert_eq!(d.photo(), 2, "{ui}");
         let centre = d.center();
         for _ in 0..6 {
@@ -338,7 +338,7 @@ fn momentum_marked_by_the_system_skips_nothing_even_with_the_key_held() {
     use TouchPhase::{End, Move, Start};
     let mut d = Develop::open(false);
     d.phase(vec2(0., 0.), Start);
-    d.phase(vec2(0., 130.), Move);
+    d.phase(vec2(0., 30.), Move);
     assert_eq!(d.photo(), 0);
     // The lift and the start of momentum arrive together.
     d.queue(&[End, Start]);
@@ -349,7 +349,7 @@ fn momentum_marked_by_the_system_skips_nothing_even_with_the_key_held() {
     assert_eq!(d.photo(), 0);
     // The next swipe is the user again.
     d.phase(vec2(0., 0.), Start);
-    d.phase(vec2(0., -130.), Move);
+    d.phase(vec2(0., -30.), Move);
     assert_eq!(d.photo(), 1);
 }
 

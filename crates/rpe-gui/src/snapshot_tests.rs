@@ -113,6 +113,44 @@ fn insert_sorted_keeps_order_and_index_at_front_middle_and_end() {
 }
 
 #[test]
+fn batch_insert_matches_sequential_inserts_and_preserves_revisions() {
+    let same_time = Some("2020-01-02T00:00:00");
+    let old = vec![
+        asset(1, same_time, "same.cr3"),
+        asset(2, Some("2020-01-03T00:00:00"), "later.cr3"),
+        asset(3, None, "undated.cr3"),
+    ];
+    let new = vec![
+        asset(4, None, "last.cr3"),
+        asset(5, same_time, "same.cr3"),
+        asset(6, Some("2020-01-01T00:00:00"), "early.cr3"),
+        asset(7, same_time, "same.cr3"),
+        asset(8, Some("2020-01-02T00:01:00"), "between.cr3"),
+    ];
+
+    let mut batch = AssetSnapshot::default();
+    let mut sequential = AssetSnapshot::default();
+    for snapshot in [&mut batch, &mut sequential] {
+        snapshot.replace_all(old.clone());
+        snapshot.get_mut(2).unwrap().cull.rating = 4;
+    }
+    let revision = batch.revision(2);
+    batch.extend_sorted(new.clone());
+    for asset in new {
+        sequential.insert_sorted(asset);
+    }
+
+    assert_eq!(ids(&batch), ids(&sequential));
+    assert_eq!(batch.revision(2), revision);
+    assert_eq!(batch.get(2).unwrap().cull.rating, 4);
+    for (i, asset) in sequential.iter().enumerate() {
+        assert_eq!(batch[i].id, asset.id);
+        assert_eq!(batch.get(asset.id).unwrap().id, asset.id);
+        assert_eq!(batch.revision(asset.id), sequential.revision(asset.id));
+    }
+}
+
+#[test]
 fn ties_on_captured_at_break_by_filename() {
     let mut s = AssetSnapshot::default();
     s.replace_all(vec![asset(1, Some("2020-01-01T00:00:00"), "b.cr3")]);
@@ -169,7 +207,7 @@ fn get_agrees_with_a_linear_scan_over_a_shuffled_snapshot() {
     assert!(
         s.iter()
             .zip(s.iter().skip(1))
-            .all(|(a, b)| !asset_order_less(b, a)),
+            .all(|(a, b)| asset_order_key(a) <= asset_order_key(b)),
         "snapshot must stay in all_assets() order"
     );
 }

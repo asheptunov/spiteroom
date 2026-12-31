@@ -108,3 +108,28 @@ fn opening_the_photo_also_settles_whether_its_file_is_there() {
     h.state_mut().session.enter_module(crate::Module::Library);
     until(&mut h, true, "after opening it");
 }
+
+#[test]
+fn an_in_flight_disk_deletion_does_not_mark_its_tile_missing() {
+    for preview in UIS {
+        let dir = tempfile::tempdir().unwrap();
+        let (app, id) = library(dir.path());
+        let path = dir.path().join("photo.arw");
+        let mut h = launch(app, preview);
+        let results = h.state_mut().overlays.deletion.hand_driven(&[id]);
+        let ctx = h.ctx.clone();
+
+        // The file can disappear before the worker reports its outcome.
+        std::fs::rename(&path, dir.path().join("in the bin")).unwrap();
+        observe(h.state_mut(), &ctx, &path, false);
+        h.run_steps(4);
+        let labels = spoken(&h);
+        assert!(!labels.is_empty(), "the tile is still present");
+        assert!(labels.iter().all(|l| !l.contains("file not found")));
+
+        // If the worker ends without removing the catalog entry, ordinary
+        // missing-file reporting must resume.
+        drop(results);
+        until(&mut h, true, name(preview));
+    }
+}

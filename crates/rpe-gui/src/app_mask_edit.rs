@@ -35,21 +35,27 @@ impl RpeApp {
         self.develop.working_mut().masks.remove(idx);
         self.stage_working(DevelopAction::Mask);
         self.develop.resync_masks(&mut self.canvas);
+        if let Some(edit) = self.mask_edit_mut() {
+            if edit.active.is_none() {
+                edit.allow_lazy_brush = false;
+            }
+        }
     }
 
     /// Begin a brush stroke at `screen`, creating the active mask first if the
     /// session doesn't have one. The whole press→drag→release is one undo step
     /// because `record_history` only commits once the pointer is up.
     pub(crate) fn brush_begin(&mut self, img_rect: egui::Rect, screen: egui::Pos2) {
-        let Some(params) = self.mask_edit().map(|e| e.brush) else {
+        let Some(edit) = self.mask_edit() else {
             return;
         };
+        let params = edit.brush;
         // Resolve (or lazily create) the mask to paint into. A freshly
         // created mask is anchored to the current crop (#270) — as is every
         // authoring site — so painting into it is the identity mapping below.
-        let mi = match self.mask_edit().and_then(|e| e.active) {
+        let mi = match edit.active {
             Some(i) if i < self.develop.working().masks.len() => i,
-            _ => {
+            _ if edit.allow_lazy_brush => {
                 let anchor = self.develop.working().crop.unwrap_or_default();
                 let mut mask = Mask::from_geometry(empty_brush_geometry());
                 mask.components[0].anchor = Some(anchor);
@@ -61,6 +67,7 @@ impl RpeApp {
                 }
                 i
             }
+            _ => return,
         };
         let ci = self
             .mask_edit()

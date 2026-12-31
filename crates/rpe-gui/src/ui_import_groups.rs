@@ -14,7 +14,6 @@ pub(super) use timeline::header;
 #[path = "ui_import_manual.rs"]
 mod manual;
 pub(super) use manual::confirm;
-
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Mode {
     None,
@@ -90,7 +89,6 @@ impl View {
         out
     }
 }
-
 #[derive(Default)]
 pub(crate) struct Titles {
     by_path: HashMap<PathBuf, usize>,
@@ -108,7 +106,6 @@ impl Titles {
         rpe_catalog::shoots::name_imported(c, &self.requests)
     }
 }
-
 pub(super) fn controls(ui: &mut Ui, ov: &mut ImportOverlay) {
     let mut mode = ov.gallery.current(ov);
     ui.horizontal_wrapped(|ui| {
@@ -166,6 +163,7 @@ mod dates;
 pub(crate) struct Section {
     pub ids: Vec<usize>,
     key: egui::Id,
+    collapse_key: egui::Id,
     title: String,
     existing: Option<String>,
     detail: String,
@@ -176,8 +174,10 @@ pub(crate) struct Section {
 }
 impl Section {
     fn plain(title: String, ids: Vec<usize>) -> Self {
+        let key = egui::Id::new((&title, ids.first()));
         Self {
-            key: egui::Id::new((&title, ids.first())),
+            key,
+            collapse_key: key,
             ids,
             title,
             existing: None,
@@ -206,6 +206,9 @@ impl Section {
         };
         Self {
             key: egui::Id::new(("shoot", &ids)),
+            // Probes arrive in source order. Anchor collapse to the first
+            // probed member, even when an earlier capture arrives later.
+            collapse_key: egui::Id::new(("shoot collapse", ids.iter().min())),
             ids,
             title,
             existing: s.existing,
@@ -361,11 +364,11 @@ pub(super) fn layout(ui: &Ui, ov: &mut ImportOverlay, cols: usize, stride: f32) 
     let mut y = 0.;
     for (n, section) in sections.iter().enumerate() {
         if mode != Mode::None {
-            view.visible.push(section.key);
+            view.visible.push(section.collapse_key);
             offsets.push(y);
             rows.push(Row::Header(n));
             y += 50.;
-            if view.closed.contains(&section.key) {
+            if view.closed.contains(&section.collapse_key) {
                 continue;
             }
         }
@@ -379,7 +382,7 @@ pub(super) fn layout(ui: &Ui, ov: &mut ImportOverlay, cols: usize, stride: f32) 
     if view
         .editing
         .as_ref()
-        .is_some_and(|(key, _)| !view.visible.contains(key))
+        .is_some_and(|(key, _)| mode == Mode::None || !sections.iter().any(|s| s.key == *key))
     {
         view.cancel_edit();
     }
@@ -392,7 +395,6 @@ pub(super) fn layout(ui: &Ui, ov: &mut ImportOverlay, cols: usize, stride: f32) 
         order,
     }
 }
-
 #[cfg(test)]
 #[path = "ui_import_group_tests.rs"]
 mod tests;

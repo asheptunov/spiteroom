@@ -123,3 +123,23 @@ fn wording_decides_what_is_a_problem() {
         assert!(!is_problem(text), "{text}");
     }
 }
+
+#[test]
+fn disk_deletion_stays_visible_until_the_worker_finishes() {
+    let (app, ids) = app_with_photos(3);
+    let mut h = launch(app, true);
+    let worker = h.state_mut().overlays.deletion.hand_driven(&ids);
+    let progress = if cfg!(windows) {
+        "Moving photos to the Recycle Bin"
+    } else {
+        "Moving photos to Trash"
+    };
+    settle(&mut h);
+    assert!(shown(&h, progress));
+    wait(&mut h, 60.);
+    assert!(shown(&h, progress));
+    worker.send(Default::default()).unwrap();
+    h.state_mut().pump_deletion();
+    settle(&mut h);
+    assert!(!shown(&h, progress));
+}

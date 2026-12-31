@@ -24,7 +24,10 @@ impl RpeApp {
         area: egui::Rect,
         native_mask: Option<crate::develop_preview::native::CoveragePatch>,
     ) {
-        if self.mask_edit().is_none() {
+        if !self
+            .mask_edit()
+            .is_some_and(MaskEdit::accepts_preview_input)
+        {
             return;
         }
         let id = ui.id().with("mask_paint");
@@ -146,17 +149,16 @@ impl RpeApp {
         img_rect: egui::Rect,
         area: egui::Rect,
     ) {
-        if crate::v2::enabled(ui.ctx()) {
-            if !resp.is_pointer_button_down_on() || !ui.input(|i| i.pointer.primary_down()) {
-                if let Some(edit) = self.mask_edit_mut() {
-                    edit.handle_drag = None;
-                    edit.body_drag = None;
-                    edit.review.rotation = None;
-                }
+        if !resp.is_pointer_button_down_on() || !ui.input(|i| i.pointer.primary_down()) {
+            if let Some(edit) = self.mask_edit_mut() {
+                edit.handle_drag = None;
+                edit.body_drag = None;
+                edit.review.rotation = None;
+                edit.review.radial_rotation = None;
             }
-            if gestures::gesture(self, ui, resp, img_rect) {
-                return;
-            }
+        }
+        if gestures::gesture(self, ui, resp, img_rect) {
+            return;
         }
         let Some((mi, ci)) = self.active_mask_component() else {
             return;
@@ -298,16 +300,6 @@ impl RpeApp {
                     let dy = uv[1] - center[1];
                     radius[1] = (-dx * sin + dy * cos).abs().max(0.01);
                 }
-                (MaskGeometry::Radial { center, angle, .. }, MaskHandle::RadialRotate) => {
-                    // The rotate handle starts straight up ([0,-1]) at angle 0;
-                    // point it at the cursor. atan2(dx, -dy) gives the CCW tilt
-                    // that aligns R(angle)·[0,-1] with (dx, dy).
-                    let dx = uv[0] - center[0];
-                    let dy = uv[1] - center[1];
-                    if dx.abs() > 1e-6 || dy.abs() > 1e-6 {
-                        *angle = dx.atan2(-dy).to_degrees();
-                    }
-                }
                 (MaskGeometry::Rect { min, .. }, MaskHandle::RectMin) => {
                     *min = [c(uv[0]), c(uv[1])];
                 }
@@ -347,3 +339,7 @@ impl RpeApp {
         self.stage_working(DevelopAction::Mask);
     }
 }
+
+#[cfg(test)]
+#[path = "ui_mask_interact_tests.rs"]
+mod tests;

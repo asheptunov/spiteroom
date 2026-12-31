@@ -225,3 +225,69 @@ fn keys_leave_the_cards_alone_while_a_dialog_or_field_has_them() {
     assert_eq!(at(&h), Some(0));
     assert!(h.state().browse.library_filter().is_none());
 }
+
+#[test]
+fn collections_with_a_shared_cover_hover_independently() {
+    let (mut app, ids) = app_with_photos(1);
+    app.session.enter_module(Module::Library);
+    app.session.select([]);
+    app.session.set_cursor(None);
+    db::create(&app.session.catalog, "Set 0", &ids).unwrap();
+    db::create(&app.session.catalog, "Set 1", &ids).unwrap();
+    albums::refresh(&mut app);
+    app.review.collections = true;
+    let mut h = launch_at(app, true, 0.04);
+    let first = card(&h, 0);
+    let second = card(&h, 1);
+    assert_eq!(first.y, second.y, "cards should share a row");
+
+    h.hover_at(first);
+    settle(&mut h);
+    let hovered = |center| {
+        h.output().shapes.iter().any(|clipped| {
+            matches!(&clipped.shape, egui::Shape::Rect(rect)
+                if rect.rect.center().distance(center) < 1.
+                    && (1..=14).contains(&rect.fill.a())
+                    && rect.corner_radius == 9.into())
+        })
+    };
+    assert!(
+        hovered(first),
+        "the card under the pointer should highlight"
+    );
+    assert!(!hovered(second), "the other card should not highlight");
+}
+
+#[test]
+fn gallery_header_counts_matching_and_selected_photos_within_the_collection() {
+    let (mut app, ids) = app_with_photos(4);
+    app.session.enter_module(Module::Library);
+    app.session.select([]);
+    let collection = db::create(&app.session.catalog, "Weekend", &ids[..3]).unwrap();
+    app.asset_mut(ids[0]).unwrap().cull.flag = Flag::Pick;
+    app.asset_mut(ids[3]).unwrap().cull.flag = Flag::Pick;
+    app.set_library_filter(Some(LibraryFilter::Album {
+        collection: Some(collection),
+        name: "Weekend".into(),
+        ids: ids[..3].iter().copied().collect(),
+    }));
+    let mut h = launch(app, true);
+    h.get_by_label("3 photos");
+
+    h.state_mut().set_cull_filter(CullFilter {
+        flag: Some(Flag::Pick),
+        ..Default::default()
+    });
+    // Even a retained selection from another scope or hidden by the cull
+    // filter should not appear in this view's count.
+    h.state_mut().session.select([ids[0], ids[1], ids[3]]);
+    settle(&mut h);
+    h.get_by_label("1 of 3 photos · 1 selected");
+
+    h.state_mut().set_cull_filter(CullFilter {
+        flag: Some(Flag::Reject),
+        ..Default::default()
+    });
+    settle(&mut h);
+    h.get_by_label("0 of 3 photos");
+}

@@ -1,4 +1,21 @@
 use super::*;
+
+pub(super) fn subtitle(app: &RpeApp) -> String {
+    use std::fmt::Write;
+    let counts =
+        crate::library_browse::photo_counts(&app.browse, &app.assets, app.session.selection());
+    let unit = if counts.total == 1 { "photo" } else { "photos" };
+    let mut text = if app.browse.cull_filter().is_active() {
+        format!("{} of {} {unit}", counts.matching, counts.total)
+    } else {
+        format!("{} {unit}", counts.total)
+    };
+    if counts.selected > 0 {
+        let _ = write!(text, " · {} selected", counts.selected);
+    }
+    text
+}
+
 fn toggle<T: PartialEq>(ui: &mut egui::Ui, value: &mut Option<T>, option: T, text: &str) {
     let on = value.as_ref() == Some(&option);
     if ui.selectable_label(on, text).clicked() {
