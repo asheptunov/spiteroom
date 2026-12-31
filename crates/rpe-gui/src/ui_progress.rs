@@ -37,6 +37,7 @@ pub(crate) fn show(app: &mut RpeApp, ctx: &Context) {
     let export = app.export_flow.exporter.is_busy();
     let mask = app.subject.status();
     let copy = app.overlays.copy.progress();
+    let deleting = app.overlays.deletion.is_busy();
     let rename = app.overlays.rename.progress(ctx.input(|i| i.time));
     let status = if denoise_preview::requested(app.develop.working()) {
         denoise::status(app)
@@ -51,7 +52,7 @@ pub(crate) fn show(app: &mut RpeApp, ctx: &Context) {
     }
     let mini = ctx.data(|d| d.get_temp::<bool>(key).unwrap_or(false));
     let t = ctx.animate_bool_with_time(key, mini, if v2::motion(ctx) { 0.18 } else { 0. });
-    let quiet = !ai && !export && mask.is_none() && copy.is_none() && rename.is_none();
+    let quiet = !ai && !export && mask.is_none() && copy.is_none() && rename.is_none() && !deleting;
     crate::overlays::notices::show(app, ctx);
     if quiet && import.is_none() {
         return;
@@ -195,6 +196,20 @@ pub(crate) fn show(app: &mut RpeApp, ctx: &Context) {
                             {
                                 app.overlays.rename.cancel();
                             }
+                        });
+                    }
+                    if deleting {
+                        ui.push_id("disk deletion", |ui| {
+                            task(
+                                ui,
+                                if cfg!(windows) {
+                                    "Moving photos to the Recycle Bin"
+                                } else {
+                                    "Moving photos to Trash"
+                                },
+                                None,
+                                "",
+                            );
                         });
                     }
                     if export {
