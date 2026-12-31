@@ -53,10 +53,14 @@ SemVer with `vX.Y.Z` Git tags.
 - Develop: Color noise reduction on photos switched to V2 in this version no longer bleeds a background’s color into an equally bright subject’s outline.
 - Develop: Switching from a zoomed-in photo to a smaller or cropped photo in Develop now keeps the view zoomed in instead of zooming out.
 - Develop: In the New UI, panels set to Keep open now reappear when you open another photo from the Library, and after a restart.
+- Develop: Dragging to rotate a radial mask now turns the ellipse on wide photos.
+- Develop: Change photos with smaller scroll movements and delete the final mask without accidentally creating a brush mask.
 - Export: Keep the full Export dialog visible when the app window is resized.
 - Import: Successful import notifications now disappear on their own, while import errors stay visible until dismissed.
+- Import: Keep shoot groups collapsed as photos arrive, accept small pointer movements on checkboxes, and update gallery order faster when importing older photos.
 - Installation: Installed apps now show Spiteroom in the macOS application menu and in Windows Task Manager and file properties instead of an internal program name.
 - Library: In the New UI, Catalog settings start with General instead of the catalog name, and long Settings sidebar labels shorten to fit narrow windows.
+- Library: See photo counts for the current collection, highlight shared-cover cards separately on hover, and follow moves to the Trash or Recycle Bin without misleading missing-file badges.
 - Updates: In the New UI, update notices, checks, and downloads now match the interface layout and show a progress bar.
 
 ## 0.6.1 - 2026-12-27

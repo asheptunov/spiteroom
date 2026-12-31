@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "id": "928",
+  "section": "Fixed",
+  "area": "Import",
+  "surface": "app",
+  "platforms": [
+    "all"
+  ],
+  "summary": "Keep shoot groups collapsed as photos arrive, accept small pointer movements on checkboxes, and update gallery order faster when importing older photos."
+}
