@@ -22,15 +22,11 @@ use rpe_catalog::{Asset, AssetId};
 /// ascending with nulls last, then filename. SQLite's default BINARY collation
 /// on these ASCII columns matches Rust's `str`/`Option<&str>` ordering, so an
 /// in-memory merge stays byte-for-byte consistent with a full reload.
-fn asset_order_less(a: &Asset, b: &Asset) -> bool {
+fn asset_order_key(asset: &Asset) -> (bool, Option<&str>, &str) {
     (
-        a.captured_at.is_none(),
-        a.captured_at.as_deref(),
-        a.filename.as_str(),
-    ) < (
-        b.captured_at.is_none(),
-        b.captured_at.as_deref(),
-        b.filename.as_str(),
+        asset.captured_at.is_none(),
+        asset.captured_at.as_deref(),
+        &asset.filename,
     )
 }
 
@@ -39,7 +35,7 @@ fn asset_order_less(a: &Asset, b: &Asset) -> bool {
 #[derive(Debug, Default)]
 pub struct AssetSnapshot {
     /// The ordering authority. Never reordered except by [`Self::replace_all`]
-    /// and [`Self::insert_sorted`].
+    /// and the sorted insertion methods.
     assets: Vec<Asset>,
     epoch: u64,
     revisions: HashMap<AssetId, u64>,
@@ -66,7 +62,9 @@ impl AssetSnapshot {
     /// rows append near the end (the common case: imports arrive in capture-time
     /// order).
     pub fn insert_sorted(&mut self, asset: Asset) {
-        let pos = self.assets.partition_point(|a| asset_order_less(a, &asset));
+        let pos = self
+            .assets
+            .partition_point(|a| asset_order_key(a) < asset_order_key(&asset));
         for existing in &self.assets[pos..] {
             if let Some(i) = self.index.get_mut(&existing.id) {
                 *i += 1;
@@ -74,6 +72,43 @@ impl AssetSnapshot {
         }
         self.index.insert(asset.id, pos);
         self.assets.insert(pos, asset);
+        self.debug_assert_consistent();
+    }
+
+    /// Insert a frame's committed rows, shifting and reindexing the affected
+    /// suffix once. Existing rows and their edit revisions are kept.
+    pub(crate) fn extend_sorted(&mut self, mut assets: Vec<Asset>) {
+        match assets.len() {
+            0 => return,
+            1 => {
+                self.insert_sorted(assets.pop().unwrap());
+                return;
+            }
+            _ => {}
+        }
+
+        // Repeated insert_sorted places each new tie before the rows already
+        // there. Reverse arrivals before a stable sort to preserve that order.
+        assets.reverse();
+        assets.sort_by(|a, b| asset_order_key(a).cmp(&asset_order_key(b)));
+        let start = self
+            .assets
+            .partition_point(|a| asset_order_key(a) < asset_order_key(&assets[0]));
+        let mut existing = self.assets.split_off(start).into_iter().peekable();
+        self.assets.reserve(existing.len() + assets.len());
+        for asset in assets {
+            while existing
+                .peek()
+                .is_some_and(|a| asset_order_key(a) < asset_order_key(&asset))
+            {
+                self.assets.push(existing.next().unwrap());
+            }
+            self.assets.push(asset);
+        }
+        self.assets.extend(existing);
+        for (offset, asset) in self.assets[start..].iter().enumerate() {
+            self.index.insert(asset.id, start + offset);
+        }
         self.debug_assert_consistent();
     }
 

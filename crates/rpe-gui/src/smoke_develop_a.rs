@@ -334,10 +334,15 @@ fn incremental_import_merge_matches_all_assets_ordering() {
     let canonical: Vec<AssetId> = cat.all_assets().unwrap().iter().map(|a| a.id).collect();
 
     // Simulate the live import fill: rows arrive in INSERTION order (not
-    // sorted), and pump_import merges each with AssetSnapshot::insert_sorted.
+    // sorted), and pump_import merges each frame's committed rows.
     let mut merged = AssetSnapshot::default();
-    for id in &ids {
-        merged.insert_sorted(cat.get(*id).unwrap().unwrap());
+    for batch in ids.chunks(2) {
+        merged.extend_sorted(
+            batch
+                .iter()
+                .map(|&id| cat.get(id).unwrap().unwrap())
+                .collect(),
+        );
     }
     let merged_ids: Vec<AssetId> = merged.iter().map(|a| a.id).collect();
 
