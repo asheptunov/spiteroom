@@ -55,6 +55,7 @@ SemVer with `vX.Y.Z` Git tags.
 - Develop: In the New UI, panels set to Keep open now reappear when you open another photo from the Library, and after a restart.
 - Installation: Installed apps now show Spiteroom in the macOS application menu and in Windows Task Manager and file properties instead of an internal program name.
 - Library: In the New UI, Catalog settings start with General instead of the catalog name, and long Settings sidebar labels shorten to fit narrow windows.
+- Library: See photo counts for the current collection, highlight shared-cover cards separately on hover, and follow moves to the Trash or Recycle Bin without misleading missing-file badges.
 - Updates: In the New UI, update notices, checks, and downloads now match the interface layout and show a progress bar.
 
 ## 0.6.1 - 2026-12-27
