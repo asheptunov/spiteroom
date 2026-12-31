@@ -52,6 +52,40 @@ fn ordinary_messages_leave_by_themselves_and_startup_is_quiet() {
 }
 
 #[test]
+fn successful_import_dismisses_itself_but_failures_stay_visible() {
+    for (bad_file, message) in [(false, "imported 1"), (true, "imported 1, 1 failed")] {
+        let source = tempfile::tempdir().unwrap();
+        std::fs::write(
+            source.path().join("frame.dng"),
+            rpe_core::test_support::dcp_pair().0,
+        )
+        .unwrap();
+        if bad_file {
+            std::fs::write(source.path().join("broken.arw"), b"invalid RAW").unwrap();
+        }
+
+        let catalog = rpe_catalog::Catalog::open_in_memory().unwrap();
+        let mut h = launch(RpeApp::new(catalog), true);
+        crate::app_import::preview_folder(h.state_mut(), source.path().display().to_string());
+        h.state_mut()
+            .import_flow
+            .overlay
+            .as_mut()
+            .unwrap()
+            .extract_frames = false;
+        settle(&mut h);
+        click(&mut h, "Import checked photos");
+        crate::smoke_helpers::pump_import_until_done(h.state_mut());
+        settle(&mut h);
+
+        assert_eq!(h.state().status, message);
+        assert!(shown(&h, message));
+        wait(&mut h, 20.);
+        assert_eq!(shown(&h, message), bad_file);
+    }
+}
+
+#[test]
 fn cards_stack_instead_of_overlapping() {
     let mut h = launch(app_with_photos(3).0, true);
     let (exporter, _results) = crate::export::hand_driven();
