@@ -177,3 +177,25 @@ fn a_panel_kept_open_narrows_the_grid_without_losing_the_place() {
     assert!(fewer < cols);
     assert!(now.abs_diff(first) <= cols, "{first} became {now}");
 }
+
+#[test]
+fn import_checkbox_tolerates_small_mouse_movement_inside_it() {
+    let mut h = import(3, &[]);
+    let checkbox = |label| {
+        h.get_by_role_and_label(egui::accesskit::Role::CheckBox, label)
+            .rect()
+            .center()
+    };
+    let first = checkbox("0.ARW");
+    let second = checkbox("1.ARW");
+    drag(&mut h, &[first, first + vec2(8., 0.)]);
+    assert_eq!(checks(&h), [0]);
+    drag(&mut h, &[first, second]);
+    assert_eq!(checks(&h), [0]);
+    drag(&mut h, &[second + vec2(14., 0.), second + vec2(22., 0.)]);
+    assert_eq!(checks(&h), [0], "release outside the checkbox");
+    drag(&mut h, &[second, second + vec2(14., 0.), second]);
+    assert_eq!(checks(&h), [0], "larger drag returned to the start");
+    drag(&mut h, &[second; 6]);
+    assert_eq!(checks(&h), [0], "long press");
+}
