@@ -74,6 +74,7 @@ fn successful_import_dismisses_itself_but_failures_stay_visible() {
             .unwrap()
             .extract_frames = false;
         settle(&mut h);
+        click(&mut h, "Confirm import");
         click(&mut h, "Import checked photos");
         crate::smoke_helpers::pump_import_until_done(h.state_mut());
         settle(&mut h);
