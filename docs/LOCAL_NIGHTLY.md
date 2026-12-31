@@ -9,10 +9,12 @@ nightly with a build that cannot read your catalog.
 Use a trusted full clone with origin pointing to asheptunov/spiteroom, Xcode
 command line tools, Rust per rust-toolchain.toml, Python 3.9+, and gh signed
 in with Actions read access. Start in the clone root. Run setup once with
-these paths unused. If the worktree, target cache or runner exists, stop
-and check its origin and local changes. Reuse an existing clean detached
-nightly worktree and trusted runner by skipping setup. For unrelated paths,
-choose fresh names consistently throughout these commands.
+these paths unused. If any of the worktree, target cache or runner already
+exist, skip setup only for your own previous installation. Verify the
+worktree with `git -C .claude/worktrees/nightly-main status -sb` (detached
+HEAD with no changes), check its .cargo/config.toml against the block below
+and compare the copied script with the trusted original using cmp. Leave an
+unfamiliar setup untouched and choose fresh paths for all three.
 
 ```sh
 git fetch origin main
@@ -33,8 +35,8 @@ python3 "$runner" stage
 ```
 
 Stage builds the latest main only after its exact push CI succeeds. Check
-the installed SHA against the last install log and verified main against
-GitHub's main branch. The two pairs printed under catalog are the base and
+the installed SHA against the previous successful runner output if saved.
+Compare verified main with `gh api repos/asheptunov/spiteroom/commits/main --jq .sha`. The two pairs printed under catalog are the base and
 maximum from each commit's rpe-catalog store.rs, installed then candidate. The signed
 bundle includes the MCP binary and pinned models. The runner checks the
 embedded SHA and runs the GUI keybinding probe in a temporary profile.

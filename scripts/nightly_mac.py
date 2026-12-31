@@ -179,4 +179,7 @@ if __name__ == "__main__":
     STATE.mkdir(mode=0o700, parents=True, exist_ok=True)
     with (STATE / "lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        nightly(args.mode, tuple(args.backed_up_accept_formats or ()))
+        try:
+            nightly(args.mode, tuple(args.backed_up_accept_formats or ()))
+        except RuntimeError as error:
+            sys.exit(str(error))
