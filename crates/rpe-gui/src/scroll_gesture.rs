@@ -249,7 +249,9 @@ pub(crate) fn apply(
                 steps += wheel_step_from_lines(lines * sign);
                 strip.reset_wheel_points();
             }
-            Turn::Lines(lines) => *strip.wheel_points_mut() -= lines * sign * 120.0,
+            Turn::Lines(lines) => {
+                *strip.wheel_points_mut() -= lines * sign * crate::app_helpers::POINTS_PER_PHOTO
+            }
             Turn::Points(points) => *strip.wheel_points_mut() -= points * sign,
         }
         steps += consume_point_wheel_steps(strip.wheel_points_mut());

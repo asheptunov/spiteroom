@@ -97,9 +97,10 @@ pub(crate) fn wheel_step_from_lines(delta_y: f32) -> isize {
     }
 }
 
-pub(crate) fn consume_point_wheel_steps(points: &mut f32) -> isize {
-    const POINTS_PER_PHOTO: f32 = 120.0;
+// Fine-grained point events include small wheel movements on macOS.
+pub(crate) const POINTS_PER_PHOTO: f32 = 30.0;
 
+pub(crate) fn consume_point_wheel_steps(points: &mut f32) -> isize {
     let mut steps = 0isize;
     while *points >= POINTS_PER_PHOTO {
         steps += 1;
