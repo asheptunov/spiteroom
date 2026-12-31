@@ -1,0 +1,9 @@
+{
+  "schema_version": 1,
+  "id": "925",
+  "section": "Fixed",
+  "area": "Export",
+  "surface": "app",
+  "platforms": ["all"],
+  "summary": "Keep the full Export dialog visible when the app window is resized."
+}
