@@ -131,6 +131,7 @@ impl RpeApp {
         self.canvas = CanvasMode::Mask(Box::new(MaskEdit {
             review: Default::default(),
             active: self.develop.working().masks.len().checked_sub(1),
+            allow_lazy_brush: true,
             brush: BrushParams::default(),
             painting: false,
             show_overlay: true,
