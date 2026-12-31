@@ -9,10 +9,18 @@ struct Highlights {
     picks: Picks<usize, usize>,
     focus: Focus<usize>,
     drag: Option<Drag>,
+    check_press: Option<CheckPress>,
     /// Columns, the first photo in the topmost whole row, and how far the row
     /// stands below the scroll position.
     top: (usize, usize, f32),
 }
+#[derive(Clone)]
+struct CheckPress {
+    photo: usize,
+    origin: egui::Pos2,
+    time: f64,
+}
+
 #[derive(Clone)]
 struct Drag {
     how: Pick,
@@ -93,17 +101,31 @@ pub(super) fn grid(
     let mut h = ctx
         .data_mut(|d| d.remove_temp::<Highlights>(key()))
         .unwrap_or_default();
-    let (press, down, release, touch, mods) = ui.input(|i| {
+    let (press, down, release, touch, mods, pointer, time) = ui.input(|i| {
         (
             i.pointer.primary_pressed(),
             i.pointer.primary_down(),
             i.pointer.primary_released(),
             i.any_touches(),
             i.modifiers,
+            i.pointer.interact_pos(),
+            i.time,
         )
     });
     if !down && !release || press {
         h.drag = None;
+        h.check_press = None;
+    }
+    // Keep a small mouse movement within a checkbox from cancelling its click.
+    // Once a drag exceeds the tolerance, returning to the checkbox won't toggle it.
+    const CHECK_CLICK_TRAVEL: f32 = 10.;
+    if touch
+        || h.check_press.as_ref().is_some_and(|check| {
+            time - check.time > ctx.options(|o| o.input_options.max_click_duration)
+                || pointer.is_none_or(|p| p.distance(check.origin) > CHECK_CLICK_TRAVEL)
+        })
+    {
+        h.check_press = None;
     }
     let bounds = ui.max_rect();
     let gap = 10.;
@@ -225,7 +247,18 @@ pub(super) fn grid(
                             }
                             let over = ui.rect_contains_pointer(tile.rect);
                             hit |= over;
-                            if check.clicked() && !dup {
+                            if !dup && press && !touch && check.is_pointer_button_down_on() {
+                                h.check_press = pointer.map(|origin| CheckPress {
+                                    photo: i,
+                                    origin,
+                                    time,
+                                });
+                            }
+                            let check_released = release
+                                && h.check_press.as_ref().is_some_and(|p| p.photo == i)
+                                && ui.rect_contains_pointer(check.interact_rect);
+                            if !dup && (check.clicked() || check_released) {
+                                h.check_press = None;
                                 h.toggle(ov, i);
                                 ctx.request_repaint();
                             } else if !dup
