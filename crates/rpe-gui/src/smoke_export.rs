@@ -412,15 +412,15 @@ fn preview_wheel_navigation_uses_one_step_per_line_wheel_event() {
 
 #[test]
 fn point_wheel_steps_accumulate_until_a_photo_boundary() {
-    let mut points = 60.0;
+    let mut points = 15.0;
     assert_eq!(consume_point_wheel_steps(&mut points), 0);
-    assert_eq!(points, 60.0);
+    assert_eq!(points, 15.0);
 
-    points += 60.0;
+    points += 15.0;
     assert_eq!(consume_point_wheel_steps(&mut points), 1);
     assert_eq!(points, 0.0);
 
-    points = -240.0;
+    points = -60.0;
     assert_eq!(consume_point_wheel_steps(&mut points), -2);
     assert_eq!(points, 0.0);
 }
