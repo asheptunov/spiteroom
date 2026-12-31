@@ -247,7 +247,7 @@ pub(super) fn menu(ui: &mut Ui, view: &mut View, s: &Section) {
             .clicked()
         {
             view.edits.split = Some(s.key);
-            view.closed.remove(&s.key);
+            view.closed.remove(&s.collapse_key);
             ui.close();
         }
     });
