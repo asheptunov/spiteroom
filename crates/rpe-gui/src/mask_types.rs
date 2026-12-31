@@ -149,6 +149,14 @@ pub(crate) struct BodyDrag {
     pub(crate) origin: [f32; 2],
 }
 
+/// Geometry and screen pointer angle at the start of a radial rotation.
+#[derive(Clone, Copy)]
+pub(crate) struct RadialRotation {
+    pub(crate) pointer_angle: f32,
+    pub(crate) radius: [f32; 2],
+    pub(crate) angle: f32,
+}
+
 /// A draggable handle on a gradient mask, in the develop preview.
 #[derive(Clone, Copy, PartialEq)]
 pub(crate) enum MaskHandle {
