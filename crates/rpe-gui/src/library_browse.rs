@@ -76,6 +76,12 @@ impl Default for LibraryBrowse {
     }
 }
 
+pub(crate) struct PhotoCounts {
+    pub matching: usize,
+    pub total: usize,
+    pub selected: usize,
+}
+
 impl LibraryBrowse {
     // --- reads ---
 
@@ -168,10 +174,7 @@ impl LibraryBrowse {
     /// Private: outside code asks for the resulting *set*, not per-asset
     /// verdicts, so the derived views below stay the single source of truth.
     fn filter_matches(&self, asset: &Asset) -> bool {
-        self.library_filter
-            .as_ref()
-            .is_none_or(|f| f.matches(asset))
-            && self.cull_filter.matches(asset)
+        scope_matches(self.library_filter(), asset) && self.cull_filter.matches(asset)
     }
 
     /// The filtered, sorted asset list backing the grid, filmstrip, and
@@ -223,6 +226,47 @@ impl LibraryBrowse {
         }
         let visible = self.visible_assets_ordered(assets);
         dedup_section_order(&self.group_sections(&visible))
+    }
+}
+
+fn scope_matches(filter: Option<&LibraryFilter>, asset: &Asset) -> bool {
+    filter.is_none_or(|filter| filter.matches(asset))
+}
+
+/// Photo counts for the current scope, with cull filters applied to the
+/// matching and selected counts.
+pub(crate) fn photo_counts(
+    browse: &LibraryBrowse,
+    assets: &AssetSnapshot,
+    selection: &[AssetId],
+) -> PhotoCounts {
+    let scope = browse.library_filter();
+    let (matching, total) = if scope.is_none() {
+        let total = assets.len();
+        let matching = if browse.cull_filter().is_active() {
+            browse.visible_count(assets)
+        } else {
+            total
+        };
+        (matching, total)
+    } else {
+        let mut matching = 0;
+        let mut total = 0;
+        for asset in assets.iter().filter(|a| scope_matches(scope, a)) {
+            matching += usize::from(browse.cull_filter().matches(asset));
+            total += 1;
+        }
+        (matching, total)
+    };
+    let selected = selection
+        .iter()
+        .filter_map(|&id| assets.get(id))
+        .filter(|a| browse.filter_matches(a))
+        .count();
+    PhotoCounts {
+        matching,
+        total,
+        selected,
     }
 }
 
