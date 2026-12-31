@@ -25,6 +25,11 @@ pub(crate) enum Tile {
 
 /// Whether the photo's file is known to be gone.
 pub(crate) fn gone(ui: &Ui, app: &mut RpeApp, id: AssetId, on_screen: bool) -> bool {
+    // The worker may have already moved this file while its tile is still
+    // present. Let the deletion outcome explain the move.
+    if app.overlays.deletion.is_pending(id) {
+        return false;
+    }
     let asset = app.assets.get(id);
     asset.is_some_and(|a| app.thumbs.presence.gone(ui.ctx(), a, on_screen))
 }

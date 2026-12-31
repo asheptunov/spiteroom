@@ -2,6 +2,7 @@
 //! the system for it, the offer to clean up extracted bursts, and how the
 //! outcome is worded. The rules live in [`rpe_catalog::originals`].
 
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::sync::Arc;
@@ -56,6 +57,7 @@ impl Default for TrashSink {
 #[derive(Default)]
 pub struct DiskDeletion {
     running: Option<Receiver<DeletionReport>>,
+    pending: HashSet<AssetId>,
 }
 
 impl DiskDeletion {
@@ -71,6 +73,7 @@ impl DiskDeletion {
         let worker = worker.transpose().map_err(|e| e.to_string())?;
         let (tx, rx) = mpsc::channel();
         self.running = Some(rx);
+        self.pending = ids.iter().copied().collect();
         let Some(own) = worker else {
             // An in-memory catalog cannot be opened twice.
             let _ = tx.send(rpe_catalog::delete_from_disk(
@@ -93,17 +96,23 @@ impl DiskDeletion {
         self.running.is_some()
     }
 
+    pub(crate) fn is_pending(&self, id: AssetId) -> bool {
+        self.pending.contains(&id)
+    }
+
     /// A deletion whose worker the test plays.
     #[cfg(test)]
-    pub(crate) fn hand_driven(&mut self) -> mpsc::Sender<DeletionReport> {
+    pub(crate) fn hand_driven(&mut self, ids: &[AssetId]) -> mpsc::Sender<DeletionReport> {
         let (tx, rx) = mpsc::channel();
         self.running = Some(rx);
+        self.pending = ids.iter().copied().collect();
         tx
     }
 
     /// The outcome, once. `Err` if the worker died part-way.
     pub fn poll(&mut self) -> Option<Result<DeletionReport, String>> {
         let outcome = finished(&mut self.running)?;
+        self.pending.clear();
         Some(outcome.ok_or_else(|| "Could not finish deleting photos from disk".into()))
     }
 }
