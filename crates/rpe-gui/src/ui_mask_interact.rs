@@ -24,7 +24,10 @@ impl RpeApp {
         area: egui::Rect,
         native_mask: Option<crate::develop_preview::native::CoveragePatch>,
     ) {
-        if self.mask_edit().is_none() {
+        if !self
+            .mask_edit()
+            .is_some_and(MaskEdit::accepts_preview_input)
+        {
             return;
         }
         let id = ui.id().with("mask_paint");
@@ -336,3 +339,7 @@ impl RpeApp {
         self.stage_working(DevelopAction::Mask);
     }
 }
+
+#[cfg(test)]
+#[path = "ui_mask_interact_tests.rs"]
+mod tests;

@@ -106,9 +106,11 @@ impl Default for BrushParams {
 /// changes (masks are per-photo). `M` toggles it.
 pub(crate) struct MaskEdit {
     pub(crate) review: crate::ui_masking_list::MaskReview,
-    /// Index into `working.masks`, or `None` until the first mask is created
-    /// (on the first paint stroke or the "+ Add" button).
+    /// Index into `working.masks`, or `None` if no mask is selected.
     pub(crate) active: Option<usize>,
+    /// A fresh session can create its first brush mask on the preview. After
+    /// deleting the final mask, the user must explicitly choose another.
+    pub(crate) allow_lazy_brush: bool,
     /// The live brush, carried across strokes for the session.
     pub(crate) brush: BrushParams,
     /// Whether a paint drag is in progress (so extends append to the current
@@ -138,6 +140,12 @@ pub(crate) struct MaskEdit {
     /// combine several components, Lightroom-style). Clamped to the mask's
     /// component count on use.
     pub(crate) active_component: usize,
+}
+
+impl MaskEdit {
+    pub(crate) fn accepts_preview_input(&self) -> bool {
+        self.active.is_some() || self.allow_lazy_brush
+    }
 }
 
 /// Anchor state for a mask-body move drag (see [`MaskEdit::body_drag`]):
