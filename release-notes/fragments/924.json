@@ -1,0 +1,9 @@
+{
+  "schema_version": 1,
+  "id": "924",
+  "section": "Fixed",
+  "area": "Import",
+  "surface": "app",
+  "platforms": ["all"],
+  "summary": "Successful import notifications now disappear on their own, while import errors stay visible until dismissed."
+}

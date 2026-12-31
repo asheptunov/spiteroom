@@ -10,6 +10,16 @@ use super::*;
 /// old blocking import showed, prefixed when the user stopped it early).
 pub(crate) fn import_status(report: &rpe_catalog::ImportReport, cancelled: bool) -> String {
     let stopped = if cancelled { "import stopped — " } else { "" };
+    let duplicates = if report.skipped_duplicates > 0 {
+        format!(", {} duplicate(s)", report.skipped_duplicates)
+    } else {
+        String::new()
+    };
+    let failed = if report.failed.is_empty() {
+        String::new()
+    } else {
+        format!(", {} failed", report.failed.len())
+    };
     let rolls = if report.rolls_detected > 0 {
         format!(
             ", {} roll(s) to {} frame(s)",
@@ -56,10 +66,8 @@ pub(crate) fn import_status(report: &rpe_catalog::ImportReport, cancelled: bool)
         }
     };
     format!(
-        "{stopped}imported {}, skipped {} dup(s), {} failed{rolls}{copied}{extracted}{whole}{restored}{not_started}{left}",
-        report.imported_count(),
-        report.skipped_duplicates,
-        report.failed.len()
+        "{stopped}imported {}{duplicates}{failed}{rolls}{copied}{extracted}{whole}{restored}{not_started}{left}",
+        report.imported_count()
     )
 }
 
