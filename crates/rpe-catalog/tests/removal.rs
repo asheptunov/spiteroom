@@ -240,6 +240,37 @@ fn a_refused_deletion_keeps_the_photo_and_its_edits() {
 }
 
 #[test]
+fn a_trash_that_leaves_a_file_in_place_keeps_its_catalog_rows() {
+    let l = library(2);
+    l.cat.add_tag(l.ids[1], "keeper").unwrap();
+    let next = write(l._dir.path().join("next.arw"), b"another photo");
+    let next_id = l.cat.insert_asset(&asset_at(next.clone(), 0)).unwrap();
+    let mut ids = l.ids.clone();
+    ids.push(next_id);
+
+    let mut trash = Trash::with_bins(
+        |path| {
+            if path == l.photo {
+                Ok(())
+            } else {
+                l.trash.send(path)
+            }
+        },
+        TrashDecides,
+    );
+    let report = delete_from_disk(&l.cat, &ids, &mut trash);
+
+    assert_eq!(report.removed, [next_id]);
+    assert_eq!(report.trashed, [next.clone()]);
+    assert_eq!(report.failed.len(), 1);
+    assert_eq!(report.failed[0].0, l.photo);
+    assert_eq!(l.trash.moved(), [next]);
+    assert_eq!(fs::read(&l.photo).unwrap(), b"a photo");
+    assert!(l.cat.get(l.ids[0]).unwrap().is_some());
+    assert_eq!(l.cat.get(l.ids[1]).unwrap().unwrap().cull.tags, ["keeper"]);
+}
+
+#[test]
 fn a_different_file_with_the_photos_name_is_not_deleted() {
     let l = library(1);
     for impostor in [&b"b photo"[..], b"longer than before"] {
