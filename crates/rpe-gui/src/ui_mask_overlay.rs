@@ -10,6 +10,7 @@ pub(crate) struct MaskReview {
     pub(crate) pass: u64,
     pub(crate) rename: Option<(usize, String)>,
     pub(crate) rotation: Option<f32>,
+    pub(crate) radial_rotation: Option<RadialRotation>,
     proxy: Option<(usize, TextureHandle)>,
     thumbnails: std::collections::HashMap<(usize, Option<usize>), TextureHandle>,
 }

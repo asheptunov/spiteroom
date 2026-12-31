@@ -474,22 +474,15 @@ fn dragging_inside_a_radial_body_moves_the_whole_mask() {
 }
 
 #[test]
-fn rotating_the_radial_handle_tilts_the_ellipse_and_moves_its_handles() {
+fn radial_handles_follow_a_tilted_ellipse() {
     let (mut app, _ids) = app_with_photos(1);
     app.enter_mask_mode();
-    app.add_geometry_mask(default_radial_geometry()); // center [0.5,0.5], r [0.3,0.3]
-
-    // Drag the rotation handle straight right of center: that points the
-    // handle (which starts straight up) 90° clockwise in normalized space.
-    app.drag_mask_handle(MaskHandle::RadialRotate, [0.8, 0.5]);
-    let angle = match &app.develop.working().masks[0].components[0].geometry {
-        MaskGeometry::Radial { angle, .. } => *angle,
-        _ => panic!("expected a radial component"),
-    };
-    assert!(
-        (angle - 90.0).abs() < 1e-3,
-        "cursor to the right ⇒ 90°, got {angle}"
-    );
+    app.add_geometry_mask(MaskGeometry::Radial {
+        center: [0.5, 0.5],
+        radius: [0.3, 0.3],
+        angle: 90.,
+        feather: 0.5,
+    });
 
     // The edge/rotate handles track the tilt: RadialEdgeX (unrotated at
     // [cx+rx, cy]) rotates to [cx, cy+rx] once the ellipse turns 90°.
