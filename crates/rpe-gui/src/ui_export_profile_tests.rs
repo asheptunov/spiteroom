@@ -71,6 +71,48 @@ fn escape_closes_intent_before_export_and_reopening_resets_color() {
     }
 }
 
+#[test]
+fn export_header_stays_visible_when_the_viewport_grows() {
+    let (mut app, ids) = crate::smoke_helpers::app_with_photos(1);
+    app.open_export_dialog_for(ids);
+    let mut h = Harness::builder()
+        .with_size(egui::vec2(300., 560.))
+        .build_ui_state(
+            |ui, app: &mut crate::RpeApp| app.export_overlay(ui.ctx()),
+            app,
+        );
+    crate::v2::enable(&h.ctx, false);
+    h.run();
+
+    h.set_size(egui::vec2(800., 560.));
+    // Check the first frame. The window can settle in subsequent frames,
+    // masking a mismatch between its painting bounds and content width.
+    h.step();
+    let close = h.get_by_label("Close export").rect();
+    let scale = h.ctx.pixels_per_point();
+    let center = (close.center().to_vec2() / scale).to_pos2();
+    let cross = h
+        .output()
+        .shapes
+        .iter()
+        .filter_map(|clipped| match &clipped.shape {
+            egui::Shape::LineSegment { points, .. }
+                if points[0].lerp(points[1], 0.5).distance(center) < 1. =>
+            {
+                Some((clipped.clip_rect, points))
+            }
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(cross.len(), 2, "expected the close icon to be painted");
+    assert!(
+        cross
+            .iter()
+            .all(|(clip, points)| points.iter().all(|point| clip.contains(*point))),
+        "the close icon was clipped on resize"
+    );
+}
+
 fn settle(h: &mut Harness<'_, Selection>) {
     let deadline = Instant::now() + Duration::from_secs(10);
     h.step();
