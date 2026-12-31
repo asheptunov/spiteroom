@@ -47,7 +47,7 @@ fn import_headers_collapse_and_rename_without_changing_checks() {
             }
             ui.set_width(760.);
             let sections = shots(ov, proposal());
-            ov.gallery.visible = sections.iter().map(|s| s.key).collect();
+            ov.gallery.visible = sections.iter().map(|s| s.collapse_key).collect();
             controls(ui, ov);
             let (rect, _) = ui.allocate_exact_size(egui::vec2(750., 66.), egui::Sense::hover());
             header(ui, rect, &mut ov.gallery, &sections[0]);
@@ -79,6 +79,39 @@ fn import_headers_collapse_and_rename_without_changing_checks() {
         vec![("Morning".into(), None, vec![41, 42])]
     );
 }
+#[test]
+fn import_shoot_stays_collapsed_when_a_later_probe_adds_an_earlier_capture() {
+    let mut ov = sample();
+    ov.organization.group = true;
+    let mut h = Harness::new_ui_state(
+        |ui, (ov, finished): &mut (ImportOverlay, bool)| {
+            let mut summary = proposal();
+            if *finished {
+                let shoot = &mut summary.shoots[0];
+                shoot.members.insert(0, (2, -300));
+                shoot.start = "06:55".into();
+                shoot.count += 1;
+            } else {
+                summary.pending = 1;
+            }
+            let sections = shots(ov, summary);
+            ov.gallery.visible = sections.iter().map(|s| s.collapse_key).collect();
+            controls(ui, ov);
+        },
+        (ov, false),
+    );
+    h.run_steps(5);
+    h.get_by_label("Collapse all").click();
+    h.run_steps(5);
+    h.get_by_label("Expand all");
+    h.state_mut().1 = true;
+    h.run_steps(5);
+    h.get_by_label("Expand all").click();
+    h.run_steps(5);
+    h.get_by_label("Collapse all");
+    assert!(h.state().0.rows.iter().all(|(_, checked)| *checked));
+}
+
 #[test]
 fn import_new_membership_drops_old_names() {
     let mut ov = sample();
@@ -115,7 +148,6 @@ fn import_rename_enter_confirms() {
             }
             ui.set_width(760.);
             let sections = shots(ov, proposal());
-            ov.gallery.visible = sections.iter().map(|s| s.key).collect();
             controls(ui, ov);
             let (rect, _) = ui.allocate_exact_size(egui::vec2(750., 66.), egui::Sense::hover());
             header(ui, rect, &mut ov.gallery, &sections[0]);
