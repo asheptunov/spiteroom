@@ -261,7 +261,7 @@ fn a_trash_that_leaves_a_file_in_place_keeps_its_catalog_rows() {
     let report = delete_from_disk(&l.cat, &ids, &mut trash);
 
     assert_eq!(report.removed, [next_id]);
-    assert_eq!(report.trashed, [next.clone()]);
+    assert_eq!(report.trashed.as_slice(), std::slice::from_ref(&next));
     assert_eq!(report.failed.len(), 1);
     assert_eq!(report.failed[0].0, l.photo);
     assert_eq!(l.trash.moved(), [next]);
