@@ -210,10 +210,11 @@ pub(super) fn tile(
     let paint = ui.painter_at(rect);
     let light = crate::v2::light(ui.ctx());
     let animate = crate::v2::motion(ui.ctx());
-    let key = ui.id().with(("tile", id));
+    // Different collections can share a cover photo. Animate the tile itself.
     let blend = |name: &str, on: bool| {
         if animate {
-            ui.ctx().animate_bool_with_time(key.with(name), on, 0.14)
+            ui.ctx()
+                .animate_bool_with_time(response.id.with(name), on, 0.14)
         } else {
             f32::from(on)
         }
