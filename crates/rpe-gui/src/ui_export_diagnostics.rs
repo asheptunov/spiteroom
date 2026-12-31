@@ -34,14 +34,17 @@ impl RpeApp {
         let mut do_export = false;
         let mut save_as = false;
         let mut cancel = false;
+        // Set the width on the window before egui computes its content clip rect.
+        let width = (ctx.content_rect().width() - 56.).clamp(180., 400.);
         let window = egui::Window::new("Export")
+            .min_width(width)
+            .max_width(width)
             .frame(v2::workspace_frame(ctx))
             .title_bar(false)
             .collapsible(false)
             .resizable(false)
             .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
             .show(ctx, |ui| {
-                ui.set_width((ctx.content_rect().width() - 56.).clamp(180., 400.));
                 ui.horizontal(|ui| {
                     ui.heading("Export");
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
