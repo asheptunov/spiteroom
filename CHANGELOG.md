@@ -42,6 +42,7 @@ SemVer with `vX.Y.Z` Git tags.
 - Develop: In V2, lowering Blacks on photos with deep shadows darkens the midtones less.
 - Develop: With Camera tone in V2, Whites brightens midtones more gradually above +50 and gives small highlights in dark photos more lift at +100.
 - Develop: When you move between photos in Develop, the next preview starts loading immediately.
+- Develop: See measured progress for AI model downloads with known totals and compact status text while the model gets ready.
 - Export: The Export dialog shows both destination options and marks which one is selected.
 - Import: Discover photos faster when opening large folders for import.
 - Import: Browse discovered photos while the folder scan runs, cancel the scan, and review the photos found before importing.
@@ -57,6 +58,7 @@ SemVer with `vX.Y.Z` Git tags.
 - Performance: On Mac, Exposure adjustments appear sooner as you drag the slider in Develop with the New UI.
 - Performance: After you shrink the window or move it to a smaller display, the first slider release in Develop shows the finished photo sooner.
 - Performance: Spend less time checking the catalog for shared originals when deleting files from large libraries.
+- Performance: Keep browsing more smoothly while photos are added during a large import.
 
 ### Fixed
 

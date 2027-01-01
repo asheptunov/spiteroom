@@ -1,0 +1,9 @@
+{
+  "schema_version": 1,
+  "id": "939-import",
+  "section": "Changed",
+  "area": "Performance",
+  "surface": "app",
+  "platforms": ["all"],
+  "summary": "Keep browsing more smoothly while photos are added during a large import."
+}
