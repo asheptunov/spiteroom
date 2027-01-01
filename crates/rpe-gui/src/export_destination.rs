@@ -107,6 +107,7 @@ fn save(app: &mut RpeApp, value: Saved) -> Result<(), String> {
 #[derive(Clone)]
 pub(crate) struct Choice {
     location: Location,
+    selected_folder: bool,
     request: bool,
     once: bool,
     remember: bool,
@@ -115,8 +116,10 @@ pub(crate) struct Choice {
 
 impl Choice {
     pub(crate) fn new(app: &RpeApp) -> Self {
+        let location = saved(app).location;
         Self {
-            location: saved(app).location,
+            selected_folder: location.folder.is_some(),
+            location,
             request: false,
             once: false,
             remember: false,
@@ -166,6 +169,7 @@ pub(crate) fn request(
     let once = location != default.location;
     let auto = default.approved && !once;
     let choice = Choice {
+        selected_folder: location.folder.is_some(),
         location,
         request: true,
         once,
@@ -223,6 +227,7 @@ pub(crate) fn launch(
     if app.export_flow.exporter.is_busy() || app.overlays.rename.is_busy() {
         return Err("Finish the current export or rename first.".into());
     }
+    choice.validate()?;
     app.commit_edit();
     let jobs = app.folder_jobs(ids, format, |source| choice.location.directory(source))?;
     let old = saved(app);

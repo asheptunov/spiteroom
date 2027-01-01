@@ -78,7 +78,10 @@ pub(crate) fn poll(app: &mut RpeApp, ctx: &egui::Context) {
     if agent {
         // A request comes after the saves it is about, so there is nothing to wait for.
         let settled = token == watch.seen || !requests.is_empty();
-        if token != watch.shown && settled && !busy(app, ctx) {
+        // Import commits use a second connection too. Its changes arrive
+        // through the importer, so don't reload on top of its pending ids.
+        if token != watch.shown && settled && !busy(app, ctx) && !app.import_flow.importer.is_busy()
+        {
             reload(app);
             watch.shown = token;
         }
