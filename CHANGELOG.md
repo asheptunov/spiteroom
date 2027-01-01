@@ -46,6 +46,7 @@ SemVer with `vX.Y.Z` Git tags.
 - Develop: When you move between photos in Develop, the next preview starts loading immediately.
 - Develop: See measured progress for AI model downloads with known totals and compact status text while the model gets ready.
 - Develop: Drag to place a new linear, radial, or rectangular mask and press Escape to cancel placement.
+- Develop: See routine save confirmation in the New UI Develop header.
 - Export: The Export dialog shows both destination options and marks which one is selected.
 - Import: Discover photos faster when opening large folders for import.
 - Import: Browse discovered photos while the folder scan runs, cancel the scan, and review the photos found before importing.
