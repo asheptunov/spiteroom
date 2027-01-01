@@ -11,7 +11,18 @@ pub(crate) const DEVELOP_SAVED: &str = "Develop edit saved.";
 
 pub(crate) fn develop_saved(ui: &mut egui::Ui, status: &str) {
     if status == DEVELOP_SAVED {
-        let response = ui.weak("✓").on_hover_text(DEVELOP_SAVED);
+        let (rect, response) = ui.allocate_exact_size(egui::vec2(16., 16.), egui::Sense::hover());
+        let center = rect.center();
+        let stroke = egui::Stroke::new(1.5, ui.visuals().weak_text_color());
+        ui.painter().add(egui::Shape::line(
+            vec![
+                center + egui::vec2(-4., 0.),
+                center + egui::vec2(-1., 3.),
+                center + egui::vec2(5., -3.),
+            ],
+            stroke,
+        ));
+        let response = response.on_hover_text(DEVELOP_SAVED);
         response.widget_info(|| {
             egui::WidgetInfo::labeled(egui::WidgetType::Label, true, DEVELOP_SAVED)
         });
