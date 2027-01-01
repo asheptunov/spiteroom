@@ -47,6 +47,7 @@ SemVer with `vX.Y.Z` Git tags.
 - Develop: See measured progress for AI model downloads with known totals and compact status text while the model gets ready.
 - Develop: Drag to place a new linear, radial, or rectangular mask and press Escape to cancel placement.
 - Export: The Export dialog shows both destination options and marks which one is selected.
+- Export: Choose an export destination from a dropdown and edit custom folder paths without opening the folder picker.
 - Import: Discover photos faster when opening large folders for import.
 - Import: Browse discovered photos while the folder scan runs, cancel the scan, and review the photos found before importing.
 - Import: Hover over a shoot timeline tick to see its capture time, and click to scroll to the nearest photo.
@@ -74,6 +75,7 @@ SemVer with `vX.Y.Z` Git tags.
 - Develop: In the New UI, panels set to Keep open now reappear when you open another photo from the Library, and after a restart.
 - Develop: Dragging to rotate a radial mask now turns the ellipse on wide photos.
 - Develop: Change photos with smaller scroll movements and delete the final mask without accidentally creating a brush mask.
+- Develop: A discrete mouse wheel notch advances one photo when the photo navigation gesture is active on macOS.
 - Export: Keep the full Export dialog visible when the app window is resized.
 - Import: Successful import notifications now disappear on their own, while import errors stay visible until dismissed.
 - Import: Keep shoot groups collapsed as photos arrive, accept small pointer movements on checkboxes, and update gallery order faster when importing older photos.
@@ -87,6 +89,8 @@ SemVer with `vX.Y.Z` Git tags.
 - Library: Click New UI lens controls more reliably when the pointer moves slightly before release.
 - Library: Library navigation, filter resets, and dialog entry buttons respond more reliably to slight mouse movement before release.
 - Library: Settings opens on Interface, the first section.
+- Library: Section headers, switches, segmented choices, and more Import, review, and masking controls respond more reliably to slight mouse movement.
+- Performance: Keep Gallery scrolling responsive while imported photos are written to the catalog.
 - Updates: In the New UI, update notices, checks, and downloads now match the interface layout and show a progress bar.
 
 ## 0.6.1 - 2026-12-27

@@ -21,21 +21,20 @@ impl Header<'_> {
         {
             ui.set_opacity(0.);
         }
-        if ui
+        let title = ui
             .add(
                 egui::Label::new(egui::RichText::new(self.label).heading().strong())
                     .sense(crate::v2_focus::SURFACE),
             )
             .on_hover_cursor(egui::CursorIcon::PointingHand)
-            .on_hover_text("Collapse panel")
-            .clicked()
-        {
+            .on_hover_text("Collapse panel");
+        if crate::mouse_click::clicked(&title) {
             s.close_by_click(ctx, side);
             ctx.request_repaint();
         }
         if photo
             && side == Side::Versions
-            && crate::v2::icon(ui, "Create version", "plus").clicked()
+            && crate::mouse_click::clicked(&crate::v2::icon(ui, "Create version", "plus"))
         {
             ctx.data_mut(|d| d.insert_temp(Id::new("new version"), true));
         }

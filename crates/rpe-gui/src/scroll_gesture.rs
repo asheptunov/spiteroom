@@ -246,9 +246,10 @@ pub(crate) fn apply(
     let mut steps = 0;
     for turn in scroll.turns {
         match turn {
-            // A wheel notch is one photo. Precision touchpads on Windows
-            // report fractions of a line, which add up like points.
-            Turn::Lines(lines) if lines.abs() >= 1.0 => {
+            // On macOS winit reserves pixel deltas for precise devices.
+            // Even a fractional line delta there is a discrete wheel event.
+            // Other platforms can deliver fractional lines from touchpads.
+            Turn::Lines(lines) if cfg!(target_os = "macos") || lines.abs() >= 1.0 => {
                 steps += wheel_step_from_lines(lines * sign);
                 strip.reset_wheel_points();
             }

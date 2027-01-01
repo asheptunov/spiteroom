@@ -79,6 +79,8 @@ pub(super) fn gallery(app: &mut RpeApp, ui: &mut egui::Ui, sections: &[(String, 
         .show_viewport(ui, |ui, viewport| {
             let origin = ui.max_rect().min;
             ui.set_min_height(y + pad);
+            #[cfg(feature = "stress-harness")]
+            ui.data_mut(|d| d.insert_temp(egui::Id::new("stress gallery offset"), viewport.top()));
             crate::agent_requests::commands::scrolled(ui, viewport, y + pad);
             if let Some(idx) = reveal {
                 ui.scroll_to_rect(

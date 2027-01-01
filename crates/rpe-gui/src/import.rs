@@ -1,9 +1,8 @@
 //! Off-thread import: the expensive stage (per-file hash + probe) runs on a
 //! worker thread via [`rpe_catalog::probe_files`], streaming each finished
-//! file back over a channel; the UI thread folds them into the catalog
-//! between frames with [`rpe_catalog::insert_probed`]. The catalog never
-//! leaves the UI thread, so SQLite stays single-writer, and the library fills
-//! in live as frames land.
+//! file to one serial writer. On disk it owns a second connection opened
+//! before probing, so drawing the next frame does not wait for each commit.
+//! In-memory catalogs keep the time-sliced fallback.
 //!
 //! Like [`crate::export::Exporter`] this holds at most one in-flight job, but
 //! an import is a long batch rather than a one-shot: it reports `done / total`
@@ -55,10 +54,14 @@ pub struct ImportPump {
     pub finished: Option<ImportOutcome>,
 }
 
+#[path = "import_writer.rs"]
+mod writer;
+
 /// Drives a single in-flight background import.
 #[derive(Default)]
 pub struct Importer {
     in_flight: Option<Job>,
+    writer: Option<writer::Writer>,
 }
 
 struct Job {
@@ -83,18 +86,24 @@ struct Job {
 impl Importer {
     /// Whether an import is currently running.
     pub fn is_busy(&self) -> bool {
-        self.in_flight.is_some()
+        self.in_flight.is_some() || self.writer.is_some()
     }
 
     /// `(done, total)` files of the running import, if any.
     pub fn progress(&self) -> Option<(usize, usize)> {
-        self.in_flight.as_ref().map(|j| (j.done, j.total))
+        self.in_flight
+            .as_ref()
+            .map(|j| (j.done, j.total))
+            .or_else(|| self.writer.as_ref().map(|w| (w.done, w.total)))
     }
 
     /// Ask the running import to stop. Cooperative: the worker finishes the
     /// files it already started, then the import completes as cancelled —
     /// everything inserted so far stays in the catalog.
     pub fn cancel(&self) {
+        if let Some(writer) = &self.writer {
+            writer.cancel.store(true, Ordering::Relaxed);
+        }
         if let Some(job) = &self.in_flight {
             job.cancel.store(true, Ordering::Relaxed);
         }
@@ -104,7 +113,7 @@ impl Importer {
     /// path-deduped by [`rpe_catalog::split_new_paths`] — `already_catalogued`
     /// is that pre-flight's skip count, carried into the final report). The
     /// [`ProbePlan`] carries the run's options (and, for Copy mode, the hash
-    /// snapshot), so the worker needs no catalog. `import_id` (from
+    /// snapshot), so the probe workers need no catalog. `import_id` (from
     /// [`rpe_catalog::Catalog::begin_import`], called by the caller before
     /// `start`) stamps every asset this run inserts. A no-op if one is
     /// already running — callers gate on [`is_busy`].
@@ -117,8 +126,9 @@ impl Importer {
         plan: ProbePlan,
         already_catalogued: usize,
         import_id: Option<ImportId>,
+        writer: Option<Catalog>,
     ) {
-        if self.in_flight.is_some() {
+        if self.is_busy() {
             return;
         }
         let (tx, rx) = mpsc::channel();
@@ -137,6 +147,9 @@ impl Importer {
             left_behind: plan.left_behind(),
             failed: None,
         });
+        if let Some(catalog) = writer {
+            self.offload(catalog);
+        }
         let ctx = ctx.clone();
         thread::spawn(move || {
             rpe_catalog::probe_files(&paths, &plan, &cancel, &|file| {
@@ -151,10 +164,22 @@ impl Importer {
         });
     }
 
+    fn offload(&mut self, catalog: Catalog) {
+        let job = self.in_flight.take().expect("a pending import");
+        self.writer = Some(writer::Writer::spawn(job, catalog));
+    }
+
     /// Fold a time-limited batch of completed probes into the catalog. The
     /// remaining files stay queued for a later frame. The outcome is returned
     /// once after the worker closes and the queue is drained.
     pub fn pump(&mut self, catalog: &Catalog) -> ImportPump {
+        if let Some(writer) = &mut self.writer {
+            let update = writer.collect();
+            if update.finished.is_some() {
+                self.writer = None;
+            }
+            return update;
+        }
         let started = Instant::now();
         self.pump_until(catalog, || started.elapsed() >= PUMP_BUDGET)
     }
@@ -174,43 +199,50 @@ impl Importer {
                 break;
             }
             match job.rx.try_recv() {
-                Ok(_) if job.failed.is_some() => {}
-                Ok(file) => {
-                    job.done += 1;
-                    let before = job.report.imported.len();
-                    let source = file.path.clone();
-                    if let Err(e) =
-                        rpe_catalog::insert_probed(catalog, file, job.import_id, &mut job.report)
-                    {
-                        job.cancel.store(true, Ordering::Relaxed);
-                        job.failed = Some(e.to_string());
-                        continue;
-                    }
-                    let new = &job.report.imported[before..];
-                    if !new.is_empty() {
-                        pump.sources.push((source, new.to_vec()));
-                    }
-                    pump.catalog_changed |= !new.is_empty();
-                    pump.newly_imported.extend_from_slice(new);
-                }
+                Ok(file) => job.apply(catalog, file, &mut pump),
                 Err(TryRecvError::Empty) => return pump, // worker still probing
                 Err(TryRecvError::Disconnected) => {
-                    let mut job = self.in_flight.take().expect("job is in flight");
-                    job.report.not_started = job.total - job.done;
-                    job.report.left_behind = job.left_behind.take();
-                    let report = job.report;
-                    pump.finished = Some(match job.failed {
-                        Some(error) => ImportOutcome::Failed { error, report },
-                        None => ImportOutcome::Done {
-                            report,
-                            cancelled: job.cancel.load(Ordering::Relaxed),
-                        },
-                    });
+                    pump.finished = Some(self.in_flight.take().expect("an active import").finish());
                     return pump;
                 }
             }
         }
         pump
+    }
+}
+
+impl Job {
+    fn apply(&mut self, catalog: &Catalog, file: ProbedFile, pump: &mut ImportPump) {
+        if self.failed.is_some() {
+            return;
+        }
+        self.done += 1;
+        let before = self.report.imported.len();
+        let source = file.path.clone();
+        if let Err(e) = rpe_catalog::insert_probed(catalog, file, self.import_id, &mut self.report)
+        {
+            self.cancel.store(true, Ordering::Relaxed);
+            self.failed = Some(e.to_string());
+            return;
+        }
+        let new = &self.report.imported[before..];
+        if !new.is_empty() {
+            pump.sources.push((source, new.to_vec()));
+        }
+        pump.catalog_changed |= !new.is_empty();
+        pump.newly_imported.extend_from_slice(new);
+    }
+    fn finish(mut self) -> ImportOutcome {
+        self.report.not_started = self.total - self.done;
+        self.report.left_behind = self.left_behind.take();
+        let report = self.report;
+        match self.failed {
+            Some(error) => ImportOutcome::Failed { error, report },
+            None => ImportOutcome::Done {
+                report,
+                cancelled: self.cancel.load(Ordering::Relaxed),
+            },
+        }
     }
 }
 
@@ -232,6 +264,7 @@ pub fn hand_driven_with_import(
     let (tx, rx) = mpsc::channel();
     let cancel = Arc::new(AtomicBool::new(false));
     let importer = Importer {
+        writer: None,
         in_flight: Some(Job {
             rx,
             cancel: cancel.clone(),

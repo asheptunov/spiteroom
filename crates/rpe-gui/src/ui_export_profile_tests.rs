@@ -28,7 +28,9 @@ fn escape_closes_intent_before_export_and_reopening_resets_color() {
         h.run();
         h.get_by_label("custom.icc");
         h.get_by_role_and_label(egui::accesskit::Role::Button, "Export");
-        let intent = h.get_by_role(egui::accesskit::Role::ComboBox).rect();
+        let intent = h
+            .get_by_role_and_label(egui::accesskit::Role::ComboBox, "Output intent")
+            .rect();
         // AccessKit bounds are physical pixels. Pointer input uses points.
         let center = (intent.center().to_vec2() / h.ctx.pixels_per_point()).to_pos2();
         h.hover_at(center);
@@ -48,7 +50,8 @@ fn escape_closes_intent_before_export_and_reopening_resets_color() {
         );
         h.key_press(egui::Key::Escape);
         h.run();
-        h.get_by_role(egui::accesskit::Role::ComboBox).focus();
+        h.get_by_role_and_label(egui::accesskit::Role::ComboBox, "Output intent")
+            .focus();
         h.run();
         h.key_press(egui::Key::Enter);
         h.run();
@@ -77,6 +80,7 @@ fn export_header_stays_visible_when_the_viewport_grows() {
     app.open_export_dialog_for(ids);
     let mut h = Harness::builder()
         .with_size(egui::vec2(300., 560.))
+        .with_pixels_per_point(2.)
         .build_ui_state(
             |ui, app: &mut crate::RpeApp| app.export_overlay(ui.ctx()),
             app,
@@ -84,13 +88,32 @@ fn export_header_stays_visible_when_the_viewport_grows() {
     crate::v2::enable(&h.ctx, false);
     h.run();
 
-    h.set_size(egui::vec2(800., 560.));
+    h.set_size(egui::vec2(1736., 974.));
     // Check the first frame. The window can settle in subsequent frames,
     // masking a mismatch between its painting bounds and content width.
     h.step();
     let close = h.get_by_label("Close export").rect();
     let scale = h.ctx.pixels_per_point();
     let center = (close.center().to_vec2() / scale).to_pos2();
+    let panel = h
+        .output()
+        .shapes
+        .iter()
+        .find_map(|clipped| match &clipped.shape {
+            egui::Shape::Rect(rect)
+                if rect.fill == crate::v2::workspace_frame(&h.ctx).fill
+                    && rect.rect.contains(center)
+                    && rect.rect.width() > 400. =>
+            {
+                Some(rect.rect)
+            }
+            _ => None,
+        })
+        .expect("the export panel surrounds the header at Retina scale");
+    assert!(
+        panel.right() - close.max.x / scale >= 15.,
+        "the close control needs visible right padding"
+    );
     let cross = h
         .output()
         .shapes
