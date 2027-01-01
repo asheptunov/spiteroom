@@ -74,6 +74,7 @@ SemVer with `vX.Y.Z` Git tags.
 - Develop: In the New UI, panels set to Keep open now reappear when you open another photo from the Library, and after a restart.
 - Develop: Dragging to rotate a radial mask now turns the ellipse on wide photos.
 - Develop: Change photos with smaller scroll movements and delete the final mask without accidentally creating a brush mask.
+- Develop: Align the Info lens header and content margins so the panel uses less screen space.
 - Export: Keep the full Export dialog visible when the app window is resized.
 - Import: Successful import notifications now disappear on their own, while import errors stay visible until dismissed.
 - Import: Keep shoot groups collapsed as photos arrive, accept small pointer movements on checkboxes, and update gallery order faster when importing older photos.
