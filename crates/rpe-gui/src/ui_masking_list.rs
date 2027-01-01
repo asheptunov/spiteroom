@@ -245,10 +245,7 @@ impl RpeApp {
 
         // Select Subject progress/error, next to the buttons that start it.
         if let Some(status) = self.subject.status() {
-            ui.horizontal(|ui| {
-                ui.add(egui::Spinner::new());
-                ui.label(status);
-            });
+            crate::ui_progress::selection_model(ui, &status, self.subject.download_progress());
         }
         if let Some(err) = &self.subject_error {
             ui.colored_label(ui.visuals().error_fg_color, format!("AI Select: {err}"));

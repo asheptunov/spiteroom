@@ -172,8 +172,11 @@ pub(crate) fn controls(ui: &mut egui::Ui, status: &DenoiseStatus) {
                 "Download up to {size} MB to use AI noise reduction."
             ));
         }
-        DenoiseStatus::Downloading { downloaded, total } => {
+        DenoiseStatus::Downloading { downloaded, total } if *total > 0 => {
             progress(ui, *downloaded, *total, "MB", 1_000_000.);
+        }
+        DenoiseStatus::Downloading { .. } => {
+            ui.weak("Downloading…");
         }
         DenoiseStatus::Loading => {
             ui.label("Preparing the denoise model.");
@@ -182,8 +185,11 @@ pub(crate) fn controls(ui: &mut egui::Ui, status: &DenoiseStatus) {
             completed,
             total,
             provider: _,
-        } => {
+        } if *total > 0 => {
             progress(ui, *completed as u64, *total as u64, "tiles", 1.);
+        }
+        DenoiseStatus::Processing { .. } => {
+            ui.weak("Denoising…");
         }
         _ => {}
     }
@@ -222,4 +228,27 @@ fn estimate_throttles_and_clears_on_restart() {
     assert!(t.update(6., 500, 1000).contains("6 sec"));
     assert!(t.update(7., 0, 1000).is_empty());
     assert!(t.update(13., 1000, 1000).is_empty());
+}
+
+#[test]
+fn denoise_model_progress_handles_known_and_unknown_totals() {
+    use egui_kittest::{kittest::Queryable, Harness};
+    let h = Harness::new_ui(|ui| {
+        controls(
+            ui,
+            &DenoiseStatus::Downloading {
+                downloaded: 25_000_000,
+                total: 100_000_000,
+            },
+        );
+        controls(
+            ui,
+            &DenoiseStatus::Downloading {
+                downloaded: 25_000_000,
+                total: 0,
+            },
+        );
+    });
+    h.get_by_label("25 / 100 MB");
+    h.get_by_label("Downloading…");
 }
