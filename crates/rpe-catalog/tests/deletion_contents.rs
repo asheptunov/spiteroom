@@ -178,7 +178,7 @@ fn committed_events_contain_only_rows_removed_by_each_completed_group() {
         report.failed,
         [(refused.clone(), "injected Trash refusal".into())]
     );
-    assert_eq!(report.changed, [changed.clone()]);
+    assert_eq!(report.changed.as_slice(), std::slice::from_ref(&changed));
     assert!(catalog.get(good_id).unwrap().is_none());
     assert!(catalog.get(good_frame_id).unwrap().is_none());
     assert!(catalog.get(refused_id).unwrap().is_some());

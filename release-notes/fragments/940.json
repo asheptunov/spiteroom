@@ -1,0 +1,9 @@
+{
+  "schema_version": 1,
+  "id": "940",
+  "section": "Fixed",
+  "area": "Library",
+  "surface": "app",
+  "platforms": ["all"],
+  "summary": "During Delete from Disk, photos leave the Gallery as soon as they are successfully removed."
+}
