@@ -212,7 +212,6 @@ pub fn run() -> eframe::Result<()> {
         print!("{}", Keymap::load().to_config());
         return Ok(());
     }
-
     // Before logging: `logging::init` creates the data directory, which would
     // make the migration's "only if the new location does not exist yet" guard
     // fail and leave a pre-rename catalog stranded. Report once a sink exists.
@@ -241,7 +240,7 @@ pub fn run() -> eframe::Result<()> {
         &prefs,
     );
     let created = create && !catalog_path.exists();
-    let state = match catalog_lifecycle::open_path(&catalog_path, create) {
+    let mut state = match catalog_lifecycle::open_path(&catalog_path, create) {
         Ok((catalog, report)) => {
             let mut app = RpeApp::new_with_report(catalog, report).enable_panic_recovery();
             catalog_lifecycle::remember(&mut app);
@@ -251,12 +250,10 @@ pub fn run() -> eframe::Result<()> {
                 app.catalog_flow.settings_open = true;
                 app.refresh_catalog_backups();
             }
-            app_import::startup_preview(&mut app);
             RpeAppState::Open(Box::new(app))
         }
         Err(error) => RpeAppState::Recovery(Box::new(RecoveryScreen::new(catalog_path, error))),
     };
-
     let gallery = std::env::args().any(|a| a == "--v2")
         || match &state {
             RpeAppState::Open(app) => ui_preview_choice::preferred(app),
@@ -266,6 +263,9 @@ pub fn run() -> eframe::Result<()> {
     let options = graphics::window(&graphics, gallery);
     graphics::loss::run(options, move |cc| {
         configure_egui(&cc.egui_ctx);
+        if let RpeAppState::Open(app) = &mut state {
+            app_import::startup_preview(app, &cc.egui_ctx);
+        }
         v2::enable(&cc.egui_ctx, gallery);
         agent_watch::presence::start(&cc.egui_ctx);
         graphics.install(cc);

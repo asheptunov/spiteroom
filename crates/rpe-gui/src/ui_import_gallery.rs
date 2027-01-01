@@ -59,74 +59,12 @@ struct Actions {
     scan: bool,
     pick: bool,
     import: bool,
+    source_changed: bool,
+    cancel_scan: bool,
 }
 #[path = "ui_import_folders.rs"]
 mod tree;
 
-fn folders(ui: &mut Ui, ov: &mut ImportOverlay, a: &mut Actions, catalog: &Catalog) {
-    v2::section(ui, "Source", true, |ui| {
-        let (browse, response) = tree::path_row(ui, &mut ov.dir, "Source folder");
-        a.pick = browse;
-        if response.changed() {
-            drop::reset(ui.ctx());
-            ov.scanned = false;
-            ov.rows.clear();
-            ov.gallery.reset_source();
-            ov.error = None;
-        }
-        a.scan |= response.lost_focus() && !ov.scanned && !ov.dir.trim().is_empty();
-        a.scan |= v2::toggle(ui, &mut ov.recursive, "Include subfolders").changed()
-            && (ov.scanned || !ov.dir.is_empty());
-        tree::source(ui, ov, false);
-    });
-    let mut save = false;
-    let enabled = organization::can_save(ov);
-    v2::section_action(
-        ui,
-        "Destination",
-        true,
-        |ui| {
-            save = organization::save_button(ui, enabled);
-        },
-        |ui| {
-            if organization::show(ui, ov, catalog) {
-                return;
-            }
-            ui.horizontal(|ui| {
-                ui.label("File handling");
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    v2::dropdown("file handling")
-                        .selected_text(if ov.copy {
-                            "Copy to a folder"
-                        } else {
-                            "Add in place"
-                        })
-                        .show_ui(ui, |ui| {
-                            ui.selectable_value(&mut ov.copy, false, "Add in place")
-                                .on_hover_text("Use the current folder.");
-                            ui.selectable_value(&mut ov.copy, true, "Copy to a folder")
-                                .on_hover_text("Keep the original files and import copies.");
-                        });
-                });
-            });
-
-            if !ov.copy {
-                tree::source(ui, ov, true);
-                return;
-            }
-            if tree::path_row(ui, &mut ov.copy_dest, "Destination folder").0 {
-                if let Some(dir) = platform::pick_folder() {
-                    ov.copy_dest = dir.display().to_string();
-                }
-            }
-            v2::toggle(ui, &mut ov.dated, "Dated subfolders");
-            tree::destination(ui, ov);
-        },
-    );
-    if save {
-        organization::save(ov, catalog);
-    }
-}
 #[path = "ui_import_plan.rs"]
 pub(crate) mod plan;
 fn options(ui: &mut Ui, ov: &mut ImportOverlay) {
@@ -168,7 +106,7 @@ fn panel(
     catalog: &Catalog,
 ) {
     match side {
-        Side::Left => folders(ui, ov, a, catalog),
+        Side::Left => tree::folders(ui, ov, a, catalog),
         Side::Right => options(ui, ov),
         Side::Top => {
             groups::controls(ui, ov);
@@ -209,7 +147,10 @@ fn panel(
                 ui.label("Add in place");
             }
             let checked = plan::warning(ui, ov);
-            let ready = !ov.gallery.editing()
+            let ready = !ov.scanning()
+                && ov.scan_error().is_none()
+                && !a.source_changed
+                && !ov.gallery.editing()
                 && (!ov.organization.group || ov.gallery.prefs.valid())
                 && checked
                 && count > 0
@@ -233,6 +174,11 @@ fn panel(
     }
 }
 
+pub(super) fn reset_scan_ui(ctx: &Context) {
+    plan::clear(ctx);
+    tiles::clear(ctx);
+}
+
 fn key() -> Id {
     Id::new("pending import exit")
 }
@@ -254,11 +200,12 @@ pub(super) fn show(app: &mut RpeApp, ctx: &Context) {
     let pending = ctx.data(|d| d.get_temp::<bool>(key()));
     let esc = ctx.input(|i| i.key_pressed(egui::Key::Escape));
     let back = ui_settings_overlay::page(ctx, &title, |ui| {
+        a.cancel_scan = ov.scan_progress(ui);
         let outer = ctx.content_rect();
         let inner = v2_glass::canvas_inset(ctx, outer, v2_glass::Mode::Import);
         let mut viewport = inner;
         let mut pad = 0.;
-        if !ov.rows.is_empty() && ov.error.is_none() {
+        if !ov.rows.is_empty() && ov.scan_error().is_none() {
             viewport.min.y = ui.max_rect().top();
             viewport.max.y = ui.max_rect().bottom();
             pad = (inner.top() - viewport.top()).clamp(0., viewport.height().max(0.) * 0.3);
@@ -269,14 +216,14 @@ pub(super) fn show(app: &mut RpeApp, ctx: &Context) {
                 .max_rect(viewport),
         );
         grid.set_clip_rect(viewport);
-        if let Some(e) = &ov.error {
+        if let Some(e) = ov.scan_error() {
             grid.colored_label(
                 grid.visuals().error_fg_color,
                 format!("Could not scan this folder. {e}"),
             );
         } else if ov.rows.is_empty() {
             grid.centered_and_justified(|ui| {
-                ui.label(if ov.scanned {
+                ui.label(if ov.scanned() {
                     "No supported photos found."
                 } else {
                     "Drop photos or folders here, or open Folders to choose a source."
@@ -368,16 +315,20 @@ pub(super) fn show(app: &mut RpeApp, ctx: &Context) {
         }
     }
     if a.scan {
-        plan::clear(ctx);
-        tiles::clear(ctx);
-        if !drop::rescan(ctx, &app.session.catalog, ov) {
-            app.import_flow.rescan(&app.session.catalog);
-        }
+        reset_scan_ui(ctx);
+        app.import_flow.rescan(ctx, drop::sources(ctx));
+    } else if a.source_changed || a.cancel_scan {
+        reset_scan_ui(ctx);
+        app.import_flow
+            .cancel_scan(a.cancel_scan && !a.source_changed);
     }
     if a.import || leave {
         plan::clear(ctx);
         v2_glass::reset_import(ctx);
         drop::reset(ctx);
+        if leave {
+            app.import_flow.cancel_scan(false);
+        }
         if let Some(ov) = app.import_flow.overlay.take() {
             if a.import {
                 app.import_checked(ctx, &ov);

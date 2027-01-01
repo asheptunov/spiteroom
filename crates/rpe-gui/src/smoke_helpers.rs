@@ -509,7 +509,7 @@ pub(crate) fn import_source() -> tempfile::TempDir {
 
 /// A fresh overlay scanned over `dir`, on an app with an empty catalog.
 pub(crate) fn scanned_overlay(app: &mut RpeApp, dir: &std::path::Path) -> ImportOverlay {
-    let mut ov = ImportOverlay {
+    let ov = ImportOverlay {
         gap: rpe_catalog::shoots::DEFAULT_GAP_MINUTES,
         gallery: Default::default(),
         move_files: false,
@@ -524,11 +524,28 @@ pub(crate) fn scanned_overlay(app: &mut RpeApp, dir: &std::path::Path) -> Import
         dated: true,
         extract_frames: false,
         rows: Vec::new(),
-        scanned: false,
-        error: None,
+        scan: crate::import_flow::ScanState::Idle,
     };
-    crate::import_flow::scan_into(&app.session.catalog, &mut ov);
-    ov
+    assert!(app.import_flow.overlay.is_none());
+    app.import_flow.overlay = Some(ov);
+    let ctx = egui::Context::default();
+    app.import_flow.rescan(&ctx, None);
+    pump_scan_until_done(app, &ctx);
+    app.import_flow.overlay.take().unwrap()
+}
+
+pub(crate) fn pump_scan_until_done(app: &mut RpeApp, ctx: &egui::Context) {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while app
+        .import_flow
+        .overlay
+        .as_ref()
+        .is_some_and(ImportOverlay::scanning)
+    {
+        app.import_flow.pump_scan(&app.session.catalog, ctx);
+        assert!(std::time::Instant::now() < deadline, "scan stalled");
+        std::thread::yield_now();
+    }
 }
 
 /// Drive a background import to completion — the test-side stand-in for

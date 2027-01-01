@@ -8,6 +8,19 @@
 //! dance the overlay renderer used to need.
 
 use crate::import::Importer;
+use std::path::PathBuf;
+
+#[path = "import_scan.rs"]
+mod scan;
+
+#[derive(Debug, Default)]
+pub enum ScanState {
+    #[default]
+    Idle,
+    Scanning,
+    Done,
+    Failed(String),
+}
 
 /// State of the Import… dialog (Lightroom-style): a scanned source folder
 /// shown as a checkable thumbnail grid, plus the options applied on import.
@@ -37,11 +50,7 @@ pub struct ImportOverlay {
     /// The scan: each supported file with its checked state. Files already in
     /// the catalog scan in unchecked and can't be checked.
     pub rows: Vec<(rpe_catalog::ScanCandidate, bool)>,
-    /// Whether `rows` reflects a completed scan of `dir` (drives the empty
-    /// state: "choose a folder" vs "nothing found").
-    pub scanned: bool,
-    /// Scan failure to surface, if any.
-    pub error: Option<String>,
+    pub scan: ScanState,
 }
 
 /// The File → Import… flow: the dialog, the worker it starts, and the options
@@ -58,6 +67,7 @@ pub struct ImportFlow {
     /// Background import of the dialog's checked files (probes on a worker
     /// thread; frames fold into the catalog between frames).
     pub importer: Importer,
+    scanner: scan::Scanner,
     /// Roll-file (burst CR3) handling, remembered across imports and seeded
     /// into each new import dialog.
     pub roll_policy: rpe_catalog::RollPolicy,
@@ -69,6 +79,45 @@ pub struct ImportFlow {
 }
 
 impl ImportOverlay {
+    pub fn scanned(&self) -> bool {
+        matches!(self.scan, ScanState::Done)
+    }
+    pub fn scanning(&self) -> bool {
+        matches!(self.scan, ScanState::Scanning)
+    }
+    pub fn scan_error(&self) -> Option<&str> {
+        match &self.scan {
+            ScanState::Failed(error) => Some(error),
+            _ => None,
+        }
+    }
+
+    fn finish_scan(&mut self) {
+        self.rows.sort_unstable_by(|a, b| a.0.path.cmp(&b.0.path));
+        // A single dropped file is a candidate, not an import source folder.
+        if let [(candidate, _)] = self.rows.as_slice() {
+            if candidate.path == std::path::Path::new(&self.dir) {
+                self.dir.clear();
+            }
+        }
+        self.gallery.reset_source();
+        self.scan = ScanState::Done;
+    }
+
+    pub fn scan_progress(&self, ui: &mut egui::Ui) -> bool {
+        if self.scanning() {
+            ui.horizontal(|ui| {
+                ui.label(format!("Scanning… {} found", self.rows.len()));
+                ui.button("Cancel scan").clicked()
+            })
+            .inner
+        } else {
+            self.scan_error().is_some()
+                && !self.rows.is_empty()
+                && ui.button("Use found photos").clicked()
+        }
+    }
+
     pub fn needs_destination(&self) -> bool {
         if self.organization.managed {
             self.organization.root.as_os_str().is_empty()
@@ -116,23 +165,85 @@ impl ImportFlow {
             dated,
             extract_frames: self.extract_frames,
             rows: Vec::new(),
-            scanned: false,
-            error: None,
+            scan: ScanState::Idle,
         });
         true
     }
 
-    /// (Re)scan the open dialog's source folder into its rows. Discovery only
-    /// — no hashing or decoding — so it's cheap even on a big card dump.
-    ///
-    /// Takes the catalog rather than the whole app so the overlay can stay
-    /// borrowed in place out of its own field; nothing is moved, so there is
-    /// no window in which an early return could drop it.
-    pub fn rescan(&mut self, catalog: &rpe_catalog::Catalog) {
-        let Some(ov) = self.overlay.as_mut() else {
+    pub fn rescan(&mut self, ctx: &egui::Context, sources: Option<Vec<PathBuf>>) {
+        let Some(ov) = &mut self.overlay else { return };
+        ov.gallery.reset_source();
+        ov.rows.clear();
+        let sources = sources.unwrap_or_else(|| {
+            let dir = ov.dir.trim();
+            if dir.is_empty() {
+                vec![]
+            } else {
+                vec![PathBuf::from(dir)]
+            }
+        });
+        self.scanner.cancel();
+        ov.scan = if sources.is_empty() {
+            ScanState::Idle
+        } else {
+            self.scanner.start(ctx, sources, ov.recursive);
+            ScanState::Scanning
+        };
+    }
+
+    pub fn cancel_scan(&mut self, keep_rows: bool) {
+        self.scanner.cancel();
+        if let Some(ov) = &mut self.overlay {
+            if keep_rows {
+                ov.finish_scan();
+            } else {
+                ov.rows.clear();
+                ov.scan = ScanState::Idle;
+            }
+        }
+    }
+
+    pub fn pump_scan(&mut self, catalog: &rpe_catalog::Catalog, ctx: &egui::Context) {
+        let Some(ov) = &mut self.overlay else {
+            self.scanner.cancel();
             return;
         };
-        scan_into(catalog, ov);
+        match self.scanner.pump() {
+            Some(scan::Message::Batch(batch)) => {
+                let (paths, sizes): (Vec<_>, Vec<_>) = batch.into_iter().unzip();
+                match catalog.path_states(&paths) {
+                    Ok(states) => {
+                        for ((path, file_size), state) in paths.into_iter().zip(sizes).zip(states) {
+                            let already_imported = state == rpe_catalog::PathState::Visible;
+                            ov.rows.push((
+                                rpe_catalog::ScanCandidate {
+                                    path,
+                                    file_size,
+                                    already_imported,
+                                },
+                                !already_imported,
+                            ));
+                        }
+                    }
+                    Err(e) => {
+                        self.scanner.cancel();
+                        ov.scan = ScanState::Failed(e.to_string());
+                    }
+                }
+                ctx.request_repaint();
+            }
+            Some(scan::Message::Finished(outcome)) => {
+                match outcome {
+                    Ok(()) => ov.finish_scan(),
+                    Err(error) => ov.scan = ScanState::Failed(error),
+                }
+                ctx.request_repaint();
+            }
+            None if ov.scanning() => {
+                ctx.request_repaint_after(std::time::Duration::from_millis(150))
+            }
+            None => {}
+        }
     }
 
     /// Remember `ov`'s options as the defaults for the next import, and return
@@ -152,34 +263,6 @@ impl ImportFlow {
             rolls: ov.rolls,
             handling: self.file_handling.clone(),
             extract_frames: ov.extract_frames,
-        }
-    }
-}
-
-/// Scan `ov.dir` into `ov.rows`, replacing whatever was there.
-pub fn scan_into(catalog: &rpe_catalog::Catalog, ov: &mut ImportOverlay) {
-    ov.gallery.reset_source();
-    ov.error = None;
-    let dir = std::path::PathBuf::from(ov.dir.trim());
-    if dir.as_os_str().is_empty() {
-        ov.rows.clear();
-        ov.scanned = false;
-        return;
-    }
-    ov.scanned = true;
-    match rpe_catalog::scan_dir(catalog, &dir, ov.recursive) {
-        Ok(scan) => {
-            ov.rows = scan
-                .into_iter()
-                .map(|c| {
-                    let checked = !c.already_imported;
-                    (c, checked)
-                })
-                .collect();
-        }
-        Err(e) => {
-            ov.rows.clear();
-            ov.error = Some(e.to_string());
         }
     }
 }

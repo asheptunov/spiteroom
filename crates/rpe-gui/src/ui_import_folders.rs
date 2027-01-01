@@ -83,7 +83,7 @@ fn folder_name(path: &Path) -> String {
 }
 
 pub(super) fn source(ui: &mut Ui, ov: &mut ImportOverlay, mirror: bool) {
-    if !ov.scanned || ov.error.is_some() {
+    if !ov.scanned() {
         return;
     }
     let root = Path::new(ov.dir.trim());
@@ -195,4 +195,71 @@ fn folder_field_uses_the_full_row() {
             field.rect
         );
     });
+}
+
+pub(super) fn folders(ui: &mut Ui, ov: &mut ImportOverlay, a: &mut Actions, catalog: &Catalog) {
+    v2::section(ui, "Source", true, |ui| {
+        let (browse, response) = path_row(ui, &mut ov.dir, "Source folder");
+        a.pick = browse;
+        if response.changed() {
+            drop::reset(ui.ctx());
+            a.source_changed = true;
+        }
+        a.scan |= response.lost_focus()
+            && (!ov.scanned() || a.source_changed)
+            && !ov.dir.trim().is_empty();
+        a.scan |= v2::toggle(ui, &mut ov.recursive, "Include subfolders").changed()
+            && (ov.scanned()
+                || ov.scanning()
+                || drop::sources(ui.ctx()).is_some()
+                || !ov.dir.is_empty());
+        source(ui, ov, false);
+    });
+    let mut save = false;
+    let enabled = organization::can_save(ov);
+    v2::section_action(
+        ui,
+        "Destination",
+        true,
+        |ui| {
+            save = organization::save_button(ui, enabled);
+        },
+        |ui| {
+            if organization::show(ui, ov, catalog) {
+                return;
+            }
+            ui.horizontal(|ui| {
+                ui.label("File handling");
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    v2::dropdown("file handling")
+                        .selected_text(if ov.copy {
+                            "Copy to a folder"
+                        } else {
+                            "Add in place"
+                        })
+                        .show_ui(ui, |ui| {
+                            ui.selectable_value(&mut ov.copy, false, "Add in place")
+                                .on_hover_text("Use the current folder.");
+                            ui.selectable_value(&mut ov.copy, true, "Copy to a folder")
+                                .on_hover_text("Keep the original files and import copies.");
+                        });
+                });
+            });
+
+            if !ov.copy {
+                source(ui, ov, true);
+                return;
+            }
+            if path_row(ui, &mut ov.copy_dest, "Destination folder").0 {
+                if let Some(dir) = platform::pick_folder() {
+                    ov.copy_dest = dir.display().to_string();
+                }
+            }
+            v2::toggle(ui, &mut ov.dated, "Dated subfolders");
+            destination(ui, ov);
+        },
+    );
+    if save {
+        organization::save(ov, catalog);
+    }
 }

@@ -33,6 +33,22 @@ impl RpeApp {
         // anywhere. The overlay is therefore never detached from `self`, and
         // no early return can lose it.
         self.thumbs.pump(ctx);
+        let scanning = self
+            .import_flow
+            .overlay
+            .as_ref()
+            .is_some_and(ImportOverlay::scanning);
+        self.import_flow.pump_scan(&self.session.catalog, ctx);
+        if scanning
+            && !self
+                .import_flow
+                .overlay
+                .as_ref()
+                .is_some_and(ImportOverlay::scanning)
+        {
+            gallery::reset_scan_ui(ctx);
+            selection::reset(ctx);
+        }
         if v2::enabled(ctx) {
             if self.import_flow.overlay.is_some() {
                 gallery::show(self, ctx);
@@ -50,9 +66,12 @@ impl RpeApp {
         let mut do_import = false;
         let mut cancel = false;
         let mut rescan = false;
+        let mut cancel_scan = false;
+        let mut source_changed = false;
         let mut pick = false;
 
         let body = |ui: &mut egui::Ui| {
+            cancel_scan = ov.scan_progress(ui);
             // --- source row ---
             ui.horizontal_wrapped(|ui| {
                 if ui.button("📂 Choose folder…").clicked() {
@@ -66,6 +85,7 @@ impl RpeApp {
                         .desired_width(320.),
                 );
 
+                source_changed = resp.changed();
                 if resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
                     rescan = true;
                 }
@@ -166,7 +186,13 @@ impl RpeApp {
                     let needs_dest = ov.needs_destination();
                     if ui
                         .add_enabled(
-                            selected > 0 && !import_busy && !renaming && !needs_dest,
+                            selected > 0
+                                && !ov.scanning()
+                                && ov.scan_error().is_none()
+                                && !source_changed
+                                && !import_busy
+                                && !renaming
+                                && !needs_dest,
                             if ov.move_files {
                                 crate::v2::destructive_button(ui, "Import and move originals")
                             } else {
@@ -191,7 +217,7 @@ impl RpeApp {
                 }
             };
             let mut grid = |ui: &mut egui::Ui, ov: &mut ImportOverlay| {
-                if let Some(e) = &ov.error {
+                if let Some(e) = ov.scan_error() {
                     ui.colored_label(
                         egui::Color32::LIGHT_RED,
                         format!("Could not scan this folder. {e}"),
@@ -200,7 +226,7 @@ impl RpeApp {
                 }
                 if ov.rows.is_empty() {
                     ui.centered_and_justified(|ui| {
-                        ui.label(if ov.scanned {
+                        ui.label(if ov.scanned() {
                             "No supported photos found in this folder."
                         } else {
                             "Choose a folder to scan for photos."
@@ -247,8 +273,13 @@ impl RpeApp {
         if rescan || do_import || cancel || !keep_open {
             selection::reset(ctx);
         }
+        if source_changed {
+            drop::reset(ctx);
+        }
         if rescan {
-            self.import_flow.rescan(&self.session.catalog);
+            self.import_flow.rescan(ctx, drop::sources(ctx));
+        } else if source_changed || cancel_scan {
+            self.import_flow.cancel_scan(cancel_scan && !source_changed);
         }
 
         if do_import {
@@ -258,6 +289,7 @@ impl RpeApp {
                 self.import_checked(ctx, &ov);
             }
         } else if !keep_open || cancel {
+            self.import_flow.cancel_scan(false);
             self.import_flow.overlay = None;
         }
     }

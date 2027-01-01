@@ -38,7 +38,7 @@ fn open_seeds_dialog_from_remembered_options() {
     assert!(!ov.dated);
     assert!(!ov.extract_frames);
     assert!(ov.recursive, "subfolders are included by default");
-    assert!(!ov.scanned);
+    assert!(!ov.scanned());
 }
 
 /// A second open is a no-op, so re-triggering File → Import… can't wipe the
@@ -106,4 +106,132 @@ fn remember_reverts_to_add_when_copy_is_unchecked() {
 
     assert!(matches!(options.handling, rpe_catalog::FileHandling::Add));
     assert!(matches!(flow.file_handling, rpe_catalog::FileHandling::Add));
+}
+
+#[test]
+fn discovery_keeps_partial_rows_and_ignores_the_closed_dialogs_batches() {
+    use std::path::PathBuf;
+    let mut flow = ImportFlow::new();
+    let catalog = rpe_catalog::Catalog::open_in_memory().unwrap();
+    let ctx = egui::Context::default();
+    flow.open();
+    flow.overlay.as_mut().unwrap().scan = ScanState::Scanning;
+    let old = flow.scanner.hand_driven();
+    let old_generation = flow.scanner.generation();
+    let row = |name: &str| (PathBuf::from(name), 1);
+    old.send((
+        old_generation,
+        scan::Message::Batch(vec![row("z.arw"), row("a.arw"), row("z.arw")]),
+    ))
+    .unwrap();
+    flow.pump_scan(&catalog, &ctx);
+    assert_eq!(
+        flow.overlay.as_ref().unwrap().rows[0].0.path,
+        PathBuf::from("z.arw")
+    );
+    assert_eq!(flow.overlay.as_ref().unwrap().rows.len(), 2);
+    flow.cancel_scan(true);
+    let overlay = flow.overlay.take().unwrap();
+    assert!(overlay.scanned());
+    assert_eq!(overlay.rows[0].0.path, PathBuf::from("a.arw"));
+    assert!(old
+        .send((old_generation, scan::Message::Batch(vec![row("old.arw")])))
+        .is_err());
+
+    flow.open();
+    flow.overlay.as_mut().unwrap().scan = ScanState::Scanning;
+    let current = flow.scanner.hand_driven();
+    current
+        .send((old_generation, scan::Message::Batch(vec![row("old.arw")])))
+        .unwrap();
+    current
+        .send((
+            flow.scanner.generation(),
+            scan::Message::Batch(vec![row("new.arw")]),
+        ))
+        .unwrap();
+    current
+        .send((flow.scanner.generation(), scan::Message::Finished(Ok(()))))
+        .unwrap();
+    drop(current);
+    for _ in 0..3 {
+        flow.pump_scan(&catalog, &ctx);
+    }
+    let overlay = flow.overlay.unwrap();
+    assert!(overlay.scanned());
+    assert_eq!(overlay.rows.len(), 1);
+    assert_eq!(overlay.rows[0].0.path, PathBuf::from("new.arw"));
+}
+
+#[test]
+fn import_confirmation_cannot_start_until_discovery_is_finished_or_canceled() {
+    use crate::a11y_harness::{click, launch};
+    use egui_kittest::kittest::Queryable;
+
+    let (mut app, _) = crate::smoke_helpers::app_with_photos(1);
+    app.import_flow.open();
+    let overlay = app.import_flow.overlay.as_mut().unwrap();
+    overlay.scan = ScanState::Scanning;
+    overlay.extract_frames = false;
+    let batches = app.import_flow.scanner.hand_driven();
+    batches
+        .send((
+            app.import_flow.scanner.generation(),
+            scan::Message::Batch(vec![("incoming.arw".into(), 0)]),
+        ))
+        .unwrap();
+    let mut h = launch(app, true);
+    h.get_by_label("Scanning… 1 found");
+    click(&mut h, "Confirm import");
+    click(&mut h, "Import checked photos");
+    assert!(h.state().import_flow.overlay.is_some());
+    assert!(!h.state().import_flow.importer.is_busy());
+    click(&mut h, "Cancel scan");
+    let ov = h.state().import_flow.overlay.as_ref().unwrap();
+    assert!(ov.scanned());
+    assert_eq!(ov.rows.len(), 1);
+    assert!(!h.state().import_flow.importer.is_busy());
+}
+
+#[test]
+fn a_failed_or_disconnected_scan_requires_acknowledging_partial_results() {
+    let catalog = rpe_catalog::Catalog::open_in_memory().unwrap();
+    let ctx = egui::Context::default();
+    for report_error in [false, true] {
+        let mut flow = ImportFlow::new();
+        flow.open();
+        flow.overlay.as_mut().unwrap().scan = ScanState::Scanning;
+        let batches = flow.scanner.hand_driven();
+        let generation = flow.scanner.generation();
+        batches
+            .send((
+                generation,
+                scan::Message::Batch(vec![("partial.arw".into(), 0)]),
+            ))
+            .unwrap();
+        if report_error {
+            batches
+                .send((
+                    generation,
+                    scan::Message::Finished(Err("Source unavailable".into())),
+                ))
+                .unwrap();
+        }
+        drop(batches);
+        flow.pump_scan(&catalog, &ctx);
+        flow.pump_scan(&catalog, &ctx);
+        let ov = flow.overlay.as_ref().unwrap();
+        assert!(!ov.scanning() && !ov.scanned());
+        assert_eq!(ov.rows.len(), 1);
+        assert_eq!(
+            ov.scan_error(),
+            Some(if report_error {
+                "Source unavailable"
+            } else {
+                "Scan ended before discovery finished."
+            })
+        );
+        flow.cancel_scan(true);
+        assert!(flow.overlay.as_ref().unwrap().scanned());
+    }
 }

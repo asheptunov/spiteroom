@@ -168,3 +168,24 @@ fn import_files_reports_bad_files_and_ignores_unsupported_ones() {
     assert_eq!(failed, ["a.nef", "b.arw"], "txt is ignored, not failed");
     assert_eq!(cat.count().unwrap(), 0);
 }
+
+#[test]
+fn streaming_discovery_stops_after_delivering_a_batch() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    let dir = tempfile::tempdir().unwrap();
+    for i in 0..201 {
+        std::fs::write(dir.path().join(format!("{i}.arw")), [42]).unwrap();
+    }
+    let cancel = AtomicBool::new(false);
+    let mut found = Vec::new();
+    rpe_catalog::import::discover_streaming(dir.path(), true, &cancel, &mut |batch| {
+        found.extend(batch);
+        cancel.store(true, Ordering::Relaxed);
+    })
+    .unwrap();
+    assert_eq!(found.len(), 200);
+    let paths: std::collections::HashSet<_> = found.iter().map(|(path, _)| path).collect();
+    assert_eq!(paths.len(), 200);
+    assert!(found.iter().all(|(_, size)| *size == 1));
+}
