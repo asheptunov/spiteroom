@@ -101,28 +101,44 @@ fn section(
     body: impl FnOnce(&mut egui::Ui),
 ) -> bool {
     let mut reset = false;
+    let mut separate_row = false;
+    let button = |ui: &mut egui::Ui| {
+        ui.add_enabled(
+            enabled,
+            egui::Button::new(crate::v2::destructive(ui, "Reset")),
+        )
+        .on_hover_text(match title {
+            "Sort" => "Sort by capture time, earliest first",
+            "Group" => "Remove grouping",
+            _ => "Show all photos in this view",
+        })
+        .clicked()
+    };
     crate::v2::section_action(
         ui,
         title,
         title == "Filter",
         |ui| {
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                ui.add_space(32.);
-                reset = ui
-                    .add_enabled(
-                        enabled,
-                        egui::Button::new(crate::v2::destructive(ui, "Reset")),
-                    )
-                    .on_hover_text(match title {
-                        "Sort" => "Sort by capture time, earliest first",
-                        "Group" => "Remove grouping",
-                        _ => "Show all photos in this view",
-                    })
-                    .clicked();
-            });
+            const CARET_ROOM: f32 = 32.;
+            let caption = ui.painter().layout_no_wrap(
+                "Reset".into(),
+                egui::TextStyle::Button.resolve(ui.style()),
+                ui.visuals().text_color(),
+            );
+            let button_width = caption.size().x + 2. * ui.spacing().button_padding.x;
+            separate_row = ui.available_width() < button_width + CARET_ROOM;
+            if !separate_row {
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.add_space(CARET_ROOM);
+                    reset = button(ui);
+                });
+            }
         },
         body,
     );
+    if separate_row {
+        reset = button(ui);
+    }
     reset
 }
 
@@ -192,4 +208,36 @@ pub(super) fn show(app: &mut RpeApp, ui: &mut egui::Ui) {
         });
     }
     restore(app, if all { enabled } else { reset });
+}
+
+#[test]
+fn narrow_filter_reset_remains_visible_and_separate_from_the_disclosure() {
+    use egui_kittest::{kittest::Queryable, Harness};
+
+    for (width, separate) in [(110., true), (220., false)] {
+        let mut h = Harness::new_ui_state(
+            move |ui, resets| {
+                ui.ctx()
+                    .data_mut(|d| d.insert_temp(egui::Id::new("gallery"), true));
+                ui.set_width(width);
+                *resets += usize::from(section(ui, "Group", true, |ui| {
+                    ui.label("Grouping options");
+                }));
+            },
+            0,
+        );
+        let group = h.get_by_label("Group").rect();
+        let reset = h.get_by_label("Reset");
+        let rect = reset.rect();
+        assert!(rect.right() <= group.left() + width + 0.5, "{rect:?}");
+        if separate {
+            assert!(rect.top() >= group.bottom(), "{rect:?}, {group:?}");
+        } else {
+            assert!(rect.left() >= group.right() && rect.top() < group.bottom());
+        }
+        reset.click();
+        h.run();
+        assert_eq!(*h.state(), 1);
+        assert!(h.query_by_label("Grouping options").is_none());
+    }
 }
