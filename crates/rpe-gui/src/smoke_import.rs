@@ -520,7 +520,8 @@ fn import_moves_only_new_files_and_resets_consent() {
     let Some(fixtures) = rpe_core::test_support::fixtures_or_skip(&["DSC00121.ARW"]) else {
         return;
     };
-    let tmp = tempfile::tempdir().unwrap();
+    // macOS can expose the temporary directory through a /var symlink.
+    let tmp = tempfile::tempdir_in(std::env::temp_dir().canonicalize().unwrap()).unwrap();
     let card = tmp.path().join("Card");
     std::fs::create_dir(&card).unwrap();
     for name in ["a.ARW", "b.ARW"] {
