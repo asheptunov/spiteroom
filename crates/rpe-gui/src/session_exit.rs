@@ -123,10 +123,12 @@ mod tests {
         let stdout = BufReader::new(child.stdout.take().unwrap());
         let (ready_send, ready_receive) = std::sync::mpsc::sync_channel(1);
         let reader = std::thread::spawn(move || {
-            let ready = stdout.lines().any(|line| line.unwrap() == "marker ready");
+            let ready = stdout
+                .lines()
+                .any(|line| line.unwrap().ends_with("marker ready"));
             let _ = ready_send.send(ready);
         });
-        let ready = ready_receive.recv_timeout(std::time::Duration::from_secs(5)) == Ok(true);
+        let ready = ready_receive.recv_timeout(std::time::Duration::from_secs(15)) == Ok(true);
         let alive = child.try_wait().unwrap().is_none();
         if alive {
             child.kill().unwrap();

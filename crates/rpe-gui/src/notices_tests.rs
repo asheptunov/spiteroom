@@ -132,9 +132,9 @@ fn disk_deletion_stays_visible_until_the_worker_finishes() {
     let mut h = launch(app, true);
     let worker = h.state_mut().overlays.deletion.hand_driven(&ids);
     let progress = if cfg!(windows) {
-        "Moving photos to the Recycle Bin"
+        "Moving photos to the Recycle Bin…"
     } else {
-        "Moving photos to Trash"
+        "Moving photos to Trash…"
     };
     settle(&mut h);
     assert!(shown(&h, progress));
