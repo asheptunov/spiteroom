@@ -1,0 +1,1 @@
+{"schema_version":1,"id":"953","section":"Fixed","area":"Library","surface":"app","platforms":["all"],"summary":"Library navigation, filter resets, and dialog entry buttons respond more reliably to slight mouse movement before release."}
