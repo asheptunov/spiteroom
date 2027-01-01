@@ -69,8 +69,7 @@ fn cancellation_after_final_candidate_hash_rolls_back_before_commit() {
         &options,
         preview.attempted,
         matches,
-        None,
-        &[],
+        ApplyGuards::default(),
         &cancel,
         || cancel.store(true, Ordering::Relaxed),
     );

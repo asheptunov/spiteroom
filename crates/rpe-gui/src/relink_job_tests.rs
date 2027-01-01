@@ -65,17 +65,10 @@ fn relink_ready_result_cannot_apply_after_cancel_or_catalog_replacement() {
         }
         pump(&mut app, &egui::Context::default());
         assert!(app.catalog_flow.relink.is_none());
-        if cancel {
-            assert_ne!(
-                app.session.catalog.get(id).unwrap().unwrap().path,
-                destination
-            );
-        } else {
-            assert_ne!(
-                app.session.catalog.get(id).unwrap().unwrap().path,
-                destination
-            );
-        }
+        assert_ne!(
+            app.session.catalog.get(id).unwrap().unwrap().path,
+            destination
+        );
     }
 }
 

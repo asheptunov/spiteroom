@@ -88,8 +88,7 @@ impl RelinkPreview {
             &self.options,
             self.attempted,
             matches,
-            None,
-            &[],
+            ApplyGuards::default(),
             &AtomicBool::new(false),
         )
     }
@@ -109,8 +108,10 @@ impl RelinkPreview {
             &self.options,
             self.attempted,
             matches,
-            None,
-            expected_targets,
+            ApplyGuards {
+                catalog: None,
+                targets: expected_targets,
+            },
             &AtomicBool::new(false),
         )
     }
@@ -155,8 +156,10 @@ impl RelinkPreview {
             &self.options,
             self.attempted,
             matches,
-            Some(expected_catalog),
-            expected_targets,
+            ApplyGuards {
+                catalog: Some(expected_catalog),
+                targets: expected_targets,
+            },
             cancel,
         )
     }
@@ -170,25 +173,21 @@ fn unavailable(catalog: &Catalog) -> Result<Vec<Asset>> {
         .collect())
 }
 
+#[derive(Default)]
+struct ApplyGuards<'a> {
+    catalog: Option<&'a Path>,
+    targets: &'a [RelinkExpectedTarget],
+}
+
 fn apply_matches(
     catalog: &Catalog,
     options: &RelinkOptions,
     attempted: usize,
     matches: impl IntoIterator<Item = Candidate>,
-    expected_catalog: Option<&Path>,
-    expected_targets: &[RelinkExpectedTarget],
+    guards: ApplyGuards<'_>,
     cancel: &AtomicBool,
 ) -> Result<RelinkReport> {
-    apply_matches_with_checkpoint(
-        catalog,
-        options,
-        attempted,
-        matches,
-        expected_catalog,
-        expected_targets,
-        cancel,
-        || {},
-    )
+    apply_matches_with_checkpoint(catalog, options, attempted, matches, guards, cancel, || {})
 }
 
 fn apply_matches_with_checkpoint(
@@ -196,8 +195,7 @@ fn apply_matches_with_checkpoint(
     options: &RelinkOptions,
     attempted: usize,
     matches: impl IntoIterator<Item = Candidate>,
-    expected_catalog: Option<&Path>,
-    expected_targets: &[RelinkExpectedTarget],
+    guards: ApplyGuards<'_>,
     cancel: &AtomicBool,
     after_final_revalidation: impl FnOnce(),
 ) -> Result<RelinkReport> {
@@ -209,12 +207,12 @@ fn apply_matches_with_checkpoint(
     if cancel.load(Ordering::Relaxed) {
         return Err(std::io::Error::other("relink canceled").into());
     }
-    if let Some(expected_path) = expected_catalog {
+    if let Some(expected_path) = guards.catalog {
         if catalog.path() != Some(expected_path) {
             return Err(std::io::Error::other("catalog changed during relink").into());
         }
     }
-    for expected in expected_targets {
+    for expected in guards.targets {
         let current = catalog
             .get(expected.id)?
             .ok_or_else(|| std::io::Error::other("target photo was removed during relink"))?;
