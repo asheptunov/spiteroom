@@ -14,6 +14,7 @@ SemVer with `vX.Y.Z` Git tags.
 - Develop: Ask an AI agent to preview camera looks, crop and straighten photos, or refine a subject mask with a brush.
 - Develop: Compare two versions of a photo in Overlay, Wipe or Split from the New UI Versions panel or through AI chat.
 - Export: Save JPEGs beside each original or in a remembered folder, and let an agent preview proposed edits and export to an approved destination.
+- Export: Reveal an exported photo or the batch’s shared destination folder from the export completion notice.
 - Import: Group photos into shoots across memory cards and choose whether to copy or move originals into dated folders.
 - Library: When you reopen a catalog on a drive with a new location, Spiteroom reconnects verified managed originals and returns to the same photo.
 - Library: In preview, connect Claude, ChatGPT, or Antigravity in Settings > AI agents to find, rate, and edit photos; file names and photo details go to its AI service.
