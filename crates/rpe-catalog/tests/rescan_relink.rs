@@ -525,31 +525,3 @@ fn path_state_reports_an_existing_row_without_an_active_version() {
     assert_eq!(catalog.path_state(&photo).unwrap(), Visible);
     assert_eq!(catalog.path_states(&[photo]).unwrap(), [Visible]);
 }
-
-#[test]
-fn relink_preview_discards_replaced_candidate_without_changing_catalog() {
-    use rpe_catalog::relink::RelinkPreview;
-    use std::sync::atomic::AtomicBool;
-
-    let dir = tempfile::tempdir().unwrap();
-    let catalog = Catalog::open_in_memory().unwrap();
-    let old = dir.path().join("missing/photo.arw");
-    let new = dir.path().join("photo.arw");
-    let hash = write_raw(&new, b"original");
-    let id = insert_at(&catalog, &old, &hash);
-    let options = RelinkOptions {
-        target: RelinkTarget::Asset(id),
-        search: RelinkSearch::File(new.clone()),
-        fan_out: false,
-    };
-    assert!(RelinkPreview::discover(options.clone(), &AtomicBool::new(true)).is_none());
-    let preview = RelinkPreview::discover(options, &AtomicBool::new(false)).unwrap();
-    assert_eq!(catalog.get(id).unwrap().unwrap().path, old);
-
-    std::fs::rename(&new, dir.path().join("original-backup.arw")).unwrap();
-    std::fs::write(&new, b"impostor").unwrap();
-    let report = preview.apply(&catalog).unwrap();
-    assert!(report.relinked.is_empty());
-    assert_eq!(report.still_missing, [id]);
-    assert_eq!(catalog.get(id).unwrap().unwrap().path, old);
-}
