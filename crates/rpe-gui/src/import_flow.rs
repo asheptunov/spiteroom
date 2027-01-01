@@ -22,6 +22,50 @@ pub enum ScanState {
     Failed(String),
 }
 
+/// Allow the same small mouse travel as the Import checkboxes, only on Cancel.
+fn scan_cancel_clicked(ui: &mut egui::Ui) -> bool {
+    let response = ui.button("Cancel scan");
+    let (pressed, released, down, pointer, time, touch) = ui.input(|input| {
+        let pointer = &input.pointer;
+        (
+            pointer.primary_pressed(),
+            pointer.primary_released(),
+            pointer.primary_down(),
+            pointer.interact_pos(),
+            input.time,
+            input.any_touches(),
+        )
+    });
+    let max_duration = ui
+        .ctx()
+        .options(|options| options.input_options.max_click_duration);
+    let key = response.id.with("cancel-scan-press");
+    let mut start = ui.data_mut(|data| data.remove_temp::<(egui::Pos2, f64)>(key));
+    if pressed {
+        start = pointer
+            .filter(|_| response.is_pointer_button_down_on())
+            .map(|origin| (origin, time));
+    }
+    // Latch cancellation even if the backend batches an outward and return move.
+    let valid = start.is_some_and(|(origin, began)| {
+        let near = |position: egui::Pos2| position.distance(origin) <= 10.;
+        !touch
+            && time - began <= max_duration
+            && pointer.is_some_and(near)
+            && ui.input(|input| {
+                input.events.iter().all(|event| match event {
+                    egui::Event::PointerMoved(position) => near(*position),
+                    egui::Event::PointerGone => false,
+                    _ => true,
+                })
+            })
+    });
+    if valid && down && !released {
+        ui.data_mut(|data| data.insert_temp(key, start.unwrap()));
+    }
+    response.clicked() || released && valid && ui.rect_contains_pointer(response.interact_rect)
+}
+
 /// State of the Import… dialog (Lightroom-style): a scanned source folder
 /// shown as a checkable thumbnail grid, plus the options applied on import.
 pub struct ImportOverlay {
@@ -108,7 +152,7 @@ impl ImportOverlay {
         if self.scanning() {
             ui.horizontal(|ui| {
                 ui.label(format!("Scanning… {} found", self.rows.len()));
-                ui.button("Cancel scan").clicked()
+                scan_cancel_clicked(ui)
             })
             .inner
         } else {

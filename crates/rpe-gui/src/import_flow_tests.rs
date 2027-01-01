@@ -165,7 +165,7 @@ fn discovery_keeps_partial_rows_and_ignores_the_closed_dialogs_batches() {
 
 #[test]
 fn import_confirmation_cannot_start_until_discovery_is_finished_or_canceled() {
-    use crate::a11y_harness::{click, launch};
+    use crate::a11y_harness::{click, drag, launch_at};
     use egui_kittest::kittest::Queryable;
 
     let (mut app, _) = crate::smoke_helpers::app_with_photos(1);
@@ -180,13 +180,35 @@ fn import_confirmation_cannot_start_until_discovery_is_finished_or_canceled() {
             scan::Message::Batch(vec![("incoming.arw".into(), 0)]),
         ))
         .unwrap();
-    let mut h = launch(app, true);
+    let mut h = launch_at(app, true, 1. / 60.);
     h.get_by_label("Scanning… 1 found");
     click(&mut h, "Confirm import");
     click(&mut h, "Import checked photos");
     assert!(h.state().import_flow.overlay.is_some());
     assert!(!h.state().import_flow.importer.is_busy());
-    click(&mut h, "Cancel scan");
+    let button = h.get_by_label("Cancel scan").rect();
+    let center = button.center();
+    let near_edge = egui::pos2(button.max.x - 2., center.y);
+    drag(&mut h, &[near_edge, near_edge + egui::vec2(8., 0.)]);
+    assert!(h.state().import_flow.overlay.as_ref().unwrap().scanning());
+    drag(&mut h, &[center, center + egui::vec2(18., 0.), center]);
+    assert!(h.state().import_flow.overlay.as_ref().unwrap().scanning());
+    let button = |pressed| egui::Event::PointerButton {
+        pos: center,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: egui::Modifiers::NONE,
+    };
+    h.event(egui::Event::PointerMoved(center));
+    h.step();
+    h.event(button(true));
+    h.step();
+    h.event(egui::Event::PointerMoved(center + egui::vec2(18., 0.)));
+    h.event(egui::Event::PointerMoved(center));
+    h.event(button(false));
+    h.step();
+    assert!(h.state().import_flow.overlay.as_ref().unwrap().scanning());
+    drag(&mut h, &[center, center + egui::vec2(8., 0.)]);
     let ov = h.state().import_flow.overlay.as_ref().unwrap();
     assert!(ov.scanned());
     assert_eq!(ov.rows.len(), 1);
