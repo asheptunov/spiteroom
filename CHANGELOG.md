@@ -48,6 +48,7 @@ SemVer with `vX.Y.Z` Git tags.
 - Develop: Drag to place a new linear, radial, or rectangular mask and press Escape to cancel placement.
 - Develop: See routine save confirmation in the New UI Develop header.
 - Export: The Export dialog shows both destination options and marks which one is selected.
+- Export: Choose an export destination from a dropdown and edit custom folder paths without opening the folder picker.
 - Import: Discover photos faster when opening large folders for import.
 - Import: Browse discovered photos while the folder scan runs, cancel the scan, and review the photos found before importing.
 - Import: Hover over a shoot timeline tick to see its capture time, and click to scroll to the nearest photo.
