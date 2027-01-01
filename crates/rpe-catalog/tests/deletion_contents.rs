@@ -8,7 +8,8 @@ use std::path::{Path, PathBuf};
 
 use burst_support::*;
 use rpe_catalog::{
-    delete_from_disk, import_dir_with, relink, rename, AssetId, Catalog, ImportOptions, RollPolicy,
+    delete_from_disk, delete_from_disk_with_events, import_dir_with, relink, rename, AssetId,
+    Catalog, ImportOptions, NewAsset, RollPolicy, Trash,
 };
 use sha2::{Digest, Sha256};
 
@@ -103,6 +104,86 @@ fn every_frame_must_have_recorded_these_contents() {
     assert_eq!(report.changed, std::slice::from_ref(&burst));
     assert!(burst.exists() && trash.moved().is_empty());
     assert_eq!(cat.all_assets().unwrap().len(), FRAMES);
+}
+
+#[test]
+fn committed_events_contain_only_rows_removed_by_each_completed_group() {
+    use rpe_catalog::recycle_bin::TrashDecides;
+
+    let dir = tempfile::tempdir().unwrap();
+    let catalog = Catalog::open_in_memory().unwrap();
+    let make_asset = |name: &str, bytes: &[u8]| {
+        let path = write(dir.path().join(name), bytes);
+        let id = catalog
+            .insert_asset(&NewAsset {
+                path: path.clone(),
+                filename: name.into(),
+                content_hash: format!("{:x}", Sha256::digest(bytes)),
+                file_size: bytes.len() as u64,
+                captured_at: None,
+                metadata: metadata(),
+                develop: rpe_core::DevelopSettings::default(),
+                frame_index: 0,
+                import_id: None,
+                roll_origin: None,
+            })
+            .unwrap();
+        (path, id)
+    };
+    let (good, good_id) = make_asset("a.arw", b"good bytes");
+    let good_frame_id = catalog
+        .insert_asset(&NewAsset {
+            path: good.clone(),
+            filename: "a.arw".into(),
+            content_hash: format!("{:x}", Sha256::digest(b"good bytes")),
+            file_size: b"good bytes".len() as u64,
+            captured_at: None,
+            metadata: metadata(),
+            develop: rpe_core::DevelopSettings::default(),
+            frame_index: 1,
+            import_id: None,
+            roll_origin: None,
+        })
+        .unwrap();
+    let (refused, refused_id) = make_asset("b.arw", b"refused bytes");
+    let (changed, changed_id) = make_asset("c.arw", b"catalogued bytes");
+    fs::write(&changed, b"changed bytes").unwrap();
+    let mut trash = Trash::with_bins(
+        |path| {
+            if path == refused {
+                return Err("injected Trash refusal".into());
+            }
+            fs::rename(path, path.with_extension("trashed")).map_err(|e| e.to_string())
+        },
+        TrashDecides,
+    );
+    let mut events = Vec::new();
+
+    let report = delete_from_disk_with_events(
+        &catalog,
+        &[good_id, good_frame_id, refused_id, changed_id],
+        &mut trash,
+        |_, _| {},
+        |ids| {
+            for id in ids {
+                assert!(catalog.get(*id).unwrap().is_none());
+            }
+            events.push(ids.to_vec());
+        },
+    );
+
+    assert_eq!(events, [vec![good_id, good_frame_id]]);
+    assert_eq!(report.removed, [good_id, good_frame_id]);
+    assert_eq!(
+        report.failed,
+        [(refused.clone(), "injected Trash refusal".into())]
+    );
+    assert_eq!(report.changed.as_slice(), std::slice::from_ref(&changed));
+    assert!(catalog.get(good_id).unwrap().is_none());
+    assert!(catalog.get(good_frame_id).unwrap().is_none());
+    assert!(catalog.get(refused_id).unwrap().is_some());
+    assert!(catalog.get(changed_id).unwrap().is_some());
+    assert!(!good.exists());
 }
 #[test]
 fn real_photos_and_bursts_are_deleted() {

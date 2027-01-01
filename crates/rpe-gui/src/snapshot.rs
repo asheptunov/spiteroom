@@ -13,6 +13,7 @@
 //! afterwards.
 
 use std::collections::HashMap;
+use std::collections::HashSet;
 use std::ops::Index;
 
 use rpe_catalog::{Asset, AssetId};
@@ -109,6 +110,23 @@ impl AssetSnapshot {
         for (offset, asset) in self.assets[start..].iter().enumerate() {
             self.index.insert(asset.id, start + offset);
         }
+        self.debug_assert_consistent();
+    }
+
+    /// Drop exactly these ids from the catalog snapshot without re-reading or
+    /// invalidating unrelated assets. The order of every survivor is kept.
+    pub(crate) fn remove_ids(&mut self, ids: &HashSet<AssetId>) {
+        if ids.is_empty() {
+            return;
+        }
+        self.assets.retain(|asset| !ids.contains(&asset.id));
+        self.index = self
+            .assets
+            .iter()
+            .enumerate()
+            .map(|(index, asset)| (asset.id, index))
+            .collect();
+        self.revisions.retain(|id, _| !ids.contains(id));
         self.debug_assert_consistent();
     }
 

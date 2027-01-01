@@ -189,8 +189,15 @@ impl RpeApp {
             return;
         }
         let trash = self.overlays.trash.clone();
+        let identities = ids
+            .iter()
+            .filter_map(|id| {
+                self.asset(*id)
+                    .map(crate::originals_flow::CommittedAsset::from_asset)
+            })
+            .collect();
         let deletion = &mut self.overlays.deletion;
-        match deletion.start(&self.session.catalog, ids.to_vec(), ctx, trash) {
+        match deletion.start(&self.session.catalog, ids.to_vec(), identities, ctx, trash) {
             Ok(()) => {
                 self.status = format!("Deleting {} photo(s) from disk…", ids.len());
                 self.pump_deletion();
@@ -201,6 +208,10 @@ impl RpeApp {
 
     /// Fold a finished Delete from Disk into the app. A no-op otherwise.
     pub(crate) fn pump_deletion(&mut self) {
+        let committed = self.overlays.deletion.take_committed();
+        if !committed.is_empty() {
+            self.apply_committed_deletions(&committed);
+        }
         match self.overlays.deletion.poll() {
             Some(Ok(report)) => self.finish_delete(Some(report)),
             Some(Err(reason)) => {
@@ -211,14 +222,65 @@ impl RpeApp {
         }
     }
 
+    /// Remove just the rows whose per-file catalog transaction committed.
+    /// The final report still performs one full reload to refresh catalog-wide
+    /// sidebar state; this delta keeps the visible gallery responsive meanwhile.
+    fn apply_committed_deletions(&mut self, committed: &[crate::originals_flow::CommittedAsset]) {
+        let ids: std::collections::HashSet<_> = committed
+            .iter()
+            .filter(|entry| {
+                self.asset(entry.id)
+                    .is_some_and(|asset| entry.matches(asset))
+                    && self
+                        .session
+                        .catalog
+                        .get(entry.id)
+                        .is_ok_and(|current| current.is_none())
+            })
+            .map(|entry| entry.id)
+            .collect();
+        let affected = self.session.selection().iter().any(|id| ids.contains(id))
+            || self.session.active_id().is_some_and(|id| ids.contains(&id));
+        self.assets.remove_ids(&ids);
+        self.hidden_assets.retain(|asset| {
+            !ids.contains(&asset.id)
+                || !committed
+                    .iter()
+                    .any(|entry| entry.id == asset.id && entry.matches(asset))
+        });
+        self.review.photos_removed(&self.assets);
+        if affected {
+            self.fixup_selection_after_delete();
+        }
+        if let Some(mut prompt) = self.overlays.delete_prompt.take() {
+            prompt.ids.retain(|id| self.asset(*id).is_some());
+            self.overlays.delete_prompt = Some(prompt).filter(|p| !p.ids.is_empty());
+        }
+    }
+
     /// Resync in-memory state after a delete and report the outcome.
     fn finish_delete(&mut self, report: Option<rpe_catalog::DeletionReport>) {
+        // The worker is done before it reports completion. Drop any commit
+        // events queued after the last paint; the final reload is authoritative.
+        let _ = self.overlays.deletion.take_committed();
+        self.refresh_after_delete(report.as_ref().map(|r| r.removed.as_slice()));
+        if let Some(report) = report {
+            self.status = crate::originals_flow::deletion_status(&report);
+        }
+    }
+
+    /// Reconcile only ids whose file-group transaction committed. `None` is a
+    /// lost worker result, so reload defensively without an identity claim.
+    fn refresh_after_delete(&mut self, removed: Option<&[AssetId]>) {
+        self.reload_assets();
         // Work went on during a deletion from disk, so leave a selection that
-        // it did not touch alone.
-        let gone = |id: &AssetId| report.as_ref().is_none_or(|r| r.removed.contains(id));
+        // still exists alone, including when a worker result was lost.
+        let gone = |id: &AssetId| match removed {
+            Some(ids) => ids.contains(id),
+            None => self.asset(*id).is_none(),
+        };
         let affected =
             self.session.selection().iter().any(gone) || self.session.active_id().iter().any(gone);
-        self.reload_assets();
         self.review.photos_removed(&self.assets);
         if affected {
             self.fixup_selection_after_delete();
@@ -227,9 +289,6 @@ impl RpeApp {
         if let Some(mut prompt) = self.overlays.delete_prompt.take() {
             prompt.ids.retain(|id| self.asset(*id).is_some());
             self.overlays.delete_prompt = Some(prompt).filter(|p| !p.ids.is_empty());
-        }
-        if let Some(report) = report {
-            self.status = crate::originals_flow::deletion_status(&report);
         }
     }
     /// After assets were removed, drop deleted ids from the selection and

@@ -151,6 +151,25 @@ fn batch_insert_matches_sequential_inserts_and_preserves_revisions() {
 }
 
 #[test]
+fn removing_committed_ids_keeps_survivor_order_and_revisions() {
+    let mut s = AssetSnapshot::default();
+    s.replace_all(vec![
+        asset(1, Some("2020-01-01T00:00:00"), "a.cr3"),
+        asset(2, Some("2020-01-02T00:00:00"), "b.cr3"),
+        asset(3, Some("2020-01-03T00:00:00"), "c.cr3"),
+    ]);
+    s.get_mut(3).unwrap().cull.rating = 4;
+    let revision = s.revision(3);
+
+    s.remove_ids(&[1, 2].into_iter().collect());
+
+    assert_eq!(ids(&s), [3]);
+    assert!(s.get(1).is_none() && s.get(2).is_none());
+    assert_eq!(s.get(3).unwrap().cull.rating, 4);
+    assert_eq!(s.revision(3), revision);
+}
+
+#[test]
 fn ties_on_captured_at_break_by_filename() {
     let mut s = AssetSnapshot::default();
     s.replace_all(vec![asset(1, Some("2020-01-01T00:00:00"), "b.cr3")]);

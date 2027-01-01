@@ -59,6 +59,36 @@ pub struct DiskDeletion {
     running: Option<Receiver<DeletionReport>>,
     pending: HashSet<AssetId>,
     file_progress: Arc<Mutex<Option<(usize, usize)>>>,
+    committed_ids: Arc<Mutex<Vec<CommittedAsset>>>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct CommittedAsset {
+    pub id: AssetId,
+    pub path: PathBuf,
+    pub frame_index: u32,
+    pub content_hash: String,
+    pub imported_at: String,
+}
+
+impl CommittedAsset {
+    pub(crate) fn from_asset(asset: &rpe_catalog::Asset) -> Self {
+        Self {
+            id: asset.id,
+            path: asset.path.clone(),
+            frame_index: asset.frame_index,
+            content_hash: asset.content_hash.clone(),
+            imported_at: asset.imported_at.clone(),
+        }
+    }
+
+    pub(crate) fn matches(&self, asset: &rpe_catalog::Asset) -> bool {
+        self.id == asset.id
+            && self.path == asset.path
+            && self.frame_index == asset.frame_index
+            && self.content_hash == asset.content_hash
+            && self.imported_at == asset.imported_at
+    }
 }
 
 impl DiskDeletion {
@@ -67,6 +97,7 @@ impl DiskDeletion {
         &mut self,
         catalog: &Catalog,
         ids: Vec<AssetId>,
+        identities: Vec<CommittedAsset>,
         ctx: &egui::Context,
         trash: TrashSink,
     ) -> Result<(), String> {
@@ -75,25 +106,42 @@ impl DiskDeletion {
         let (tx, rx) = mpsc::channel();
         self.running = Some(rx);
         self.file_progress = Arc::default();
+        self.committed_ids = Arc::default();
         self.pending = ids.iter().copied().collect();
+        let identities: std::collections::HashMap<_, _> = identities
+            .into_iter()
+            .map(|asset| (asset.id, asset))
+            .collect();
+        let committed = Arc::clone(&self.committed_ids);
         let Some(own) = worker else {
             // An in-memory catalog cannot be opened twice.
-            let _ = tx.send(rpe_catalog::delete_from_disk(
+            let _ = tx.send(rpe_catalog::delete_from_disk_with_events(
                 catalog,
                 &ids,
                 &mut trash.batch(),
+                |_, _| {},
+                |removed| {
+                    let mut committed = committed.lock().unwrap();
+                    committed.extend(removed.iter().filter_map(|id| identities.get(id).cloned()));
+                },
             ));
             return Ok(());
         };
         let ctx = ctx.clone();
         let progress = Arc::clone(&self.file_progress);
         std::thread::spawn(move || {
-            let report = rpe_catalog::delete_from_disk_with_progress(
+            let report = rpe_catalog::delete_from_disk_with_events(
                 &own,
                 &ids,
                 &mut trash.batch(),
                 |done, total| {
                     *progress.lock().unwrap() = (total > 0).then_some((done, total));
+                    ctx.request_repaint();
+                },
+                |removed| {
+                    let mut committed = committed.lock().unwrap();
+                    committed.extend(removed.iter().filter_map(|id| identities.get(id).cloned()));
+                    drop(committed);
                     ctx.request_repaint();
                 },
             );
@@ -116,6 +164,15 @@ impl DiskDeletion {
         self.pending.contains(&id)
     }
 
+    /// Asset ids whose individual file transactions committed since last poll.
+    pub(crate) fn take_committed(&mut self) -> Vec<CommittedAsset> {
+        let committed = std::mem::take(&mut *self.committed_ids.lock().unwrap());
+        for asset in &committed {
+            self.pending.remove(&asset.id);
+        }
+        committed
+    }
+
     /// A deletion whose worker the test plays.
     #[cfg(test)]
     pub(crate) fn hand_driven(&mut self, ids: &[AssetId]) -> mpsc::Sender<DeletionReport> {
@@ -123,6 +180,14 @@ impl DiskDeletion {
         self.running = Some(rx);
         self.pending = ids.iter().copied().collect();
         tx
+    }
+
+    #[cfg(test)]
+    pub(crate) fn hand_commit(&self, assets: &[rpe_catalog::Asset]) {
+        self.committed_ids
+            .lock()
+            .unwrap()
+            .extend(assets.iter().map(CommittedAsset::from_asset));
     }
 
     /// The outcome, once. `Err` if the worker died part-way.
