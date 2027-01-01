@@ -44,7 +44,7 @@ impl RpeApp {
 
     /// Kick off a background import of the dialog's checked files and remember
     /// its options for next time. The cheap path pre-flight runs here (the
-    /// catalog stays on the UI thread); the expensive probing starts on a
+    /// disk catalog gets a dedicated writer); expensive probing starts on a
     /// worker and [`Self::pump_import`] folds results in as they land.
     pub(crate) fn import_checked(&mut self, ctx: &egui::Context, ov: &ImportOverlay) {
         if ov.scanning() || ov.scan_error().is_some() {
@@ -79,14 +79,20 @@ impl RpeApp {
                 };
                 plan.set_shoot_gap(ov.gap);
                 ov.gallery.arrange(ov, &mut plan);
+                let writer = self
+                    .session
+                    .catalog
+                    .path()
+                    .map(rpe_catalog::management::connect)
+                    .transpose()?;
                 let import_id = self.session.catalog.begin_import(
                     (!scanned_dir.as_os_str().is_empty()).then_some(scanned_dir.as_path()),
                 )?;
-                Ok((to_probe, already_catalogued, plan, import_id))
+                Ok((to_probe, already_catalogued, plan, import_id, writer))
             },
         );
         match kickoff {
-            Ok((to_probe, already_catalogued, plan, import_id)) => {
+            Ok((to_probe, already_catalogued, plan, import_id, writer)) => {
                 self.import_flow.titles = ov.gallery.titles(ov);
                 if moving {
                     self.import_flow.move_after = Some((
@@ -101,6 +107,7 @@ impl RpeApp {
                     plan,
                     already_catalogued,
                     Some(import_id),
+                    writer,
                 );
             }
             Err(e) => self.status = format!("import failed: {e}"),
@@ -122,7 +129,11 @@ impl RpeApp {
             let imported = pump
                 .newly_imported
                 .iter()
+                // An intervening reload can already include committed rows.
+                // Don't duplicate them or put a since-hidden photo back.
+                .filter(|&&id| self.assets.get(id).is_none())
                 .filter_map(|&id| self.session.catalog.get(id).ok().flatten())
+                .filter(|asset| !asset.hidden)
                 .collect();
             self.assets.extend_sorted(imported);
             self.imports = self.session.catalog.list_imports().unwrap_or_default();
