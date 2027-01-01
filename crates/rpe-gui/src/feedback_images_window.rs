@@ -89,7 +89,7 @@ fn button_width(ui: &Ui, label: &str) -> f32 {
     galley.size().x + ui.spacing().button_padding.x * 2.
 }
 
-/// Dashed drop-zone box with centered action buttons and drag-and-drop hint.
+/// Drop-zone box with centered action buttons and drag-and-drop hint.
 fn drop_box(images: &mut Images, max_count: usize, ui: &mut Ui) {
     let room = images.room() > 0;
     let rounding = v2::rounding(ui.ctx(), 12);
@@ -102,6 +102,7 @@ fn drop_box(images: &mut Images, max_count: usize, ui: &mut Ui) {
     } else {
         ui.visuals().faint_bg_color
     };
+    let mut focused = false;
     let box_resp = egui::Frame::NONE
         .fill(fill)
         .corner_radius(rounding)
@@ -125,12 +126,14 @@ fn drop_box(images: &mut Images, max_count: usize, ui: &mut Ui) {
                              The picture can show photos and names."
                             ));
                     keyboard(images, Target::TakeScreenshot, &shot);
+                    focused |= shot.has_focus();
                     if shot.clicked() {
                         images.request = Some(Request::Screenshot);
                     }
                     let files = ui
                         .add_enabled(room, Button::new(choose_label))
                         .on_hover_text("Add JPEG or PNG files.");
+                    focused |= files.has_focus();
                     if files.gained_focus() {
                         files.scroll_to_me(None);
                     }
@@ -161,13 +164,9 @@ fn drop_box(images: &mut Images, max_count: usize, ui: &mut Ui) {
                 }
             });
         });
-    let stroke = Stroke::new(1.25, ui.visuals().weak_text_color().gamma_multiply(0.55));
-    crate::file_drop::dashed_rect(
-        ui.painter(),
-        box_resp.response.rect.shrink(0.625),
-        f32::from(rounding.nw),
-        stroke,
-    );
+    if focused {
+        crate::file_drop::paint_focus(ui, box_resp.response.rect, rounding);
+    }
 }
 
 fn previews(images: &mut Images, ui: &mut Ui) {
@@ -288,23 +287,20 @@ pub(super) fn enlarged(images: &mut Images, ctx: &Context) {
 
 /// Accept OS file drops onto the feedback window while editing images.
 pub(super) fn drop_files(images: &mut Images, ctx: &Context, rect: Rect) {
-    let Some(limits) = images.limits else { return };
+    if images.limits.is_none() {
+        return;
+    }
     if images.enlarged.is_some() {
         return;
     }
     let drop = crate::file_drop::read(ctx);
-    if drop.hovering {
-        let message = if images.room() > 0 {
-            "Drop images to attach".to_owned()
-        } else {
-            format!("You can send up to {}.", count(limits.max_count))
-        };
+    if images.room() > 0 && crate::file_drop::image_hover(ctx) {
         crate::file_drop::paint_overlay(
             ctx,
             egui::Id::new("feedback image drop"),
             rect,
-            20,
-            &message,
+            12,
+            "Drop images to attach",
         );
     }
     if !drop.paths.is_empty() {

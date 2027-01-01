@@ -143,6 +143,14 @@ pub(crate) fn target(
 const RING_EXPAND: f32 = 2.;
 
 /// One ring for every other control, painted or standard.
+pub(crate) fn ring_color(ctx: &Context) -> egui::Color32 {
+    if crate::v2::light(ctx) {
+        egui::Color32::from_rgb(0, 90, 200)
+    } else {
+        egui::Color32::from_rgb(130, 190, 255)
+    }
+}
+
 fn ring(ctx: &Context) {
     let Some(id) = ctx
         .memory(|m| m.focused())
@@ -173,17 +181,12 @@ fn ring(ctx: &Context) {
     if !clip_rect.is_positive() {
         return;
     }
-    let color = if crate::v2::light(ctx) {
-        egui::Color32::from_rgb(0, 90, 200)
-    } else {
-        egui::Color32::from_rgb(130, 190, 255)
-    };
     ctx.layer_painter(layer_id)
         .with_clip_rect(clip_rect.expand(4.))
         .rect_stroke(
             rect.expand(RING_EXPAND),
             radius,
-            Stroke::new(2., color),
+            Stroke::new(2., ring_color(ctx)),
             StrokeKind::Middle,
         );
 }

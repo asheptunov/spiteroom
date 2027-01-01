@@ -28,7 +28,7 @@ pub(crate) fn drop_files(app: &mut RpeApp, ctx: &Context) {
         return;
     }
     let drop = crate::file_drop::read(ctx);
-    if drop.hovering {
+    if crate::file_drop::import_hover(ctx) {
         crate::file_drop::paint_overlay(
             ctx,
             key(),
