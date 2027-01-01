@@ -8,10 +8,19 @@ pub(super) fn interact(app: &mut RpeApp, ui: &mut egui::Ui, image: Rect, area: R
     };
     let target = area.intersect(image);
     let response = ui.interact(target, ui.id().with("place mask"), egui::Sense::drag());
-    if response.is_pointer_button_down_on() && ui.input(|i| i.pointer.primary_pressed()) {
+    if ui.input(|i| {
+        !i.focused
+            || i.events
+                .iter()
+                .any(|e| matches!(e, egui::Event::PointerGone))
+    }) {
+        draft.start = None;
+        return true;
+    }
+    if ui.input(|i| i.pointer.primary_pressed()) {
         draft.start = ui
             .input(|i| i.pointer.press_origin())
-            .filter(|p| target.contains(*p));
+            .filter(|p| response.is_pointer_button_down_on() && target.contains(*p));
     }
     if response.contains_pointer() || draft.start.is_some() {
         ui.ctx().set_cursor_icon(egui::CursorIcon::Crosshair);
@@ -146,4 +155,63 @@ fn drag_places_a_single_mask_and_escape_discards_an_unfinished_draft() {
     crate::a11y_harness::settle(&mut full);
     assert!(full.state().mask_edit().unwrap().placement.is_none());
     assert!(full.state().develop.working().masks.is_empty());
+}
+
+#[test]
+fn lost_input_never_completes_a_previous_mask_drag() {
+    use egui::{pos2, vec2, Event, PointerButton};
+    for pointer_gone in [false, true] {
+        let (mut app, _) = crate::smoke_helpers::app_with_photos(1);
+        app.start_geometry_mask(default_linear_geometry());
+        let image = Rect::from_min_size(pos2(0., 0.), vec2(200., 100.));
+        let mut h = egui_kittest::Harness::new_ui_state(
+            move |ui, app| {
+                interact(app, ui, image, image);
+            },
+            app,
+        );
+        let button = |pos, pressed| Event::PointerButton {
+            pos,
+            pressed,
+            button: PointerButton::Primary,
+            modifiers: egui::Modifiers::NONE,
+        };
+        let start = pos2(40., 20.);
+        let end = pos2(155., 65.);
+        h.event(Event::PointerMoved(start));
+        h.step();
+        h.event(button(start, true));
+        h.step();
+        assert_eq!(
+            h.state()
+                .mask_edit()
+                .unwrap()
+                .placement
+                .as_ref()
+                .unwrap()
+                .start,
+            Some(start)
+        );
+        if pointer_gone {
+            h.event(Event::PointerGone);
+        } else {
+            h.input_mut().focused = false;
+        }
+        h.step();
+        assert!(h
+            .state()
+            .mask_edit()
+            .unwrap()
+            .placement
+            .as_ref()
+            .unwrap()
+            .start
+            .is_none());
+        h.input_mut().focused = true;
+        h.event(Event::PointerMoved(end));
+        h.step();
+        h.event(button(end, false));
+        h.step();
+        assert!(h.state().develop.working().masks.is_empty());
+    }
 }
