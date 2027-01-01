@@ -125,7 +125,8 @@ pub(crate) fn index_links(db: &Connection) -> Result<()> {
              ON develop_history(source_history_id);
          CREATE INDEX IF NOT EXISTS idx_develop_snapshots_source
              ON develop_snapshots(source_history_id);
-         CREATE INDEX IF NOT EXISTS idx_asset_tags_tag ON asset_tags(tag_id);",
+         CREATE INDEX IF NOT EXISTS idx_asset_tags_tag ON asset_tags(tag_id);
+         CREATE INDEX IF NOT EXISTS idx_assets_folded_filename ON assets(lower(filename));",
     )?;
     Ok(())
 }
