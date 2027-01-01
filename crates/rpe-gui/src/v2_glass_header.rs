@@ -63,8 +63,9 @@ impl Header<'_> {
             close.request_focus();
             ctx.data_mut(|d| d.remove::<Side>(wanted));
         }
-        if close.clicked() {
-            if !ctx.input(|i| i.pointer.any_click()) {
+        let mouse = crate::mouse_click::recover(&close);
+        if close.clicked() || mouse {
+            if !mouse && !ctx.input(|i| i.pointer.any_click()) {
                 reveal::return_focus(ctx, side);
             }
             s.close_by_click(ctx, side);
@@ -76,7 +77,7 @@ impl Header<'_> {
         } else {
             ("Keep open", "pin")
         };
-        if crate::v2::icon(ui, label, icon).clicked() {
+        if crate::mouse_click::clicked(&crate::v2::icon(ui, label, icon)) {
             s.pinned[side as usize] = !pinned;
             s.active = if pinned { Some(side) } else { None };
             s.leave = None;

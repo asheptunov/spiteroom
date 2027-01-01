@@ -198,11 +198,12 @@ pub(crate) fn show(
             .on_hover_cursor(egui::CursorIcon::PointingHand);
         r.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, label));
         reveal::take_focus(&ctx, side, &r);
-        if r.clicked() {
+        let mouse = crate::mouse_click::recover(&r);
+        if r.clicked() || mouse {
             clicked = Some(side);
             // Opened from the keyboard or a screen reader: there is no pointer
             // to hold the panel open while Tab reaches its controls (#527).
-            if !ctx.input(|i| i.pointer.any_click()) {
+            if !mouse && !ctx.input(|i| i.pointer.any_click()) {
                 s.direct = true;
                 // This lens button makes way for its panel. Follow with focus.
                 ctx.data_mut(|d| d.insert_temp(key().with("focus panel"), side));

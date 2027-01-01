@@ -1,0 +1,1 @@
+{"schema_version":1,"id":"950","section":"Fixed","area":"Library","surface":"app","platforms":["all"],"summary":"Click New UI lens controls more reliably when the pointer moves slightly before release."}

@@ -82,6 +82,7 @@ SemVer with `vX.Y.Z` Git tags.
 - Library: See photo counts for the current collection, highlight shared-cover cards separately on hover, and follow moves to the Trash or Recycle Bin without misleading missing-file badges.
 - Library: Search for missing originals while you keep working, with a Cancel search button in the New UI.
 - Library: During Delete from Disk, photos leave the Gallery as soon as they are successfully removed.
+- Library: Click New UI lens controls more reliably when the pointer moves slightly before release.
 - Updates: In the New UI, update notices, checks, and downloads now match the interface layout and show a progress bar.
 
 ## 0.6.1 - 2026-12-27

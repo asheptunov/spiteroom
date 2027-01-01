@@ -344,3 +344,21 @@ fn the_photo_holds_still_while_a_press_closes_a_panel() {
     let released = draw(&ctx, Mode::Photo, WINDOW, &mut time, vec![button(false)]);
     assert_eq!(released, plain);
 }
+
+#[test]
+fn a_small_mouse_move_inside_a_lens_still_opens_the_panel() {
+    let ctx = Context::default();
+    let mut time = 0.;
+    for _ in 0..8 {
+        step(&ctx, &mut time, vec![]);
+    }
+    let outer = Rect::from_min_size(Pos2::ZERO, WINDOW);
+    let at = state(&ctx).location(&ctx, Side::Masks, outer, inset(outer, true), true);
+    let end = at + vec2(8., 0.);
+    step(&ctx, &mut time, vec![Event::PointerMoved(at)]);
+    step(&ctx, &mut time, vec![button(at, true)]);
+    step(&ctx, &mut time, vec![Event::PointerMoved(end)]);
+    assert!(!state(&ctx).open(Side::Masks));
+    step(&ctx, &mut time, vec![button(end, false)]);
+    assert!(state(&ctx).open(Side::Masks));
+}

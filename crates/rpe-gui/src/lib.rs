@@ -33,6 +33,7 @@ mod catalog_lifecycle;
 mod catalog_reconnect;
 mod catalog_upgrade;
 mod graphics;
+mod mouse_click;
 mod recovery_screen;
 mod rename_flow;
 mod session_exit;
