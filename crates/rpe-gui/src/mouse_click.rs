@@ -8,6 +8,31 @@ pub(crate) fn button(ui: &mut egui::Ui, label: impl Into<egui::WidgetText>) -> b
     clicked(&ui.button(label))
 }
 
+/// Standard egui checkbox with opt-in mouse travel tolerance.
+pub(crate) fn checkbox(ui: &mut egui::Ui, checked: &mut bool, label: egui::WidgetText) -> Response {
+    let mut response = ui.checkbox(checked, label.clone());
+    if recover(&response) {
+        *checked = !*checked;
+        response.mark_changed();
+        ui.ctx().request_repaint();
+        response.widget_info(|| {
+            egui::WidgetInfo::selected(
+                egui::WidgetType::Checkbox,
+                response.enabled(),
+                *checked,
+                label.text(),
+            )
+        });
+    }
+    response
+}
+
+/// Menu anchored to an opted-in click-only button.
+pub(crate) fn menu(response: &Response) -> egui::Popup<'_> {
+    egui::Popup::menu(response)
+        .open_memory(clicked(response).then_some(egui::SetOpenCommand::Toggle))
+}
+
 pub(crate) fn clicked(response: &Response) -> bool {
     recover(response) || response.clicked()
 }
@@ -18,7 +43,9 @@ pub(crate) fn recover(response: &Response) -> bool {
     let ctx = &response.ctx;
     let key = response.id.with("small mouse click");
     let mut start = ctx.data_mut(|data| data.remove_temp::<(Pos2, f64, u64)>(key));
-    if !response.enabled() {
+    // A scroll area or another drag target can capture the same press.
+    // Keep its gesture instead of also activating the button on release.
+    if !response.enabled() || ctx.dragged_id().is_some() || ctx.drag_stopped_id().is_some() {
         return false;
     }
     let frame = ctx.cumulative_frame_nr();
@@ -169,3 +196,7 @@ fn scrolling_during_small_pointer_motion_does_not_recover_a_click() {
     h.step();
     assert_eq!(*h.state(), 0);
 }
+
+#[cfg(test)]
+#[path = "mouse_click_controls_tests.rs"]
+mod controls_tests;
