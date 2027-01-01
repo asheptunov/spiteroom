@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "id": "936-delete",
+  "section": "Changed",
+  "area": "Performance",
+  "surface": "app",
+  "platforms": [
+    "all"
+  ],
+  "summary": "Spend less time checking the catalog for shared originals when deleting files from large libraries."
+}

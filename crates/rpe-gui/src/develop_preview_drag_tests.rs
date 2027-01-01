@@ -502,14 +502,18 @@ fn switching_zoom_during_manual_nr_rejects_late_frames_in_both_shells() {
 }
 
 #[test]
-fn denoise_navigation_waits_for_the_selected_photos_edit_in_both_shells() {
+fn navigation_syncs_the_selected_recipe_before_render_in_both_shells() {
+    use egui_kittest::kittest::Queryable;
+
     for gallery in [false, true] {
         let dir = tempfile::tempdir().unwrap();
         let catalog = rpe_catalog::Catalog::open_in_memory().unwrap();
+        let dng = rpe_core::test_support::mosaic_dng(32, 32, &[2048; 1024]);
         let [first, next] = [0, 1].map(|n| {
             let mut photo = crate::smoke_helpers::fake_asset_n(n);
-            photo.path = dir.path().join(&photo.filename);
-            std::fs::write(&photo.path, b"raw").unwrap();
+            photo.path = dir.path().join(format!("{n}.dng"));
+            std::fs::write(&photo.path, &dng).unwrap();
+            photo.develop.exposure = n as f32 + 1.;
             catalog.insert_asset(&photo).unwrap()
         });
         let mut app = crate::RpeApp::new(catalog);
@@ -517,30 +521,62 @@ fn denoise_navigation_waits_for_the_selected_photos_edit_in_both_shells() {
         app.sync_working();
         rpe_core::develop::set_ai_denoise(app.develop.working_mut(), true);
         let version = app.session.catalog.active_develop_version(next).unwrap().id;
-        let (preview, requests, _deliver) = crate::develop_preview::tests::headless();
+        let (preview, requests, deliver) = crate::develop_preview::tests::headless();
         *app.preview_state.preview_mut() = preview;
-
-        // Navigation after the frame's sync leaves the old edit live until the next frame.
-        app.session.set_active(next);
         let mut h = egui_kittest::Harness::new_ui_state(
             move |ui, app: &mut crate::RpeApp| {
-                app.photo_surface(ui, &ui.ctx().clone(), next, gallery);
+                let selected = app.session.active_id().unwrap();
+                app.photo_surface(ui, &ui.ctx().clone(), selected, gallery);
             },
             app,
         );
         crate::v2::enable(&h.ctx, gallery);
         h.step();
-        assert!(
-            requests.try_recv().is_err(),
-            "submitted the previous edit for the new file"
-        );
+        let pending = requests.try_recv().expect("first photo requested");
 
-        h.state_mut().sync_working();
+        // Change selection after sync, while the first photo is still pending.
+        h.state_mut().session.set_active(next);
         h.step();
-        let request = requests.try_recv().unwrap();
-        assert_eq!((request.id, request.version), (next, version));
-        assert!(!request.settings.ai_denoise.enabled);
-        assert!(request.ticket.is_none());
+        let current = requests
+            .try_recv()
+            .expect("next photo requested this frame");
+        assert_eq!((current.id, current.version), (next, version));
+        assert_eq!(current.settings.exposure, 2.);
+        assert!(!current.settings.ai_denoise.enabled);
+        assert!(current.ticket.is_none());
+        h.get_by_label("Rendering…");
+
+        let reply = |generation, pixel| {
+            let img = RenderedImage {
+                width: 1,
+                height: 1,
+                rgba: vec![pixel, 0, 0, 255],
+            };
+            let hist = img.histogram(HISTOGRAM_BINS);
+            deliver
+                .send(Response {
+                    generation,
+                    result: Ok(Frame::Whole((img, hist, 1, None, None), (1, 1))),
+                    render_ms: 1.,
+                    finished: true,
+                    status_only: false,
+                    short_white: None,
+                    denoise: DenoiseStatus::Off,
+                })
+                .unwrap();
+        };
+        reply(pending.generation, 100);
+        h.step();
+        h.get_by_label("Rendering…");
+        reply(current.generation, 200);
+        h.step();
+        assert!(h.query_by_label("Rendering…").is_none());
+        assert!(h
+            .state()
+            .preview_state
+            .preview()
+            .texture_for(next, version, &current.path)
+            .is_some());
     }
 }
 

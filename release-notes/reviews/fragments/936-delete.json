@@ -1,0 +1,15 @@
+{
+  "schema_version": 1,
+  "rubric_version": 1,
+  "subject": {
+    "kind": "fragment",
+    "id": "936-delete",
+    "sha256": "df530de134355d5cb155aae0af5a06b9f3cf2c1e5f95ab4b2839fe4144ab9ab8",
+    "context_sha256": "e8e24f74671448526f09bf3ed0ce577b6a34a59e0977b8e141da417f10a20866"
+  },
+  "reviewed_entries": [
+    "936-delete"
+  ],
+  "verdict": "pass",
+  "findings": []
+}

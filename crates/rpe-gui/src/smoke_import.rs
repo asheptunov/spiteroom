@@ -568,3 +568,32 @@ fn import_folder_launch_previews_without_consent() {
     assert!(!overlay.move_files && !app.import_flow.importer.is_busy());
     assert!(app.session.catalog.all_assets().unwrap().is_empty());
 }
+
+#[test]
+fn import_settings_returns_to_the_same_checked_photos() {
+    let source = import_source();
+    let mut app = RpeApp::new(Catalog::open_in_memory().unwrap());
+    let ctx = egui::Context::default();
+    crate::app_import::preview_folder(&mut app, &ctx, source.path().display().to_string());
+    pump_scan_until_done(&mut app, &ctx);
+    let import = app.import_flow.overlay.as_mut().unwrap();
+    assert!(import.rows.len() >= 2);
+    import.rows[0].1 = false;
+    let checks: Vec<bool> = import.rows.iter().map(|(_, checked)| *checked).collect();
+    let mut h = crate::a11y_harness::launch(app, true);
+    crate::a11y_harness::click(&mut h, "Settings");
+    assert!(h.state().overlays.settings.is_some());
+    h.key_press(egui::Key::Escape);
+    crate::a11y_harness::settle(&mut h);
+    assert!(h.state().overlays.settings.is_none());
+    let import = h.state().import_flow.overlay.as_ref().unwrap();
+    assert_eq!(
+        import
+            .rows
+            .iter()
+            .map(|(_, checked)| *checked)
+            .collect::<Vec<_>>(),
+        checks
+    );
+    assert!(h.state().session.catalog.all_assets().unwrap().is_empty());
+}

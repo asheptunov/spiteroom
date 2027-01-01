@@ -50,7 +50,7 @@ impl RpeApp {
             selection::reset(ctx);
         }
         if v2::enabled(ctx) {
-            if self.import_flow.overlay.is_some() {
+            if self.import_flow.overlay.is_some() && self.overlays.settings.is_none() {
                 gallery::show(self, ctx);
             }
             return;

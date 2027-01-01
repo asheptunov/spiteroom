@@ -1,6 +1,9 @@
 #[path = "ui_settings_page.rs"]
 mod full;
-pub(crate) use full::{heading, page};
+pub(crate) use full::heading;
+#[path = "ui_full_page.rs"]
+mod surface;
+pub(crate) use surface::page_with_action;
 #[cfg(test)]
 #[path = "ui_settings_gallery_tests.rs"]
 mod gallery_tests;
@@ -242,7 +245,7 @@ impl RpeApp {
             }
         };
         if gallery {
-            let back = page(ctx, "Settings", body);
+            let back = surface::page(ctx, "Settings", body);
             if back
                 && self.support_flow.diagnostics_dialog.is_none()
                 && self.overlays.integrity.is_none()

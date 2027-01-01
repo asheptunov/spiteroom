@@ -29,7 +29,7 @@ fn unindexed_links(db: &Connection) -> Vec<String> {
             db,
             &format!(
                 "SELECT i.name FROM pragma_index_list('{table}') AS l, pragma_index_info(l.name) AS i
-                 WHERE i.seqno = 0 AND l.partial = 0"
+                 WHERE i.seqno = 0 AND l.partial = 0 AND i.name IS NOT NULL"
             ),
         ));
         for link in strings(
@@ -105,4 +105,31 @@ fn removing_a_photo_removes_only_its_own_history() {
     catalog.remove_asset(versions[0].0).unwrap();
     assert!(catalog.develop_history(versions[0].1).is_err());
     assert_eq!(catalog.develop_history(versions[1].1).unwrap(), kept);
+}
+
+#[test]
+fn existing_catalogs_index_folded_filenames_for_shared_original_checks() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("existing.rpedb");
+    drop(Catalog::open(&path).unwrap());
+    let raw = Connection::open(&path).unwrap();
+    raw.execute_batch("DROP INDEX idx_assets_folded_filename")
+        .unwrap();
+    let schema: i64 = raw
+        .query_row("PRAGMA user_version", [], |r| r.get(0))
+        .unwrap();
+
+    drop(Catalog::open(&path).unwrap());
+    let current: i64 = raw
+        .query_row("PRAGMA user_version", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(schema, current);
+    let definition: String = raw
+        .query_row(
+            "SELECT sql FROM sqlite_schema WHERE type = 'index' AND name = 'idx_assets_folded_filename'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert!(definition.contains("lower(filename)"), "{definition}");
 }
