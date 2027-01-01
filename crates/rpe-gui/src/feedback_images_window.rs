@@ -61,10 +61,7 @@ pub(super) fn section(images: &mut Images, ui: &mut Ui) {
         drop_box(images, limits.max_count, ui);
     }
     if images.busy() {
-        ui.horizontal(|ui| {
-            ui.spinner();
-            ui.label("Adding…");
-        });
+        ui.weak("Adding…");
     }
     if !images.pictures.is_empty() {
         ui.add_space(4.);
