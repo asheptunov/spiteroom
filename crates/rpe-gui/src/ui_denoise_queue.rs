@@ -17,11 +17,19 @@ pub(crate) fn show(app: &mut RpeApp, ui: &mut egui::Ui, job: &Ticket, waiting: u
         .unwrap_or_default()
         .to_string_lossy();
     let status = job.status();
-    let label = if waiting == 0 {
+    let mut label = if waiting == 0 {
         format!("Denoising {name}")
     } else {
         format!("Denoising {name} · {waiting} queued")
     };
+    let measured = match status {
+        DenoiseStatus::Processing { total, .. } => total > 0,
+        DenoiseStatus::Downloading { total, .. } => total > 0,
+        _ => false,
+    };
+    if !crate::v2::enabled(ui.ctx()) && !measured && denoise_preview::running(&status) {
+        label.push('…');
+    }
     ui.push_id(
         ("denoise queue", job.owner().id, job.owner().version),
         |ui| {
@@ -48,23 +56,21 @@ pub(crate) fn show(app: &mut RpeApp, ui: &mut egui::Ui, job: &Ticket, waiting: u
                 match &status {
                     DenoiseStatus::Processing {
                         completed, total, ..
-                    } => {
+                    } if *total > 0 => {
                         ui.add(
                             egui::ProgressBar::new(*completed as f32 / (*total).max(1) as f32)
                                 .desired_width(145.)
                                 .text(format!("{completed}/{total} tiles")),
                         );
                     }
-                    DenoiseStatus::Downloading { downloaded, total } => {
+                    DenoiseStatus::Downloading { downloaded, total } if *total > 0 => {
                         ui.add(
                             egui::ProgressBar::new(*downloaded as f32 / (*total).max(1) as f32)
                                 .desired_width(145.)
                                 .show_percentage(),
                         );
                     }
-                    _ => {
-                        ui.spinner();
-                    }
+                    _ => {}
                 }
             }
             let caption = if matches!(status, DenoiseStatus::Downloading { .. }) {
