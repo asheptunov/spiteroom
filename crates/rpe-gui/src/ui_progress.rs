@@ -23,11 +23,24 @@ pub(crate) fn mask_menu(ui: &mut Ui, body: impl FnOnce(&mut Ui)) {
 }
 
 fn task(ui: &mut Ui, label: &str, progress: Option<(usize, usize)>, unit: &str) {
-    ui.label(label);
-    if let Some((done, total)) = progress {
+    if let Some((done, total)) = progress.filter(|&(_, total)| total > 0) {
+        ui.label(label);
         denoise_preview::progress(ui, done as u64, total as u64, unit, 1.);
     } else {
-        ui.spinner();
+        busy_label(ui, label);
+    }
+}
+
+fn busy_label(ui: &mut Ui, label: &str) {
+    ui.weak(format!("{}…", label.trim_end_matches(['.', '…'])));
+}
+
+pub(crate) fn selection_model(ui: &mut Ui, phase: &str, progress: Option<(u64, u64)>) {
+    if let Some((done, total)) = progress.filter(|&(_, total)| total > 0) {
+        ui.label("Downloading selection model");
+        denoise_preview::progress(ui, done, total, "MB", 1_000_000.);
+    } else {
+        busy_label(ui, phase);
     }
 }
 
@@ -84,12 +97,7 @@ pub(crate) fn show(app: &mut RpeApp, ctx: &Context) {
                     });
                     if let Some(phase) = mask {
                         ui.push_id("selection", |ui| {
-                            if let Some((done, total)) = app.subject.download_progress() {
-                                ui.label("Downloading selection model");
-                                denoise_preview::progress(ui, done, total, "MB", 1_000_000.);
-                            } else {
-                                task(ui, &phase, None, "");
-                            }
+                            selection_model(ui, &phase, app.subject.download_progress());
                         });
                     }
                     if let Some((job, waiting)) = &current {
@@ -266,4 +274,15 @@ fn first_use_notice_is_shared() {
     for target in crate::subject_select::AiTarget::GALLERY {
         assert!(!target.tooltip().contains("download"));
     }
+}
+
+#[test]
+fn model_progress_shows_a_bar_for_known_totals_and_a_compact_label_otherwise() {
+    use egui_kittest::{kittest::Queryable, Harness};
+    let h = Harness::new_ui(|ui| {
+        selection_model(ui, "Downloading…", Some((25_000_000, 100_000_000)));
+        selection_model(ui, "Preparing…", Some((0, 0)));
+    });
+    h.get_by_label("25 / 100 MB");
+    h.get_by_label("Preparing…");
 }

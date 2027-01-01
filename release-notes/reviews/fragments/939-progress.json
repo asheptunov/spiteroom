@@ -1,0 +1,15 @@
+{
+  "schema_version": 1,
+  "rubric_version": 1,
+  "subject": {
+    "kind": "fragment",
+    "id": "939-progress",
+    "sha256": "00dc88e685d3bfceeeec2f53734f1c640d76ebecfb0c18bfd2462f8799137f33",
+    "context_sha256": "65f09a818cf5c79fea752651d25f302895a50c6d148bfba77d5846227c2046f0"
+  },
+  "reviewed_entries": [
+    "939-progress"
+  ],
+  "verdict": "pass",
+  "findings": []
+}

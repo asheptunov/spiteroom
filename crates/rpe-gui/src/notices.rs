@@ -24,6 +24,9 @@ struct Card {
 /// Most messages are text by the time they get here, so go by the wording that
 /// the app uses for problems.
 pub(crate) fn is_problem(message: &str) -> bool {
+    if message == crate::session_exit::NOTICE {
+        return true;
+    }
     let message = message.to_lowercase().replace('\u{2019}', "'");
     let signs = [
         "could not",
@@ -48,14 +51,16 @@ pub(crate) fn track(app: &mut RpeApp, ctx: &Context) -> bool {
     if app.status.is_empty() {
         return true;
     }
-    logging::log(
-        if problem {
-            logging::Level::Warn
-        } else {
-            logging::Level::Info
-        },
-        &app.status,
-    );
+    if app.status != crate::session_exit::NOTICE {
+        logging::log(
+            if problem {
+                logging::Level::Warn
+            } else {
+                logging::Level::Info
+            },
+            &app.status,
+        );
+    }
     // The number of photos at startup is no news.
     if problem || !first {
         let reading = app.status.chars().count() as f64 / 15.;

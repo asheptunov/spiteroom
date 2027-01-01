@@ -15,6 +15,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::sync::Arc;
 use std::thread;
+use std::time::{Duration, Instant};
 
 use egui::Context;
 use rpe_catalog::{AssetId, Catalog, ImportId, ImportReport, LeftBehind, ProbePlan, ProbedFile};
@@ -23,6 +24,9 @@ use rpe_catalog::{AssetId, Catalog, ImportId, ImportReport, LeftBehind, ProbePla
 /// on the UI thread, so an unbounded drain stalls browsing while probes keep
 /// arriving.
 const MAX_PER_PUMP: usize = 64;
+/// Leave the rest of the frame for the preview and gallery. An individual
+/// catalog insert may still run longer, so always finish the file in hand.
+const PUMP_BUDGET: Duration = Duration::from_millis(4);
 
 /// The result of a finished import, surfaced once via [`Importer::pump`].
 pub enum ImportOutcome {
@@ -147,16 +151,28 @@ impl Importer {
         });
     }
 
-    /// Fold every probe that finished since last frame into the catalog — the
-    /// serial insert stage, run between frames on the UI thread. Returns the
-    /// final outcome exactly once, the frame the worker's stream ends.
+    /// Fold a time-limited batch of completed probes into the catalog. The
+    /// remaining files stay queued for a later frame. The outcome is returned
+    /// once after the worker closes and the queue is drained.
     pub fn pump(&mut self, catalog: &Catalog) -> ImportPump {
+        let started = Instant::now();
+        self.pump_until(catalog, || started.elapsed() >= PUMP_BUDGET)
+    }
+
+    fn pump_until(
+        &mut self,
+        catalog: &Catalog,
+        mut budget_spent: impl FnMut() -> bool,
+    ) -> ImportPump {
         let mut pump = ImportPump::default();
         let Some(job) = self.in_flight.as_mut() else {
             return pump;
         };
         // A backlog carries over: the app repaints while an import is busy.
-        for _ in 0..MAX_PER_PUMP {
+        for processed in 0..MAX_PER_PUMP {
+            if processed > 0 && budget_spent() {
+                break;
+            }
             match job.rx.try_recv() {
                 Ok(_) if job.failed.is_some() => {}
                 Ok(file) => {
@@ -249,10 +265,37 @@ mod tests {
         }
         drop(tx);
         for folded in [MAX_PER_PUMP, 2 * MAX_PER_PUMP] {
-            assert!(importer.pump(&catalog).finished.is_none());
+            assert!(importer.pump_until(&catalog, || false).finished.is_none());
             assert_eq!(importer.progress(), Some((folded, total)));
         }
-        assert!(importer.pump(&catalog).finished.is_some());
+        assert!(importer.pump_until(&catalog, || false).finished.is_some());
+    }
+
+    #[test]
+    fn a_spent_frame_budget_defers_remaining_catalog_writes() {
+        let dir = tempfile::tempdir().unwrap();
+        let catalog = Catalog::open_in_memory().unwrap();
+        let (mut importer, tx, _) = hand_driven(2);
+        let paths: Vec<_> = (0..2)
+            .map(|n| {
+                let path = dir.path().join(format!("{n}.dng"));
+                let bytes = rpe_core::test_support::mosaic_dng(64, 64, &[2048 + n; 4096]);
+                std::fs::write(&path, bytes).unwrap();
+                path
+            })
+            .collect();
+        let plan = ProbePlan::add(rpe_catalog::RollPolicy::Unpack);
+        rpe_catalog::probe_files(&paths, &plan, &AtomicBool::new(false), &|file| {
+            tx.send(file).unwrap();
+        });
+        drop(tx);
+
+        assert!(importer.pump_until(&catalog, || true).finished.is_none());
+        assert_eq!(importer.progress(), Some((1, 2)));
+        assert_eq!(catalog.count().unwrap(), 1);
+        assert!(importer.pump_until(&catalog, || false).finished.is_some());
+        assert_eq!(importer.progress(), None);
+        assert_eq!(catalog.count().unwrap(), 2);
     }
 
     /// Probe one real (garbage) file synchronously into a `ProbedFile`.
@@ -358,3 +401,7 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "import_frame_tests.rs"]
+mod frame_tests;
