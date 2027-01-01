@@ -194,7 +194,7 @@ impl RpeApp {
     /// Delete, plus the missing-photo relink entries — used by both the
     /// Library grid's [`thumb_cell`] and the Develop filmstrip's
     /// [`filmstrip`] so the two menus cannot drift apart (#322). `id` is the
-    /// specific tile that was right-clicked; Copy/Export/Delete act on
+    /// specific tile that was right-clicked; Copy/Export/Denoise/Delete act on
     /// [`context_menu_targets`]`(id)` (the whole selection when `id` is part
     /// of it, otherwise just `id`), while Reveal and the relink entries
     /// always act on `id` itself — `reveal_asset` only ever opens one file,
@@ -239,6 +239,7 @@ impl RpeApp {
             ui.close();
             self.open_export_dialog_for(targets.clone());
         }
+        crate::denoise_selection::menu_button(self, ui, &targets);
         ui.separator();
         if ui.button(v2::destructive(ui, "Delete...")).clicked() {
             ui.close();
@@ -256,7 +257,6 @@ impl RpeApp {
             }
         }
     }
-
     /// Render one grid thumbnail. Reports how the cell was activated: a
     /// single click only selects, a double-click also opens Develop (#191,
     /// Lightroom's grid behavior). Checked double-first since egui reports
