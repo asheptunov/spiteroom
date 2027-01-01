@@ -53,6 +53,7 @@ SemVer with `vX.Y.Z` Git tags.
 - Import: Open Settings from Import and return to the same checked photos.
 - Import: See why an exact-path duplicate is skipped during Import.
 - Import: Sticky Import group headers now have an opaque background.
+- Import: See the photo count as Import scans, with an activity indicator and a message explaining when confirmation is waiting.
 - Library: Choose V2 image processing once per catalog for new photos and photos without edits, while edited photos keep their look until you switch them.
 - Library: Screens are less cluttered: repeated hints are removed or moved to tooltips, and remaining helper text is smaller and more subtle.
 - Library: Section arrows rotate when opening or closing New UI panels and Import groups, respecting reduced motion.
