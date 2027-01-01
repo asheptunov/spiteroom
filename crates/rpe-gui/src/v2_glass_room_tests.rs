@@ -362,3 +362,46 @@ fn a_small_mouse_move_inside_a_lens_still_opens_the_panel() {
     step(&ctx, &mut time, vec![button(end, false)]);
     assert!(state(&ctx).open(Side::Masks));
 }
+
+#[test]
+fn info_lens_content_reaches_the_header_right_inset() {
+    let ctx = Context::default();
+    let outer = Rect::from_min_size(Pos2::ZERO, WINDOW);
+    let mut state = Reveal::default();
+    let mut right = 0.;
+    let mut panel_right = 0.;
+    for _ in 0..3 {
+        let _ = ctx.run_ui(
+            RawInput {
+                screen_rect: Some(outer),
+                ..Default::default()
+            },
+            |_| {
+                let rect = panel::show(
+                    &ctx,
+                    panel::Surface {
+                        parent: None,
+                        widget: Side::Left.id(),
+                        outer,
+                        anchor: outer.center(),
+                        side: Side::Left,
+                        photo: true,
+                        label: "Info",
+                        t: 1.,
+                        open: true,
+                    },
+                    &mut state,
+                    &mut |_, ui| {
+                        right = ui.max_rect().right();
+                        ui.add_space(900.);
+                    },
+                );
+                panel_right = rect.right();
+            },
+        );
+    }
+    assert!(
+        (panel_right - right - 16.).abs() < 1.,
+        "panel {panel_right}, body {right}"
+    );
+}

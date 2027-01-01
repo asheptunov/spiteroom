@@ -31,6 +31,7 @@ pub(super) fn width(side: Side, photo: bool) -> f32 {
     match side {
         Side::Crop => 320.,
         Side::Left if !photo => 305.,
+        Side::Left => 340. - crate::v2::SCROLL_INSET,
         _ => 340.,
     }
 }

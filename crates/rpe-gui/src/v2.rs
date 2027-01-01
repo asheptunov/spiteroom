@@ -39,9 +39,11 @@ pub(crate) use controls::{
 #[path = "v2_segments.rs"]
 mod segments;
 pub(crate) use segments::{channels, explained, segment, segment_icons, segment_preview};
+pub(crate) const SCROLL_INSET: f32 = 15.;
+
 // Keep the rail outside the controls even before overflow begins.
 pub(crate) fn scroll_inset(ui: &mut Ui) {
-    ui.set_width((ui.available_width() - 15.).max(1.));
+    ui.set_width((ui.available_width() - SCROLL_INSET).max(1.));
 }
 
 /// A button that deletes something, outlined in red in New UI.

@@ -61,6 +61,7 @@ pub(super) fn show(
         _ => unreachable!("actions have no panel"),
     };
     let strip = photo && side == Side::Bottom;
+    let info = photo && side == Side::Left;
     let (bounds, _) = room::bounds(ctx, outer, side, photo, s);
     let dims = widget.with(("panel dimensions", photo));
     let scope = photo && side == Side::Top;
@@ -159,12 +160,21 @@ pub(super) fn show(
             if compact || (side == Side::Masks && photo) {
                 contents(side, ui);
             } else {
+                if info {
+                    // Info shares one right edge for header and body. Its
+                    // floating scrollbar lives in the panel's outer padding.
+                    let scroll = &mut ui.spacing_mut().scroll;
+                    scroll.floating = true;
+                    scroll.bar_outer_margin = scroll.bar_width * 0.5 - f32::from(margin);
+                }
                 let scrolled = egui::ScrollArea::vertical()
                     .auto_shrink([false, previous.is_none()])
                     .id_salt(side)
                     .max_height(ui.available_height())
                     .show(ui, |ui| {
-                        crate::v2::scroll_inset(ui);
+                        if !info {
+                            crate::v2::scroll_inset(ui);
+                        }
                         contents(side, ui);
                         ui.add_space(5.);
                     });
