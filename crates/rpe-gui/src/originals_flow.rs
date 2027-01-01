@@ -5,7 +5,7 @@
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, TryRecvError};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use rpe_catalog::recycle_bin::{RecycleBins, SystemBins, TrashDecides};
 use rpe_catalog::{
@@ -58,6 +58,7 @@ impl Default for TrashSink {
 pub struct DiskDeletion {
     running: Option<Receiver<DeletionReport>>,
     pending: HashSet<AssetId>,
+    file_progress: Arc<Mutex<Option<(usize, usize)>>>,
 }
 
 impl DiskDeletion {
@@ -73,6 +74,7 @@ impl DiskDeletion {
         let worker = worker.transpose().map_err(|e| e.to_string())?;
         let (tx, rx) = mpsc::channel();
         self.running = Some(rx);
+        self.file_progress = Arc::default();
         self.pending = ids.iter().copied().collect();
         let Some(own) = worker else {
             // An in-memory catalog cannot be opened twice.
@@ -84,8 +86,17 @@ impl DiskDeletion {
             return Ok(());
         };
         let ctx = ctx.clone();
+        let progress = Arc::clone(&self.file_progress);
         std::thread::spawn(move || {
-            let report = rpe_catalog::delete_from_disk(&own, &ids, &mut trash.batch());
+            let report = rpe_catalog::delete_from_disk_with_progress(
+                &own,
+                &ids,
+                &mut trash.batch(),
+                |done, total| {
+                    *progress.lock().unwrap() = (total > 0).then_some((done, total));
+                    ctx.request_repaint();
+                },
+            );
             let _ = tx.send(report);
             ctx.request_repaint();
         });
@@ -94,6 +105,11 @@ impl DiskDeletion {
 
     pub fn is_busy(&self) -> bool {
         self.running.is_some()
+    }
+
+    pub(crate) fn progress(&self) -> Option<(usize, usize)> {
+        self.running.as_ref()?;
+        *self.file_progress.lock().unwrap()
     }
 
     pub(crate) fn is_pending(&self, id: AssetId) -> bool {

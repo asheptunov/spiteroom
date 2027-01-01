@@ -49,7 +49,7 @@ pub mod volume;
 pub use backup::{list_backups, prune_backups, restore_backup, BackupInfo, BackupReason};
 pub use backup_summary::{summarize_backup, BackupSummary};
 pub use copy_out::{copy_files, CopyReport, Source};
-pub use deletion::{delete_from_disk, DeletionReport};
+pub use deletion::{delete_from_disk, delete_from_disk_with_progress, DeletionReport};
 pub use error::{CatalogError, Result};
 pub use history::{history_develop, history_steps, HistoryStep};
 pub use import::{

@@ -38,6 +38,17 @@ pub struct DeletionReport {
 /// in the catalog uses it. Reads every file, so call it off the UI thread, with
 /// a [second connection](crate::management::connect).
 pub fn delete_from_disk(catalog: &Catalog, ids: &[AssetId], trash: &mut Trash) -> DeletionReport {
+    delete_from_disk_with_progress(catalog, ids, trash, |_, _| {})
+}
+
+/// Report completed file groups, including failures, after each group's work
+/// has finished. Shared source files count as a single group.
+pub fn delete_from_disk_with_progress(
+    catalog: &Catalog,
+    ids: &[AssetId],
+    trash: &mut Trash,
+    mut progress: impl FnMut(usize, usize),
+) -> DeletionReport {
     let mut report = DeletionReport::default();
     let mut files: BTreeMap<PathBuf, Vec<Asset>> = BTreeMap::new();
     for &id in ids {
@@ -47,28 +58,41 @@ pub fn delete_from_disk(catalog: &Catalog, ids: &[AssetId], trash: &mut Trash) -
             Err(e) => report.failed.push((PathBuf::new(), e.to_string())),
         }
     }
-    for (path, mut assets) in files {
-        assets.sort_by_key(|a| a.id);
-        assets.dedup_by_key(|a| a.id);
-        if !path.exists() {
-            report.unavailable.push(path);
-            continue;
-        }
-        match delete_file(catalog, &path, &assets, trash) {
-            Ok(Outcome::Changed) => {
-                report.changed.push(path);
-                continue;
-            }
-            Ok(Outcome::Shared) => report.shared.push(path),
-            Ok(Outcome::Trashed) => report.trashed.push(path),
-            Err(reason) => {
-                report.failed.push((path, reason));
-                continue;
-            }
-        }
-        report.removed.extend(assets.iter().map(|a| a.id));
+    let total = files.len();
+    progress(0, total);
+    for (index, (path, assets)) in files.into_iter().enumerate() {
+        delete_group(catalog, path, assets, trash, &mut report);
+        progress(index + 1, total);
     }
     report
+}
+
+fn delete_group(
+    catalog: &Catalog,
+    path: PathBuf,
+    mut assets: Vec<Asset>,
+    trash: &mut Trash,
+    report: &mut DeletionReport,
+) {
+    assets.sort_by_key(|a| a.id);
+    assets.dedup_by_key(|a| a.id);
+    if !path.exists() {
+        report.unavailable.push(path);
+        return;
+    }
+    match delete_file(catalog, &path, &assets, trash) {
+        Ok(Outcome::Changed) => {
+            report.changed.push(path);
+            return;
+        }
+        Ok(Outcome::Shared) => report.shared.push(path),
+        Ok(Outcome::Trashed) => report.trashed.push(path),
+        Err(reason) => {
+            report.failed.push((path, reason));
+            return;
+        }
+    }
+    report.removed.extend(assets.iter().map(|a| a.id));
 }
 
 enum Outcome {

@@ -168,8 +168,10 @@ fn deleting_from_disk_leaves_the_window_free() {
     let (sink, seen) = fake_trash();
     let (go, wait) = mpsc::channel::<()>();
     let wait = Mutex::new(wait);
+    let (entered, entering) = mpsc::channel();
     app.overlays.trash = TrashSink {
         send: Arc::new(move |path| {
+            entered.send(()).map_err(|e| e.to_string())?;
             wait.lock().unwrap().recv().map_err(|e| e.to_string())?;
             (sink.send)(path)
         }),
@@ -177,6 +179,10 @@ fn deleting_from_disk_leaves_the_window_free() {
     };
     let ctx = egui::Context::default();
     app.delete_from_disk(&ctx, &[id]);
+    entering
+        .recv_timeout(std::time::Duration::from_secs(10))
+        .unwrap();
+    assert_eq!(app.overlays.deletion.progress(), Some((0, 1)));
     app.pump_deletion();
     assert!(app.overlays.deletion.is_busy() && app.asset(id).is_some());
     assert!(app.overlays.deletion.is_pending(id));
@@ -192,6 +198,7 @@ fn deleting_from_disk_leaves_the_window_free() {
         std::thread::yield_now();
     }
     assert!(!app.overlays.deletion.is_pending(id));
+    assert_eq!(app.overlays.deletion.progress(), None);
     assert!(app.asset(id).is_none());
     assert!(app.overlays.delete_prompt.is_none(), "its photo is gone");
     assert_eq!(*seen.lock().unwrap(), [path]);
