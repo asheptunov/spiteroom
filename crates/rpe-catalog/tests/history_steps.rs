@@ -96,6 +96,7 @@ fn listing_steps_never_decodes_their_settings() {
 
 /// Times the History list of a real catalog: `RPE_HISTORY_CATALOG` names a copy
 /// and `RPE_HISTORY_VERSION` a Develop version in it. Prints, never judges.
+#[cfg(not(all(target_os = "ios", target_abi = "sim")))]
 #[test]
 fn report_listing_time_for_a_given_catalog() {
     let (Some(path), Ok(version)) = (

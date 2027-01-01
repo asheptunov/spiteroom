@@ -1,0 +1,14 @@
+//! Exercise the actual iPad input and viewport modules without launching UIKit.
+//! The native entry point and console bridge are the only host substitutions.
+#![allow(dead_code)]
+
+#[path = "../src/app.rs"]
+mod app;
+#[path = "../src/gestures.rs"]
+mod gestures;
+#[path = "../src/render.rs"]
+mod render;
+
+fn log(message: &str) {
+    eprintln!("{message}");
+}

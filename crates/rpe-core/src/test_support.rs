@@ -11,18 +11,30 @@ use crate::develop::{DevelopSettings, Profile, WhiteBalance};
 /// The two mixed rows have opposite R/B ordering across their halves.
 pub const XTRANS: &str = "GGRGGBGGBGGRBRGRBGGGBGGRGGRGGBRBGBRG";
 
-/// The dev-local `samples/` fixture directory at the workspace root, populated
-/// by `scripts/fetch-sample.sh` from the private `test-fixtures` release.
+/// Fixtures from the private `test-fixtures` release. The simulator
+/// test app carries them next to its executable.
 pub fn samples_dir() -> PathBuf {
+    if cfg!(all(target_os = "ios", target_abi = "sim")) {
+        let executable = std::env::current_exe().expect("locate the simulator test app");
+        return executable
+            .parent()
+            .expect("the simulator test executable has an app directory")
+            .join("samples");
+    }
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../samples")
+}
+
+/// Simulator test apps always require their packaged fixtures.
+pub fn samples_required() -> bool {
+    cfg!(all(target_os = "ios", target_abi = "sim"))
+        || std::env::var_os("RPE_REQUIRE_SAMPLES").is_some()
 }
 
 /// Resolve fixture files under `samples/`, or signal the caller to skip.
 ///
 /// Returns the paths when every named fixture is present. When any is missing,
-/// logs a skip and returns `None` so the test can bail cleanly — **unless**
-/// `RPE_REQUIRE_SAMPLES` is set (CI jobs that fetch fixtures set it), in which
-/// case absence panics: a broken fetch must fail the gate, not silently pass.
+/// logs a skip and returns `None` so the test can bail cleanly. Simulator
+/// test apps and runs with `RPE_REQUIRE_SAMPLES` set fail on missing fixtures.
 pub fn fixtures_or_skip(names: &[&str]) -> Option<Vec<PathBuf>> {
     let dir = samples_dir();
     let paths: Vec<PathBuf> = names.iter().map(|n| dir.join(n)).collect();
@@ -30,8 +42,8 @@ pub fn fixtures_or_skip(names: &[&str]) -> Option<Vec<PathBuf>> {
         return Some(paths);
     }
     assert!(
-        std::env::var_os("RPE_REQUIRE_SAMPLES").is_none(),
-        "RPE_REQUIRE_SAMPLES is set but fixtures are missing under {} — \
+        !samples_required(),
+        "Required fixtures are missing under {} — \
          run scripts/fetch-sample.sh",
         dir.display()
     );

@@ -4,10 +4,10 @@ use super::{demosaic, is_cancelled, supports, CpuRenderer, RenderParams, Working
 use crate::{denoise::DenoisePlanes, DecodedRaw, DevelopSettings};
 use std::sync::{atomic::AtomicBool, Arc, Weak};
 
-/// One native camera head and its whole-ROI denoise guide. The guide has
-/// five quarter-scale f32 planes plus at most one stronger Color pair.
-/// A 50 MP photo retains about 60 MiB for the guide, or 84 MiB with
-/// the pair. Pair buffers above 32 MiB are used only for their render.
+/// One native camera head and its whole-ROI denoise guide. A 50 MP photo
+/// retains about 60 MiB for the guide, or 72 MiB with Bayer Nyquist data.
+/// Up to one additional Color target can be retained, capped at 32 MiB for
+/// legacy planes or 48 MiB for Levels.
 /// When the rectangle changes, move the guide and drop the previous RGB
 /// buffer before building its replacement. No asset history is retained.
 #[derive(Default)]
@@ -20,6 +20,7 @@ pub struct NativeHeadCache {
     // A cancelled camera fill can leave a complete guide here. The head
     // and this slot never own planes simultaneously.
     pending: Option<DenoisePlanes>,
+    progressive_levels: bool,
 }
 
 #[derive(PartialEq)]
@@ -53,6 +54,15 @@ impl GuideKey {
 }
 
 impl NativeHeadCache {
+    /// Prioritize the first visible window by filtering just the needed rows
+    /// of native Color Levels. Later pans reuse or extend that exact prefix.
+    pub fn progressive_preview() -> Self {
+        Self {
+            progressive_levels: true,
+            ..Self::default()
+        }
+    }
+
     /// Whether the current head already covers these exact sensor bounds.
     pub fn matches(
         &self,
@@ -80,7 +90,10 @@ impl NativeHeadCache {
     ) -> Option<&WorkingImage> {
         let key = GuideKey::new(renderer, raw, params, settings);
         if key.is_none() {
-            *self = Self::default();
+            *self = Self {
+                progressive_levels: self.progressive_levels,
+                ..Self::default()
+            };
             return None;
         }
         let source = Arc::downgrade(raw);
@@ -88,6 +101,7 @@ impl NativeHeadCache {
             *self = Self {
                 source,
                 key,
+                progressive_levels: self.progressive_levels,
                 ..Self::default()
             };
         }
@@ -98,13 +112,18 @@ impl NativeHeadCache {
             if let Some((_, old)) = self.head.take() {
                 self.pending = old.denoise;
             }
-            let head = renderer.working_image_with_guide(
+            let mut head = renderer.working_image_with_guide(
                 raw,
                 params,
                 settings,
                 cancel,
                 &mut self.pending,
             )?;
+            if self.progressive_levels {
+                if let Some(guide) = &mut head.denoise {
+                    guide.use_progressive_levels();
+                }
+            }
             self.head = Some((*params, head));
         }
         self.head.as_ref().map(|(_, head)| head)

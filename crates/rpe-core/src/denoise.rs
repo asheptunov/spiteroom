@@ -55,6 +55,7 @@ pub(crate) struct DenoisePlanes {
     noise: NoiseModel,
     noise_v2_0: v2_0::NoiseModel,
     stronger: stronger::Cache,
+    progressive_levels: bool,
     /// As-shot WB gains `[r, b]` (relative to green), aligning grays with the Y
     /// axis pre-WB so the pass stays edit-invariant and cacheable (#83).
     wb: [f32; 2],
@@ -68,6 +69,10 @@ impl DenoisePlanes {
 
     pub(crate) fn neutral_gains(&self) -> [f32; 2] {
         self.wb
+    }
+
+    pub(crate) fn use_progressive_levels(&mut self) {
+        self.progressive_levels = true;
     }
 
     pub(crate) fn set_nyquist(&mut self, nyquist: Vec<f32>) {
@@ -146,6 +151,7 @@ impl DenoisePlanes {
             noise: NoiseModel::default(),
             noise_v2_0: Default::default(),
             stronger: stronger::Cache::default(),
+            progressive_levels: false,
             wb,
         })
     }

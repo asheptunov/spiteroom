@@ -165,10 +165,13 @@ fn decode_inner(path: &Path, frame: usize) -> Result<DecodedRaw> {
         .map_err(|e| CoreError::Decode(e.to_string()))?;
 
     let metadata = map_metadata(&md, &raw);
-    let samples = match &raw.data {
-        RawImageData::Integer(d) => d.clone(),
+    let samples = match raw.data {
+        RawImageData::Integer(samples) => samples,
         // Float sensor data (rare) is scaled to u16 for a uniform downstream type.
-        RawImageData::Float(d) => d.iter().map(|&f| (f * u16::MAX as f32) as u16).collect(),
+        RawImageData::Float(samples) => samples
+            .into_iter()
+            .map(|sample| (sample * u16::MAX as f32) as u16)
+            .collect(),
     };
 
     let dec = decoder.as_ref();

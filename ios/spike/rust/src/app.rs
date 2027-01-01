@@ -1,0 +1,244 @@
+use std::path::PathBuf;
+
+use eframe::egui;
+
+use crate::{
+    log,
+    render::{Preview, RenderWorker},
+};
+
+#[path = "bench.rs"]
+mod bench;
+#[path = "photo.rs"]
+mod photo;
+#[path = "photo_texture.rs"]
+mod photo_texture;
+#[path = "photo_tiles.rs"]
+mod photo_tiles;
+#[path = "tablet.rs"]
+mod tablet;
+#[path = "viewport.rs"]
+mod viewport;
+
+use bench::{Benchmark, Command};
+use photo::Photo;
+use tablet::{Edits, HeaderAction, Knob, TabletLayout};
+use viewport::Zoom;
+
+pub struct PreviewApp {
+    worker: RenderWorker,
+    photo: Photo,
+    filename: String,
+    edits: Edits,
+    latest_id: u64,
+    shown: Option<Shown>,
+    error: Option<String>,
+    adjustments_open: bool,
+    active_control: Option<Knob>,
+    benchmark: Option<Benchmark>,
+}
+
+#[derive(Clone, Copy)]
+struct Shown {
+    id: u64,
+    interactive: bool,
+}
+
+impl PreviewApp {
+    pub fn new(path: PathBuf, context: &eframe::CreationContext<'_>) -> Self {
+        let ctx = &context.egui_ctx;
+        tablet::style(ctx);
+        if let Some(render_state) = &context.wgpu_render_state {
+            let info = render_state.adapter.get_info();
+            log(&format!(
+                "[ios-prototype] graphics backend={:?} adapter={}",
+                info.backend, info.name
+            ));
+        }
+
+        let filename = path.file_name().map_or_else(
+            || "Photo".into(),
+            |name| name.to_string_lossy().into_owned(),
+        );
+        Self {
+            worker: RenderWorker::spawn(path, ctx.clone()),
+            photo: Photo::default(),
+            filename,
+            edits: Edits::default(),
+            latest_id: 0,
+            shown: None,
+            error: None,
+            adjustments_open: true,
+            active_control: None,
+            benchmark: Benchmark::from_arguments(),
+        }
+    }
+
+    fn submit(&mut self, exact: bool) {
+        self.photo.clear_detail(&self.worker);
+        let Edits { exposure, contrast } = self.edits;
+        self.latest_id = if exact {
+            self.worker.submit_final(exposure, contrast)
+        } else {
+            self.worker.submit(exposure, contrast)
+        };
+    }
+
+    fn settled_edit(&self) -> Option<u64> {
+        self.shown
+            .filter(|shown| !shown.interactive && shown.id == self.latest_id)
+            .map(|shown| shown.id)
+    }
+
+    fn accept(&mut self, ctx: &egui::Context, preview: Preview) {
+        if self.shown.is_some_and(|shown| {
+            preview.id < shown.id
+                || (preview.id == shown.id && (!shown.interactive || preview.interactive))
+        }) {
+            return;
+        }
+        self.photo.set_fit(ctx, &preview);
+        self.shown = Some(Shown {
+            id: preview.id,
+            interactive: preview.interactive,
+        });
+        self.error = None;
+
+        let through_texture_ms = preview.timing.issued_at.elapsed().as_secs_f64() * 1000.0;
+        let peak = preview
+            .timing
+            .peak_mib
+            .into_iter()
+            .chain(crate::render::peak_footprint_mib())
+            .reduce(f64::max);
+        let sampled_peak = memory_label(peak);
+        if let Some(cold) = preview.timing.cold_ms {
+            let dimensions = format!("{} × {}", preview.width, preview.height);
+            log(&format!(
+                "[ios-prototype] cold {dimensions} decode_and_render_ms={cold:.2} through_texture_ms={through_texture_ms:.2} sampled_peak={sampled_peak}"
+            ));
+        } else if let Some(slider) = preview.timing.slider_ms {
+            let source = if let Some(benchmark) = &mut self.benchmark {
+                benchmark.record(through_texture_ms, preview.interactive);
+                "auto"
+            } else {
+                "touch"
+            };
+            let quality = if preview.interactive {
+                "interactive"
+            } else {
+                "settled"
+            };
+            log(&format!(
+                "[ios-prototype] slider source={source} quality={quality} id={} ev={:+.2} contrast={:+.0} render_ms={slider:.2} through_texture_ms={through_texture_ms:.2} sampled_peak={sampled_peak}",
+                preview.id, preview.exposure, preview.contrast
+            ));
+        }
+    }
+
+    fn advance_benchmark(&mut self, ctx: &egui::Context, canvas: egui::Rect) {
+        let settled = self.settled_edit().is_some();
+        let Some(benchmark) = &mut self.benchmark else {
+            return;
+        };
+        match benchmark.step(ctx, settled) {
+            Some(Command::Edit { edits, exact }) => {
+                self.edits = edits;
+                self.submit(exact);
+            }
+            Some(Command::Zoom(zoom)) => self.photo.select_zoom(zoom),
+            Some(Command::Pan(delta)) => self.photo.pan(canvas, ctx, delta),
+            Some(Command::Reset) => {
+                self.photo.select_zoom(Zoom::Fit);
+                self.edits = Edits::default();
+                self.submit(true);
+            }
+            Some(Command::Complete) => self.benchmark = None,
+            None => {}
+        }
+    }
+}
+
+impl eframe::App for PreviewApp {
+    fn logic(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
+        while let Some(result) = self.worker.try_recv() {
+            match result {
+                Ok(preview) => self.accept(ctx, preview),
+                Err(error) => {
+                    log(&format!("[ios-prototype] render failed: {error}"));
+                    self.error = Some(error);
+                    self.benchmark = None;
+                }
+            }
+        }
+        // Keep a queued group of uploads from taking over an input frame.
+        for _ in 0..4 {
+            let Some(detail) = self.worker.try_recv_detail() else {
+                return;
+            };
+            if self.photo.accept_tile(ctx, &detail, self.latest_id) {
+                if let Some(benchmark) = &mut self.benchmark {
+                    let through_texture_ms = detail.issued_at.elapsed().as_secs_f64() * 1000.0;
+                    benchmark.record_tile(&detail, through_texture_ms);
+                }
+            }
+        }
+        ctx.request_repaint();
+    }
+
+    fn ui(&mut self, ui: &mut egui::Ui, _: &mut eframe::Frame) {
+        egui::Frame::central_panel(ui.style())
+            .inner_margin(0)
+            .show(ui, |ui| {
+                let content = ui.ctx().content_rect();
+                ui.set_min_size(content.size());
+                let layout = TabletLayout::new(content, self.adjustments_open);
+                self.advance_benchmark(ui.ctx(), layout.canvas);
+                let settled_edit = self.settled_edit();
+                if let Some(detail) = self
+                    .photo
+                    .show(ui, layout.canvas, &self.worker, settled_edit)
+                {
+                    if let Some(benchmark) = &mut self.benchmark {
+                        benchmark.record_view(detail.coverage, ui.ctx());
+                    }
+                    tablet::detail_status(ui, layout.canvas, detail.state);
+                }
+                if self.photo.source.is_none() || self.error.is_some() {
+                    tablet::empty_canvas(ui, layout.canvas, self.error.as_deref());
+                }
+                let scale = self.photo.scale(layout.canvas, ui.ctx());
+                if let Some(action) = layout.header(
+                    ui,
+                    &self.filename,
+                    self.photo.source,
+                    self.photo.viewport.zoom,
+                    scale,
+                ) {
+                    match action {
+                        HeaderAction::Fit => self.photo.select_zoom(Zoom::Fit),
+                        HeaderAction::Actual => self.photo.select_zoom(Zoom::Actual),
+                        HeaderAction::ToggleAdjustments => {
+                            self.adjustments_open = !self.adjustments_open
+                        }
+                    }
+                    ui.ctx().request_repaint();
+                }
+                if let Some(panel) = layout.panel {
+                    let changed = ui
+                        .add_enabled_ui(self.photo.source.is_some(), |ui| {
+                            panel.show(ui, &mut self.edits, &mut self.active_control)
+                        })
+                        .inner;
+                    if changed {
+                        self.benchmark = None;
+                        self.submit(self.active_control.is_none());
+                    }
+                }
+            });
+    }
+}
+
+fn memory_label(mib: Option<f64>) -> String {
+    mib.map_or_else(|| "unavailable".to_owned(), |mib| format!("{mib:.1} MiB"))
+}

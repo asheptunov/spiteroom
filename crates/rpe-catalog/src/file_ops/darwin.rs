@@ -1,4 +1,4 @@
-//! macOS calls. Declared here because the standard library does not expose
+//! Darwin calls. Declared here because the standard library does not expose
 //! exclusive renames or filesystem names, and two functions do not justify
 //! another direct dependency.
 use super::identity::Snapshot;
@@ -12,8 +12,7 @@ use std::{
 
 const RENAME_EXCL: c_uint = 0x4;
 
-/// macOS assigns device numbers when it mounts a volume, so a restart can change
-/// them.
+/// Darwin assigns device numbers at mount time, so a restart can change them.
 pub(super) const VOLUME_IDS_PERSIST: bool = false;
 
 /// `struct statfs` with 64-bit inodes, from `<sys/mount.h>`.
@@ -34,7 +33,10 @@ const _: () = assert!(std::mem::offset_of!(StatFs, type_name) == 72);
 
 unsafe extern "C" {
     fn renamex_np(from: *const c_char, to: *const c_char, flags: c_uint) -> c_int;
-    #[cfg_attr(target_arch = "x86_64", link_name = "statfs$INODE64")]
+    #[cfg_attr(
+        all(target_os = "macos", target_arch = "x86_64"),
+        link_name = "statfs$INODE64"
+    )]
     fn statfs(path: *const c_char, buf: *mut StatFs) -> c_int;
 }
 

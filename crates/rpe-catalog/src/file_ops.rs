@@ -19,8 +19,8 @@ mod rename;
 #[cfg(target_os = "linux")]
 #[path = "file_ops/linux.rs"]
 mod sys;
-#[cfg(target_os = "macos")]
-#[path = "file_ops/macos.rs"]
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+#[path = "file_ops/darwin.rs"]
 mod sys;
 #[cfg(windows)]
 #[path = "file_ops/windows.rs"]

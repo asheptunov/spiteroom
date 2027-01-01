@@ -38,6 +38,9 @@ mod sqlite_version;
 mod tag_management;
 mod upgrade_rehearsal;
 
+// This check inspects the source checkout. The simulator bundle only carries
+// the runtime fixtures.
+#[cfg(not(all(target_os = "ios", target_abi = "sim")))]
 #[test]
 fn all_integration_test_files_are_wired() {
     use std::collections::BTreeSet;

@@ -245,6 +245,10 @@ where
     }
 }
 
+pub(super) fn target_rows(rows: usize, height: usize) -> usize {
+    rows.saturating_add(sides::REACH as usize - 1).min(height)
+}
+
 /// Filter the first `rows` rows of blocks, which hold the pixels to denoise,
 /// and those below them that [`Blocks::mix_of_sides`] reads.
 pub(super) fn filter(
@@ -263,11 +267,7 @@ pub(super) fn filter(
         cell: |k| [p.y[k], p.raw_cr[k], p.raw_cb[k]],
         pattern: |k| moire::extra_variance(p, k),
     }
-    .smooth(
-        reach,
-        rows.saturating_add(sides::REACH as usize - 1),
-        cancel,
-    )?;
+    .smooth(reach, target_rows(rows, p.qh), cancel)?;
     let chroma = [0, 1].map(|c| smooth.color.iter().map(|v| v[c]).collect());
     Some(Targets::levels(chroma, smooth.mixed))
 }

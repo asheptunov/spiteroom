@@ -1,0 +1,139 @@
+// !$*UTF8*$!
+{
+    archiveVersion = 1;
+    classes = {};
+    objectVersion = 56;
+    objects = {
+
+/* Begin PBXBuildFile section */
+        A00000000000000000000001 /* main.m in Sources */ = {isa = PBXBuildFile; fileRef = A00000000000000000000011; };
+        A00000000000000000000002 /* DSC00121.ARW in Resources */ = {isa = PBXBuildFile; fileRef = A00000000000000000000012; };
+        A00000000000000000000003 /* libspiteroom_ios_prototype.a in Frameworks */ = {isa = PBXBuildFile; fileRef = A00000000000000000000013; };
+/* End PBXBuildFile section */
+
+/* Begin PBXFileReference section */
+        A00000000000000000000011 /* main.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = main.m; sourceTree = "<group>"; };
+        A00000000000000000000012 /* DSC00121.ARW */ = {isa = PBXFileReference; lastKnownFileType = file; path = Local/DSC00121.ARW; sourceTree = "<group>"; };
+        A00000000000000000000013 /* libspiteroom_ios_prototype.a */ = {isa = PBXFileReference; lastKnownFileType = archive.ar; path = Local/libspiteroom_ios_prototype.a; sourceTree = "<group>"; };
+        A00000000000000000000014 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+        A00000000000000000000015 /* Spike.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Spike.xcconfig; sourceTree = "<group>"; };
+        A00000000000000000000016 /* SpiteroomSpike.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = SpiteroomSpike.app; sourceTree = BUILT_PRODUCTS_DIR; };
+/* End PBXFileReference section */
+
+/* Begin PBXGroup section */
+        A00000000000000000000020 = {
+            isa = PBXGroup;
+            children = (
+                A00000000000000000000011 /* main.m */,
+                A00000000000000000000014 /* Info.plist */,
+                A00000000000000000000015 /* Spike.xcconfig */,
+                A00000000000000000000012 /* DSC00121.ARW */,
+                A00000000000000000000013 /* libspiteroom_ios_prototype.a */,
+                A00000000000000000000021 /* Products */,
+            );
+            sourceTree = "<group>";
+        };
+        A00000000000000000000021 /* Products */ = {
+            isa = PBXGroup;
+            children = (A00000000000000000000016 /* SpiteroomSpike.app */);
+            name = Products;
+            sourceTree = "<group>";
+        };
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+        A00000000000000000000030 /* SpiteroomSpike */ = {
+            isa = PBXNativeTarget;
+            buildConfigurationList = A00000000000000000000051;
+            buildPhases = (
+                A00000000000000000000041 /* Sources */,
+                A00000000000000000000042 /* Frameworks */,
+                A00000000000000000000043 /* Resources */,
+            );
+            buildRules = ();
+            dependencies = ();
+            name = SpiteroomSpike;
+            productName = SpiteroomSpike;
+            productReference = A00000000000000000000016 /* SpiteroomSpike.app */;
+            productType = "com.apple.product-type.application";
+        };
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+        A00000000000000000000031 /* Project object */ = {
+            isa = PBXProject;
+            attributes = { LastUpgradeCheck = 2730; };
+            buildConfigurationList = A00000000000000000000052;
+            compatibilityVersion = "Xcode 14.0";
+            developmentRegion = en;
+            hasScannedForEncodings = 0;
+            knownRegions = (en, Base);
+            mainGroup = A00000000000000000000020;
+            productRefGroup = A00000000000000000000021 /* Products */;
+            projectDirPath = "";
+            projectRoot = "";
+            targets = (A00000000000000000000030 /* SpiteroomSpike */);
+        };
+/* End PBXProject section */
+
+/* Begin PBXSourcesBuildPhase section */
+        A00000000000000000000041 /* Sources */ = {
+            isa = PBXSourcesBuildPhase;
+            buildActionMask = 2147483647;
+            files = (A00000000000000000000001 /* main.m in Sources */);
+            runOnlyForDeploymentPostprocessing = 0;
+        };
+/* End PBXSourcesBuildPhase section */
+
+/* Begin PBXFrameworksBuildPhase section */
+        A00000000000000000000042 /* Frameworks */ = {
+            isa = PBXFrameworksBuildPhase;
+            buildActionMask = 2147483647;
+            files = (A00000000000000000000003 /* libspiteroom_ios_prototype.a in Frameworks */);
+            runOnlyForDeploymentPostprocessing = 0;
+        };
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXResourcesBuildPhase section */
+        A00000000000000000000043 /* Resources */ = {
+            isa = PBXResourcesBuildPhase;
+            buildActionMask = 2147483647;
+            files = (A00000000000000000000002 /* DSC00121.ARW in Resources */);
+            runOnlyForDeploymentPostprocessing = 0;
+        };
+/* End PBXResourcesBuildPhase section */
+
+/* Begin XCBuildConfiguration section */
+        A00000000000000000000061 /* Debug */ = {
+            isa = XCBuildConfiguration;
+            baseConfigurationReference = A00000000000000000000015 /* Spike.xcconfig */;
+            buildSettings = { GCC_OPTIMIZATION_LEVEL = 0; };
+            name = Debug;
+        };
+        A00000000000000000000062 /* Release */ = {
+            isa = XCBuildConfiguration;
+            baseConfigurationReference = A00000000000000000000015 /* Spike.xcconfig */;
+            buildSettings = {};
+            name = Release;
+        };
+        A00000000000000000000063 /* Debug */ = {isa = XCBuildConfiguration; buildSettings = {}; name = Debug; };
+        A00000000000000000000064 /* Release */ = {isa = XCBuildConfiguration; buildSettings = {}; name = Release; };
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+        A00000000000000000000051 = {
+            isa = XCConfigurationList;
+            buildConfigurations = (A00000000000000000000061 /* Debug */, A00000000000000000000062 /* Release */);
+            defaultConfigurationIsVisible = 0;
+            defaultConfigurationName = Release;
+        };
+        A00000000000000000000052 = {
+            isa = XCConfigurationList;
+            buildConfigurations = (A00000000000000000000063 /* Debug */, A00000000000000000000064 /* Release */);
+            defaultConfigurationIsVisible = 0;
+            defaultConfigurationName = Release;
+        };
+/* End XCConfigurationList section */
+    };
+    rootObject = A00000000000000000000031 /* Project object */;
+}

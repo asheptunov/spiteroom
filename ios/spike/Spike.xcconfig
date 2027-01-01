@@ -1,0 +1,18 @@
+PRODUCT_BUNDLE_IDENTIFIER = dev.spiteroom.ios.spike
+PRODUCT_NAME = SpiteroomSpike
+SDKROOT = iphoneos
+SUPPORTED_PLATFORMS = iphoneos
+IPHONEOS_DEPLOYMENT_TARGET = 17.0
+TARGETED_DEVICE_FAMILY = 2
+SUPPORTS_MACCATALYST = NO
+SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = NO
+CODE_SIGN_STYLE = Automatic
+GENERATE_INFOPLIST_FILE = YES
+INFOPLIST_FILE = Info.plist
+MARKETING_VERSION = 0.1.0
+CURRENT_PROJECT_VERSION = 1
+CLANG_ENABLE_OBJC_ARC = YES
+ALWAYS_SEARCH_USER_PATHS = NO
+LIBRARY_SEARCH_PATHS = $(inherited) "$(SRCROOT)/Local"
+OTHER_LDFLAGS = $(inherited) -framework Foundation -framework UIKit -framework CoreFoundation -framework CoreGraphics -framework QuartzCore -framework Metal -lobjc -liconv
+#include? "Local/Signing.xcconfig"

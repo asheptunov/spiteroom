@@ -4,7 +4,7 @@
 use super::burst_support;
 
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use burst_support::*;
 use rpe_catalog::{
@@ -251,7 +251,7 @@ fn renamed_and_relinked_photos_are_deleted() {
 /// Format 3 is 0.1.0's and format 7 is 0.5.0's.
 #[test]
 fn photos_from_older_catalogs_are_deleted() {
-    let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
+    let fixtures = super::schema_migration::fixtures_dir();
     for format in 0..=7 {
         let dir = tempfile::tempdir().unwrap();
         let db = dir.path().join("library.rpedb");
