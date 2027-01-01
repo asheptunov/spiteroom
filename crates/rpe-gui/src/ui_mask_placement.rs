@@ -47,7 +47,10 @@ pub(super) fn interact(app: &mut RpeApp, ui: &mut egui::Ui, image: Rect, area: R
         match draft.geometry {
             MaskGeometry::Linear { .. } => {
                 if let Some(geometry) = geometry {
-                    crate::ui_masking_list::paint_placement_coverage(app, ui, image, geometry);
+                    ui.scope(|ui| {
+                        ui.set_clip_rect(area.intersect(ui.clip_rect()));
+                        crate::ui_masking_list::paint_placement_coverage(app, ui, image, geometry);
+                    });
                 }
                 painter.line_segment([start, end], stroke);
             }
@@ -227,7 +230,7 @@ fn linear_drag_starts_on_matte_and_fades_toward_release() {
     let (mut app, _) = crate::smoke_helpers::app_with_photos(1);
     app.start_geometry_mask(default_linear_geometry());
     let image = Rect::from_min_size(pos2(40., 40.), vec2(120., 100.));
-    let area = image.expand(36.);
+    let area = Rect::from_min_max(pos2(4., 20.), pos2(148., 155.));
     let mut h = egui_kittest::Harness::new_ui_state(
         move |ui, app| {
             interact(app, ui, image, area);
@@ -248,6 +251,10 @@ fn linear_drag_starts_on_matte_and_fades_toward_release() {
     h.step();
     h.event(Event::PointerMoved(end));
     h.step();
+    assert!(h.output().shapes.iter().any(|shape| {
+        matches!(&shape.shape, egui::Shape::Rect(rect) if rect.rect == image)
+            && shape.clip_rect.max.x == area.max.x
+    }));
     assert!(h.state().develop.working().masks.is_empty());
     h.event(button(end, false));
     h.step();
