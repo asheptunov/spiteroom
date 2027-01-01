@@ -109,19 +109,68 @@ pub(crate) fn section_action(
         color
     };
     p.text(rect.left_center(), Align2::LEFT_CENTER, title, font, ink);
-    draw_caret(&p, caret, state.is_open(), ink);
+    draw_caret(&p, id, caret, state.is_open(), ink);
 }
 
-pub(crate) fn draw_caret(p: &egui::Painter, caret: egui::Pos2, open: bool, ink: egui::Color32) {
-    let dy = if open { 3. } else { -3. };
-    p.add(Shape::line(
-        vec![
-            caret + vec2(-5., -dy),
-            caret + vec2(0., dy),
-            caret + vec2(5., -dy),
-        ],
-        Stroke::new(1.6, ink),
-    ));
+fn caret_turn(ctx: &egui::Context, id: egui::Id, open: bool) -> f32 {
+    let duration = if super::enabled(ctx) && super::motion(ctx) && !super::instant(ctx) {
+        ctx.global_style().animation_time
+    } else {
+        0.
+    };
+    let turn = ctx.animate_bool_with_time(id.with("caret rotation"), open, duration);
+    std::f32::consts::PI * turn
+}
+
+pub(crate) fn draw_caret(
+    p: &egui::Painter,
+    id: egui::Id,
+    caret: egui::Pos2,
+    open: bool,
+    ink: egui::Color32,
+) {
+    let rotation = egui::emath::Rot2::from_angle(caret_turn(p.ctx(), id, open));
+    let points = [vec2(-5., 3.), vec2(0., -3.), vec2(5., 3.)].map(|point| caret + rotation * point);
+    p.add(Shape::line(points.to_vec(), Stroke::new(1.6, ink)));
+}
+
+#[test]
+fn caret_rotation_animates_only_in_new_ui_with_motion_enabled() {
+    use std::f32::consts::PI;
+
+    for (gallery, low_motion, instant) in [
+        (true, false, false),
+        (true, true, false),
+        (true, false, true),
+        (false, false, false),
+    ] {
+        let ctx = egui::Context::default();
+        ctx.data_mut(|d| {
+            d.insert_temp(egui::Id::new("gallery"), gallery);
+            d.insert_temp(egui::Id::new("low motion"), low_motion);
+            d.insert_temp(egui::Id::new("quick collapse"), instant);
+        });
+        let mut turn = 0.;
+        let mut frame = |time, open| {
+            let _ = ctx.run_ui(
+                egui::RawInput {
+                    time: Some(time),
+                    ..Default::default()
+                },
+                |ui| turn = caret_turn(ui.ctx(), egui::Id::new("test caret"), open),
+            );
+            turn
+        };
+        assert_eq!(frame(0., false), 0.);
+        let opening = frame(0.02, true);
+        if gallery && !low_motion && !instant {
+            assert!(opening > 0. && opening < PI);
+            let closing = frame(0.03, false);
+            assert!(closing > 0. && closing < opening);
+        } else {
+            assert_eq!(opening, PI);
+        }
+    }
 }
 
 // A row can vary by a few points as it moves under the pointer. At the lower
