@@ -4,9 +4,6 @@
 //! privacy, split out only to keep any one file and `impl` block under the
 //! architecture budgets.
 
-#[path = "relink_job.rs"]
-pub(crate) mod relink_job;
-
 use super::*;
 
 impl RpeApp {
@@ -130,40 +127,31 @@ impl RpeApp {
 
     pub(crate) fn relink_missing_folder(&mut self, old_folder: PathBuf) {
         if let Some(new_folder) = platform::pick_folder() {
-            relink_job::start(
-                self,
-                RelinkOptions {
-                    target: RelinkTarget::Folder(old_folder),
-                    search: RelinkSearch::Directory(new_folder),
-                    fan_out: true,
-                },
-            );
+            self.run_relink(RelinkOptions {
+                target: RelinkTarget::Folder(old_folder),
+                search: RelinkSearch::Directory(new_folder),
+                fan_out: true,
+            });
         }
     }
 
     pub(crate) fn relink_missing_asset_from_file(&mut self, id: AssetId) {
         if let Some(file) = platform::pick_file() {
-            relink_job::start(
-                self,
-                RelinkOptions {
-                    target: RelinkTarget::Asset(id),
-                    search: RelinkSearch::File(file),
-                    fan_out: true,
-                },
-            );
+            self.run_relink(RelinkOptions {
+                target: RelinkTarget::Asset(id),
+                search: RelinkSearch::File(file),
+                fan_out: true,
+            });
         }
     }
 
     pub(crate) fn relink_missing_asset_from_folder(&mut self, id: AssetId) {
         if let Some(folder) = platform::pick_folder() {
-            relink_job::start(
-                self,
-                RelinkOptions {
-                    target: RelinkTarget::Asset(id),
-                    search: RelinkSearch::Directory(folder),
-                    fan_out: true,
-                },
-            );
+            self.run_relink(RelinkOptions {
+                target: RelinkTarget::Asset(id),
+                search: RelinkSearch::Directory(folder),
+                fan_out: true,
+            });
         }
     }
 
@@ -198,10 +186,6 @@ impl RpeApp {
     /// Use `file` for every waiting photo that was at `old`: the frames of a
     /// burst share one file, so they move together.
     pub(crate) fn resolve_relink(&mut self, old: &Path, file: &Path) {
-        if self.catalog_flow.relink.is_some() {
-            self.status = "Finish or cancel the current search first.".into();
-            return;
-        }
         let waiting = std::mem::take(&mut self.overlays.relink_choices);
         let (matching, rest): (Vec<_>, Vec<_>) = waiting
             .into_iter()

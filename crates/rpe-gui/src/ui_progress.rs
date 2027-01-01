@@ -37,7 +37,6 @@ pub(crate) fn show(app: &mut RpeApp, ctx: &Context) {
     let export = app.export_flow.exporter.is_busy();
     let mask = app.subject.status();
     let copy = app.overlays.copy.progress();
-    let relinking = app.catalog_flow.relink.is_some();
     let deleting = app.overlays.deletion.is_busy();
     let rename = app.overlays.rename.progress(ctx.input(|i| i.time));
     let status = if denoise_preview::requested(app.develop.working()) {
@@ -53,13 +52,7 @@ pub(crate) fn show(app: &mut RpeApp, ctx: &Context) {
     }
     let mini = ctx.data(|d| d.get_temp::<bool>(key).unwrap_or(false));
     let t = ctx.animate_bool_with_time(key, mini, if v2::motion(ctx) { 0.18 } else { 0. });
-    let quiet = !ai
-        && !export
-        && mask.is_none()
-        && copy.is_none()
-        && rename.is_none()
-        && !deleting
-        && !relinking;
+    let quiet = !ai && !export && mask.is_none() && copy.is_none() && rename.is_none() && !deleting;
     crate::overlays::notices::show(app, ctx);
     if quiet && import.is_none() {
         return;
@@ -202,23 +195,6 @@ pub(crate) fn show(app: &mut RpeApp, ctx: &Context) {
                                     .clicked()
                             {
                                 app.overlays.rename.cancel();
-                            }
-                        });
-                    }
-                    if let Some(job) = &app.catalog_flow.relink {
-                        ui.push_id("relink discovery", |ui| {
-                            task(
-                                ui,
-                                if job.canceled() {
-                                    "Canceling search…"
-                                } else {
-                                    "Searching for missing originals…"
-                                },
-                                None,
-                                "",
-                            );
-                            if !job.canceled() && ui.button("Cancel search").clicked() {
-                                job.cancel();
                             }
                         });
                     }
