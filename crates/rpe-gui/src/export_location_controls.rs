@@ -43,13 +43,20 @@ impl Choice {
             }
             return;
         }
-        ui.label("Export to");
+        let choose = ui
+            .horizontal_wrapped(|ui| {
+                ui.label("Export to");
+                let custom = self.location.folder.is_some();
+                if ui.radio(!custom, "Beside each original").clicked() && custom {
+                    self.location.folder = None;
+                    self.error = None;
+                }
+                ui.radio(self.location.folder.is_some(), "Selected folder")
+                    .clicked()
+                    && self.location.folder.is_none()
+            })
+            .inner;
         let custom = self.location.folder.is_some();
-        if ui.radio(!custom, "Beside each original").clicked() && custom {
-            self.location.folder = None;
-            self.error = None;
-        }
-        let choose = ui.radio(custom, "Selected folder").clicked() && !custom;
         if let Some(path) = &self.location.folder {
             ui.add(egui::Label::new(path.display().to_string()).wrap());
         }

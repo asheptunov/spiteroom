@@ -191,9 +191,10 @@ fn destination_rejects_traversal_and_unavailable_roots() {
 #[test]
 fn export_dialog_can_switch_from_a_saved_folder_to_originals() {
     let dir = tempfile::tempdir().unwrap();
-    let (mut app, ids) = fixture(dir.path(), "photos.rpedb");
+    let (app, ids) = fixture(dir.path(), "photos.rpedb");
+    let mut h = harness(app, true);
     save(
-        &mut app,
+        h.state_mut(),
         Saved {
             location: Location {
                 folder: Some(dir.path().to_owned()),
@@ -203,8 +204,7 @@ fn export_dialog_can_switch_from_a_saved_folder_to_originals() {
         },
     )
     .unwrap();
-    app.open_export_dialog_for(ids);
-    let mut h = harness(app, true);
+    h.state_mut().open_export_dialog_for(ids);
     settle(&mut h);
     h.get_by_label("Selected folder");
     crate::a11y_harness::click(&mut h, "Beside each original");
