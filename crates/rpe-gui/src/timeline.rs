@@ -1,6 +1,6 @@
 //! Undo and Redo in the editor (#600). The open photo's edits and the library's
-//! rating, flag and label changes are separate histories, but each change takes
-//! its place in one order of time. Undo acts on the latest of the two, and Redo
+//! cull marks and grouped pastes keep separate histories, but each change
+//! takes its place in one order of time. Undo acts on the latest of the two, and Redo
 //! on the one that was undone last.
 
 use super::*;
@@ -47,7 +47,8 @@ fn next_edit(app: &RpeApp, undo: bool) -> Option<u64> {
 pub(crate) fn available(app: &RpeApp) -> [bool; 2] {
     let pending = pending(app);
     [true, false].map(|undo| {
-        let any = next_edit(app, undo).is_some() || v2_library::newest_mark(app, undo).is_some();
+        let any =
+            next_edit(app, undo).is_some() || v2_library::newest_editor_action(app, undo).is_some();
         // A pending value can be undone, and saving it ends Redo.
         if undo {
             any || pending
@@ -66,15 +67,15 @@ pub(crate) fn travel(app: &mut RpeApp, undo: bool) {
         }
     }
     let edit = next_edit(app, undo);
-    let mark = v2_library::newest_mark(app, undo);
-    let edit_first = match (edit, mark) {
-        (Some(edit), Some((_, mark))) => (edit > mark) == undo,
+    let shared = v2_library::newest_editor_action(app, undo);
+    let edit_first = match (edit, shared) {
+        (Some(edit), Some((_, shared))) => (edit > shared) == undo,
         (edit, _) => edit.is_some(),
     };
     if edit_first {
         travel_edit(app, undo);
-    } else if let Some((at, _)) = mark {
-        v2_library::travel_mark(app, undo, at);
+    } else if let Some((at, _)) = shared {
+        v2_library::travel_editor_action(app, undo, at);
     }
 }
 
