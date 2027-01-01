@@ -92,7 +92,7 @@ fn dragging_a_scroll_area_does_not_also_toggle_a_checkbox() {
                 .max_height(100.)
                 .show(ui, |ui| {
                     ui.add_space(40.);
-                    super::checkbox(ui, &mut state.0, "Scroll area checkbox".into());
+                    crate::v2::toggle(ui, &mut state.0, "Scroll area checkbox");
                     ui.add_space(200.);
                 });
             state.1 = area.state.offset.y;

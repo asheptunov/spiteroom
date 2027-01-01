@@ -260,7 +260,8 @@ pub(crate) fn toggle(
 ) -> Response {
     let label = label.into();
     if !super::enabled(ui.ctx()) {
-        return crate::mouse_click::checkbox(ui, checked, label);
+        let response = ui.checkbox(checked, label.clone());
+        return crate::mouse_click::recover_checkbox(response, checked, label.text());
     }
     let caption = label.text().to_owned();
     draw_switch(ui, checked, label, &caption, true, false)
@@ -269,7 +270,8 @@ pub(crate) fn toggle(
 /// Compact trailing switch for a row that already draws a label or heading.
 pub(crate) fn switch(ui: &mut Ui, checked: &mut bool, caption: &str) -> Response {
     if !super::enabled(ui.ctx()) {
-        let r = crate::mouse_click::checkbox(ui, checked, "".into());
+        let response = ui.checkbox(checked, "");
+        let r = crate::mouse_click::recover_checkbox(response, checked, caption);
         let on = *checked;
         r.widget_info(|| {
             egui::WidgetInfo::selected(egui::WidgetType::Checkbox, ui.is_enabled(), on, caption)

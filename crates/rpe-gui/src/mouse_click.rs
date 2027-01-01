@@ -8,19 +8,22 @@ pub(crate) fn button(ui: &mut egui::Ui, label: impl Into<egui::WidgetText>) -> b
     clicked(&ui.button(label))
 }
 
-/// Standard egui checkbox with opt-in mouse travel tolerance.
-pub(crate) fn checkbox(ui: &mut egui::Ui, checked: &mut bool, label: egui::WidgetText) -> Response {
-    let mut response = ui.checkbox(checked, label.clone());
+/// Complete an opted-in checkbox activation missed by native click handling.
+pub(crate) fn recover_checkbox(
+    mut response: Response,
+    checked: &mut bool,
+    label: &str,
+) -> Response {
     if recover(&response) {
         *checked = !*checked;
         response.mark_changed();
-        ui.ctx().request_repaint();
+        response.ctx.request_repaint();
         response.widget_info(|| {
             egui::WidgetInfo::selected(
                 egui::WidgetType::Checkbox,
                 response.enabled(),
                 *checked,
-                label.text(),
+                label,
             )
         });
     }
