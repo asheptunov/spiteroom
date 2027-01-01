@@ -31,6 +31,7 @@ pub(crate) fn pump(app: &mut RpeApp, ctx: &egui::Context, gallery: bool) {
     let was_busy = busy(app) || ctx.data(|d| d.get_temp::<bool>(last)) == Some(true);
     app.pump_import();
     app.pump_deletion();
+    crate::app_library::relink_job::pump(app, ctx);
     crate::copy_flow::pump(app);
     crate::rename_flow::pump(app);
     if let Some(outcome) = app.export_flow.exporter.poll() {
