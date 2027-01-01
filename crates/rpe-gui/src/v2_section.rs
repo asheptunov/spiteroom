@@ -76,14 +76,12 @@ pub(crate) fn section_action(
     let r = ui.interact(hit, id, egui::Sense::click());
     let caret = rect.right_center() - vec2(14., 0.);
     let arrow_clicked = hit != rect
-        && ui
-            .interact(
-                Rect::from_center_size(caret, vec2(28., 32.)),
-                id.with("arrow"),
-                egui::Sense::click(),
-            )
-            .clicked();
-    if r.clicked() || arrow_clicked {
+        && crate::mouse_click::clicked(&ui.interact(
+            Rect::from_center_size(caret, vec2(28., 32.)),
+            id.with("arrow"),
+            egui::Sense::click(),
+        ));
+    if crate::mouse_click::clicked(&r) || arrow_clicked {
         state.toggle(ui);
         state.store(ui.ctx());
     }
