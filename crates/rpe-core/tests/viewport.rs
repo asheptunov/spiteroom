@@ -578,3 +578,6 @@ fn zero_ai_amount_replays_manual_noise_at_fit_native_and_export() {
 
 #[path = "viewport/mask.rs"]
 mod mask;
+
+#[path = "viewport/reduced.rs"]
+mod reduced;

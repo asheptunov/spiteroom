@@ -10,18 +10,25 @@
 
 use super::common;
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use common::V0_METADATA_JSON;
 use rpe_catalog::{Catalog, SCHEMA_VERSION};
 use rusqlite::{params, Connection};
+
+pub(super) fn fixtures_dir() -> PathBuf {
+    if cfg!(all(target_os = "ios", target_abi = "sim")) {
+        return rpe_core::test_support::samples_dir().with_file_name("fixtures");
+    }
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures")
+}
 
 /// Every frozen fixture under `tests/fixtures/`, discovered from the
 /// directory itself rather than a hand-maintained list — so a fixture added
 /// per the `docs/CATALOG-COMPAT.md` checklist is automatically exercised
 /// instead of silently skipped if a contributor forgets to register it.
 fn discover_fixtures() -> Vec<String> {
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
+    let dir = fixtures_dir();
     let mut names: Vec<String> = std::fs::read_dir(&dir)
         .unwrap_or_else(|e| panic!("reading {}: {e}", dir.display()))
         .map(|entry| entry.unwrap().file_name().into_string().unwrap())
@@ -36,9 +43,7 @@ fn discover_fixtures() -> Vec<String> {
 fn build_fixture_db(name: &str) -> (tempfile::TempDir, PathBuf) {
     let tmp = tempfile::tempdir().unwrap();
     let db = tmp.path().join("fixture.rpedb");
-    let sql_path = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fixtures")
-        .join(name);
+    let sql_path = fixtures_dir().join(name);
     let sql = std::fs::read_to_string(&sql_path)
         .unwrap_or_else(|e| panic!("reading fixture {name}: {e}"));
     common::load_sql_into(&db, &sql);

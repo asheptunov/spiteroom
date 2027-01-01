@@ -33,7 +33,8 @@ use serde::{Deserialize, Serialize};
 
 use rpe_core::render::Renderer;
 use rpe_core::test_support::{
-    fixtures_or_skip, lr_sweep_cases, ratchet, samples_dir, RatchetCheck, LR_DEFAULTS_REF,
+    fixtures_or_skip, lr_sweep_cases, ratchet, samples_dir, samples_required, RatchetCheck,
+    LR_DEFAULTS_REF,
 };
 use rpe_core::{CpuRenderer, DevelopSettings, ParityOptions, RenderParams};
 
@@ -64,7 +65,10 @@ fn resolve_reference(file: &str) -> Option<PathBuf> {
 }
 
 #[test]
-#[ignore = "heavy full-res decode; needs samples/ fixtures (scripts/fetch-sample.sh)"]
+#[cfg_attr(
+    not(all(target_os = "ios", target_abi = "sim")),
+    ignore = "heavy full-res decode; needs samples/ fixtures (scripts/fetch-sample.sh)"
+)]
 fn parity_does_not_regress() {
     let Some(paths) = fixtures_or_skip(&["DSC00121.ARW", LR_DEFAULTS_REF]) else {
         return;
@@ -125,14 +129,13 @@ fn parity_does_not_regress() {
     // locally it just narrows the gate to what's present.
     if !missing.is_empty() {
         eprintln!("missing sweep references (skipped): {missing:?}");
-        assert!(
-            std::env::var_os("RPE_REQUIRE_SAMPLES").is_none(),
-            "RPE_REQUIRE_SAMPLES is set but sweep fixtures are missing"
-        );
+        assert!(!samples_required(), "Required sweep fixtures are missing");
     }
 
     let baseline_path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/parity_baseline.json");
-    if std::env::var_os("RPE_UPDATE_BASELINE").is_some() {
+    if !cfg!(all(target_os = "ios", target_abi = "sim"))
+        && std::env::var_os("RPE_UPDATE_BASELINE").is_some()
+    {
         let map: BTreeMap<String, Baseline> = results
             .iter()
             .map(|(k, r)| {

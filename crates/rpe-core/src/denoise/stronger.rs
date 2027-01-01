@@ -11,6 +11,8 @@ const LIMIT: usize = 32 * 1024 * 1024;
 /// The three planes of `color_levels` need ~37.5 MiB on 50 MP sensors. Keep
 /// them cached (#675).
 const LEVELS_LIMIT: usize = 48 * 1024 * 1024;
+/// A pan can reuse up to another 512 sensor rows before extending Levels.
+const LEVELS_LOOKAHEAD: usize = 128;
 
 #[derive(Debug, PartialEq)]
 pub(crate) struct Targets {
@@ -118,23 +120,41 @@ impl Cache {
         cancel: Option<&AtomicBool>,
         build: impl FnOnce() -> Option<Targets>,
     ) -> Option<Pair> {
+        self.get_or_build_covering(key, retain, 0, cancel, |_| build())
+    }
+
+    fn get_or_build_covering(
+        &self,
+        key: Key,
+        retain: bool,
+        min_cells: usize,
+        cancel: Option<&AtomicBool>,
+        build: impl FnOnce(bool) -> Option<Targets>,
+    ) -> Option<Pair> {
         let hit = |slot: &Option<Entry>| {
             slot.as_ref()
-                .filter(|e| e.key == key)
+                .filter(|e| e.key == key && e.pair.chroma[0].len() >= min_cells)
                 .map(|e| Arc::clone(&e.pair))
         };
-        {
-            let slot = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        let extends_prefix = {
+            let mut slot = self.0.lock().unwrap_or_else(|e| e.into_inner());
             if is_cancelled(cancel) {
                 return None;
             }
             if let Some(pair) = hit(&slot) {
                 return Some(pair);
             }
-        }
+            // A short Levels prefix won't serve the next window. Release
+            // it before allocating the larger target and its scratch.
+            let extends_prefix =
+                retain && min_cells > 0 && slot.as_ref().is_some_and(|e| e.key == key);
+            if extends_prefix {
+                *slot = None;
+            }
+            extends_prefix
+        };
         // Filtering uses Rayon. Never hold the lock during computation.
-        // A failed or cancelled miss leaves the previous pair available.
-        let pair = Arc::new(build()?);
+        let pair = Arc::new(build(extends_prefix)?);
         if is_cancelled(cancel) {
             return None;
         }
@@ -154,7 +174,9 @@ impl Cache {
             }
             // Another thread may have finished the same work. Share it.
             if let Some(existing) = hit(&slot) {
-                return Some(existing);
+                if min_cells == 0 || existing.chroma[0].len() >= pair.chroma[0].len() {
+                    return Some(existing);
+                }
             }
             *slot = Some(Entry {
                 key,
@@ -165,8 +187,8 @@ impl Cache {
     }
 }
 
-/// Only temporary pairs may stop at the last native sample. Retained
-/// targets must be reusable by a later pan anywhere on the same guide.
+/// A viewport's requested coverage. Legacy caches retain full targets;
+/// a progressive Levels cache can retain a checked prefix across pans.
 #[derive(Clone, Copy)]
 pub(crate) struct Scope {
     pub(super) retain: bool,
@@ -240,7 +262,29 @@ impl DenoisePlanes {
         scope: Scope,
         cancel: Option<&AtomicBool>,
     ) -> Option<Pair> {
-        let retain = scope.retain && fits_limit(&[self.y.len(); 3], LEVELS_LIMIT);
+        let whole_fits = fits_limit(&[self.y.len(); 3], LEVELS_LIMIT);
+        if self.progressive_levels && whole_fits {
+            let min_cells = color_levels::target_rows(scope.rows, self.qh) * self.qw;
+            let rows = if scope.retain {
+                scope.rows.saturating_add(LEVELS_LOOKAHEAD).min(self.qh)
+            } else {
+                scope.rows
+            };
+            return self.stronger.get_or_build_covering(
+                Key::Levels(reach),
+                scope.retain,
+                min_cells,
+                cancel,
+                |extends_prefix| {
+                    // A retained prefix improves the first tile. Fill the
+                    // cache once on a miss when the whole target fits, so
+                    // consecutive pans don't repeat progressively larger work.
+                    let rows = if extends_prefix { self.qh } else { rows };
+                    color_levels::filter(self, reach, rows, cancel)
+                },
+            );
+        }
+        let retain = scope.retain && whole_fits;
         self.stronger
             .get_or_build(Key::Levels(reach), retain, cancel, || {
                 let rows = if retain { self.qh } else { scope.rows };

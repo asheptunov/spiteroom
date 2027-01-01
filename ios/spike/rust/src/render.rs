@@ -1,0 +1,424 @@
+use std::path::PathBuf;
+use std::sync::{
+    atomic::{AtomicBool, Ordering},
+    Arc, Condvar, Mutex,
+};
+use std::time::{Duration, Instant};
+
+use eframe::egui;
+use rpe_core::{
+    raw::decode_editable, render::viewport, CpuRenderer, DecodedRaw, DevelopSettings, RenderParams,
+    WorkingImage,
+};
+
+#[path = "render_detail.rs"]
+mod detail;
+pub use detail::{Detail, DetailKey, DETAIL_TILE_SIDE};
+
+const MAX_PREVIEW_DIM: usize = 2_160;
+const SETTLE_DELAY: Duration = Duration::from_millis(120);
+
+pub struct Preview {
+    pub id: u64,
+    pub exposure: f32,
+    pub contrast: f32,
+    pub width: usize,
+    pub height: usize,
+    pub full_width: usize,
+    pub full_height: usize,
+    pub interactive: bool,
+    pub rgba: Vec<u8>,
+    pub timing: Timing,
+}
+
+pub struct Timing {
+    /// Time from worker startup request to the first CPU preview.
+    pub cold_ms: Option<f64>,
+    /// Time from slider submission to CPU preview, including queue time.
+    pub slider_ms: Option<f64>,
+    /// Process-lifetime peak physical footprint reported by the Apple kernel.
+    pub peak_mib: Option<f64>,
+    /// Input timestamp for measuring subsequent texture upload and frame presentation.
+    pub issued_at: Instant,
+}
+
+struct FitRequest {
+    id: u64,
+    exposure: f32,
+    contrast: f32,
+    issued_at: Instant,
+    interactive: bool,
+    cancel: Arc<AtomicBool>,
+}
+
+enum Work {
+    Fit(FitRequest),
+    Detail(detail::Request),
+}
+
+#[derive(Default)]
+struct Queue {
+    newest_id: u64,
+    settled_id: Option<u64>,
+    fit_cancel: Option<Arc<AtomicBool>>,
+    pending: Option<FitRequest>,
+    first: Option<Preview>,
+    complete: Option<Result<Preview, String>>,
+    detail: detail::Queue,
+    closed: bool,
+}
+
+#[derive(Default)]
+struct Mailbox {
+    queue: Mutex<Queue>,
+    ready: Condvar,
+}
+
+impl Mailbox {
+    fn next(&self, refine: &mut Option<FitRequest>) -> Option<Work> {
+        let mut queue = self.queue.lock().unwrap();
+        loop {
+            if queue.closed {
+                return None;
+            }
+            if let Some(request) = queue.pending.take() {
+                *refine = None;
+                return Some(Work::Fit(request));
+            }
+            if let Some(request) = refine {
+                let deadline = request.issued_at + SETTLE_DELAY;
+                if let Some(wait) = deadline.checked_duration_since(Instant::now()) {
+                    queue = self.ready.wait_timeout(queue, wait).unwrap().0;
+                    continue;
+                }
+                return refine.take().map(Work::Fit);
+            }
+            let settled_id = queue.settled_id;
+            if let Some(request) = queue.detail.take_ready(settled_id) {
+                return Some(Work::Detail(request));
+            }
+            queue = self.ready.wait(queue).unwrap();
+        }
+    }
+
+    fn publish_fit(&self, preview: Preview, repaint: &egui::Context) {
+        let mut queue = self.queue.lock().unwrap();
+        if queue.closed
+            || (!preview.interactive && preview.id != 0 && preview.id != queue.newest_id)
+        {
+            return;
+        }
+        if !preview.interactive && preview.id == queue.newest_id {
+            queue.settled_id = Some(preview.id);
+        }
+        // Keep the cold result; later scrub frames can replace one another.
+        if preview.id == 0 {
+            queue.first = Some(preview);
+        } else {
+            queue.complete = Some(Ok(preview));
+        }
+        drop(queue);
+        repaint.request_repaint();
+    }
+}
+
+pub fn bounded_fit_enabled() -> bool {
+    std::env::args_os().any(|argument| argument == "--bounded-fit")
+}
+
+pub struct RenderWorker {
+    mailbox: Arc<Mailbox>,
+}
+
+impl RenderWorker {
+    pub fn spawn(path: PathBuf, repaint: egui::Context) -> Self {
+        let started = Instant::now();
+        let mailbox = Arc::new(Mailbox::default());
+        let worker = Arc::clone(&mailbox);
+        if let Err(error) = std::thread::Builder::new()
+            .name("raw-preview".into())
+            .spawn(move || {
+                if let Err(error) = run_worker(path, started, &worker, &repaint) {
+                    worker.queue.lock().unwrap().complete = Some(Err(error));
+                    repaint.request_repaint();
+                }
+            })
+        {
+            mailbox.queue.lock().unwrap().complete = Some(Err(error.to_string()));
+        }
+        Self { mailbox }
+    }
+
+    pub fn submit(&self, exposure: f32, contrast: f32) -> u64 {
+        self.submit_fit(exposure, contrast, true)
+    }
+
+    pub fn submit_final(&self, exposure: f32, contrast: f32) -> u64 {
+        self.submit_fit(exposure, contrast, false)
+    }
+
+    fn submit_fit(&self, exposure: f32, contrast: f32, interactive: bool) -> u64 {
+        let issued_at = Instant::now();
+        let mut queue = self.mailbox.queue.lock().unwrap();
+        let cancel = Arc::new(AtomicBool::new(false));
+        if let Some(previous) = queue.fit_cancel.replace(Arc::clone(&cancel)) {
+            previous.store(true, Ordering::Relaxed);
+        }
+        queue.detail.clear();
+        queue.settled_id = None;
+        queue.newest_id += 1;
+        let id = queue.newest_id;
+        queue.pending = Some(FitRequest {
+            id,
+            exposure,
+            contrast,
+            issued_at,
+            interactive,
+            cancel,
+        });
+        self.mailbox.ready.notify_one();
+        id
+    }
+
+    pub fn try_recv(&self) -> Option<Result<Preview, String>> {
+        let mut queue = self.mailbox.queue.lock().unwrap();
+        queue.first.take().map(Ok).or_else(|| queue.complete.take())
+    }
+
+    pub fn request_tiles(&self, edit_id: u64, keys: &[DetailKey]) -> u64 {
+        let mut queue = self.mailbox.queue.lock().unwrap();
+        if edit_id != queue.newest_id {
+            return 0;
+        }
+        let id = queue.detail.request(edit_id, keys);
+        self.mailbox.ready.notify_one();
+        id
+    }
+
+    pub fn clear_detail(&self) {
+        self.mailbox.queue.lock().unwrap().detail.clear();
+    }
+
+    pub fn try_recv_detail(&self) -> Option<Detail> {
+        let tile = self.mailbox.queue.lock().unwrap().detail.pop();
+        if tile.is_some() {
+            self.mailbox.ready.notify_one();
+        }
+        tile
+    }
+}
+
+impl Drop for RenderWorker {
+    fn drop(&mut self) {
+        let mut queue = self.mailbox.queue.lock().unwrap();
+        queue.closed = true;
+        if let Some(cancel) = &queue.fit_cancel {
+            cancel.store(true, Ordering::Relaxed);
+        }
+        queue.detail.clear();
+        self.mailbox.ready.notify_one();
+    }
+}
+
+fn run_worker(
+    path: PathBuf,
+    started: Instant,
+    mailbox: &Mailbox,
+    repaint: &egui::Context,
+) -> Result<(), String> {
+    let benchmark = std::env::args_os().any(|arg| arg == "--bench-interactive");
+    let raw = Arc::new(decode_editable(&path, 0).map_err(|error| error.to_string())?);
+    if benchmark {
+        log_footprint("decoded");
+    }
+    let renderer = CpuRenderer::default();
+    let mut settings = DevelopSettings::default();
+    settings.upgrade_process();
+    if bounded_fit_enabled() {
+        // Compare direct sensor block averaging without Detail sharpening.
+        settings.set_edge_demosaic(false);
+        settings.sharpen.amount = 0.0;
+    }
+    let params = RenderParams::for_max_dim(&raw, MAX_PREVIEW_DIM);
+    let head = renderer
+        .working_image_for_settings(&raw, &params, &settings, None)
+        .ok_or("Could not construct the sensor preview")?;
+    if benchmark {
+        log_footprint("fit_head");
+    }
+    let full_size = viewport::full_size(&raw, &settings);
+    let cold = FitRequest {
+        id: 0,
+        exposure: settings.exposure,
+        contrast: settings.contrast,
+        issued_at: started,
+        interactive: false,
+        cancel: Arc::default(),
+    };
+    let first = render_fit(&renderer, &head, &raw, &settings, full_size, &cold)?
+        .ok_or("Could not develop the sensor preview")?;
+    if benchmark {
+        log_footprint("fit_rendered");
+    }
+    mailbox.publish_fit(first, repaint);
+
+    let reduced_scale = params.downsample * 2;
+    let reduced = head
+        .zoom_background(reduced_scale, None)
+        .map(|(_, head)| head)
+        .or_else(|| {
+            renderer.working_image_for_settings(
+                &raw,
+                &RenderParams {
+                    downsample: reduced_scale,
+                    region: None,
+                },
+                &settings,
+                None,
+            )
+        });
+    let mut native = viewport::NativeHeadCache::progressive_preview();
+    let mut refine = None;
+    while let Some(work) = mailbox.next(&mut refine) {
+        match work {
+            Work::Fit(mut request) => {
+                settings.exposure = request.exposure;
+                settings.contrast = request.contrast;
+                let working = reduced.as_ref().filter(|_| request.interactive);
+                request.interactive = working.is_some();
+                if let Some(preview) = render_fit(
+                    &renderer,
+                    working.unwrap_or(&head),
+                    &raw,
+                    &settings,
+                    full_size,
+                    &request,
+                )? {
+                    mailbox.publish_fit(preview, repaint);
+                }
+                if request.interactive {
+                    request.interactive = false;
+                    refine = Some(request);
+                }
+            }
+            Work::Detail(request) => {
+                let result =
+                    detail::render(&renderer, &mut native, &raw, &settings, full_size, &request);
+                let image = result.unwrap_or_else(|error| {
+                    if !request.cancelled() {
+                        crate::log(&format!("[ios-prototype] detail failed: {error}"));
+                    }
+                    None
+                });
+                if mailbox.queue.lock().unwrap().detail.finish(&request, image) {
+                    repaint.request_repaint();
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+fn render_fit(
+    renderer: &CpuRenderer,
+    head: &WorkingImage,
+    raw: &DecodedRaw,
+    settings: &DevelopSettings,
+    (full_width, full_height): (usize, usize),
+    request: &FitRequest,
+) -> Result<Option<Preview>, String> {
+    // Let cheap interactive frames provide feedback during continuous input.
+    let cancel = (!request.interactive).then_some(request.cancel.as_ref());
+    let image = renderer
+        .render_working_checked(head, raw, settings, cancel)
+        .map_err(|error| error.to_string())?;
+    if image.is_none() && !cancel.is_some_and(|flag| flag.load(Ordering::Relaxed)) {
+        return Err("Could not develop the sensor preview".into());
+    }
+    let elapsed_ms = request.issued_at.elapsed().as_secs_f64() * 1000.0;
+    Ok(image.map(|image| Preview {
+        id: request.id,
+        exposure: request.exposure,
+        contrast: request.contrast,
+        width: image.width,
+        height: image.height,
+        full_width,
+        full_height,
+        interactive: request.interactive,
+        rgba: image.rgba,
+        timing: Timing {
+            cold_ms: (request.id == 0).then_some(elapsed_ms),
+            slider_ms: (request.id != 0).then_some(elapsed_ms),
+            peak_mib: peak_footprint_mib(),
+            issued_at: request.issued_at,
+        },
+    }))
+}
+
+pub fn log_footprint(phase: &str) {
+    if let Some((current, peak)) = footprint_mib() {
+        crate::log(&format!(
+            "[ios-prototype] memory phase={phase} current_mib={current:.1} peak_mib={peak:.1}"
+        ));
+    }
+}
+
+/// Query the kernel's high-water mark, including peaks during transient
+/// allocations in the decoder that would be missed by sampling RSS.
+pub fn peak_footprint_mib() -> Option<f64> {
+    footprint_mib().map(|(_, peak)| peak)
+}
+
+#[cfg(all(target_vendor = "apple", target_pointer_width = "64"))]
+fn footprint_mib() -> Option<(f64, f64)> {
+    use std::mem::{offset_of, size_of};
+
+    const TASK_VM_INFO: i32 = 22;
+
+    // Prefix of Darwin's task_vm_info through its first revision-3 field.
+    #[repr(C)]
+    struct TaskVmInfo {
+        virtual_size: u64,
+        region_count: i32,
+        page_size: i32,
+        resident_through_compressed_lifetime: [u64; 16],
+        phys_footprint: u64,
+        min_address: u64,
+        max_address: u64,
+        ledger_phys_footprint_peak: i64,
+        remaining: [u64; 64],
+    }
+
+    unsafe extern "C" {
+        static mach_task_self_: u32;
+        fn task_info(task: u32, flavor: i32, info: *mut i32, count: *mut u32) -> i32;
+    }
+
+    let mut info = std::mem::MaybeUninit::<TaskVmInfo>::zeroed();
+    let mut words = (size_of::<TaskVmInfo>() / size_of::<i32>()) as u32;
+    // SAFETY: task_info takes a writable buffer with its capacity in 32-bit
+    // words. mach_task_self_ is the task port initialized by libSystem.
+    let result = unsafe {
+        task_info(
+            mach_task_self_,
+            TASK_VM_INFO,
+            info.as_mut_ptr().cast(),
+            &mut words,
+        )
+    };
+    let peak_end = offset_of!(TaskVmInfo, ledger_phys_footprint_peak) + size_of::<i64>();
+    if result != 0 || (words as usize) * size_of::<i32>() < peak_end {
+        return None;
+    }
+    // SAFETY: the buffer was zero-initialized and the returned count covers
+    // the peak field. All fields accept every integer bit pattern.
+    let info = unsafe { info.assume_init() };
+    let peak = info.ledger_phys_footprint_peak;
+    const MIB: f64 = 1024.0 * 1024.0;
+    (peak > 0).then_some((info.phys_footprint as f64 / MIB, peak as f64 / MIB))
+}
+
+#[cfg(not(all(target_vendor = "apple", target_pointer_width = "64")))]
+fn footprint_mib() -> Option<(f64, f64)> {
+    None
+}

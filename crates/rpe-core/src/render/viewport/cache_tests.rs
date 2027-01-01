@@ -262,3 +262,53 @@ fn native_strong_color_follows_the_guide_across_pans_edits_and_masks() {
         }
     }
 }
+
+#[test]
+fn progressive_color_reuses_a_prefix_and_grows_without_changing_pixels() {
+    let cpu = CpuRenderer::default();
+    let raw = Arc::new(synth_raw(
+        144,
+        1500,
+        4095,
+        [1.6, 1., 1.2, 1.],
+        None,
+        |x, y| ((x * 71 + y * 43 + x * y * 29) % 2400) as u16,
+    ));
+    let mut settings = DevelopSettings::default();
+    settings.upgrade_process();
+    let mut progressive = NativeHeadCache::progressive_preview();
+    let mut full = NativeHeadCache::default();
+    let check = |cache: &mut NativeHeadCache, window| {
+        let params = params(&raw, &settings, window).unwrap();
+        let head = cache.prepare(&cpu, &raw, &params, &settings, None).unwrap();
+        let image = render_checked(&cpu, head, &raw, &settings, window, None)
+            .unwrap()
+            .unwrap();
+        let planes = head.denoise.as_ref().unwrap();
+        (
+            image,
+            head.native_guide_bytes(),
+            planes.retained_color(),
+            planes.guide_allocation(),
+        )
+    };
+
+    let first = (20, 22, 87, 68);
+    let (image, bytes, color, guide) = check(&mut progressive, first);
+    let (expected, full_bytes, _, _) = check(&mut full, first);
+    assert_eq!(image, expected);
+    assert!(bytes < full_bytes);
+    let pan = (40, 70, 87, 68);
+    let (image, _, reused, same_guide) = check(&mut progressive, pan);
+    assert_eq!(image, check(&mut full, pan).0);
+    assert!(color.ptr_eq(&reused));
+    assert_eq!(guide, same_guide);
+
+    let farther = (43, 720, 87, 68);
+    let (image, bytes, grown, same_guide) = check(&mut progressive, farther);
+    assert_eq!(image, check(&mut full, farther).0);
+    assert_eq!(guide, same_guide);
+    assert!(color.upgrade().is_none());
+    assert!(grown.upgrade().is_some());
+    assert_eq!(bytes, full_bytes);
+}
