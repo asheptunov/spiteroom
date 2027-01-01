@@ -597,3 +597,27 @@ fn import_settings_returns_to_the_same_checked_photos() {
     );
     assert!(h.state().session.catalog.all_assets().unwrap().is_empty());
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn native_settings_preserves_import_checks_in_both_interfaces() {
+    for gallery in [false, true] {
+        let source = import_source();
+        let mut app = RpeApp::new(Catalog::open_in_memory().unwrap());
+        let ctx = egui::Context::default();
+        crate::app_import::preview_folder(&mut app, &ctx, source.path().display().to_string());
+        pump_scan_until_done(&mut app, &ctx);
+        app.import_flow.overlay.as_mut().unwrap().rows[0].1 = false;
+
+        let mut h = crate::a11y_harness::launch(app, gallery);
+        let ctx = h.ctx.clone();
+        let _request = crate::native_settings::request_for_test();
+        crate::native_settings::service(h.state_mut(), &ctx);
+        assert!(h.state().overlays.settings.is_some());
+        h.key_press(egui::Key::Escape);
+        crate::a11y_harness::settle(&mut h);
+        let app = h.state();
+        assert!(app.overlays.settings.is_none());
+        assert!(!app.import_flow.overlay.as_ref().unwrap().rows[0].1);
+    }
+}

@@ -128,10 +128,14 @@ fn layer_changes_do_not_affect_other_masks_or_global_exposure() {
     h.run();
     assert!(masking(h.state()));
     click(&mut h, "Linear");
+    h.state_mut().add_geometry_mask(default_linear_geometry());
+    h.run();
     raise(&mut h, "Exposure");
     let first = h.state().develop.working().masks[0].adjustments.exposure;
     assert!(first > 0.);
     click(&mut h, "Radial");
+    h.state_mut().add_geometry_mask(default_radial_geometry());
+    h.run();
     let working = h.state().develop.working();
     assert_eq!(working.exposure, 0.);
     assert_eq!(working.masks[1].adjustments.exposure, 0.);
@@ -349,6 +353,8 @@ fn detail_lens_edits_only_the_active_mask() {
     app.set_develop_tool_mode(DevelopToolMode::Mask);
     let mut h = editor_with_panel(app, Side::Detail);
     click(&mut h, "Linear");
+    h.state_mut().add_geometry_mask(default_linear_geometry());
+    h.run();
     assert!(h.query_by_label("Exposure").is_none());
     raise(&mut h, "Local Sharpness");
     let working = h.state().develop.working();

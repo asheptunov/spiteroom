@@ -1,0 +1,1 @@
+{"schema_version":1,"id":"948","section":"Changed","area":"Library","surface":"app","platforms":["all"],"summary":"Start bulk denoise from the selected photos’ context menu and see how many photos it will apply to."}

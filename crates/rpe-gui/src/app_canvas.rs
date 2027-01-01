@@ -132,6 +132,7 @@ impl RpeApp {
             review: Default::default(),
             active: self.develop.working().masks.len().checked_sub(1),
             allow_lazy_brush: true,
+            placement: None,
             brush: BrushParams::default(),
             painting: false,
             show_overlay: true,

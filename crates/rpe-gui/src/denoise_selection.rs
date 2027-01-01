@@ -5,22 +5,28 @@ use rpe_core::DevelopSettings;
 
 pub(crate) fn button(app: &mut RpeApp, ui: &mut egui::Ui) -> bool {
     let ids = app.cull_targets();
+    action(app, ui, &ids, "Denoise selected photos")
+}
+
+pub(crate) fn menu_button(app: &mut RpeApp, ui: &mut egui::Ui, ids: &[AssetId]) {
+    if ids.len() >= 2 && action(app, ui, ids, &format!("Denoise {} photos", ids.len())) {
+        ui.close();
+    }
+}
+
+fn action(app: &mut RpeApp, ui: &mut egui::Ui, ids: &[AssetId], label: &str) -> bool {
     if ids.len() < 2 {
         return false;
     }
     let help = "Enable AI Denoise on each selected photo. Edits are saved. Completed results are saved locally when space allows.";
-    if !ui
-        .button("Denoise selected photos")
-        .on_hover_text(help)
-        .clicked()
-    {
+    if !ui.button(label).on_hover_text(help).clicked() {
         return false;
     }
     if !rpe_ai::denoise_store::present(&crate::app_paths::denoise_models_dir()) {
         app.status =
             "Open Detail in Develop and enable Denoise to download the model first.".into();
     } else {
-        start(app, &ids, |app, owner, settings| {
+        start(app, ids, |app, owner, settings| {
             let preview = app.preview_state.preview();
             let Some(queue) = develop_preview::background(preview) else {
                 return false;
@@ -166,6 +172,29 @@ mod tests {
             assert!(h.query_by_label("Denoise selected photos").is_none());
         }
     }
+    #[test]
+    fn photo_context_menu_counts_the_selection_only_on_a_selected_photo() {
+        use egui_kittest::{kittest::Queryable, Harness};
+        for gallery in [false, true] {
+            let (mut app, ids) = crate::smoke_helpers::app_with_photos(4);
+            app.session.select(ids[..3].iter().copied());
+            let mut h = Harness::new_ui_state(
+                move |ui, (app, target): &mut (RpeApp, AssetId)| {
+                    crate::v2::enable(ui.ctx(), gallery);
+                    app.thumb_context_menu(ui, *target);
+                },
+                (app, ids[1]),
+            );
+            h.run_steps(4);
+            h.get_by_label("Denoise 3 photos");
+
+            h.state_mut().1 = ids[3];
+            h.run_steps(4);
+            assert!(h.query_by_label("Denoise 3 photos").is_none());
+            h.get_by_label("Rename photo…");
+        }
+    }
+
     #[test]
     fn denoise_selection_keeps_the_amount_of_a_v2_0_edit() {
         let (mut app, ids) = crate::smoke_helpers::app_with_photos(2);

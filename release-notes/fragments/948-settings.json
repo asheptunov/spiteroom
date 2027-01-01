@@ -1,0 +1,1 @@
+{"schema_version":1,"id":"948-settings","section":"Changed","area":"Compatibility","surface":"app","platforms":["macos"],"summary":"Open Settings from the native macOS application menu or with Command-comma."}
