@@ -187,3 +187,29 @@ fn destination_rejects_traversal_and_unavailable_roots() {
         assert!(location.directory(dir.path()).is_err());
     }
 }
+
+#[test]
+fn export_dialog_can_switch_from_a_saved_folder_to_originals() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut app, ids) = fixture(dir.path(), "photos.rpedb");
+    save(
+        &mut app,
+        Saved {
+            location: Location {
+                folder: Some(dir.path().to_owned()),
+                subfolder: "Proofs".into(),
+            },
+            approved: false,
+        },
+    )
+    .unwrap();
+    app.open_export_dialog_for(ids);
+    let mut h = harness(app, true);
+    settle(&mut h);
+    h.get_by_label("Selected folder");
+    crate::a11y_harness::click(&mut h, "Beside each original");
+    let dialog = h.state().export_flow.dialog.as_ref().unwrap();
+    assert!(dialog.destination.location.folder.is_none());
+    assert_eq!(dialog.destination.location.subfolder, "Proofs");
+    assert!(saved(h.state()).location.folder.is_some());
+}
