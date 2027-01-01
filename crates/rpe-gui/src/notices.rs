@@ -7,6 +7,16 @@ use egui::{accesskit::Live, Align2, Context, Id, LayerId, Order};
 use crate::{logging, v2, RpeApp};
 
 const AREA: &str = "status message";
+pub(crate) const DEVELOP_SAVED: &str = "Develop edit saved.";
+
+pub(crate) fn develop_saved(ui: &mut egui::Ui, status: &str) {
+    if status == DEVELOP_SAVED {
+        let response = ui.weak("✓").on_hover_text(DEVELOP_SAVED);
+        response.widget_info(|| {
+            egui::WidgetInfo::labeled(egui::WidgetType::Label, true, DEVELOP_SAVED)
+        });
+    }
+}
 
 #[derive(Default)]
 pub struct Notices {
@@ -62,7 +72,7 @@ pub(crate) fn track(app: &mut RpeApp, ctx: &Context) -> bool {
         );
     }
     // The number of photos at startup is no news.
-    if problem || !first {
+    if problem || (!first && app.status != DEVELOP_SAVED) {
         let reading = app.status.chars().count() as f64 / 15.;
         notices.card = Some(Card {
             problem,

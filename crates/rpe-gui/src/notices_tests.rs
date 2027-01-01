@@ -155,3 +155,14 @@ fn interrupted_session_is_visible_on_the_first_frame() {
     click(&mut harness, "Dismiss message");
     assert!(!shown(&harness, crate::session_exit::NOTICE));
 }
+
+#[test]
+fn routine_develop_save_uses_header_status_without_a_toast() {
+    let (app, _) = app_with_photos(1);
+    let mut h = launch(app, true);
+    say(&mut h, DEVELOP_SAVED);
+    assert!(!shown(&h, "Dismiss message"));
+    assert!(shown(&h, "✓") || shown(&h, DEVELOP_SAVED));
+    say(&mut h, "Couldn't save Develop edit.");
+    assert!(shown(&h, "Dismiss message"));
+}
