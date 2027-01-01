@@ -49,8 +49,11 @@ impl RpeApp {
             gallery::reset_scan_ui(ctx);
             selection::reset(ctx);
         }
+        if self.overlays.settings.is_some() {
+            return;
+        }
         if v2::enabled(ctx) {
-            if self.import_flow.overlay.is_some() && self.overlays.settings.is_none() {
+            if self.import_flow.overlay.is_some() {
                 gallery::show(self, ctx);
             }
             return;

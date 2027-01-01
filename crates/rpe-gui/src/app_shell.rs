@@ -21,6 +21,8 @@ impl eframe::App for RpeAppState {
         texture_cleanup::run(frame);
         match self {
             RpeAppState::Open(app) => {
+                #[cfg(target_os = "macos")]
+                crate::native_settings::service(app, ui.ctx());
                 if app.catalog_flow.reconnect.is_some() {
                     crate::settings::appearance::sync(app, ui.ctx());
                 }
