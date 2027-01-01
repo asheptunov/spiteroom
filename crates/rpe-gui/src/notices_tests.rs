@@ -177,3 +177,33 @@ fn export_reveal_requires_a_single_file_or_common_folder() {
     assert!(Reveal::for_exports(&[first, third]).is_none());
     assert!(Reveal::for_exports(&[root.path().join("missing.jpg")]).is_none());
 }
+
+#[test]
+fn export_notice_keeps_reveal_below_the_count_in_a_narrow_window() {
+    let folder = tempfile::tempdir().unwrap();
+    let file = folder.path().join("export.jpg");
+    std::fs::write(&file, b"photo").unwrap();
+    for new_ui in [false, true] {
+        let mut h = egui_kittest::Harness::new_ui_state(
+            move |ui, app| {
+                v2::enable(ui.ctx(), new_ui);
+                show(app, ui.ctx());
+            },
+            app_with_photos(1).0,
+        );
+        h.set_size(egui::vec2(250., 480.));
+        let ctx = h.ctx.clone();
+        let outcome = crate::export::ExportOutcome {
+            exported: vec![file.clone()],
+            canceled: false,
+            failed: vec![],
+        };
+        export_finished(h.state_mut(), &ctx, &outcome);
+        settle(&mut h);
+        let text = h.get_by_label(&outcome.summary()).rect();
+        let button = h.get_by_label(reveal_label()).rect();
+        assert!(text.bottom() <= button.top(), "{text:?}, {button:?}");
+        assert!(ctx.content_rect().contains_rect(text));
+        assert!(ctx.content_rect().contains_rect(button));
+    }
+}

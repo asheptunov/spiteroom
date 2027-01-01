@@ -174,9 +174,6 @@ pub(crate) fn show(app: &mut RpeApp, ctx: &Context) {
                     ui.set_width((window.width() - 70.).clamp(120., 360.));
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
                         dismissed = v2::icon(ui, "Dismiss message", "close").clicked();
-                        if card.reveal.is_some() {
-                            reveal = crate::mouse_click::button(ui, reveal_label());
-                        }
                         ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
                             egui::ScrollArea::vertical()
                                 .max_height((window.height() - top - 60.).max(40.))
@@ -188,6 +185,11 @@ pub(crate) fn show(app: &mut RpeApp, ctx: &Context) {
                                 });
                         });
                     });
+                    if card.reveal.is_some() {
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            reveal = crate::mouse_click::button(ui, reveal_label());
+                        });
+                    }
                 });
         });
     if reveal {
