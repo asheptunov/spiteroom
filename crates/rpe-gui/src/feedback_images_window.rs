@@ -348,7 +348,10 @@ pub(super) fn arrival(sent: usize, total: usize) -> String {
 
 #[test]
 fn drag_affordance_replaces_controls_inside_the_images_box() {
-    use egui_kittest::{kittest::Queryable, Harness};
+    use egui_kittest::{
+        kittest::{NodeT, Queryable},
+        Harness,
+    };
     let mut images = Images::default();
     images.limits = Some(rpe_intake::ImageLimits::BUILT_IN);
     let mut h = Harness::new_ui_state(
@@ -371,7 +374,13 @@ fn drag_affordance_replaces_controls_inside_the_images_box() {
         before,
         "active drag keeps the same target bounds"
     );
-    assert!(h.query_by_label("Choose images…").is_none());
+    assert!(h
+        .get_by_label("Choose images…")
+        .accesskit_node()
+        .is_disabled());
+    assert!(!h.output().shapes.iter().any(|clipped| {
+        matches!(&clipped.shape, egui::Shape::Text(shape) if shape.galley.text() == "Choose images…")
+    }));
     h.get_by_label("Report description");
     assert!(
         h.output().shapes.iter().any(|clipped| {
