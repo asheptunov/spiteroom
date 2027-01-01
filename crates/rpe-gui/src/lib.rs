@@ -86,6 +86,8 @@ mod mask_geometry;
 mod mask_types;
 mod menu_keys;
 mod module_switcher;
+#[cfg(target_os = "macos")]
+mod native_settings;
 mod offscreen_cells;
 mod originals_flow;
 mod overlays;

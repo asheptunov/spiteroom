@@ -20,6 +20,10 @@ fn last(ctx: &Context) -> Last {
 }
 
 pub(crate) fn dialog_open(app: &RpeApp, ctx: &Context) -> bool {
+    app.import_flow.overlay.is_some() || dialog_open_except_import(app, ctx)
+}
+
+pub(crate) fn dialog_open_except_import(app: &RpeApp, ctx: &Context) -> bool {
     let o = &app.overlays;
     o.settings.is_some()
         || o.about
@@ -28,10 +32,12 @@ pub(crate) fn dialog_open(app: &RpeApp, ctx: &Context) -> bool {
         || o.manage_tags.is_some()
         || o.integrity.is_some()
         || app.export_flow.dialog.is_some()
-        || app.import_flow.overlay.is_some()
         || app.catalog_flow.settings_open
         // Every modal dialog, including ones added later.
-        || ctx.memory(|m| m.top_modal_layer().is_some())
+        || ctx.memory(|m| m.top_modal_layer()).is_some_and(|layer| {
+            app.import_flow.overlay.is_none()
+                || layer.id != crate::ui_import_overlay::classic_window_id()
+        })
 }
 
 fn popup_open(ctx: &Context) -> bool {

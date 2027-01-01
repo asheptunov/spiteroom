@@ -111,6 +111,7 @@ pub(crate) struct MaskEdit {
     /// A fresh session can create its first brush mask on the preview. After
     /// deleting the final mask, the user must explicitly choose another.
     pub(crate) allow_lazy_brush: bool,
+    pub(crate) placement: Option<MaskPlacement>,
     /// The live brush, carried across strokes for the session.
     pub(crate) brush: BrushParams,
     /// Whether a paint drag is in progress (so extends append to the current
@@ -140,6 +141,11 @@ pub(crate) struct MaskEdit {
     /// combine several components, Lightroom-style). Clamped to the mask's
     /// component count on use.
     pub(crate) active_component: usize,
+}
+
+pub(crate) struct MaskPlacement {
+    pub(crate) geometry: MaskGeometry,
+    pub(crate) start: Option<egui::Pos2>,
 }
 
 impl MaskEdit {

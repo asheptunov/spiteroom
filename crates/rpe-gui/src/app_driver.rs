@@ -37,6 +37,7 @@ impl RpeApp {
         }
         if !modal
             && !blocked
+            && !crate::ui_mask_interact::cancel_placement(self, &ctx)
             && !(gallery
                 && ctx.input(|i| i.key_pressed(egui::Key::Escape))
                 && (egui::Popup::is_any_open(&ctx)

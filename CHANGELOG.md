@@ -24,6 +24,7 @@ SemVer with `vX.Y.Z` Git tags.
 ### Changed
 
 - Compatibility: Once you switch a photo to V2, earlier versions can’t open your catalog, but 0.6.1 can open the backup made just before.
+- Compatibility: Open Settings from the native macOS application menu or with Command-comma.
 - Develop: On photos switched to V2 in this version, raising Vibrance gives deeper, richer blues and keeps more texture in bright fabric.
 - Develop: On photos switched to V2 in this version, Camera tone with an imported DCP profile gives slightly darker shadows and midtones, and less exaggerated midtone colors.
 - Develop: On photos switched to V2 in this version, negative Dehaze fades backgrounds without turning dark areas gray, and Dehaze in masks is stronger.
@@ -43,6 +44,7 @@ SemVer with `vX.Y.Z` Git tags.
 - Develop: With Camera tone in V2, Whites brightens midtones more gradually above +50 and gives small highlights in dark photos more lift at +100.
 - Develop: When you move between photos in Develop, the next preview starts loading immediately.
 - Develop: See measured progress for AI model downloads with known totals and compact status text while the model gets ready.
+- Develop: Drag to place a new linear, radial, or rectangular mask and press Escape to cancel placement.
 - Export: The Export dialog shows both destination options and marks which one is selected.
 - Import: Discover photos faster when opening large folders for import.
 - Import: Browse discovered photos while the folder scan runs, cancel the scan, and review the photos found before importing.
@@ -54,6 +56,7 @@ SemVer with `vX.Y.Z` Git tags.
 - Library: Screens are less cluttered: repeated hints are removed or moved to tooltips, and remaining helper text is smaller and more subtle.
 - Library: Section arrows rotate when opening or closing New UI panels and Import groups, respecting reduced motion.
 - Library: See how many files have been processed during deletion and keep Filter reset buttons accessible at narrow widths.
+- Library: Start bulk denoise from the selected photos’ context menu and see how many photos it will apply to.
 - Performance: In Develop, V2 previews update more often as you drag sliders and show fine detail sooner when you release them.
 - Performance: See fine detail sooner when opening a RAW photo at Fit in Develop after switching it to V2.
 - Performance: Fine detail returns sooner as you pan at 100% in Develop or move back to a previous view.
