@@ -8,12 +8,14 @@
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use rayon::prelude::*;
 use rusqlite::{Transaction, TransactionBehavior};
 use walkdir::WalkDir;
 
 use crate::error::Result;
+use crate::file_ops::{CheckDepth, FileIdentity};
 use crate::import::{hash_file, is_private};
 use crate::model::{Asset, AssetId};
 use crate::store::Catalog;
@@ -94,16 +96,82 @@ pub fn relink(catalog: &Catalog, search_dir: &Path) -> Result<RelinkReport> {
 /// are only read, and only the path changes, so ids and edits are preserved.
 /// Either every match found is recorded or, on an error, none is.
 pub fn relink_with(catalog: &Catalog, options: &RelinkOptions) -> Result<RelinkReport> {
-    let mut report = RelinkReport::default();
-    let unavailable: Vec<_> = catalog
+    let unavailable = unavailable(catalog)?;
+    if unavailable.is_empty() {
+        return Ok(RelinkReport::default());
+    }
+    let candidates = candidate_paths(&options.search, options.fan_out, &AtomicBool::new(false));
+    let hashed: Vec<_> = candidates
+        .par_iter()
+        .filter_map(|path| hash_file(path).ok().map(|hash| (path.clone(), hash)))
+        .collect();
+    apply_matches(catalog, options, unavailable, candidates.len(), hashed)
+}
+
+/// Filesystem-only discovery. A caller using a worker must discard this
+/// result when its owning catalog or request changes.
+pub struct RelinkPreview {
+    options: RelinkOptions,
+    attempted: usize,
+    files: Vec<(PathBuf, FileIdentity)>,
+}
+
+impl RelinkPreview {
+    /// Read candidate identities and content. Cancellation is checked between
+    /// filesystem entries and file reads; an in-progress read can finish.
+    pub fn discover(options: RelinkOptions, cancel: &AtomicBool) -> Option<Self> {
+        let candidates = candidate_paths(&options.search, options.fan_out, cancel);
+        let files = candidates
+            .par_iter()
+            .filter(|_| !cancel.load(Ordering::Relaxed))
+            .filter_map(|path| {
+                FileIdentity::read_with_hash(path)
+                    .ok()
+                    .map(|identity| (path.clone(), identity))
+            })
+            .collect();
+        (!cancel.load(Ordering::Relaxed)).then_some(Self {
+            options,
+            attempted: candidates.len(),
+            files,
+        })
+    }
+
+    /// Recheck files and use current catalog eligibility and ownership.
+    pub fn apply(self, catalog: &Catalog) -> Result<RelinkReport> {
+        let unavailable = unavailable(catalog)?;
+        if unavailable.is_empty() {
+            return Ok(RelinkReport::default());
+        }
+        let matches = self.files.into_iter().filter_map(|(path, identity)| {
+            if !identity
+                .recheck(&path, CheckDepth::Quick)
+                .is_ok_and(|state| state.is_same())
+            {
+                return None;
+            }
+            identity.sha256().map(|hash| (path, hash.to_owned()))
+        });
+        apply_matches(catalog, &self.options, unavailable, self.attempted, matches)
+    }
+}
+
+fn unavailable(catalog: &Catalog) -> Result<Vec<Asset>> {
+    Ok(catalog
         .all_assets()?
         .into_iter()
         .filter(effective_missing)
-        .collect();
-    if unavailable.is_empty() {
-        return Ok(report);
-    }
+        .collect())
+}
 
+fn apply_matches(
+    catalog: &Catalog,
+    options: &RelinkOptions,
+    unavailable: Vec<Asset>,
+    attempted: usize,
+    matches: impl IntoIterator<Item = (PathBuf, String)>,
+) -> Result<RelinkReport> {
+    let mut report = RelinkReport::default();
     let target_ids = target_ids(&unavailable, &options.target);
     // A drive that is merely unplugged is not a lost folder: fan-out follows a
     // move only on the drives the request is about.
@@ -121,9 +189,11 @@ pub fn relink_with(catalog: &Catalog, options: &RelinkOptions) -> Result<RelinkR
         .collect();
     report.not_searched = total - eligible.len();
 
-    let candidates = candidate_paths(&options.search, options.fan_out);
-    report.candidates_hashed = candidates.len();
-    let by_hash = hash_candidates(&candidates);
+    report.candidates_hashed = attempted;
+    let mut by_hash: HashMap<String, Vec<PathBuf>> = HashMap::new();
+    for (path, hash) in matches {
+        by_hash.entry(hash).or_default().push(path);
+    }
 
     let mut owners = owners(catalog)?;
     let tx = Transaction::new_unchecked(&catalog.conn, TransactionBehavior::Immediate)?;
@@ -246,9 +316,9 @@ fn target_ids(assets: &[Asset], target: &RelinkTarget) -> HashSet<AssetId> {
         .collect()
 }
 
-fn candidate_paths(search: &RelinkSearch, fan_out: bool) -> Vec<PathBuf> {
+fn candidate_paths(search: &RelinkSearch, fan_out: bool, cancel: &AtomicBool) -> Vec<PathBuf> {
     let mut candidates = match search {
-        RelinkSearch::Directory(dir) => discover_supported(dir),
+        RelinkSearch::Directory(dir) => discover_supported(dir, cancel),
         RelinkSearch::File(file) => {
             let mut paths = Vec::new();
             if file.is_file() && rpe_core::is_supported(file) {
@@ -256,7 +326,7 @@ fn candidate_paths(search: &RelinkSearch, fan_out: bool) -> Vec<PathBuf> {
             }
             if fan_out {
                 if let Some(parent) = file.parent() {
-                    paths.extend(discover_supported(parent));
+                    paths.extend(discover_supported(parent, cancel));
                 }
             }
             paths
@@ -267,27 +337,15 @@ fn candidate_paths(search: &RelinkSearch, fan_out: bool) -> Vec<PathBuf> {
     candidates
 }
 
-fn discover_supported(dir: &Path) -> Vec<PathBuf> {
+fn discover_supported(dir: &Path, cancel: &AtomicBool) -> Vec<PathBuf> {
     WalkDir::new(dir)
         .into_iter()
         .filter_entry(|e| !is_private(e.file_name()))
+        .take_while(|_| !cancel.load(Ordering::Relaxed))
         .flatten()
         .filter(|e| e.file_type().is_file() && rpe_core::is_supported(e.path()))
         .map(|e| e.path().to_path_buf())
         .collect()
-}
-
-/// Every candidate by content, each list in path order.
-fn hash_candidates(candidates: &[PathBuf]) -> HashMap<String, Vec<PathBuf>> {
-    let hashed: Vec<(String, PathBuf)> = candidates
-        .par_iter()
-        .filter_map(|p| hash_file(p).ok().map(|h| (h, p.clone())))
-        .collect();
-    let mut by_hash: HashMap<String, Vec<PathBuf>> = HashMap::new();
-    for (h, p) in hashed {
-        by_hash.entry(h).or_default().push(p);
-    }
-    by_hash
 }
 
 fn asset_parent(path: &Path) -> Option<PathBuf> {
