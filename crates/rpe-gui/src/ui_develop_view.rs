@@ -108,11 +108,14 @@ impl RpeApp {
         active_id: AssetId,
         gallery: bool,
     ) {
-        // Filmstrip and keyboard navigation can happen after sync_working.
-        // Never submit the next file with the previous edit and version.
+        // Navigation may run after the frame's first sync. Load the newly
+        // selected recipe before drawing so we can start its render this pass.
         if self.develop.working_id != Some(active_id) {
-            ctx.request_repaint();
-            return;
+            if self.session.active_id() != Some(active_id) {
+                ctx.request_repaint();
+                return;
+            }
+            self.sync_working();
         }
         crate::ui_screen::poll(&mut self.preview_state, ctx);
         crate::ui_preview::scroll_gesture::read(ctx, &self.settings_flow.keymap);
