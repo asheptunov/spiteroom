@@ -1,0 +1,1 @@
+{"schema_version":1,"id":"952","section":"Fixed","area":"Import","surface":"app","platforms":["all"],"summary":"Click common Import and empty Gallery buttons more reliably when the mouse moves slightly before release."}
