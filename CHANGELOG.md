@@ -9,6 +9,7 @@ SemVer with `vX.Y.Z` Git tags.
 ### Added
 
 - Compatibility: Drag JPEG or PNG images onto the Send Feedback window to attach them to your report.
+- Compatibility: See a local notice when the previous session ended without a normal shutdown.
 - Develop: In New UI, see a photo’s camera, lens, exposure, date, and location in Info while editing, or in Properties in the Library.
 - Develop: Ask an AI agent to preview camera looks, crop and straighten photos, or refine a subject mask with a brush.
 - Develop: Compare two versions of a photo in Overlay, Wipe or Split from the New UI Versions panel or through AI chat.

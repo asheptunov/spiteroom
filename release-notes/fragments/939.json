@@ -1,0 +1,12 @@
+{
+  "schema_version": 1,
+  "id": "939",
+  "section": "Added",
+  "area": "Compatibility",
+  "surface": "app",
+  "platforms": ["all"],
+  "summary": "See a local notice when the previous session ended without a normal shutdown.",
+  "mcp": {
+    "reason": "The desktop startup notice describes a prior GUI session and requires no catalog or photo action."
+  }
+}
