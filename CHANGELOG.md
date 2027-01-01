@@ -86,6 +86,7 @@ SemVer with `vX.Y.Z` Git tags.
 - Library: During Delete from Disk, photos leave the Gallery as soon as they are successfully removed.
 - Library: Click New UI lens controls more reliably when the pointer moves slightly before release.
 - Library: Library navigation, filter resets, and dialog entry buttons respond more reliably to slight mouse movement before release.
+- Library: Section headers, switches, segmented choices, and more Import, review, and masking controls respond more reliably to slight mouse movement.
 - Updates: In the New UI, update notices, checks, and downloads now match the interface layout and show a progress bar.
 
 ## 0.6.1 - 2026-12-27
