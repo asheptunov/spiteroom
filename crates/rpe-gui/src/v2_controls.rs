@@ -1,6 +1,9 @@
 //! Shared geometry keeps icons independent of the installed symbol fonts.
 use egui::{vec2, Color32, Rect, Response, Shape, Stroke, StrokeKind, Ui, Vec2};
 
+#[path = "v2_control_symbols.rs"]
+mod symbols;
+
 pub(crate) fn icon(ui: &mut Ui, label: &str, glyph: &str) -> Response {
     if !super::enabled(ui.ctx()) {
         return super::classic::icon(ui, label, glyph);
@@ -73,6 +76,7 @@ pub(crate) fn icon(ui: &mut Ui, label: &str, glyph: &str) -> Response {
         p.add(Shape::line(path, stroke));
     };
     match glyph {
+        "settings" => symbols::settings(p, c, scale, stroke),
         "info" => {
             p.circle_filled(pt(0., -5.), 1.45 * scale, ink);
             line(&[(-2., -1.), (0., -1.), (0., 6.)]);
