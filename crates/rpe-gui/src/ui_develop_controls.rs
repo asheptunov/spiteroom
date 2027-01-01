@@ -109,7 +109,7 @@ impl RpeApp {
             ui.label("Rating");
             for s in 1..=5u8 {
                 let filled = s <= cur_rating;
-                if ui.selectable_label(filled, "★").clicked() {
+                if crate::mouse_click::clicked(&ui.selectable_label(filled, "★")) {
                     self.toggle_rating(id, s);
                 }
             }
@@ -122,22 +122,16 @@ impl RpeApp {
             .unwrap_or(Flag::Unflagged);
         ui.horizontal(|ui| {
             ui.label("Flag");
-            if ui
-                .selectable_label(cur_flag == Flag::Pick, "Pick")
-                .clicked()
-            {
+            if crate::mouse_click::clicked(&ui.selectable_label(cur_flag == Flag::Pick, "Pick")) {
                 crate::v2_library::mark_photos(self, &[id], Action::Flag(Flag::Pick));
             }
-            if ui
-                .selectable_label(cur_flag == Flag::Reject, "Reject")
-                .clicked()
+            if crate::mouse_click::clicked(&ui.selectable_label(cur_flag == Flag::Reject, "Reject"))
             {
                 crate::v2_library::mark_photos(self, &[id], Action::Flag(Flag::Reject));
             }
-            if ui
-                .selectable_label(cur_flag == Flag::Unflagged, "None")
-                .clicked()
-            {
+            if crate::mouse_click::clicked(
+                &ui.selectable_label(cur_flag == Flag::Unflagged, "None"),
+            ) {
                 crate::v2_library::mark_photos(self, &[id], Action::Flag(Flag::Unflagged));
             }
         });
@@ -160,7 +154,9 @@ impl RpeApp {
                         ColorLabel::Blue,
                         ColorLabel::Purple,
                     ] {
-                        if ui.selectable_label(cur_label == l, l.as_str()).clicked() {
+                        if crate::mouse_click::clicked(
+                            &ui.selectable_label(cur_label == l, l.as_str()),
+                        ) {
                             crate::v2_library::mark_photos(self, &[id], Action::Label(l));
                         }
                     }
@@ -178,31 +174,22 @@ impl RpeApp {
         ui.add_enabled_ui(comparison_enabled, |ui| {
             ui.label(egui::RichText::new("Compare").strong());
             ui.horizontal(|ui| {
-                if ui
-                    .selectable_label(
-                        self.preview_state.before_after().shell == ComparisonShell::Single,
-                        "Single",
-                    )
-                    .clicked()
-                {
+                if crate::mouse_click::clicked(&ui.selectable_label(
+                    self.preview_state.before_after().shell == ComparisonShell::Single,
+                    "Single",
+                )) {
                     self.set_comparison_shell(ComparisonShell::Single);
                 }
-                if ui
-                    .selectable_label(
-                        self.preview_state.before_after().shell == ComparisonShell::Wipe,
-                        "Wipe",
-                    )
-                    .clicked()
-                {
+                if crate::mouse_click::clicked(&ui.selectable_label(
+                    self.preview_state.before_after().shell == ComparisonShell::Wipe,
+                    "Wipe",
+                )) {
                     self.set_comparison_shell(ComparisonShell::Wipe);
                 }
-                if ui
-                    .selectable_label(
-                        self.preview_state.before_after().shell == ComparisonShell::Split,
-                        "Split",
-                    )
-                    .clicked()
-                {
+                if crate::mouse_click::clicked(&ui.selectable_label(
+                    self.preview_state.before_after().shell == ComparisonShell::Split,
+                    "Split",
+                )) {
                     self.set_comparison_shell(ComparisonShell::Split);
                 }
             });
@@ -212,11 +199,10 @@ impl RpeApp {
                 } else {
                     "Show before"
                 };
-                if ui
-                    .button(label)
-                    .on_hover_text("Compare the photo before and after editing")
-                    .clicked()
-                {
+                if crate::mouse_click::clicked(
+                    &ui.button(label)
+                        .on_hover_text("Compare the photo before and after editing"),
+                ) {
                     self.toggle_before();
                 }
             } else if self.preview_state.before_after().toggled_before {

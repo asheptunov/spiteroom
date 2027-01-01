@@ -54,7 +54,7 @@ pub(super) fn section(
             let height = text.size().y.max(ui.spacing().interact_size.y);
             let (rect, r) =
                 ui.allocate_exact_size(vec2(indent + text.size().x + 4., height), Sense::click());
-            if r.clicked() {
+            if crate::mouse_click::clicked(&r) {
                 state.toggle(ui);
             }
             r.widget_info(|| {
