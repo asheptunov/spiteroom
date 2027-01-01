@@ -81,7 +81,7 @@ impl RpeApp {
             cancel_scan = ov.scan_progress(ui);
             // --- source row ---
             ui.horizontal_wrapped(|ui| {
-                if ui.button("📂 Choose folder…").clicked() {
+                if crate::mouse_click::button(ui, "📂 Choose folder…") {
                     pick = true;
                 }
                 // Manual entry stays as the universal fallback (headless/
@@ -133,7 +133,7 @@ impl RpeApp {
                             );
                     if ov.copy {
                         ui.horizontal_wrapped(|ui| {
-                            if ui.button("Destination…").clicked() {
+                            if crate::mouse_click::button(ui, "Destination…") {
                                 if let Some(dir) = platform::pick_folder() {
                                     ov.copy_dest = dir.display().to_string();
                                 }

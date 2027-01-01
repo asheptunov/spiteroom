@@ -84,7 +84,7 @@ pub(super) fn actions(app: &mut RpeApp, ui: &mut Ui) {
     ui.horizontal_wrapped(|ui| {
         ui.label(format!("{} selected", selected(app)));
         compare_button(app, ui);
-        if ui.button("Export…").clicked() {
+        if crate::mouse_click::button(ui, "Export…") {
             app.open_export_dialog();
             close(ui.ctx());
         }

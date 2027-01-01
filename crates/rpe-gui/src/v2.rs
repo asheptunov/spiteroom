@@ -314,7 +314,7 @@ fn header(app: &mut RpeApp, ui: &mut Ui, photo: bool) {
             if alpha < 0.6 {
                 button.disable();
             }
-            icon(&mut button, label, glyph).clicked()
+            crate::mouse_click::clicked(&icon(&mut button, label, glyph))
         };
         if back && at(10. * (1. - t), "Back", "prev", 1.) {
             navigation::back(app, &navctx);
@@ -328,7 +328,7 @@ fn header(app: &mut RpeApp, ui: &mut Ui, photo: bool) {
     } else if subtitle.is_empty() {
         row.add(egui::Label::new(egui::RichText::new(&title).heading().strong()).truncate())
             .on_hover_text(&title);
-        if photo && icon(&mut row, "Rename photo", "pencil").clicked() {
+        if photo && crate::mouse_click::clicked(&icon(&mut row, "Rename photo", "pencil")) {
             if let Some(id) = app.session.active_id() {
                 rename::start(app, ui.ctx(), id);
             }

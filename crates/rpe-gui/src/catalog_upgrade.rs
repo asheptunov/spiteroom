@@ -102,7 +102,7 @@ impl Notice {
         ui.horizontal_wrapped(|ui| {
             if self.checker.is_busy() {
                 crate::tasks::pending(ui, "Checking for updates…");
-            } else if ui.button("Check for updates").clicked() {
+            } else if crate::mouse_click::button(ui, "Check for updates") {
                 self.result = None;
                 self.error = None;
                 self.checker

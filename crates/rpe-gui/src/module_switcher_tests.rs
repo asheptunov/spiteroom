@@ -45,8 +45,11 @@ fn clicking_a_tab_switches_modules() {
     harness.run();
     assert_eq!(harness.state().session.module(), Module::Library);
 
-    harness.get_by_label("Develop").click();
-    harness.run();
+    let tab = harness.get_by_label("Develop").rect();
+    let start = tab.center();
+    let end = start + egui::vec2(8., 0.);
+    assert!(tab.contains(end));
+    crate::a11y_harness::drag(&mut harness, &[start, end]);
     assert_eq!(harness.state().session.module(), Module::Develop);
 }
 

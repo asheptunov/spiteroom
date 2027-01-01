@@ -82,14 +82,13 @@ pub(crate) fn prepare(app: &RpeApp, ctx: &egui::Context) {
 
 pub(crate) fn header(ui: &mut egui::Ui) {
     let enabled = ui.data(|d| d.get_temp::<bool>(reset_id()).unwrap_or(false));
-    if ui
+    let reset = ui
         .add_enabled(
             enabled,
             egui::Button::new(crate::v2::destructive(ui, "Reset")),
         )
-        .on_hover_text("Reset filters, sort order and grouping")
-        .clicked()
-    {
+        .on_hover_text("Reset filters, sort order and grouping");
+    if crate::mouse_click::clicked(&reset) {
         ui.data_mut(|d| d.insert_temp(reset_id().with("all"), true));
     }
 }
@@ -103,16 +102,17 @@ fn section(
     let mut reset = false;
     let mut separate_row = false;
     let button = |ui: &mut egui::Ui| {
-        ui.add_enabled(
-            enabled,
-            egui::Button::new(crate::v2::destructive(ui, "Reset")),
-        )
-        .on_hover_text(match title {
-            "Sort" => "Sort by capture time, earliest first",
-            "Group" => "Remove grouping",
-            _ => "Show all photos in this view",
-        })
-        .clicked()
+        let reset = ui
+            .add_enabled(
+                enabled,
+                egui::Button::new(crate::v2::destructive(ui, "Reset")),
+            )
+            .on_hover_text(match title {
+                "Sort" => "Sort by capture time, earliest first",
+                "Group" => "Remove grouping",
+                _ => "Show all photos in this view",
+            });
+        crate::mouse_click::clicked(&reset)
     };
     crate::v2::section_action(
         ui,
@@ -239,5 +239,42 @@ fn narrow_filter_reset_remains_visible_and_separate_from_the_disclosure() {
         h.run();
         assert_eq!(*h.state(), 1);
         assert!(h.query_by_label("Grouping options").is_none());
+    }
+}
+
+#[test]
+fn slight_mouse_motion_clears_gallery_filters_in_both_interfaces() {
+    use egui_kittest::{kittest::Queryable, Harness};
+    for gallery in [false, true] {
+        let (mut app, _) = crate::smoke_helpers::app_with_photos(1);
+        app.set_cull_filter(crate::library_filter::CullFilter {
+            flag: Some(rpe_catalog::Flag::Pick),
+            ..Default::default()
+        });
+        let label = if gallery { "Reset" } else { "Clear" };
+        let mut h = Harness::new_ui_state(
+            move |ui, app: &mut crate::RpeApp| {
+                crate::v2::enable(ui.ctx(), gallery);
+                if gallery {
+                    crate::v2_library::filter::prepare(app, ui.ctx());
+                    crate::v2_library::filter::header(ui);
+                    crate::v2_library::filter::show(app, ui);
+                } else {
+                    app.filter_bar(ui);
+                }
+            },
+            app,
+        );
+        h.set_size(egui::vec2(1800., 600.));
+        h.run_steps(4);
+        let reset = h.get_all_by_label(label).next().unwrap().rect();
+        let start = reset.center();
+        let end = start + egui::vec2(8., 0.);
+        assert!(reset.contains(end));
+        crate::a11y_harness::drag(&mut h, &[start, end]);
+        assert!(
+            !h.state().browse.cull_filter().is_active(),
+            "gallery={gallery}"
+        );
     }
 }

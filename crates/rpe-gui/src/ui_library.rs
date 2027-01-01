@@ -220,7 +220,7 @@ impl RpeApp {
             if v2::enabled(ui.ctx()) {
                 v2::menu(ui);
             } else {
-                if ui.button("Try New UI").clicked() {
+                if crate::mouse_click::button(ui, "Try New UI") {
                     self.review = Default::default();
                     v2::enable(ui.ctx(), true);
                     ui.close();
@@ -271,7 +271,7 @@ impl RpeApp {
             } else {
                 ui.separator();
                 crate::diagnostics::feedback::menu_item(self, ui);
-                if ui.button("Settings").clicked() {
+                if crate::mouse_click::button(ui, "Settings") {
                     self.open_settings_overlay();
                     if let Some(o) = &mut self.overlays.settings {
                         o.tab = SettingsTab::Interface;
@@ -281,11 +281,11 @@ impl RpeApp {
                 }
                 return;
             }
-            if ui.button("Settings...").clicked() {
+            if crate::mouse_click::button(ui, "Settings...") {
                 self.open_settings_overlay();
                 ui.close();
             }
-            if ui.button(format!("About {}", branding::APP_NAME)).clicked() {
+            if crate::mouse_click::button(ui, format!("About {}", branding::APP_NAME)) {
                 self.overlays.about = true;
                 ui.close();
             }
@@ -314,7 +314,7 @@ impl RpeApp {
             }
             ui.separator();
             crate::diagnostics::feedback::classic_menu_items(self, ui);
-            if ui.button("Manage Tags…").clicked() {
+            if crate::mouse_click::button(ui, "Manage Tags…") {
                 self.open_manage_tags_overlay();
                 ui.close();
             }
