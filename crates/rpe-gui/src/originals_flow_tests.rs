@@ -206,6 +206,58 @@ fn deleting_from_disk_leaves_the_window_free() {
 }
 
 #[test]
+fn only_committed_ids_disappear_before_an_interrupted_batch_finishes() {
+    let (mut app, ids) = app_with_photos(3);
+    app.set_library_filter(Some(crate::LibraryFilter::Folder(
+        rpe_catalog::FolderFilter::known("/photos"),
+    )));
+    app.session.select(ids.clone());
+    app.session.set_active(ids[0]);
+    let filter = app.browse.library_filter().cloned();
+    let finish = app.overlays.deletion.hand_driven(&ids);
+    assert!(ids.iter().all(|id| app.asset(*id).is_some()));
+
+    let committed = app.asset(ids[0]).unwrap().clone();
+    app.session.catalog.remove_asset(ids[0]).unwrap();
+    app.overlays.deletion.hand_commit(&[committed]);
+    app.pump_deletion();
+    assert!(app.asset(ids[0]).is_none());
+    assert!(app.asset(ids[1]).is_some() && app.asset(ids[2]).is_some());
+    assert!(!app.overlays.deletion.is_pending(ids[0]));
+    assert!(app.overlays.deletion.is_pending(ids[1]));
+    assert_eq!(app.session.selection(), &ids[1..]);
+    assert_eq!(app.browse.library_filter(), filter.as_ref());
+
+    // Simulate the worker ending before the remaining file groups report.
+    drop(finish);
+    app.pump_deletion();
+    assert!(app.asset(ids[0]).is_none());
+    assert!(app.asset(ids[1]).is_some() && app.asset(ids[2]).is_some());
+}
+
+#[test]
+fn committed_delete_event_cannot_remove_a_reused_asset_id() {
+    let (mut app, ids) = app_with_photos(1);
+    let finish = app.overlays.deletion.hand_driven(&ids);
+    let old = app.asset(ids[0]).unwrap().clone();
+
+    let mut replacement = old.clone();
+    replacement.path = PathBuf::from("/photos/reimported.arw");
+    replacement.filename = "reimported.arw".into();
+    replacement.imported_at = "later-import".into();
+    app.session.catalog.remove_asset(ids[0]).unwrap();
+    app.assets
+        .remove_ids(&std::collections::HashSet::from([ids[0]]));
+    app.assets.insert_sorted(replacement);
+
+    app.overlays.deletion.hand_commit(&[old]);
+    app.pump_deletion();
+    assert_eq!(app.asset(ids[0]).unwrap().filename, "reimported.arw");
+
+    drop(finish);
+}
+
+#[test]
 fn an_import_names_a_file_it_could_not_remove() {
     let left = |n| ImportReport {
         left_behind: vec![(PathBuf::from("a.dng"), "locked".into()); n],

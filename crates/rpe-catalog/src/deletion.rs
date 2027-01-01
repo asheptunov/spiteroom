@@ -47,7 +47,21 @@ pub fn delete_from_disk_with_progress(
     catalog: &Catalog,
     ids: &[AssetId],
     trash: &mut Trash,
+    progress: impl FnMut(usize, usize),
+) -> DeletionReport {
+    delete_from_disk_with_events(catalog, ids, trash, progress, |_| {})
+}
+
+/// Like [`delete_from_disk_with_progress`], and notify after each file-group
+/// transaction commits. The event contains only the asset ids actually
+/// removed by that transaction; failed, changed, or unprocessed ids are never
+/// included. A shared file can commit multiple ids as one event.
+pub fn delete_from_disk_with_events(
+    catalog: &Catalog,
+    ids: &[AssetId],
+    trash: &mut Trash,
     mut progress: impl FnMut(usize, usize),
+    mut committed: impl FnMut(&[AssetId]),
 ) -> DeletionReport {
     let mut report = DeletionReport::default();
     let mut files: BTreeMap<PathBuf, Vec<Asset>> = BTreeMap::new();
@@ -61,7 +75,11 @@ pub fn delete_from_disk_with_progress(
     let total = files.len();
     progress(0, total);
     for (index, (path, assets)) in files.into_iter().enumerate() {
+        let removed_before = report.removed.len();
         delete_group(catalog, path, assets, trash, &mut report);
+        if report.removed.len() > removed_before {
+            committed(&report.removed[removed_before..]);
+        }
         progress(index + 1, total);
     }
     report
