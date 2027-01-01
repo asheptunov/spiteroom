@@ -155,3 +155,25 @@ fn interrupted_session_is_visible_on_the_first_frame() {
     click(&mut harness, "Dismiss message");
     assert!(!shown(&harness, crate::session_exit::NOTICE));
 }
+
+#[test]
+fn export_reveal_requires_a_single_file_or_common_folder() {
+    let root = tempfile::tempdir().unwrap();
+    let first = root.path().join("first.jpg");
+    let second = root.path().join("second.jpg");
+    let elsewhere = tempfile::tempdir().unwrap();
+    let third = elsewhere.path().join("third.jpg");
+    for file in [&first, &second, &third] {
+        std::fs::write(file, b"photo").unwrap();
+    }
+    assert!(matches!(
+        Reveal::for_exports(std::slice::from_ref(&first)),
+        Some(Reveal::File(path)) if path == first
+    ));
+    assert!(matches!(
+        Reveal::for_exports(&[first.clone(), second]),
+        Some(Reveal::Folder(path)) if path == root.path()
+    ));
+    assert!(Reveal::for_exports(&[first, third]).is_none());
+    assert!(Reveal::for_exports(&[root.path().join("missing.jpg")]).is_none());
+}

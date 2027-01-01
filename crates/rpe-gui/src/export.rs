@@ -74,8 +74,8 @@ impl ExportOutcome {
             );
         }
         match (self.exported.as_slice(), self.failed.as_slice()) {
-            ([one], []) => format!("exported {}", one.display()),
-            (ok, []) => format!("exported {} image(s)", ok.len()),
+            ([_], []) => "Exported 1 photo".into(),
+            (ok, []) => format!("Exported {} photos", ok.len()),
             (ok, [(src, reason), rest @ ..]) => {
                 let name = src.file_name().unwrap_or_default().to_string_lossy();
                 let failure = if name.is_empty() {
@@ -476,7 +476,7 @@ mod tests {
         match exporter.poll() {
             Some(o) => {
                 assert_eq!(o.exported, vec![PathBuf::from("/tmp/out.jpg")]);
-                assert_eq!(o.summary(), "exported /tmp/out.jpg");
+                assert_eq!(o.summary(), "Exported 1 photo");
             }
             None => panic!("expected an outcome"),
         }
