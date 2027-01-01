@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "id": "933",
+  "section": "Changed",
+  "area": "Import",
+  "surface": "app",
+  "platforms": [
+    "all"
+  ],
+  "summary": "Browse discovered photos while the folder scan runs, cancel the scan, and review the photos found before importing."
+}

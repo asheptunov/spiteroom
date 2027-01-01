@@ -42,50 +42,23 @@ pub(crate) fn drop_files(app: &mut RpeApp, ctx: &Context) {
         return;
     }
     app.open_import_overlay();
-    let Some(ov) = app.import_flow.overlay.as_mut() else {
+    if app.import_flow.overlay.is_none() {
         return;
-    };
+    }
     v2_glass::close(ctx);
     reset(ctx);
-    if paths.len() == 1 && paths[0].is_dir() && paths[0].to_str().is_some() {
-        ov.dir = paths[0].display().to_string();
-        crate::import_flow::scan_into(&app.session.catalog, ov);
+    let ov = app.import_flow.overlay.as_mut().unwrap();
+    ov.dir = if paths.len() == 1 {
+        paths[0].display().to_string()
     } else {
-        ov.dir.clear();
-        ctx.data_mut(|d| d.insert_temp(key(), paths));
-        rescan(ctx, &app.session.catalog, ov);
-    }
+        String::new()
+    };
+    ctx.data_mut(|d| d.insert_temp(key(), paths));
+    app.import_flow.rescan(ctx, sources(ctx));
 }
 
-pub(super) fn rescan(ctx: &Context, catalog: &Catalog, ov: &mut ImportOverlay) -> bool {
-    let Some(paths) = ctx.data(|d| d.get_temp::<Vec<PathBuf>>(key())) else {
-        return false;
-    };
-    ov.gallery.reset_source();
-    ov.rows.clear();
-    ov.error = None;
-    ov.scanned = true;
-    let mut seen = std::collections::HashSet::new();
-    for path in paths {
-        // scan_dir also accepts individual files. Reuse the catalog's format
-        // and duplicate policy and keep overlapping folder/file drops unique.
-        match rpe_catalog::scan_dir(catalog, &path, ov.recursive) {
-            Ok(candidates) => {
-                for photo in candidates {
-                    if seen.insert(photo.path.clone()) {
-                        let checked = !photo.already_imported;
-                        ov.rows.push((photo, checked));
-                    }
-                }
-            }
-            Err(e) => {
-                ov.error = Some(e.to_string());
-                ov.rows.clear();
-                break;
-            }
-        }
-    }
-    true
+pub(super) fn sources(ctx: &Context) -> Option<Vec<PathBuf>> {
+    ctx.data(|d| d.get_temp(key()))
 }
 
 #[cfg(test)]
@@ -116,11 +89,14 @@ mod tests {
             },
             |ui| drop_files(&mut app, ui.ctx()),
         );
+        crate::smoke_helpers::pump_scan_until_done(&mut app, &ctx);
         let overlay = app.import_flow.overlay.as_mut().unwrap();
         assert_eq!(overlay.rows.len(), 2);
         assert!(overlay.rows.iter().all(|(_, checked)| *checked));
         overlay.recursive = false;
-        assert!(rescan(&ctx, &app.session.catalog, overlay));
+        app.import_flow.rescan(&ctx, sources(&ctx));
+        crate::smoke_helpers::pump_scan_until_done(&mut app, &ctx);
+        let overlay = app.import_flow.overlay.as_ref().unwrap();
         assert_eq!(overlay.rows.len(), 1);
         assert_eq!(overlay.rows[0].0.path, photo);
         assert!(!app.import_flow.importer.is_busy());

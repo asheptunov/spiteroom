@@ -14,7 +14,7 @@ fn import(n: usize, known: &[usize]) -> App {
     app.import_flow.open();
     let ov = app.import_flow.overlay.as_mut().unwrap();
     ov.dir = "photos".into();
-    ov.scanned = true;
+    ov.scan = crate::import_flow::ScanState::Done;
     ov.rows = (0..n)
         .map(|i| {
             let candidate = rpe_catalog::ScanCandidate {

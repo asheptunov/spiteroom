@@ -178,31 +178,80 @@ pub struct ScanCandidate {
 /// so this is fast enough to drive an import dialog over a big folder.
 /// Sorted by path for a stable display order.
 pub fn scan_dir(catalog: &Catalog, dir: &Path, recursive: bool) -> Result<Vec<ScanCandidate>> {
-    let paths = discover(dir, recursive);
+    let cancel = AtomicBool::new(false);
+    let mut files = Vec::new();
+    let _ = discover_streaming(dir, recursive, &cancel, &mut |batch| files.extend(batch));
+    files.sort_unstable_by(|a, b| a.0.cmp(&b.0));
+    let (paths, sizes): (Vec<_>, Vec<_>) = files.into_iter().unzip();
     let states = catalog.path_states(&paths)?;
     Ok(paths
         .into_iter()
+        .zip(sizes)
         .zip(states)
-        .map(|(path, state)| ScanCandidate {
-            file_size: std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0),
-            already_imported: state == crate::PathState::Visible,
+        .map(|((path, file_size), state)| ScanCandidate {
             path,
+            file_size,
+            already_imported: state == crate::PathState::Visible,
         })
         .collect())
 }
 
-/// The supported files under `dir`, sorted by path. Camera folder names,
-/// depth and filename prefixes are configurable. Never require DCIM or use
-/// a parent directory as a capture date, device identity or shoot boundary.
-fn discover(dir: &Path, recursive: bool) -> Vec<PathBuf> {
-    let max_depth = if recursive { usize::MAX } else { 1 };
-    let mut paths: Vec<PathBuf> = WalkDir::new(dir)
-        .max_depth(max_depth)
+/// Walk a source in bounded batches without catalog access.
+pub fn discover_streaming(
+    dir: &Path,
+    recursive: bool,
+    cancel: &AtomicBool,
+    sink: &mut dyn FnMut(Vec<(PathBuf, u64)>),
+) -> std::result::Result<(), walkdir::Error> {
+    let mut error = None;
+    let mut batch = Vec::with_capacity(200);
+    for entry in source_walk(dir, recursive) {
+        if cancel.load(Ordering::Relaxed) {
+            return Ok(());
+        }
+        let entry = match entry {
+            Ok(entry) => entry,
+            Err(e) => {
+                error.get_or_insert(e);
+                continue;
+            }
+        };
+        if !entry.file_type().is_file() || !rpe_core::is_supported(entry.path()) {
+            continue;
+        }
+        let size = match entry.metadata() {
+            Ok(metadata) => metadata.len(),
+            Err(e) => {
+                error.get_or_insert(e);
+                0
+            }
+        };
+        batch.push((entry.into_path(), size));
+        if batch.len() == 200 {
+            sink(std::mem::replace(&mut batch, Vec::with_capacity(200)));
+        }
+    }
+    if !batch.is_empty() && !cancel.load(Ordering::Relaxed) {
+        sink(batch);
+    }
+    error.map_or(Ok(()), Err)
+}
+
+fn source_walk(
+    dir: &Path,
+    recursive: bool,
+) -> impl Iterator<Item = walkdir::Result<walkdir::DirEntry>> {
+    WalkDir::new(dir)
+        .max_depth(if recursive { usize::MAX } else { 1 })
         .into_iter()
         .filter_entry(|e| !is_private(e.file_name()))
+}
+
+fn discover(dir: &Path, recursive: bool) -> Vec<PathBuf> {
+    let mut paths: Vec<_> = source_walk(dir, recursive)
         .flatten()
         .filter(|e| e.file_type().is_file() && rpe_core::is_supported(e.path()))
-        .map(|e| e.path().to_path_buf())
+        .map(walkdir::DirEntry::into_path)
         .collect();
     paths.sort();
     paths

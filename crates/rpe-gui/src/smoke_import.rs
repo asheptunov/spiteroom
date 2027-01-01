@@ -127,7 +127,7 @@ fn open_import_opens_a_blank_overlay_without_a_native_picker() {
         .as_ref()
         .expect("overlay should open");
     assert_eq!(ov.dir, "");
-    assert!(!ov.scanned);
+    assert!(!ov.scanned());
     assert!(ov.rows.is_empty());
 }
 
@@ -167,8 +167,7 @@ fn open_import_is_idempotent_while_overlay_is_open() {
         dated: true,
         extract_frames: false,
         rows: Vec::new(),
-        scanned: true,
-        error: None,
+        scan: crate::import_flow::ScanState::Done,
     });
 
     // Reopening (e.g. the keyboard chord fired again) must not reset the
@@ -176,7 +175,7 @@ fn open_import_is_idempotent_while_overlay_is_open() {
     app.open_import_overlay();
     let ov = app.import_flow.overlay.as_ref().unwrap();
     assert_eq!(ov.dir, "sentinel", "existing overlay state must survive");
-    assert!(ov.scanned);
+    assert!(ov.scanned());
 }
 
 #[test]
@@ -521,7 +520,8 @@ fn import_moves_only_new_files_and_resets_consent() {
     let Some(fixtures) = rpe_core::test_support::fixtures_or_skip(&["DSC00121.ARW"]) else {
         return;
     };
-    let tmp = tempfile::tempdir().unwrap();
+    // macOS can expose the temporary directory through a /var symlink.
+    let tmp = tempfile::tempdir_in(std::env::temp_dir().canonicalize().unwrap()).unwrap();
     let card = tmp.path().join("Card");
     std::fs::create_dir(&card).unwrap();
     for name in ["a.ARW", "b.ARW"] {
@@ -560,9 +560,11 @@ fn import_moves_only_new_files_and_resets_consent() {
 fn import_folder_launch_previews_without_consent() {
     let card = import_source();
     let mut app = RpeApp::new(Catalog::open_in_memory().unwrap());
-    crate::app_import::preview_folder(&mut app, card.path().display().to_string());
+    let ctx = egui::Context::default();
+    crate::app_import::preview_folder(&mut app, &ctx, card.path().display().to_string());
+    pump_scan_until_done(&mut app, &ctx);
     let overlay = app.import_flow.overlay.as_ref().unwrap();
-    assert!(overlay.scanned && !overlay.rows.is_empty());
+    assert!(overlay.scanned() && !overlay.rows.is_empty());
     assert!(!overlay.move_files && !app.import_flow.importer.is_busy());
     assert!(app.session.catalog.all_assets().unwrap().is_empty());
 }

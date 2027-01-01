@@ -37,6 +37,12 @@ pub(crate) struct Summary {
     pub pending: usize,
 }
 pub(crate) fn selected(ui: &egui::Ui, ov: &ImportOverlay) -> Summary {
+    if ov.scanning() {
+        return Summary {
+            pending: ov.rows.len(),
+            ..Default::default()
+        };
+    }
     let dates = ov.gallery.by_shoot(ov)
         || ov.organization.group
         || ov.organization.managed

@@ -66,7 +66,9 @@ fn successful_import_dismisses_itself_but_failures_stay_visible() {
 
         let catalog = rpe_catalog::Catalog::open_in_memory().unwrap();
         let mut h = launch(RpeApp::new(catalog), true);
-        crate::app_import::preview_folder(h.state_mut(), source.path().display().to_string());
+        let ctx = h.ctx.clone();
+        crate::app_import::preview_folder(h.state_mut(), &ctx, source.path().display().to_string());
+        crate::smoke_helpers::pump_scan_until_done(h.state_mut(), &ctx);
         h.state_mut()
             .import_flow
             .overlay

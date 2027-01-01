@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "id": "933-disclosure",
+  "section": "Changed",
+  "area": "Library",
+  "surface": "app",
+  "platforms": [
+    "all"
+  ],
+  "summary": "Section arrows rotate when opening or closing New UI panels and Import groups, respecting reduced motion."
+}

@@ -252,7 +252,13 @@ Taller ticks show more photos. Long pauses are compressed.",
     } else {
         ui.visuals().strong_text_color()
     };
-    v2::draw_caret(ui.painter(), slots.caret.center(), open, ink);
+    v2::draw_caret(
+        ui.painter(),
+        ui.id().with(s.collapse_key),
+        slots.caret.center(),
+        open,
+        ink,
+    );
     button.on_hover_text(if open {
         "Collapse group"
     } else {

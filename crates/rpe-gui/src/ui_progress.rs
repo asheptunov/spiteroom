@@ -207,8 +207,8 @@ pub(crate) fn show(app: &mut RpeApp, ctx: &Context) {
                                 } else {
                                     "Moving photos to Trash"
                                 },
-                                None,
-                                "",
+                                app.overlays.deletion.progress(),
+                                "files",
                             );
                         });
                     }

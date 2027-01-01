@@ -169,7 +169,7 @@ pub(crate) fn show(app: &mut RpeApp, ctx: &egui::Context) -> bool {
         app.catalog_flow.reconnect = Some(flow);
     } else {
         if let Some(dir) = flow.startup_source {
-            crate::app_import::preview_folder(app, dir);
+            crate::app_import::preview_folder(app, ctx, dir);
         }
         ctx.request_repaint();
     }

@@ -258,7 +258,13 @@ fn a_trash_that_leaves_a_file_in_place_keeps_its_catalog_rows() {
         },
         TrashDecides,
     );
-    let report = delete_from_disk(&l.cat, &ids, &mut trash);
+    let mut progress = Vec::new();
+    let report =
+        rpe_catalog::delete_from_disk_with_progress(&l.cat, &ids, &mut trash, |done, total| {
+            progress.push((done, total))
+        });
+
+    assert_eq!(progress, [(0, 2), (1, 2), (2, 2)]);
 
     assert_eq!(report.removed, [next_id]);
     assert_eq!(report.trashed.as_slice(), std::slice::from_ref(&next));

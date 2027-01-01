@@ -40,9 +40,13 @@ SemVer with `vX.Y.Z` Git tags.
 - Develop: In V2 Color Grading, the Global wheel gives warm and cool tints a stronger effect, especially in the midtones.
 - Develop: In V2, lowering Blacks on photos with deep shadows darkens the midtones less.
 - Develop: With Camera tone in V2, Whites brightens midtones more gradually above +50 and gives small highlights in dark photos more lift at +100.
+- Export: The Export dialog shows both destination options and marks which one is selected.
 - Import: Discover photos faster when opening large folders for import.
+- Import: Browse discovered photos while the folder scan runs, cancel the scan, and review the photos found before importing.
 - Library: Choose V2 image processing once per catalog for new photos and photos without edits, while edited photos keep their look until you switch them.
 - Library: Screens are less cluttered: repeated hints are removed or moved to tooltips, and remaining helper text is smaller and more subtle.
+- Library: Section arrows rotate when opening or closing New UI panels and Import groups, respecting reduced motion.
+- Library: See how many files have been processed during deletion and keep Filter reset buttons accessible at narrow widths.
 - Performance: In Develop, V2 previews update more often as you drag sliders and show fine detail sooner when you release them.
 - Performance: See fine detail sooner when opening a RAW photo at Fit in Develop after switching it to V2.
 - Performance: Fine detail returns sooner as you pan at 100% in Develop or move back to a previous view.

@@ -93,10 +93,7 @@ pub(super) fn show(flow: &mut FeedbackFlow, ctx: &Context) {
                 match flow.phase.clone() {
                     Phase::Editing => form(flow, ui),
                     Phase::Sending(_) => {
-                        ui.horizontal(|ui| {
-                            ui.spinner();
-                            ui.label("Sending…");
-                        });
+                        ui.weak("Sending…");
                         ui.label("You can close this window.");
                     }
                     Phase::Saved(_) if flow.images.text_arrived => {

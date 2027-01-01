@@ -47,6 +47,9 @@ impl RpeApp {
     /// catalog stays on the UI thread); the expensive probing starts on a
     /// worker and [`Self::pump_import`] folds results in as they land.
     pub(crate) fn import_checked(&mut self, ctx: &egui::Context, ov: &ImportOverlay) {
+        if ov.scanning() || ov.scan_error().is_some() {
+            return;
+        }
         // The plan knows where the library already holds each photo.
         if self.overlays.rename.is_busy() {
             self.status = rename_flow::BUSY.into();
@@ -173,14 +176,14 @@ impl RpeApp {
 }
 
 /// Open directly on a source, without authorizing a transfer.
-pub(crate) fn preview_folder(app: &mut RpeApp, dir: String) {
+pub(crate) fn preview_folder(app: &mut RpeApp, ctx: &egui::Context, dir: String) {
     if dir.is_empty() || app.overlays.rename.is_open() {
         return;
     }
     app.open_import_overlay();
     if let Some(overlay) = &mut app.import_flow.overlay {
         overlay.dir = dir;
-        app.import_flow.rescan(&app.session.catalog);
+        app.import_flow.rescan(ctx, None);
     }
 }
 
@@ -191,7 +194,7 @@ pub(crate) fn startup_catalog() -> Option<PathBuf> {
         .find(|a| a != "--v2" && !a.starts_with(SOURCE))
         .map(PathBuf::from)
 }
-pub(crate) fn startup_preview(app: &mut RpeApp) {
+pub(crate) fn startup_preview(app: &mut RpeApp, ctx: &egui::Context) {
     if let Some(dir) = std::env::args()
         .skip(1)
         .find_map(|s| s.strip_prefix(SOURCE).map(str::to_owned))
@@ -199,7 +202,7 @@ pub(crate) fn startup_preview(app: &mut RpeApp) {
         if let Some(flow) = &mut app.catalog_flow.reconnect {
             flow.startup_source = Some(dir);
         } else {
-            preview_folder(app, dir);
+            preview_folder(app, ctx, dir);
         }
     }
 }
