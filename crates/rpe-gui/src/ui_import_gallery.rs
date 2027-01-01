@@ -199,63 +199,77 @@ pub(super) fn show(app: &mut RpeApp, ctx: &Context) {
     };
     let pending = ctx.data(|d| d.get_temp::<bool>(key()));
     let esc = ctx.input(|i| i.key_pressed(egui::Key::Escape));
-    let back = ui_settings_overlay::page(ctx, &title, |ui| {
-        a.cancel_scan = ov.scan_progress(ui);
-        let outer = ctx.content_rect();
-        let inner = v2_glass::canvas_inset(ctx, outer, v2_glass::Mode::Import);
-        let mut viewport = inner;
-        let mut pad = 0.;
-        if !ov.rows.is_empty() && ov.scan_error().is_none() {
-            viewport.min.y = ui.max_rect().top();
-            viewport.max.y = ui.max_rect().bottom();
-            pad = (inner.top() - viewport.top()).clamp(0., viewport.height().max(0.) * 0.3);
-        }
-        let mut grid = ui.new_child(
-            egui::UiBuilder::new()
-                .id_salt("import grid")
-                .max_rect(viewport),
-        );
-        grid.set_clip_rect(viewport);
-        if let Some(e) = ov.scan_error() {
-            grid.colored_label(
-                grid.visuals().error_fg_color,
-                format!("Could not scan this folder. {e}"),
-            );
-        } else if ov.rows.is_empty() {
-            grid.centered_and_justified(|ui| {
-                ui.label(if ov.scanned() {
-                    "No supported photos found."
-                } else {
-                    "Drop photos or folders here, or open Folders to choose a source."
-                })
-            });
-        } else {
-            if let Some(message) = ov.gallery.instruction() {
-                grid.label(message);
+    let mut settings = false;
+    let back = ui_settings_overlay::page_with_action(
+        ctx,
+        &title,
+        |ui| {
+            settings = ui.button("Settings").clicked();
+        },
+        |ui| {
+            a.cancel_scan = ov.scan_progress(ui);
+            let outer = ctx.content_rect();
+            let inner = v2_glass::canvas_inset(ctx, outer, v2_glass::Mode::Import);
+            let mut viewport = inner;
+            let mut pad = 0.;
+            if !ov.rows.is_empty() && ov.scan_error().is_none() {
+                viewport.min.y = ui.max_rect().top();
+                viewport.max.y = ui.max_rect().bottom();
+                pad = (inner.top() - viewport.top()).clamp(0., viewport.height().max(0.) * 0.3);
             }
-            let cmd = if pending.is_none() && !ov.gallery.editing() && tiles::owns_keys(ctx) {
-                crate::keymap::grid::read(ctx, &app.settings_flow.keymap)
+            let mut grid = ui.new_child(
+                egui::UiBuilder::new()
+                    .id_salt("import grid")
+                    .max_rect(viewport),
+            );
+            grid.set_clip_rect(viewport);
+            if let Some(e) = ov.scan_error() {
+                grid.colored_label(
+                    grid.visuals().error_fg_color,
+                    format!("Could not scan this folder. {e}"),
+                );
+            } else if ov.rows.is_empty() {
+                grid.centered_and_justified(|ui| {
+                    ui.label(if ov.scanned() {
+                        "No supported photos found."
+                    } else {
+                        "Drop photos or folders here, or open Folders to choose a source."
+                    })
+                });
             } else {
-                None
-            };
-            tiles::grid(&mut grid, ov, &mut app.thumbs, pad, cmd);
-        }
-        let mut lenses = ui.new_child(
-            egui::UiBuilder::new()
-                .id_salt("import lenses")
-                .max_rect(outer),
-        );
-        lenses.set_clip_rect(outer);
-        v2_glass::show(
-            &mut lenses,
-            v2_glass::Mode::Import,
-            ["Folders", "Selection", "Import options", "Confirm import"],
-            false,
-            false,
-            [false; 4],
-            |side, ui| panel(ui, side, ov, &mut a, wait, &app.session.catalog),
-        );
-    });
+                if let Some(message) = ov.gallery.instruction() {
+                    grid.label(message);
+                }
+                let cmd = if pending.is_none() && !ov.gallery.editing() && tiles::owns_keys(ctx) {
+                    crate::keymap::grid::read(ctx, &app.settings_flow.keymap)
+                } else {
+                    None
+                };
+                tiles::grid(&mut grid, ov, &mut app.thumbs, pad, cmd);
+            }
+            let mut lenses = ui.new_child(
+                egui::UiBuilder::new()
+                    .id_salt("import lenses")
+                    .max_rect(outer),
+            );
+            lenses.set_clip_rect(outer);
+            v2_glass::show(
+                &mut lenses,
+                v2_glass::Mode::Import,
+                ["Folders", "Selection", "Import options", "Confirm import"],
+                false,
+                false,
+                [false; 4],
+                |side, ui| panel(ui, side, ov, &mut a, wait, &app.session.catalog),
+            );
+        },
+    );
+    if settings && pending.is_none() {
+        app.open_settings_overlay();
+        v2_glass::close(ctx);
+        ctx.request_repaint();
+        return;
+    }
     let mut leave = false;
     let mut persist = false;
     if groups::confirm(ctx, &mut ov.gallery) {

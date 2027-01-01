@@ -1,6 +1,6 @@
 #[path = "ui_settings_page.rs"]
 mod full;
-pub(crate) use full::{heading, page};
+pub(crate) use full::{heading, page_with_action};
 #[cfg(test)]
 #[path = "ui_settings_gallery_tests.rs"]
 mod gallery_tests;

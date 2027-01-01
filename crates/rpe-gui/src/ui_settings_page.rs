@@ -4,6 +4,15 @@ use super::*;
 use egui::{vec2, Color32, Id, Rect, Ui, UiBuilder};
 
 pub(crate) fn page(ctx: &egui::Context, title: &str, body: impl FnOnce(&mut Ui)) -> bool {
+    page_with_action(ctx, title, |_| {}, body)
+}
+
+pub(crate) fn page_with_action(
+    ctx: &egui::Context,
+    title: &str,
+    action: impl FnOnce(&mut Ui),
+    body: impl FnOnce(&mut Ui),
+) -> bool {
     let bounds = ctx.content_rect();
     let mut back = false;
     let popup = egui::Popup::is_any_open(ctx);
@@ -46,6 +55,16 @@ pub(crate) fn page(ctx: &egui::Context, title: &str, body: impl FnOnce(&mut Ui))
                     .max_rect(Rect::from_min_size(left, vec2(bounds.width() - 48., 38.)))
                     .layout(egui::Layout::left_to_right(egui::Align::Center)),
             );
+            let action_bounds = Rect::from_min_max(
+                egui::pos2((bounds.right() - 110.).max(left.x), left.y),
+                bounds.right_top() + vec2(-24., 59.),
+            );
+            let mut actions = ui.new_child(
+                UiBuilder::new()
+                    .max_rect(action_bounds)
+                    .layout(egui::Layout::right_to_left(egui::Align::Center)),
+            );
+            action(&mut actions);
             row.add_space(86.);
             row.label(egui::RichText::new(title).heading().strong());
             let mut content = bounds.shrink2(vec2(24., 14.));
