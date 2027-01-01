@@ -270,10 +270,7 @@ pub(super) fn rows(ui: &mut Ui) -> bool {
     }
     setup(ui, &server);
     if now.busy {
-        ui.horizontal(|ui| {
-            ui.spinner();
-            v2::note(ui, "Updating your agent's settings…");
-        });
+        crate::tasks::pending(ui, "Updating your agent's settings…");
     }
     match &now.said {
         Some(Ok(message)) => drop(v2::note(ui, message)),

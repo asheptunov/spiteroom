@@ -114,10 +114,7 @@ impl Selection {
                 .on_hover_text(format!("{current}\n{help}"));
         });
         if self.pending.is_some() {
-            ui.horizontal(|ui| {
-                ui.spinner();
-                ui.label("Preparing profile…");
-            });
+            crate::tasks::pending(ui, "Preparing profile…");
             return;
         }
         if let Some(next) = confirm(ui, &mut self.offer) {

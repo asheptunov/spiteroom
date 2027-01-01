@@ -62,7 +62,7 @@ impl PanicRecoveryFlow {
             self.dispatch(c);
         }
         if self.busy {
-            ui.spinner();
+            crate::tasks::pending(ui, "Working…");
         } else if let Some(message) = &self.message {
             ui.label(message);
         }

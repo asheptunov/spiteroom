@@ -121,9 +121,14 @@ impl UpdateInstaller {
             return;
         }
         let gallery = crate::v2::enabled(ui.ctx());
-        let spinner_size = if gallery { 16.0 } else { 14.0 };
         ui.add_space(8.0);
         match *self.progress.lock().unwrap() {
+            Some(Progress {
+                downloaded,
+                total: Some(total),
+            }) if total > 0 && downloaded >= total => {
+                crate::tasks::pending(ui, "Verifying update…");
+            }
             Some(Progress {
                 downloaded,
                 total: Some(total),
@@ -133,18 +138,10 @@ impl UpdateInstaller {
                 let done_mb = downloaded as f64 / 1_000_000.0;
                 let total_mb = total as f64 / 1_000_000.0;
                 ui.horizontal(|ui| {
-                    if downloaded >= total {
-                        ui.add(egui::Spinner::new().size(spinner_size));
-                        ui.label("Verifying update…");
-                    } else {
-                        ui.label("Downloading update…");
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            crate::v2::note(
-                                ui,
-                                format!("{done_mb:.1} / {total_mb:.1} MB · {pct}%"),
-                            );
-                        });
-                    }
+                    ui.label("Downloading update…");
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        crate::v2::note(ui, format!("{done_mb:.1} / {total_mb:.1} MB · {pct}%"));
+                    });
                 });
                 ui.add_space(4.0);
                 let mut bar =
@@ -155,18 +152,10 @@ impl UpdateInstaller {
                 ui.add(bar);
             }
             Some(Progress { downloaded, .. }) => {
-                ui.horizontal(|ui| {
-                    ui.add(egui::Spinner::new().size(spinner_size));
-                    let done_mb = downloaded as f64 / 1_000_000.0;
-                    ui.label(format!("Downloading update… ({done_mb:.1} MB)"));
-                });
+                let done_mb = downloaded as f64 / 1_000_000.0;
+                crate::tasks::pending(ui, format!("Downloading update… ({done_mb:.1} MB)"));
             }
-            None => {
-                ui.horizontal(|ui| {
-                    ui.add(egui::Spinner::new().size(spinner_size));
-                    crate::v2::note(ui, "Preparing update…");
-                });
-            }
+            None => crate::tasks::pending(ui, "Preparing update…"),
         }
     }
 }
@@ -247,3 +236,27 @@ pub(crate) fn hand_driven_with_progress(
 #[cfg(test)]
 #[path = "update_install_tests.rs"]
 mod tests;
+
+#[test]
+fn update_progress_distinguishes_download_measurement_and_verification() {
+    use egui_kittest::{kittest::Queryable, Harness};
+
+    let (_worker, receiver) = mpsc::channel();
+    let installer = UpdateInstaller {
+        in_flight: Some(receiver),
+        ..Default::default()
+    };
+    let progress = installer.progress.clone();
+    let mut h = Harness::new_ui_state(|ui, installer| installer.render_status(ui), installer);
+    h.get_by_label("Preparing update…");
+
+    for (downloaded, total, label) in [
+        (2_000_000, None, "Downloading update… (2.0 MB)"),
+        (2_000_000, Some(4_000_000), "2.0 / 4.0 MB · 50%"),
+        (4_000_000, Some(4_000_000), "Verifying update…"),
+    ] {
+        *progress.lock().unwrap() = Some(Progress { downloaded, total });
+        h.step();
+        h.get_by_label(label);
+    }
+}

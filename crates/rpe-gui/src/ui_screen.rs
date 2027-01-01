@@ -241,8 +241,7 @@ pub(crate) fn controls(
 fn panel(screen: &mut Screen, ui: &mut Ui, picker: &impl Fn() -> Option<PathBuf>) {
     if screen.pending.is_some() {
         ui.horizontal(|ui| {
-            ui.spinner();
-            ui.label("Preparing profile…");
+            crate::tasks::pending(ui, "Preparing profile…");
             if ui
                 .with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     ui.button("Cancel")

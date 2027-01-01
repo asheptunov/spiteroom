@@ -1,14 +1,14 @@
 //! One consistent way to show long-running background work (#60): each
 //! operation reports a [`TaskStatus`] and [`tasks_ui`] renders whatever is
 //! active in a single strip — a label, a determinate bar or an indeterminate
-//! spinner, and a Cancel button where the operation supports one — instead of
+//! status label, and a Cancel button where the operation supports one — instead of
 //! every feature growing its own bespoke indicator.
 
 /// A background task's UI-facing snapshot for this frame.
 pub struct TaskStatus {
     /// Short verb phrase, e.g. `"Importing"`.
     pub label: String,
-    /// `(done, total)` for a determinate bar; `None` renders a spinner.
+    /// `(done, total)` for a determinate bar; `None` renders a compact status label.
     pub progress: Option<(usize, usize)>,
     /// Whether to offer a Cancel button.
     pub cancelable: bool,
@@ -17,6 +17,13 @@ pub struct TaskStatus {
 pub(crate) fn cancel_button(ui: &mut egui::Ui, label: &str) -> bool {
     let stroke = egui::Stroke::new(1., ui.visuals().error_fg_color);
     ui.add(egui::Button::new(label).stroke(stroke)).clicked()
+}
+
+/// Give indeterminate work one quiet text label while retaining background polling.
+pub(crate) fn pending(ui: &mut egui::Ui, label: impl Into<egui::RichText>) {
+    ui.weak(label);
+    ui.ctx()
+        .request_repaint_after(std::time::Duration::from_millis(100));
 }
 
 /// Render the active tasks inline (status-bar style). Returns the index of a
@@ -28,9 +35,14 @@ pub fn tasks_ui(ui: &mut egui::Ui, tasks: &[TaskStatus]) -> Option<usize> {
             let room = (ui.available_width() - 230.).max(64.);
             ui.scope(|ui| {
                 ui.set_max_width(room);
-                ui.add(egui::Label::new(&task.label).truncate());
+                if task.progress.is_some_and(|(_, total)| total > 0) {
+                    ui.add(egui::Label::new(&task.label).truncate());
+                } else {
+                    let label = format!("{}…", task.label.trim_end_matches(['.', '…']));
+                    ui.add(egui::Label::new(egui::RichText::new(label).weak()).truncate());
+                }
             });
-            match task.progress {
+            match task.progress.filter(|&(_, total)| total > 0) {
                 Some((done, total)) => {
                     let frac = done as f32 / total.max(1) as f32;
                     ui.add(
@@ -40,7 +52,8 @@ pub fn tasks_ui(ui: &mut egui::Ui, tasks: &[TaskStatus]) -> Option<usize> {
                     );
                 }
                 None => {
-                    ui.add(egui::Spinner::new());
+                    ui.ctx()
+                        .request_repaint_after(std::time::Duration::from_millis(100));
                 }
             }
             if task.cancelable && cancel_button(ui, "Cancel") {
@@ -78,13 +91,11 @@ mod tests {
             },
             None,
         );
-        // The spinner requests repaint every frame, so run() would exceed
-        // max_steps; step() paints exactly one frame.
         harness.step();
 
         // Both tasks render; only the cancelable one grows a Cancel button.
         harness.get_by_label("Importing");
-        harness.get_by_label("Exporting");
+        harness.get_by_label("Exporting…");
         let cancels: Vec<_> = harness.get_all_by_label("Cancel").collect();
         assert_eq!(cancels.len(), 1, "one Cancel: the import's");
 

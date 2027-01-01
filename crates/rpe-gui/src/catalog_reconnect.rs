@@ -126,8 +126,7 @@ impl Reconnect {
                     ui.label(format!("Checking originals ({n} of {total})"));
                     ui.add(egui::ProgressBar::new(n as f32 / total as f32).show_percentage());
                 } else {
-                    ui.label("Checking the library folder…");
-                    ui.spinner();
+                    crate::tasks::pending(ui, "Checking the library folder…");
                 }
                 ui.add_space(12.);
                 dismiss = ui.button("Cancel").clicked();
