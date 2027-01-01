@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "id": "936",
+  "section": "Changed",
+  "area": "Import",
+  "surface": "app",
+  "platforms": [
+    "all"
+  ],
+  "summary": "Open Settings from Import and return to the same checked photos."
+}

@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "id": "935",
+  "section": "Changed",
+  "area": "Develop",
+  "surface": "app",
+  "platforms": [
+    "all"
+  ],
+  "summary": "When you move between photos in Develop, the next preview starts loading immediately."
+}
