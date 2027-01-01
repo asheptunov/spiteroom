@@ -96,7 +96,7 @@ impl RpeApp {
                 if resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
                     rescan = true;
                 }
-                if ui.button("Scan").clicked() {
+                if crate::mouse_click::button(ui, "Scan") {
                     rescan = true;
                 }
             });
@@ -174,13 +174,13 @@ impl RpeApp {
                     ui.label(format!("{dups} already in catalog"));
                 }
                 ui.horizontal_wrapped(|ui| {
-                    if ui.button("Check all").clicked() {
+                    if crate::mouse_click::button(ui, "Check all") {
                         selection::reset(ctx);
                         for (c, checked) in &mut ov.rows {
                             *checked = !c.already_imported;
                         }
                     }
-                    if ui.button("Uncheck all").clicked() {
+                    if crate::mouse_click::button(ui, "Uncheck all") {
                         selection::reset(ctx);
                         for (_, checked) in &mut ov.rows {
                             *checked = false;

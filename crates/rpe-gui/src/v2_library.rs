@@ -144,7 +144,7 @@ pub(crate) fn grid(app: &mut RpeApp, ui: &mut egui::Ui) {
             ui.add_space((ui.available_height() * 0.5 - 38.).max(0.));
             ui.heading("Your library is empty");
             ui.add_space(10.);
-            if ui.button("Import photos…").clicked() {
+            if crate::mouse_click::button(ui, "Import photos…") {
                 app.open_import_overlay();
             }
         });
@@ -163,7 +163,7 @@ pub(crate) fn grid(app: &mut RpeApp, ui: &mut egui::Ui) {
         ui.vertical_centered(|ui| {
             ui.add_space((ui.available_height() * 0.5 - 38.).max(0.));
             ui.label("No photos match");
-            if ui.button("Show all photos").clicked() {
+            if crate::mouse_click::button(ui, "Show all photos") {
                 app.set_cull_filter(CullFilter::default());
                 app.set_library_filter(None);
             }
