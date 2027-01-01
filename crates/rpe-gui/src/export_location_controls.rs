@@ -43,22 +43,20 @@ impl Choice {
             }
             return;
         }
-        v2::setting_row(ui, "Export to", "Choose where to save the JPEGs.", |ui| {
-            if ui.button("Choose folder…").clicked() {
-                if let Some(folder) = platform::pick_folder() {
-                    self.location.folder = Some(folder);
-                    self.error = None;
-                }
-            }
-        });
+        ui.label("Export to");
+        let custom = self.location.folder.is_some();
+        if ui.radio(!custom, "Beside each original").clicked() && custom {
+            self.location.folder = None;
+            self.error = None;
+        }
+        let choose = ui.radio(custom, "Selected folder").clicked() && !custom;
         if let Some(path) = &self.location.folder {
             ui.add(egui::Label::new(path.display().to_string()).wrap());
-            if ui.link("Use each original’s folder").clicked() {
-                self.location.folder = None;
-                self.error = None;
-            }
-        } else {
-            v2::note(ui, "Beside each original");
+        }
+        let change = custom && ui.button("Change folder…").clicked();
+        if let Some(folder) = (choose || change).then(platform::pick_folder).flatten() {
+            self.location.folder = Some(folder);
+            self.error = None;
         }
         ui.horizontal(|ui| {
             let hint = "Create or reuse a folder inside each export location.";
