@@ -23,6 +23,7 @@ type Shared = Arc<Mutex<Harness>>;
 struct Harness {
     script: Script,
     metrics: Metrics,
+    scroll: Option<ScrollTrace>,
     root: PathBuf,
     /// Phase and cycle last acted on, so entry actions run once.
     entered: Option<(usize, Phase)>,
@@ -45,7 +46,9 @@ fn harness(ctx: &egui::Context) -> Option<Shared> {
         eprintln!("stress harness: unknown mode or unwritable root");
         std::process::exit(2);
     };
+    let scroll = std::env::var_os("RPE_STRESS_IMPORT_SCROLL").map(|_| ScrollTrace::default());
     let shared = Arc::new(Mutex::new(Harness {
+        scroll,
         script,
         metrics,
         root,
@@ -72,11 +75,17 @@ pub(crate) fn input(app: &mut RpeApp, ctx: &egui::Context, raw: &mut egui::RawIn
         eprintln!("stress harness: the catalog is outside RPE_STRESS_ROOT");
         std::process::exit(2);
     }
+    if let Some(trace) = &mut h.scroll {
+        trace.next_frame(app, ctx);
+    }
     h.metrics.frame_started();
     h.frame += 1;
     let Some((cycle, phase)) = h.script.at(h.metrics.elapsed()) else {
         // `done` must stay the last line, so `sample` writes nothing after it.
         if h.entered.take().is_some() {
+            if let Some(trace) = &h.scroll {
+                trace.save(&h.root);
+            }
             h.metrics.finish();
         }
         ctx.send_viewport_cmd(egui::ViewportCommand::Close);
@@ -158,13 +167,17 @@ impl Harness {
             let (paths, known) = rpe_catalog::split_new_paths(catalog, paths)?;
             let plan = rpe_catalog::ProbePlan::add(rpe_catalog::RollPolicy::Unpack);
             let import = catalog.begin_import(None)?;
-            Ok((paths, plan, known, import))
+            let writer = catalog
+                .path()
+                .map(rpe_catalog::management::connect)
+                .transpose()?;
+            Ok((paths, plan, known, import, writer))
         });
         match started {
-            Ok((paths, plan, known, import)) => {
+            Ok((paths, plan, known, import, writer)) => {
                 app.import_flow
                     .importer
-                    .start(ctx, paths, plan, known, Some(import))
+                    .start(ctx, paths, plan, known, Some(import), writer)
             }
             Err(error) => eprintln!("stress harness: import did not start: {error}"),
         }
@@ -188,6 +201,14 @@ impl Harness {
         raw: &mut egui::RawInput,
     ) {
         match phase {
+            Phase::Import if self.scroll.is_some() => {
+                let dy = if self.frame % 120 < 60 { -24. } else { 24. };
+                wheel(ctx, raw, dy);
+                self.metrics.input_sent();
+                if let Some(trace) = &mut self.scroll {
+                    trace.sent = Some((Instant::now(), dy));
+                }
+            }
             Phase::Browse | Phase::Import => {
                 // Key repeat: about thirty steps a second.
                 if self.due(Duration::from_millis(33)) {
@@ -244,6 +265,10 @@ fn jump(ctx: &egui::Context, raw: &mut egui::RawInput, action: usize) {
     } else {
         -40_000.0
     };
+    wheel(ctx, raw, distance);
+}
+
+fn wheel(ctx: &egui::Context, raw: &mut egui::RawInput, distance: f32) {
     raw.events
         .push(egui::Event::PointerMoved(ctx.content_rect().center()));
     raw.events.push(egui::Event::MouseWheel {
@@ -263,5 +288,40 @@ fn press(raw: &mut egui::RawInput, key: egui::Key) {
             repeat: false,
             modifiers: Default::default(),
         });
+    }
+}
+
+/// Input injection to next native frame start. Includes the render submission
+/// but cannot measure hardware input delivery or physical display scanout.
+/// Keep per-frame records in memory so logging never flushes during import.
+#[derive(Default)]
+struct ScrollTrace {
+    sent: Option<(Instant, f32)>,
+    rows: String,
+}
+
+impl ScrollTrace {
+    fn next_frame(&mut self, app: &RpeApp, ctx: &egui::Context) {
+        use std::fmt::Write;
+        if let Some((sent, dy)) = self.sent.take() {
+            let us = sent.elapsed().as_micros();
+            let offset = ctx
+                .data(|d| d.get_temp::<f32>(egui::Id::new("stress gallery offset")))
+                .unwrap_or(-1.);
+            let left = app
+                .import_flow
+                .importer
+                .progress()
+                .map_or(0, |(n, total)| total - n);
+            let _ = writeln!(self.rows, "{dy},{offset},{left},{},{us}", app.assets.len());
+        }
+    }
+
+    fn save(&self, root: &std::path::Path) {
+        let header = "wheel_points,viewport_top,remaining,assets,input_to_next_frame_us\n";
+        if let Err(err) = std::fs::write(root.join("gallery.csv"), format!("{header}{}", self.rows))
+        {
+            eprintln!("Could not save scroll trace: {err}");
+        }
     }
 }
