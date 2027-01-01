@@ -120,6 +120,19 @@ Flags: `--ui classic|v2`, `--gpu low|high`. Writes `samples.csv`, `app.csv`,
 memory growth across >=4 cycles; exits 2 with `not measured: screen locked` if
 the session locks).
 
+For a Gallery import trace, set `RPE_STRESS_IMPORT_SCROLL=1` for both the
+catalog generator and the stress driver above. Use a fresh disposable folder
+and New UI. This creates 400 distinct synthetic DNGs instead of hard links
+that would be deduplicated, and injects wheel events throughout Import.
+The first cycle adds photos. Later cycles scroll the same library after
+those paths are already present. Inspect `<dir>/gallery.csv` for the rendered
+viewport offset, remaining files, library size and microseconds from input
+injection to the next native frame start. The offset can change a frame
+after wheel input. This includes render submission but cannot measure
+hardware delivery or display scanout. Match the fixture and machine load
+between builds, verify the asset count grows and check the worst frames
+as well as p95.
+
 AI Denoise memory check (~15 min, interactive):
 
 ```bash
