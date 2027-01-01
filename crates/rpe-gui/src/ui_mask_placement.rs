@@ -6,7 +6,7 @@ pub(super) fn interact(app: &mut RpeApp, ui: &mut egui::Ui, image: Rect, area: R
     let Some(draft) = app.mask_edit_mut().and_then(|edit| edit.placement.as_mut()) else {
         return false;
     };
-    let target = area.intersect(image);
+    let target = area;
     let response = ui.interact(target, ui.id().with("place mask"), egui::Sense::drag());
     if ui.input(|i| {
         !i.focused
@@ -26,7 +26,7 @@ pub(super) fn interact(app: &mut RpeApp, ui: &mut egui::Ui, image: Rect, area: R
         ui.ctx().set_cursor_icon(egui::CursorIcon::Crosshair);
     }
     let (pos, released) = ui.input(|i| (i.pointer.interact_pos(), i.pointer.primary_released()));
-    let Some((start, end)) = draft.start.zip(pos.map(|p| image.clamp(p))) else {
+    let Some((start, end)) = draft.start.zip(pos.map(|p| target.clamp(p))) else {
         if released {
             draft.start = None;
         }
@@ -40,11 +40,15 @@ pub(super) fn interact(app: &mut RpeApp, ui: &mut egui::Ui, image: Rect, area: R
         return true;
     };
     let bounds = Rect::from_two_pos(start, end);
+    let geometry = placement_geometry(&draft.geometry, image, start, end);
     if !released {
         let painter = ui.painter_at(area);
         let stroke = Stroke::new(1.5, Color32::WHITE);
         match draft.geometry {
             MaskGeometry::Linear { .. } => {
+                if let Some(geometry) = geometry {
+                    crate::ui_masking_list::paint_placement_coverage(app, ui, image, geometry);
+                }
                 painter.line_segment([start, end], stroke);
             }
             MaskGeometry::Radial { .. } => {
@@ -61,26 +65,27 @@ pub(super) fn interact(app: &mut RpeApp, ui: &mut egui::Ui, image: Rect, area: R
         return true;
     }
     draft.start = None;
-    if let Some(geometry) = geometry_on_release(&draft.geometry, image, start, end) {
-        app.add_geometry_mask(geometry);
+    if start.distance(end) >= 4. {
+        if let Some(geometry) = geometry {
+            app.add_geometry_mask(geometry);
+        }
     }
     true
 }
 
-fn geometry_on_release(
+fn placement_geometry(
     kind: &MaskGeometry,
     image: Rect,
     start: Pos2,
     end: Pos2,
 ) -> Option<MaskGeometry> {
-    if start.distance(end) < 4. {
-        return None;
-    }
     let bounds = Rect::from_two_pos(start, end);
     match kind {
         MaskGeometry::Linear { .. } => Some(MaskGeometry::Linear {
-            start: img_uv(image, start),
-            end: img_uv(image, end),
+            // Stored geometry rises from zero to full coverage. The gesture
+            // starts at full coverage and drags toward the zero edge.
+            start: img_uv(image, end),
+            end: img_uv(image, start),
         }),
         MaskGeometry::Radial { feather, .. } if bounds.width() >= 2. && bounds.height() >= 2. => {
             Some(MaskGeometry::Radial {
@@ -214,4 +219,67 @@ fn lost_input_never_completes_a_previous_mask_drag() {
         h.step();
         assert!(h.state().develop.working().masks.is_empty());
     }
+}
+
+#[test]
+fn linear_drag_starts_on_matte_and_fades_toward_release() {
+    use egui::{pos2, vec2, Event, PointerButton};
+    let (mut app, _) = crate::smoke_helpers::app_with_photos(1);
+    app.start_geometry_mask(default_linear_geometry());
+    let image = Rect::from_min_size(pos2(40., 40.), vec2(120., 100.));
+    let area = image.expand(36.);
+    let mut h = egui_kittest::Harness::new_ui_state(
+        move |ui, app| {
+            interact(app, ui, image, area);
+        },
+        app,
+    );
+    let start = pos2(25., 90.);
+    let end = pos2(130., 90.);
+    let button = |pos, pressed| Event::PointerButton {
+        pos,
+        button: PointerButton::Primary,
+        pressed,
+        modifiers: egui::Modifiers::NONE,
+    };
+    h.event(Event::PointerMoved(start));
+    h.step();
+    h.event(button(start, true));
+    h.step();
+    h.event(Event::PointerMoved(end));
+    h.step();
+    assert!(h.state().develop.working().masks.is_empty());
+    h.event(button(end, false));
+    h.step();
+    let working = h.state().develop.working();
+    let [mask] = working.masks.as_slice() else {
+        panic!("expected exactly one placed mask");
+    };
+    assert_eq!(
+        mask.components[0].geometry,
+        MaskGeometry::Linear {
+            start: [0.75, 0.5],
+            end: [-0.125, 0.5],
+        }
+    );
+    let coverage = rpe_core::coverage_for_edit(mask, 120, 100, (120, 100), working);
+    assert!(coverage[0] > 0.5);
+    assert_eq!(coverage[100], 0.);
+}
+
+#[test]
+fn choosing_brush_creates_no_mask_until_first_stroke() {
+    let (mut app, _) = crate::smoke_helpers::app_with_photos(1);
+    app.enter_mask_mode();
+    app.add_geometry_mask(default_linear_geometry());
+    app.start_geometry_mask(empty_brush_geometry());
+    assert_eq!(app.develop.working().masks.len(), 1);
+    assert_eq!(app.mask_edit().unwrap().active, None);
+    let image = Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(200., 100.));
+    app.brush_begin(image, image.center());
+    let masks = &app.develop.working().masks;
+    assert_eq!(masks.len(), 2);
+    assert!(
+        matches!(&masks[1].components[0].geometry, MaskGeometry::Brush { strokes } if strokes.len() == 1)
+    );
 }

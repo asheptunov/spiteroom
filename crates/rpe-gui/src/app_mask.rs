@@ -36,10 +36,14 @@ impl RpeApp {
         let Some(edit) = self.mask_edit_mut() else {
             return;
         };
+        edit.preview_before = false;
         if matches!(geometry, MaskGeometry::Brush { .. }) {
-            self.add_geometry_mask(geometry);
+            edit.active = None;
+            edit.active_component = 0;
+            edit.placement = None;
+            edit.allow_lazy_brush = true;
+            edit.overlay = None;
         } else {
-            edit.preview_before = false;
             edit.placement = Some(MaskPlacement {
                 geometry,
                 start: None,
