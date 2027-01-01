@@ -3,6 +3,11 @@ use egui::{Event, Pos2, Response};
 
 const TRAVEL: f32 = 10.;
 
+/// Ordinary button with opt-in mouse travel tolerance.
+pub(crate) fn button(ui: &mut egui::Ui, label: impl Into<egui::WidgetText>) -> bool {
+    clicked(&ui.button(label))
+}
+
 pub(crate) fn clicked(response: &Response) -> bool {
     recover(response) || response.clicked()
 }
@@ -38,7 +43,7 @@ pub(crate) fn recover(response: &Response) -> bool {
                 && pointer.interact_pos().is_some_and(near)
                 && input.events.iter().all(|event| match event {
                     Event::PointerMoved(p) => near(*p),
-                    Event::PointerGone | Event::Touch { .. } => false,
+                    Event::PointerGone | Event::Touch { .. } | Event::MouseWheel { .. } => false,
                     _ => true,
                 })
         });
@@ -126,4 +131,41 @@ fn slight_motion_clicks_only_inside_text_and_icon_buttons() {
         h.step();
         assert_eq!(*h.state(), 2);
     }
+}
+
+#[test]
+fn scrolling_during_small_pointer_motion_does_not_recover_a_click() {
+    use egui::{vec2, Modifiers, MouseWheelUnit, PointerButton, TouchPhase};
+    use egui_kittest::{kittest::Queryable, Harness};
+    let mut h = Harness::new_ui_state(
+        |ui, count| {
+            if button(ui, "Sample action") {
+                *count += 1;
+            }
+        },
+        0,
+    );
+    let center = h.get_by_label("Sample action").rect().center();
+    let end = center + vec2(8., 0.);
+    let primary = |pos, pressed| Event::PointerButton {
+        pos,
+        button: PointerButton::Primary,
+        pressed,
+        modifiers: Modifiers::NONE,
+    };
+    h.event(Event::PointerMoved(center));
+    h.step();
+    h.event(primary(center, true));
+    h.step();
+    h.event(Event::PointerMoved(end));
+    h.event(Event::MouseWheel {
+        unit: MouseWheelUnit::Point,
+        delta: vec2(0., 12.),
+        phase: TouchPhase::Move,
+        modifiers: Modifiers::NONE,
+    });
+    h.step();
+    h.event(primary(end, false));
+    h.step();
+    assert_eq!(*h.state(), 0);
 }

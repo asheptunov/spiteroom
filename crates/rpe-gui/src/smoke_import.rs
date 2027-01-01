@@ -404,7 +404,11 @@ fn import_dialog_ui_uncheck_all_disables_import() {
     // front and every later `run()` in the test converges deterministically.
     settle_thumbs(&mut harness);
 
-    harness.get_by_label("Uncheck all").click();
+    let button = harness.get_by_label("Uncheck all").rect();
+    let start = button.center();
+    let end = start + egui::vec2(8., 0.);
+    assert!(button.contains(end));
+    crate::a11y_harness::drag(&mut harness, &[start, end]);
     harness.run();
     // With nothing checked the Import button is disabled: clicking it
     // must not import or close the dialog.
@@ -571,6 +575,7 @@ fn import_folder_launch_previews_without_consent() {
 
 #[test]
 fn import_settings_returns_to_the_same_checked_photos() {
+    use egui_kittest::kittest::Queryable;
     let source = import_source();
     let mut app = RpeApp::new(Catalog::open_in_memory().unwrap());
     let ctx = egui::Context::default();
@@ -581,7 +586,11 @@ fn import_settings_returns_to_the_same_checked_photos() {
     import.rows[0].1 = false;
     let checks: Vec<bool> = import.rows.iter().map(|(_, checked)| *checked).collect();
     let mut h = crate::a11y_harness::launch(app, true);
-    crate::a11y_harness::click(&mut h, "Settings");
+    let button = h.get_by_label("Settings").rect();
+    let start = button.center();
+    let end = start + egui::vec2(8., 0.);
+    assert!(button.contains(end));
+    crate::a11y_harness::drag(&mut h, &[start, end]);
     assert!(h.state().overlays.settings.is_some());
     h.key_press(egui::Key::Escape);
     crate::a11y_harness::settle(&mut h);

@@ -113,7 +113,7 @@ fn panel(
             crate::v2_library::grid_keys::slider(ui, true);
             ui.horizontal_wrapped(|ui| {
                 for (label, value) in [("Check all", true), ("Uncheck all", false)] {
-                    if ui.button(label).clicked() {
+                    if crate::mouse_click::button(ui, label) {
                         for (c, checked) in &mut ov.rows {
                             *checked = value && !c.already_imported;
                         }
@@ -204,7 +204,7 @@ pub(super) fn show(app: &mut RpeApp, ctx: &Context) {
         ctx,
         &title,
         |ui| {
-            settings = ui.button("Settings").clicked();
+            settings = crate::mouse_click::button(ui, "Settings");
         },
         |ui| {
             a.cancel_scan = ov.scan_progress(ui);
