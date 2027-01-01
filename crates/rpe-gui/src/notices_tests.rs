@@ -145,3 +145,13 @@ fn disk_deletion_stays_visible_until_the_worker_finishes() {
     settle(&mut h);
     assert!(!shown(&h, progress));
 }
+
+#[test]
+fn interrupted_session_is_visible_on_the_first_frame() {
+    let (mut app, _) = app_with_photos(1);
+    app.status = crate::session_exit::NOTICE.into();
+    let mut harness = launch(app, true);
+    assert!(shown(&harness, crate::session_exit::NOTICE));
+    click(&mut harness, "Dismiss message");
+    assert!(!shown(&harness, crate::session_exit::NOTICE));
+}

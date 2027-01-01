@@ -44,6 +44,7 @@ pub(crate) fn lost() -> bool {
 /// Run the window, and replace this process if the graphics device was lost.
 pub(crate) fn run(
     options: eframe::NativeOptions,
+    finish_session: impl FnOnce(),
     create: impl FnOnce(&eframe::CreationContext<'_>) -> RpeAppState,
 ) -> eframe::Result<()> {
     let mut created = false;
@@ -59,6 +60,11 @@ pub(crate) fn run(
             }),
         )
     }));
+    // A returned event loop or managed graphics recovery is a known exit.
+    // Release the session lock before we can spawn the replacement process.
+    if result.is_ok() || lost() {
+        finish_session();
+    }
     if lost() {
         let args = REOPEN.lock().unwrap_or_else(PoisonError::into_inner);
         if !may_reopen(reopened_at(), now()) || !reopen(&args, false) {
