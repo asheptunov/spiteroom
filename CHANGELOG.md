@@ -59,6 +59,7 @@ SemVer with `vX.Y.Z` Git tags.
 - Performance: After you shrink the window or move it to a smaller display, the first slider release in Develop shows the finished photo sooner.
 - Performance: Spend less time checking the catalog for shared originals when deleting files from large libraries.
 - Performance: Keep browsing more smoothly while photos are added during a large import.
+- Performance: See compact status text in standalone dialogs such as profile setup and update checks, and progress bars when export or update progress is available.
 
 ### Fixed
 
