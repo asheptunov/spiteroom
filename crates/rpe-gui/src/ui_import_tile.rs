@@ -23,9 +23,14 @@ pub(super) fn paint(
             egui::WidgetType::Button,
             enabled,
             selected,
-            format!("Highlight {name}"),
+            if enabled {
+                format!("Highlight {name}")
+            } else {
+                format!("{name}. Skipped because this exact path is already in the catalog.")
+            },
         )
     });
+    let duplicate_reason = "Skipped because this exact path is already in the catalog.";
     let ink = ui.visuals().strong_text_color();
     let p = ui.painter_at(rect);
     let image = Rect::from_min_max(rect.min + vec2(7., 7.), rect.max - vec2(7., 33.));
@@ -138,11 +143,15 @@ pub(super) fn paint(
         ));
     }
     (
-        r.on_hover_text(name.as_ref()),
+        r.on_hover_text(if enabled {
+            name.into_owned()
+        } else {
+            format!("{name}\n{duplicate_reason}")
+        }),
         check.on_hover_text(if enabled {
             "Include this photo or the highlighted group"
         } else {
-            "Already in catalog"
+            duplicate_reason
         }),
     )
 }

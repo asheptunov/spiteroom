@@ -299,7 +299,7 @@ pub(super) fn grid(
                         crate::v2_focus::SURFACE,
                     );
                     ui.painter()
-                        .rect_filled(glass, 10., v2::glass_color(ui.ctx(), 229));
+                        .rect_filled(glass, 10., v2::glass_color(ui.ctx(), 255));
                 }
                 hit |= groups::header(ui, rect, &mut ov.gallery, &layout.sections[n]);
             }
