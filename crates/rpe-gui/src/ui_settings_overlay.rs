@@ -242,7 +242,7 @@ impl RpeApp {
             }
         };
         if gallery {
-            let back = page(ctx, "Settings", body);
+            let back = full::page(ctx, "Settings", body);
             if back
                 && self.support_flow.diagnostics_dialog.is_none()
                 && self.overlays.integrity.is_none()
