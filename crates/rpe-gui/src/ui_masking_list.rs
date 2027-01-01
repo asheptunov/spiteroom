@@ -48,14 +48,14 @@ impl RpeApp {
                 }
                 if ui
                     .add_enabled(crop_free, egui::Button::new("Linear"))
-                    .on_hover_text("Start a linear gradient mask — drag its handles on the photo")
+                    .on_hover_text("Drag on the photo to place a linear gradient")
                     .clicked()
                 {
                     self.start_geometry_mask(default_linear_geometry());
                 }
                 if ui
                     .add_enabled(crop_free, egui::Button::new("Radial"))
-                    .on_hover_text("Start a radial gradient mask — drag its handles on the photo")
+                    .on_hover_text("Drag on the photo to place a radial gradient")
                     .clicked()
                 {
                     self.start_geometry_mask(default_radial_geometry());
@@ -145,6 +145,7 @@ impl RpeApp {
                         edit.preview_before = false;
                         edit.body_drag = None;
                     }
+                    edit.placement = None;
                     edit.active = Some(i);
                     edit.active_component = 0;
                     edit.handle_drag = None;
@@ -152,7 +153,7 @@ impl RpeApp {
                 }
             }
             Some(MaskAction::Add) => self.add_brush_mask(),
-            Some(MaskAction::AddGeometry(g)) => self.add_geometry_mask(g),
+            Some(MaskAction::AddGeometry(g)) => self.start_geometry_mask(g),
             Some(MaskAction::Delete) => self.delete_active_mask(),
             Some(MaskAction::Move(from, to)) => self.move_mask(from, to),
             None => {}

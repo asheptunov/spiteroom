@@ -481,40 +481,39 @@ fn auto_mask_checkbox_applies_to_subsequent_strokes_only() {
 #[test]
 fn one_click_starts_a_linear_mask_without_a_brush_detour() {
     // From a cold develop panel (no mask session), the Linear entry enters
-    // masking AND creates the gradient in a single action — no Brush click.
+    // masking and arms gradient placement — no Brush click.
     let (mut app, _ids) = app_with_photos(1);
     assert!(app.mask_edit().is_none(), "cold panel: not masking");
     assert!(app.develop.working().masks.is_empty());
 
     app.start_geometry_mask(default_linear_geometry());
 
-    assert!(app.mask_edit().is_some(), "entered masking");
-    assert_eq!(app.develop.working().masks.len(), 1, "one mask created");
-    assert!(
-        matches!(
-            app.develop.working_mut().masks[0].components[0].geometry,
-            MaskGeometry::Linear { .. }
-        ),
-        "it is a linear gradient"
-    );
-    assert_eq!(
-        app.mask_edit().unwrap().active,
-        Some(0),
-        "the new mask is selected, handles ready to drag"
-    );
+    assert!(app.develop.working().masks.is_empty());
+    assert!(matches!(
+        app.mask_edit()
+            .unwrap()
+            .placement
+            .as_ref()
+            .unwrap()
+            .geometry,
+        MaskGeometry::Linear { .. }
+    ));
 }
 
 #[test]
 fn one_click_starts_a_radial_mask_without_a_brush_detour() {
     let (mut app, _ids) = app_with_photos(1);
     app.start_geometry_mask(default_radial_geometry());
-    assert!(app.mask_edit().is_some());
-    assert_eq!(app.develop.working().masks.len(), 1);
+    assert!(app.develop.working().masks.is_empty());
     assert!(matches!(
-        app.develop.working_mut().masks[0].components[0].geometry,
+        app.mask_edit()
+            .unwrap()
+            .placement
+            .as_ref()
+            .unwrap()
+            .geometry,
         MaskGeometry::Radial { .. }
     ));
-    assert_eq!(app.mask_edit().unwrap().active, Some(0));
 }
 
 #[test]

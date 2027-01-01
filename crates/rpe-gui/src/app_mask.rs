@@ -29,14 +29,21 @@ impl RpeApp {
         self.push_mask(mask);
     }
 
-    /// One-click gradient entry: enter masking (if not cropping) and immediately
-    /// create a mask of `geometry`, so a Linear/Radial mask can be started from a
-    /// cold develop panel without first clicking Brush to open the tool. A no-op
-    /// while cropping (`enter_mask_mode` won't open, so no mask is created).
+    /// Arm a geometric mask for placement on the preview. Brush masks keep
+    /// their direct painting behavior.
     pub(crate) fn start_geometry_mask(&mut self, geometry: MaskGeometry) {
         self.enter_mask_mode();
-        if self.mask_edit().is_some() {
+        let Some(edit) = self.mask_edit_mut() else {
+            return;
+        };
+        if matches!(geometry, MaskGeometry::Brush { .. }) {
             self.add_geometry_mask(geometry);
+        } else {
+            edit.preview_before = false;
+            edit.placement = Some(MaskPlacement {
+                geometry,
+                start: None,
+            });
         }
     }
 
@@ -44,6 +51,7 @@ impl RpeApp {
         self.develop.working_mut().masks.push(mask);
         let idx = self.develop.working().masks.len() - 1;
         if let Some(edit) = self.mask_edit_mut() {
+            edit.placement = None;
             edit.active = Some(idx);
             edit.preview_before = false;
             edit.active_component = 0;

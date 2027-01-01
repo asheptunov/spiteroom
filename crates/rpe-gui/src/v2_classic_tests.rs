@@ -96,7 +96,7 @@ fn open(screen: &str, preview: bool) -> App {
         "crop" => press(&mut h, Key::R),
         "masks" => {
             app.enter_mask_mode();
-            app.start_geometry_mask(MaskGeometry::Linear {
+            app.add_geometry_mask(MaskGeometry::Linear {
                 start: [0.3, 0.3],
                 end: [0.6, 0.6],
             });

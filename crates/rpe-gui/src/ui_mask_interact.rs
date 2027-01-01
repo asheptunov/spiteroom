@@ -7,6 +7,17 @@
 use super::*;
 #[path = "ui_mask_gestures.rs"]
 mod gestures;
+#[path = "ui_mask_placement.rs"]
+mod placement;
+
+pub(crate) fn cancel_placement(app: &mut RpeApp, ctx: &egui::Context) -> bool {
+    ctx.input(|i| i.key_pressed(egui::Key::Escape))
+        && !egui::Popup::is_any_open(ctx)
+        && !ctx.any_popup_open()
+        && app
+            .mask_edit_mut()
+            .is_some_and(|edit| edit.placement.take().is_some())
+}
 
 impl RpeApp {
     /// Enter crop mode, seeding the editable rect from the active crop (or the
@@ -24,6 +35,9 @@ impl RpeApp {
         area: egui::Rect,
         native_mask: Option<crate::develop_preview::native::CoveragePatch>,
     ) {
+        if placement::interact(self, ui, img_rect, area) {
+            return;
+        }
         if !self
             .mask_edit()
             .is_some_and(MaskEdit::accepts_preview_input)
