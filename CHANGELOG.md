@@ -25,6 +25,7 @@ SemVer with `vX.Y.Z` Git tags.
 
 - Compatibility: Once you switch a photo to V2, earlier versions can’t open your catalog, but 0.6.1 can open the backup made just before.
 - Compatibility: Open Settings from the native macOS application menu or with Command-comma.
+- Compatibility: Import and Feedback show matching rounded drop outlines during compatible file drags.
 - Develop: On photos switched to V2 in this version, raising Vibrance gives deeper, richer blues and keeps more texture in bright fabric.
 - Develop: On photos switched to V2 in this version, Camera tone with an imported DCP profile gives slightly darker shadows and midtones, and less exaggerated midtone colors.
 - Develop: On photos switched to V2 in this version, negative Dehaze fades backgrounds without turning dark areas gray, and Dehaze in masks is stronger.
