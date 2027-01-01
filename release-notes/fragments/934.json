@@ -1,0 +1,9 @@
+{
+  "schema_version": 1,
+  "id": "934",
+  "section": "Changed",
+  "area": "Import",
+  "surface": "app",
+  "platforms": ["all"],
+  "summary": "Hover over a shoot timeline tick to see its capture time, and click to scroll to the nearest photo."
+}
