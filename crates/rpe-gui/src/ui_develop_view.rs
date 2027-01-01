@@ -361,10 +361,7 @@ impl RpeApp {
                 .anchor(egui::Align2::LEFT_TOP, egui::vec2(12.0, 12.0))
                 .show(ctx, |ui| {
                     egui::Frame::popup(ui.style()).show(ui, |ui| {
-                        ui.horizontal(|ui| {
-                            ui.spinner();
-                            ui.label("rendering…");
-                        });
+                        crate::tasks::pending(ui, "Rendering preview…");
                     });
                 });
         }

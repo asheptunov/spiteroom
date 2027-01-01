@@ -125,11 +125,19 @@ impl RpeApp {
                     if ui.button("Cancel").clicked() {
                         cancel = true;
                     }
-                    if busy {
-                        ui.spinner();
-                        ui.label("exporting…");
-                    }
                 });
+                if busy {
+                    if let Some((done, total)) = self
+                        .export_flow
+                        .exporter
+                        .progress()
+                        .filter(|&(_, total)| total > 0)
+                    {
+                        crate::denoise_preview::progress(ui, done as u64, total as u64, "%", 1.);
+                    } else {
+                        crate::tasks::pending(ui, "Exporting…");
+                    }
+                }
                 if renaming {
                     ui.label(rename_flow::BUSY);
                 }

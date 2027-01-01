@@ -101,8 +101,7 @@ impl Notice {
         ui.add_space(6.);
         ui.horizontal_wrapped(|ui| {
             if self.checker.is_busy() {
-                ui.spinner();
-                ui.label("Checking for updates…");
+                crate::tasks::pending(ui, "Checking for updates…");
             } else if ui.button("Check for updates").clicked() {
                 self.result = None;
                 self.error = None;

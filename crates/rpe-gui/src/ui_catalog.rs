@@ -270,7 +270,6 @@ pub(super) fn updates(ui: &mut egui::Ui, busy: bool, last: Option<&str>, current
     let age = last
         .and_then(|s| chrono::DateTime::parse_from_rfc3339(s).ok())
         .map(|d| chrono::Utc::now() - d.to_utc());
-    let gallery = v2::enabled(ui.ctx());
     ui.horizontal_wrapped(|ui| {
         ui.label(format!("Version {}", env!("CARGO_PKG_VERSION")));
         crate::v2::note(ui, crate::catalog_upgrade::build_label());
@@ -283,8 +282,7 @@ pub(super) fn updates(ui: &mut egui::Ui, busy: bool, last: Option<&str>, current
     }
     ui.horizontal(|ui| {
         if busy {
-            ui.add(egui::Spinner::new().size(if gallery { 16.0 } else { 14.0 }));
-            crate::v2::note(ui, "Checking for updates…");
+            crate::tasks::pending(ui, "Checking for updates…");
         } else {
             if current && age.is_some_and(|d| d.num_hours() < 24) {
                 ui.strong("Up to date");
