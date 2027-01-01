@@ -216,11 +216,11 @@ fn menu(app: &mut RpeApp, ui: &mut Ui, group: &Collection) -> bool {
     if let albums::Key::Album(id) = group.filter {
         super::shoots::card(app, ui, id);
     }
-    let open = ui.button("Open collection").clicked();
+    let open = crate::mouse_click::button(ui, "Open collection");
     if open {
         ui.close();
     }
-    if ui.button("Rename collection…").clicked() {
+    if crate::mouse_click::button(ui, "Rename collection…") {
         let name = group.name.clone();
         app.review.add = Some(albums::Dialog::Name(Some(group.filter), name, vec![]));
         ui.close();

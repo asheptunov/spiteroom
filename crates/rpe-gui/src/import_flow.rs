@@ -114,7 +114,7 @@ impl ImportOverlay {
         } else {
             self.scan_error().is_some()
                 && !self.rows.is_empty()
-                && ui.button("Use found photos").clicked()
+                && crate::mouse_click::button(ui, "Use found photos")
         }
     }
 

@@ -139,10 +139,10 @@ impl Reconnect {
                 );
                 ui.add_space(12.);
                 ui.horizontal_wrapped(|ui| {
-                    if ui.button("Choose folder…").clicked() {
+                    if crate::mouse_click::button(ui, "Choose folder…") {
                         folder = platform::pick_folder();
                     }
-                    retry = ui.button("Try again").clicked();
+                    retry = crate::mouse_click::button(ui, "Try again");
                     dismiss = ui.button("Skip").clicked();
                 });
             }

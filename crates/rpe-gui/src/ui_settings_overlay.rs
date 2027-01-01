@@ -232,9 +232,12 @@ impl RpeApp {
                     if ui_import_overlay::dialog::cancel(ui) {
                         cancel = true;
                     }
-                    if ui.button("Done").clicked() {
-                        done = true;
-                    }
+                    let done_button = ui.button("Done");
+                    done |= if overlay.is_dirty() {
+                        done_button.clicked()
+                    } else {
+                        crate::mouse_click::clicked(&done_button)
+                    };
                     if overlay.is_dirty() && ui.button("Apply").clicked() {
                         apply = true;
                     }
@@ -354,7 +357,7 @@ impl RpeApp {
                     ui.label(message);
                     ui.separator();
                     ui.horizontal(|ui| {
-                        if ui.button("Cancel").clicked() {
+                        if crate::mouse_click::button(ui, "Cancel") {
                             overlay.confirm = None;
                         }
                         if ui.button(v2::destructive(ui, action)).clicked() {

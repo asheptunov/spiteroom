@@ -60,7 +60,7 @@ impl Choice {
         if let Some(path) = &self.location.folder {
             ui.add(egui::Label::new(path.display().to_string()).wrap());
         }
-        let change = custom && ui.button("Change folder…").clicked();
+        let change = custom && crate::mouse_click::button(ui, "Change folder…");
         if let Some(folder) = (choose || change).then(platform::pick_folder).flatten() {
             self.location.folder = Some(folder);
             self.error = None;

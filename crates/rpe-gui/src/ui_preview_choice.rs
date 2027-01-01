@@ -44,16 +44,15 @@ pub(crate) fn controls(app: &mut RpeApp, ui: &mut Ui, clean: bool) -> bool {
     ui.horizontal_wrapped(|ui| {
         ui.label("Default on startup");
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            clicked = ui
-                .add_enabled(
-                    clean,
-                    egui::Button::new(if preview {
-                        "Switch to Classic UI"
-                    } else {
-                        "Try New UI"
-                    }),
-                )
-                .clicked();
+            let switch = ui.add_enabled(
+                clean,
+                egui::Button::new(if preview {
+                    "Switch to Classic UI"
+                } else {
+                    "Try New UI"
+                }),
+            );
+            clicked = crate::mouse_click::clicked(&switch);
 
             crate::v2::dropdown("startup interface")
                 .selected_text(if old { NEW } else { CLASSIC })
@@ -98,8 +97,8 @@ pub(crate) fn toast(app: &mut RpeApp, ctx: &Context) {
  ui.label("New UI will become the default in version 1.0. You can switch back in Settings > Interface.");
  ui.add_space(6.);
  ui.horizontal_wrapped(|ui|{
- if ui.button("Try it now").clicked(){switch(app,ctx);}
- if ui.button("Not now").clicked(){ctx.data_mut(|d|d.insert_temp(Id::new(DISMISS),true));}
+ if crate::mouse_click::button(ui, "Try it now"){switch(app,ctx);}
+ if crate::mouse_click::button(ui, "Not now"){ctx.data_mut(|d|d.insert_temp(Id::new(DISMISS),true));}
  if ui.button("Never show again").clicked(){save(app,DISMISS,true);}
  });
  });

@@ -171,21 +171,21 @@ pub(super) fn open(app: &mut RpeApp, g: &tiles::Collection) {
 }
 pub(super) fn background_menu(app: &mut RpeApp, ui: &mut Ui) {
     crate::v2::menu(ui);
-    if ui.button("Import photos…").clicked() {
+    if crate::mouse_click::button(ui, "Import photos…") {
         app.open_import_overlay();
         ui.close();
     }
-    if ui.button("New collection…").clicked() {
+    if crate::mouse_click::button(ui, "New collection…") {
         app.review.add = Some(Dialog::Name(None, String::new(), vec![]));
         ui.close();
     }
-    if ui.button("Select all").clicked() {
+    if crate::mouse_click::button(ui, "Select all") {
         app.session.select_all(&app.selection_order());
         ui.close();
     }
 }
 pub(crate) fn menu(app: &mut RpeApp, ui: &mut Ui, targets: &[AssetId]) {
-    if ui.button("Add to collection…").clicked() {
+    if crate::mouse_click::button(ui, "Add to collection…") {
         app.review.add = Some(Dialog::Choose(targets.to_vec()));
         ui.close();
     }
@@ -224,11 +224,11 @@ pub(crate) fn menu(app: &mut RpeApp, ui: &mut Ui, targets: &[AssetId]) {
     });
 }
 pub(super) fn add_panel(app: &mut RpeApp, ui: &mut Ui) {
-    if ui.button("Import photos…").clicked() {
+    if crate::mouse_click::button(ui, "Import photos…") {
         crate::v2_glass::dismiss(ui.ctx(), Side::Add);
         app.open_import_overlay();
     }
-    if ui.button("New collection…").clicked() {
+    if crate::mouse_click::button(ui, "New collection…") {
         app.review.add = Some(Dialog::Name(None, String::new(), Vec::new()));
     }
     if !app.session.selection().is_empty()
@@ -266,7 +266,7 @@ pub(crate) fn dialog(app: &mut RpeApp, ctx: &Context) {
         match &mut edit {
             Dialog::Choose(ids) => {
                 let albums = &app.catalog_flow.albums;
-                if ui.button("New collection…").clicked() {
+                if crate::mouse_click::button(ui, "New collection…") {
                     next = Some(Dialog::Name(None, String::new(), ids.clone()));
                 }
                 let mut changed = None;

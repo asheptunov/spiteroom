@@ -280,7 +280,7 @@ fn properties(app: &mut RpeApp, ui: &mut egui::Ui) {
             app.session.enter_module(Module::Develop);
             close(ui.ctx());
         }
-        if ui.button("Select all").clicked() {
+        if crate::mouse_click::button(ui, "Select all") {
             app.session.select_all(&app.selection_order());
         }
         if ui

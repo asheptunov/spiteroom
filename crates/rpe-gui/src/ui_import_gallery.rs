@@ -289,7 +289,7 @@ pub(super) fn show(app: &mut RpeApp, ctx: &Context) {
             }
             v2::toggle(ui, &mut skip, "Don’t ask again");
             ui.horizontal_wrapped(|ui| {
-                stay = ui.button("Stay in Import").clicked();
+                stay = crate::mouse_click::button(ui, "Stay in Import");
                 leave = ui.button(v2::destructive(ui, "Cancel import")).clicked();
             });
         });

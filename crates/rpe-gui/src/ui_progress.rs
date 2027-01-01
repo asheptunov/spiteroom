@@ -225,7 +225,7 @@ pub(crate) fn show(app: &mut RpeApp, ctx: &Context) {
                                 None,
                                 "",
                             );
-                            if !job.canceled() && ui.button("Cancel search").clicked() {
+                            if !job.canceled() && crate::mouse_click::button(ui, "Cancel search") {
                                 job.cancel();
                             }
                         });

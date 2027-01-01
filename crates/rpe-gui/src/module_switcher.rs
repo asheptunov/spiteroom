@@ -164,7 +164,7 @@ fn tab_ui(
         );
     }
 
-    (response.clicked() && !is_active).then_some(module)
+    (crate::mouse_click::clicked(&response) && !is_active).then_some(module)
 }
 
 /// Underline the active tab, so the selection survives themes and colour-vision
