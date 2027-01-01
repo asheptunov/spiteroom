@@ -125,7 +125,11 @@ fn clicks_and_drags_follow_the_same_rules() {
     let mut h = import(6, &[4]);
     let at: Vec<_> = (0..6)
         .map(|i| {
-            let name = format!("Highlight {i}.ARW");
+            let name = if i == 4 {
+                "4.ARW. Skipped because this exact path is already in the catalog.".into()
+            } else {
+                format!("Highlight {i}.ARW")
+            };
             h.get_by_label(&name).rect().center()
         })
         .collect();
