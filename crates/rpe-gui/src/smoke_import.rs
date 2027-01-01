@@ -611,7 +611,7 @@ fn native_settings_preserves_import_checks_in_both_interfaces() {
 
         let mut h = crate::a11y_harness::launch(app, gallery);
         let ctx = h.ctx.clone();
-        crate::native_settings::request_for_test();
+        let _request = crate::native_settings::request_for_test();
         crate::native_settings::service(h.state_mut(), &ctx);
         assert!(h.state().overlays.settings.is_some());
         h.key_press(egui::Key::Escape);

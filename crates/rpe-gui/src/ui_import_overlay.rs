@@ -21,6 +21,10 @@ mod selection;
 #[path = "ui_import_tiles.rs"]
 mod tiles;
 
+pub(crate) fn classic_window_id() -> egui::Id {
+    egui::Id::new("Import")
+}
+
 impl RpeApp {
     /// Draw the import dialog: a source row (picker + manual path), an options
     /// column (subfolders, roll handling, selection summary, Import/Cancel),
@@ -256,6 +260,7 @@ impl RpeApp {
         };
         {
             let window = egui::Window::new("Import")
+                .id(classic_window_id())
                 .collapsible(false)
                 .resizable(true)
                 .default_size(ctx.content_rect().size() * 0.85)
