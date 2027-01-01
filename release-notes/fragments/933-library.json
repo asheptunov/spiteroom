@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "id": "933-library",
+  "section": "Changed",
+  "area": "Library",
+  "surface": "app",
+  "platforms": [
+    "all"
+  ],
+  "summary": "See how many files have been processed during deletion and keep Filter reset buttons accessible at narrow widths."
+}

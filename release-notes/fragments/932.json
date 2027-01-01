@@ -1,0 +1,9 @@
+{
+  "schema_version": 1,
+  "id": "932",
+  "section": "Changed",
+  "area": "Export",
+  "surface": "app",
+  "platforms": ["all"],
+  "summary": "The Export dialog shows both destination options and marks which one is selected."
+}

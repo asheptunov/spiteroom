@@ -1,0 +1,15 @@
+{
+  "schema_version": 1,
+  "rubric_version": 1,
+  "subject": {
+    "kind": "fragment",
+    "id": "933-library",
+    "sha256": "e3c1ab0df025064f78671120db749fd90d09fd1959ed2af8ca16318955274238",
+    "context_sha256": "4388d93b39b50aa894b25e4b23a46664f55de63974f84208501bc07944846805"
+  },
+  "reviewed_entries": [
+    "933-library"
+  ],
+  "verdict": "pass",
+  "findings": []
+}

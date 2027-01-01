@@ -1,0 +1,15 @@
+{
+  "schema_version": 1,
+  "rubric_version": 1,
+  "subject": {
+    "kind": "fragment",
+    "id": "933-disclosure",
+    "sha256": "52b892acaa09bbfcd39b48b198f16be63662667c9a868faf67b0f4a7b673ad13",
+    "context_sha256": "269ab6ad0a11e667f31bfaf09c80db921e8a613b0c3b1c42ace47434e02362f8"
+  },
+  "reviewed_entries": [
+    "933-disclosure"
+  ],
+  "verdict": "pass",
+  "findings": []
+}
