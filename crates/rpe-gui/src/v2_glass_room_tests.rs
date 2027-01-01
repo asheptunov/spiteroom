@@ -405,3 +405,57 @@ fn info_lens_content_reaches_the_header_right_inset() {
         "panel {panel_right}, body {right}"
     );
 }
+
+#[test]
+fn info_scrollbar_hit_box_stays_outside_the_body_during_fade() {
+    use egui_kittest::{kittest::Queryable, Harness};
+
+    let mut state = Reveal::default();
+    let mut harness = Harness::builder()
+        .with_size(WINDOW)
+        .with_step_dt(0.01)
+        .build_ui_state(
+            |ui, (overflow, right): &mut (bool, f32)| {
+                let outer = ui.max_rect();
+                panel::show(
+                    ui.ctx(),
+                    panel::Surface {
+                        parent: None,
+                        widget: Side::Left.id(),
+                        outer,
+                        anchor: outer.center(),
+                        side: Side::Left,
+                        photo: true,
+                        label: "Info",
+                        t: 1.,
+                        open: true,
+                    },
+                    &mut state,
+                    &mut |_, ui| {
+                        *right = ui.max_rect().right();
+                        ui.add_space(if *overflow { 900. } else { 60. });
+                    },
+                );
+            },
+            (false, 0.),
+        );
+    harness.run_steps(5);
+    assert!(harness
+        .query_by_role(egui::accesskit::Role::ScrollBar)
+        .is_none());
+    harness.state_mut().0 = true;
+    let mut seen = 0;
+    for _ in 0..15 {
+        harness.step();
+        if let Some(bar) = harness.query_by_role(egui::accesskit::Role::ScrollBar) {
+            seen += 1;
+            let left = bar.rect().min.x / harness.ctx.pixels_per_point();
+            assert!(
+                left >= harness.state().1,
+                "scrollbar {left}, body {}",
+                harness.state().1
+            );
+        }
+    }
+    assert!(seen >= 5);
+}

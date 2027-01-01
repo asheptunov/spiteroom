@@ -160,24 +160,44 @@ pub(super) fn show(
             if compact || (side == Side::Masks && photo) {
                 contents(side, ui);
             } else {
-                if info {
-                    // Info shares one right edge for header and body. Its
-                    // floating scrollbar lives in the panel's outer padding.
-                    let scroll = &mut ui.spacing_mut().scroll;
+                let available = ui.available_rect_before_wrap();
+                let mut rail_area;
+                let scroll_ui = if info {
+                    // Give the floating scrollbar a real hit area in the
+                    // frame margin. An outer-margin offset would animate its
+                    // position without shrinking the interaction rectangle.
+                    let mut extended = available;
+                    extended.max.x += f32::from(margin) - 4.;
+                    rail_area = ui.new_child(egui::UiBuilder::new().max_rect(extended));
+                    let scroll = &mut rail_area.spacing_mut().scroll;
                     scroll.floating = true;
-                    scroll.bar_outer_margin = scroll.bar_width * 0.5 - f32::from(margin);
-                }
+                    scroll.bar_outer_margin = 0.;
+                    &mut rail_area
+                } else {
+                    &mut *ui
+                };
                 let scrolled = egui::ScrollArea::vertical()
                     .auto_shrink([false, previous.is_none()])
                     .id_salt(side)
-                    .max_height(ui.available_height())
-                    .show(ui, |ui| {
-                        if !info {
+                    .max_height(scroll_ui.available_height())
+                    .show(scroll_ui, |ui| {
+                        if info {
+                            ui.set_width(available.width());
+                        } else {
                             crate::v2::scroll_inset(ui);
                         }
                         contents(side, ui);
                         ui.add_space(5.);
                     });
+                if info {
+                    // The scrollbar fits in the pre-existing frame margin.
+                    // Reserve only the body width in the frame's layout.
+                    let rect = Rect::from_min_max(
+                        available.min,
+                        pos2(available.right(), scrolled.inner_rect.bottom()),
+                    );
+                    ui.advance_cursor_after_rect(rect);
+                }
                 crate::v2::settle_scroll(ctx, scrolled);
             }
         });
