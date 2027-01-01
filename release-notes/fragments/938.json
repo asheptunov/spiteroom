@@ -1,0 +1,9 @@
+{
+  "schema_version": 1,
+  "id": "938",
+  "section": "Fixed",
+  "area": "Library",
+  "surface": "app",
+  "platforms": ["all"],
+  "summary": "Search for missing originals while you keep working, with a Cancel search button in the New UI."
+}
