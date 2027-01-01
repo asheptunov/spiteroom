@@ -28,18 +28,56 @@ fn accent(ui: &Ui) -> Color32 {
         Color32::from_rgb(255, 203, 66)
     }
 }
-fn density(ui: &Ui, rect: Rect, s: &Section, hover: Option<usize>) {
+fn tick_bin(fraction: f32, bins: usize) -> usize {
+    (fraction * (bins - 1) as f32).round() as usize
+}
+
+fn nearest_tick(s: &Section, fraction: f32, bins: usize) -> Option<usize> {
+    let bin = tick_bin(fraction, bins);
+    s.ticks
+        .iter()
+        .enumerate()
+        .filter(|&(_, &tick)| tick_bin(tick, bins) == bin)
+        .min_by(|&(i, &a), &(j, &b)| {
+            (a - fraction)
+                .abs()
+                .total_cmp(&(b - fraction).abs())
+                .then_with(|| s.ids[i].cmp(&s.ids[j]))
+        })
+        .map(|(i, _)| i)
+}
+
+fn density(ui: &Ui, rect: Rect, s: &Section, view: &mut View) -> bool {
     let rect = rect.shrink2(vec2(9., 0.));
     let bins = (rect.width() / 5.).max(2.) as usize;
     let mut counts = vec![0usize; bins];
-    let mut active = None;
-    for (&idx, &fraction) in s.ids.iter().zip(&s.ticks) {
-        let bin = (fraction * (bins - 1) as f32).round() as usize;
-        counts[bin] += 1;
-        if hover == Some(idx) {
-            active = Some(bin);
-        }
+    let track = ui.interact(
+        rect.expand2(vec2(3., 0.)),
+        s.key.with("timeline"),
+        Sense::CLICK,
+    );
+    let target = track.hover_pos().and_then(|pos| {
+        let fraction = ((pos.x - rect.left()) / rect.width()).clamp(0., 1.);
+        nearest_tick(s, fraction, bins)
+    });
+    if let Some(member) = target.filter(|_| track.clicked()) {
+        view.closed.remove(&s.collapse_key);
+        view.jump = Some(s.ids[member]);
+        ui.ctx().request_repaint();
     }
+    let active = target.or_else(|| s.ids.iter().position(|&id| Some(id) == view.hovered));
+    for &fraction in &s.ticks {
+        counts[tick_bin(fraction, bins)] += 1;
+    }
+    let over = track.contains_pointer();
+    track.on_hover_text(if target.is_some() {
+        "Click to show this photo".into()
+    } else {
+        format!(
+            "{}\nTaller ticks show more photos. Long pauses are compressed.",
+            s.detail
+        )
+    });
     let ink = ui.visuals().strong_text_color();
     let painter = ui.painter_at(rect.expand(3.));
     let duration = if v2::motion(ui.ctx()) { 0.13 } else { 0. };
@@ -47,7 +85,8 @@ fn density(ui: &Ui, rect: Rect, s: &Section, hover: Option<usize>) {
         .ctx()
         .animate_bool_with_time(s.key.with("brush"), active.is_some(), duration);
     let id = s.key.with("tick");
-    if let Some(bin) = active {
+    if let Some(member) = active {
+        let bin = tick_bin(s.ticks[member], bins);
         ui.data_mut(|d| d.insert_temp(id, bin as f32 / (bins - 1) as f32));
     }
     let at = ui.data(|d| d.get_temp::<f32>(id)).map(|x| {
@@ -85,7 +124,7 @@ fn density(ui: &Ui, rect: Rect, s: &Section, hover: Option<usize>) {
             gold,
         );
         let label_id = s.key.with("clock");
-        if let Some(time) = s.hovered_time.as_deref().filter(|_| active.is_some()) {
+        if let Some(time) = active.and_then(|member| s.times.get(member)) {
             ui.data_mut(|d| d.insert_temp(label_id, super::dates::clock(time)));
         }
         if let Some(text) = ui.data(|d| d.get_temp::<String>(label_id)) {
@@ -97,6 +136,7 @@ fn density(ui: &Ui, rect: Rect, s: &Section, hover: Option<usize>) {
             }
         }
     }
+    over
 }
 
 struct Slots {
@@ -209,7 +249,7 @@ fn title(ui: &mut Ui, rect: Rect, view: &mut View, s: &Section) {
     }
 }
 
-pub(crate) fn header(ui: &mut Ui, rect: Rect, view: &mut View, s: &Section) {
+pub(crate) fn header(ui: &mut Ui, rect: Rect, view: &mut View, s: &Section) -> bool {
     let slots = slots(rect);
     title(ui, slots.left, view, s);
     let count = s.ids.len();
@@ -219,15 +259,8 @@ pub(crate) fn header(ui: &mut Ui, rect: Rect, view: &mut View, s: &Section) {
         label.push_str(" · ");
         label.push_str(&s.relative);
     }
-    if !s.ticks.is_empty() && slots.track.width() > 32. {
-        density(ui, slots.track, s, view.hovered);
-        ui.interact(slots.track, s.key.with("timeline"), Sense::hover())
-            .on_hover_text(format!(
-                "{}
-Taller ticks show more photos. Long pauses are compressed.",
-                s.detail
-            ));
-    }
+    let timeline =
+        !s.ticks.is_empty() && slots.track.width() > 32. && density(ui, slots.track, s, view);
     if slots.when.width() > 20. {
         let mut right = ui.new_child(
             UiBuilder::new()
@@ -264,6 +297,7 @@ Taller ticks show more photos. Long pauses are compressed.",
     } else {
         "Expand group"
     });
+    timeline
 }
 #[test]
 fn import_header_has_stable_inline_slots() {
@@ -282,4 +316,46 @@ fn shared_axis_separates_months_without_flattening_bursts() {
     assert!(x[2] > 0.01 && x[3] < x[4] && x[4] < x[5]);
     assert_eq!(x[5], 1.);
     assert_eq!(axis(&[0, 0]), vec![0.5, 0.5]);
+}
+
+#[test]
+fn occupied_ticks_choose_nearest_photo_and_only_click_requests_jump() {
+    let mut section = Section::plain("Morning".into(), vec![7, 2, 4]);
+    section.ticks = vec![0.2, 0.2, 0.9];
+    section.times = vec!["07:00:00".into(), "07:00:00".into(), "08:00:00".into()];
+    let rect = Rect::from_min_size(pos2(20., 20.), vec2(200., 40.));
+    let track = rect.shrink2(vec2(9., 0.));
+    let point = |fraction| pos2(egui::lerp(track.x_range(), fraction), track.center().y);
+    let occupied = point(0.2);
+    let mut view = View::default();
+    view.closed.insert(section.collapse_key);
+    let key = section.collapse_key;
+    let mut h = egui_kittest::Harness::new_ui_state(
+        move |ui, view| {
+            density(ui, rect, &section, view);
+        },
+        view,
+    );
+    let click = |h: &mut egui_kittest::Harness<'_, View>, pos| {
+        for pressed in [true, false] {
+            h.event(egui::Event::PointerButton {
+                pos,
+                pressed,
+                button: egui::PointerButton::Primary,
+                modifiers: egui::Modifiers::NONE,
+            });
+            h.step();
+        }
+    };
+    h.event(egui::Event::PointerMoved(point(0.5)));
+    h.step();
+    click(&mut h, point(0.5));
+    assert!(h.state().jump.is_none());
+    assert!(h.state().closed.contains(&key));
+    h.event(egui::Event::PointerMoved(occupied));
+    h.step();
+    assert!(h.state().jump.is_none());
+    click(&mut h, occupied);
+    assert_eq!(h.state().jump, Some(2));
+    assert!(!h.state().closed.contains(&key));
 }

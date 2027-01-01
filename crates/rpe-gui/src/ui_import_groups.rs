@@ -41,9 +41,9 @@ pub(crate) struct View {
     editing: Option<(egui::Id, String)>,
     focus: bool,
     pub(super) hovered: Option<usize>,
+    pub(super) jump: Option<usize>,
     pub notice: Option<String>,
 }
-
 impl View {
     pub fn reset_source(&mut self) {
         *self = Self {
@@ -169,7 +169,7 @@ pub(crate) struct Section {
     detail: String,
     relative: String,
     ticks: Vec<f32>,
-    hovered_time: Option<String>,
+    times: Vec<String>,
     editable: bool,
 }
 impl Section {
@@ -183,7 +183,7 @@ impl Section {
             existing: None,
             detail: String::new(),
             relative: String::new(),
-            hovered_time: None,
+            times: vec![],
             ticks: vec![],
             editable: false,
         }
@@ -214,7 +214,7 @@ impl Section {
             existing: s.existing,
             relative: dates::relative(&s.date, today),
             detail: format!("{prefix}{}  {}{end}", s.date, dates::clock(&s.start)),
-            hovered_time: s.hovered_time,
+            times: s.times,
             ticks: vec![],
             editable,
         }

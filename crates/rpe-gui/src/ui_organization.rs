@@ -197,7 +197,7 @@ pub(super) fn show(ui: &mut Ui, ov: &mut ImportOverlay, catalog: &Catalog) -> bo
         ui.label(format!("Suggested shoots ({})", summary.shoots.len()))
             .on_hover_text("Preview checked files. Import skips identical copies.");
         for super::gallery::plan::Shoot {
-            hovered_time: _,
+            times: _,
             members: _,
             date,
             existing,

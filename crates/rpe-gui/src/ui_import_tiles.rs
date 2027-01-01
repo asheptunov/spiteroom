@@ -156,6 +156,7 @@ pub(super) fn grid(
     if target.is_some() {
         h.focus.want = target;
     }
+    let jump = ov.gallery.jump.take().or(target);
     let mut hit = false;
 
     let mut scroll = egui::ScrollArea::vertical();
@@ -177,7 +178,7 @@ pub(super) fn grid(
             if let Some((id, y)) = layout.first_from(viewport.top() - pad) {
                 h.top = (cols, id, y - viewport.top());
             }
-            if let Some(row) = target.and_then(|id| layout.row_of(id)) {
+            if let Some(row) = jump.and_then(|id| layout.row_of(id)) {
                 ui.scroll_to_rect(
                     Rect::from_min_size(
                         origin + vec2(0., layout.offsets[row]),
@@ -300,7 +301,7 @@ pub(super) fn grid(
                     ui.painter()
                         .rect_filled(glass, 10., v2::glass_color(ui.ctx(), 229));
                 }
-                groups::header(ui, rect, &mut ov.gallery, &layout.sections[n]);
+                hit |= groups::header(ui, rect, &mut ov.gallery, &layout.sections[n]);
             }
             crate::v2_library::fade_edges(ui, bounds, pad, layout.height);
         });

@@ -20,7 +20,7 @@ pub(crate) fn clear(ctx: &egui::Context) {
 }
 pub(crate) struct Shoot {
     pub members: Vec<(usize, i64)>,
-    pub hovered_time: Option<String>,
+    pub times: Vec<String>,
     pub date: String,
     pub existing: Option<String>,
     pub start: String,
@@ -144,7 +144,7 @@ pub(in crate::ui_import_overlay) fn cluster(
     let mut last = None;
     let mut previous = None;
     for (t, ts, i) in times {
-        let hovered_time = (ov.gallery.hovered == Some(i)).then(|| ts[11..19].to_owned());
+        let time = ts[11..19].to_owned();
         let block = ov.gallery.edits.groups.get(&i);
         let existing = if block.is_none() {
             ov.shoots.at(t, ov.gap)
@@ -158,9 +158,7 @@ pub(in crate::ui_import_overlay) fn cluster(
             last.is_some_and(|a| !rpe_catalog::shoots::separated(a, t, ov.gap))
                 && (existing.is_none() || s.existing.is_none() || s.existing.as_deref() == existing)
         }) {
-            if hovered_time.is_some() {
-                prev.hovered_time = hovered_time;
-            }
+            prev.times.push(time);
             prev.members.push((i, t));
             prev.count += 1;
             if prev.existing.is_none() {
@@ -173,7 +171,7 @@ pub(in crate::ui_import_overlay) fn cluster(
             };
         } else {
             summary.shoots.push(Shoot {
-                hovered_time,
+                times: vec![time],
                 members: vec![(i, t)],
                 date: ts[..10].to_owned(),
                 existing: existing.map(str::to_owned),

@@ -27,7 +27,7 @@ fn proposal() -> plan::Summary {
             existing: None,
             start: "07:00".into(),
             end: "07:05".into(),
-            hovered_time: None,
+            times: vec![],
             members: vec![(1, 0), (0, 300)],
             count: 2,
         }],
