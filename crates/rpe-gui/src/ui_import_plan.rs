@@ -20,7 +20,7 @@ pub(crate) fn clear(ctx: &egui::Context) {
 }
 pub(crate) struct Shoot {
     pub members: Vec<(usize, i64)>,
-    pub times: Vec<String>,
+    pub times: Vec<Option<[u8; 8]>>,
     pub date: String,
     pub existing: Option<String>,
     pub start: String,
@@ -144,7 +144,9 @@ pub(in crate::ui_import_overlay) fn cluster(
     let mut last = None;
     let mut previous = None;
     for (t, ts, i) in times {
-        let time = ts[11..19].to_owned();
+        let time = ts
+            .get(11..19)
+            .and_then(|clock| clock.as_bytes().try_into().ok());
         let block = ov.gallery.edits.groups.get(&i);
         let existing = if block.is_none() {
             ov.shoots.at(t, ov.gap)

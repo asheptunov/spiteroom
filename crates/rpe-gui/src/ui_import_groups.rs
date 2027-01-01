@@ -169,7 +169,7 @@ pub(crate) struct Section {
     detail: String,
     relative: String,
     ticks: Vec<f32>,
-    times: Vec<String>,
+    times: Vec<Option<[u8; 8]>>,
     editable: bool,
 }
 impl Section {

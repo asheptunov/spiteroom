@@ -124,7 +124,11 @@ fn density(ui: &Ui, rect: Rect, s: &Section, view: &mut View) -> bool {
             gold,
         );
         let label_id = s.key.with("clock");
-        if let Some(time) = active.and_then(|member| s.times.get(member)) {
+        let time = active
+            .and_then(|member| s.times.get(member))
+            .and_then(Option::as_ref)
+            .and_then(|clock| std::str::from_utf8(clock).ok());
+        if let Some(time) = time {
             ui.data_mut(|d| d.insert_temp(label_id, super::dates::clock(time)));
         }
         if let Some(text) = ui.data(|d| d.get_temp::<String>(label_id)) {
@@ -322,7 +326,7 @@ fn shared_axis_separates_months_without_flattening_bursts() {
 fn occupied_ticks_choose_nearest_photo_and_only_click_requests_jump() {
     let mut section = Section::plain("Morning".into(), vec![7, 2, 4]);
     section.ticks = vec![0.2, 0.2, 0.9];
-    section.times = vec!["07:00:00".into(), "07:00:00".into(), "08:00:00".into()];
+    section.times = vec![Some(*b"07:00:00"), Some(*b"07:00:00"), Some(*b"08:00:00")];
     let rect = Rect::from_min_size(pos2(20., 20.), vec2(200., 40.));
     let track = rect.shrink2(vec2(9., 0.));
     let point = |fraction| pos2(egui::lerp(track.x_range(), fraction), track.center().y);
