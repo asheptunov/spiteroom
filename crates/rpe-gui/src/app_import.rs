@@ -79,15 +79,15 @@ impl RpeApp {
                 };
                 plan.set_shoot_gap(ov.gap);
                 ov.gallery.arrange(ov, &mut plan);
-                let import_id = self.session.catalog.begin_import(
-                    (!scanned_dir.as_os_str().is_empty()).then_some(scanned_dir.as_path()),
-                )?;
                 let writer = self
                     .session
                     .catalog
                     .path()
                     .map(rpe_catalog::management::connect)
                     .transpose()?;
+                let import_id = self.session.catalog.begin_import(
+                    (!scanned_dir.as_os_str().is_empty()).then_some(scanned_dir.as_path()),
+                )?;
                 Ok((to_probe, already_catalogued, plan, import_id, writer))
             },
         );

@@ -166,11 +166,11 @@ impl Harness {
             let catalog = &app.session.catalog;
             let (paths, known) = rpe_catalog::split_new_paths(catalog, paths)?;
             let plan = rpe_catalog::ProbePlan::add(rpe_catalog::RollPolicy::Unpack);
-            let import = catalog.begin_import(None)?;
             let writer = catalog
                 .path()
                 .map(rpe_catalog::management::connect)
                 .transpose()?;
+            let import = catalog.begin_import(None)?;
             Ok((paths, plan, known, import, writer))
         });
         match started {
