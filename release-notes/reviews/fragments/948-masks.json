@@ -1,0 +1,15 @@
+{
+  "schema_version": 1,
+  "rubric_version": 1,
+  "subject": {
+    "kind": "fragment",
+    "id": "948-masks",
+    "sha256": "41f5d11b17781dd66c2af21b3853c4f6d8b656a8b9815e99fed3693c8ba6723c",
+    "context_sha256": "912144b1d92ade4425b9507fd38e656bd7e0eeaac55c55ee1ba8e35794ea9859"
+  },
+  "reviewed_entries": [
+    "948-masks"
+  ],
+  "verdict": "pass",
+  "findings": []
+}
