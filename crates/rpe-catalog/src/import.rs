@@ -178,17 +178,17 @@ pub struct ScanCandidate {
 /// so this is fast enough to drive an import dialog over a big folder.
 /// Sorted by path for a stable display order.
 pub fn scan_dir(catalog: &Catalog, dir: &Path, recursive: bool) -> Result<Vec<ScanCandidate>> {
-    discover(dir, recursive)
+    let paths = discover(dir, recursive);
+    let states = catalog.path_states(&paths)?;
+    Ok(paths
         .into_iter()
-        .map(|path| {
-            let file_size = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
-            Ok(ScanCandidate {
-                already_imported: catalog.find_by_path(&path)?.is_some_and(|a| !a.hidden),
-                path,
-                file_size,
-            })
+        .zip(states)
+        .map(|(path, state)| ScanCandidate {
+            file_size: std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0),
+            already_imported: state == crate::PathState::Visible,
+            path,
         })
-        .collect()
+        .collect())
 }
 
 /// The supported files under `dir`, sorted by path. Camera folder names,

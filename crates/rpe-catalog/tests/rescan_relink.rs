@@ -445,3 +445,83 @@ fn single_photo_file_relink_rejects_wrong_file_by_hash() {
     assert_eq!(report.still_missing, vec![id]);
     assert!(cat.get(id).unwrap().unwrap().missing);
 }
+
+#[test]
+fn path_states_preserve_chunk_boundaries_and_lowest_frame_visibility() {
+    use rpe_catalog::PathState::{Absent, Hidden, Visible};
+
+    let dir = tempfile::tempdir().unwrap();
+    let catalog = Catalog::open_in_memory().unwrap();
+    let roll = dir.path().join("roll's original.arw");
+    let visible = dir.path().join("visible.nef");
+    let missing = dir.path().join("missing.dng");
+    let first = insert_frame_at(&catalog, &roll, "same-roll", 2);
+    insert_frame_at(&catalog, &roll, "same-roll", 3);
+    insert_at(&catalog, &visible, "other");
+    catalog.hide_assets(&[first]).unwrap();
+    assert_eq!(catalog.path_state(&roll).unwrap(), Hidden);
+
+    let input = [&missing, &roll, &visible, &roll];
+    let expected = [Absent, Hidden, Visible, Hidden];
+    for length in [0, 1, 499, 500, 501, 1_500] {
+        let paths: Vec<_> = input
+            .iter()
+            .cycle()
+            .take(length)
+            .map(|p| (*p).clone())
+            .collect();
+        let states: Vec<_> = expected.into_iter().cycle().take(length).collect();
+        assert_eq!(catalog.path_states(&paths).unwrap(), states);
+    }
+
+    std::fs::write(&roll, b"roll").unwrap();
+    std::fs::write(&visible, b"visible").unwrap();
+    let scan = rpe_catalog::scan_dir(&catalog, dir.path(), true).unwrap();
+    assert_eq!(scan.len(), 2);
+    assert_eq!(scan[0].path, roll);
+    assert!(!scan[0].already_imported);
+    assert!(scan[1].already_imported);
+}
+
+#[cfg(unix)]
+#[test]
+fn path_states_preserve_non_utf8_inputs_positionally() {
+    use rpe_catalog::PathState::{Absent, Visible};
+    use std::os::unix::ffi::OsStrExt;
+
+    let dir = tempfile::tempdir().unwrap();
+    let catalog = Catalog::open_in_memory().unwrap();
+    let first = dir
+        .path()
+        .join(std::ffi::OsStr::from_bytes(b"photo-\xff.arw"));
+    let second = dir
+        .path()
+        .join(std::ffi::OsStr::from_bytes(b"photo-\xfe.arw"));
+    let missing = dir.path().join("missing.arw");
+    insert_at(&catalog, &first, "first");
+    assert_eq!(
+        catalog.path_states(&[second, missing, first]).unwrap(),
+        [Visible, Absent, Visible]
+    );
+}
+
+#[test]
+fn path_state_reports_an_existing_row_without_an_active_version() {
+    use rpe_catalog::PathState::Visible;
+
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("test.rpedb");
+    let photo = dir.path().join("photo.arw");
+    let catalog = Catalog::open(&db).unwrap();
+    let id = insert_at(&catalog, &photo, "photo");
+    rusqlite::Connection::open(&db)
+        .unwrap()
+        .execute(
+            "DELETE FROM asset_active_versions WHERE asset_id = ?1",
+            [id],
+        )
+        .unwrap();
+    assert!(catalog.find_by_path(&photo).unwrap().is_none());
+    assert_eq!(catalog.path_state(&photo).unwrap(), Visible);
+    assert_eq!(catalog.path_states(&[photo]).unwrap(), [Visible]);
+}
