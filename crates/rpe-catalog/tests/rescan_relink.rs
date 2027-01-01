@@ -525,3 +525,257 @@ fn path_state_reports_an_existing_row_without_an_active_version() {
     assert_eq!(catalog.path_state(&photo).unwrap(), Visible);
     assert_eq!(catalog.path_states(&[photo]).unwrap(), [Visible]);
 }
+
+#[test]
+fn relink_preview_discards_replaced_candidate_without_changing_catalog() {
+    use rpe_catalog::relink::RelinkPreview;
+    use std::sync::atomic::AtomicBool;
+
+    let dir = tempfile::tempdir().unwrap();
+    let catalog = Catalog::open_in_memory().unwrap();
+    let old = dir.path().join("missing/photo.arw");
+    let new = dir.path().join("photo.arw");
+    let hash = write_raw(&new, b"original");
+    let id = insert_at(&catalog, &old, &hash);
+    let options = RelinkOptions {
+        target: RelinkTarget::Asset(id),
+        search: RelinkSearch::File(new.clone()),
+        fan_out: false,
+    };
+    assert!(RelinkPreview::discover(options.clone(), &AtomicBool::new(true)).is_none());
+    let preview = RelinkPreview::discover(options, &AtomicBool::new(false)).unwrap();
+    assert_eq!(catalog.get(id).unwrap().unwrap().path, old);
+
+    let modified = std::fs::metadata(&new).unwrap().modified().unwrap();
+    std::fs::write(&new, b"impostor").unwrap();
+    // Preserve the original path, size, file id, and timestamp. Quick identity
+    // checks can accept this in-place edit; apply must verify the bytes again.
+    std::fs::File::options()
+        .write(true)
+        .open(&new)
+        .unwrap()
+        .set_times(std::fs::FileTimes::new().set_modified(modified))
+        .unwrap();
+    let report = preview.apply(&catalog).unwrap();
+    assert!(report.relinked.is_empty());
+    assert_eq!(report.still_missing, [id]);
+    assert_eq!(catalog.get(id).unwrap().unwrap().path, old);
+}
+
+#[test]
+fn relink_worker_rehashes_candidate_changed_after_discovery() {
+    use rpe_catalog::relink::RelinkPreview;
+    use std::sync::atomic::AtomicBool;
+
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("catalog.rpedb");
+    let catalog = Catalog::open(&db).unwrap();
+    let old = dir.path().join("missing/photo.arw");
+    let new = dir.path().join("photo.arw");
+    let hash = write_raw(&new, b"original");
+    let id = insert_at(&catalog, &old, &hash);
+    let options = RelinkOptions {
+        target: RelinkTarget::Asset(id),
+        search: RelinkSearch::File(new.clone()),
+        fan_out: false,
+    };
+    let preview = RelinkPreview::discover(options, &AtomicBool::new(false)).unwrap();
+    let expected =
+        rpe_catalog::relink::RelinkExpectedTarget::capture(&catalog.get(id).unwrap().unwrap());
+    let writer = Catalog::open(&db).unwrap();
+
+    // The candidate changes after background discovery. The writer worker
+    // must hash its current bytes before applying the path update.
+    std::fs::write(&new, b"impostor").unwrap();
+    let report = preview
+        .apply_checked(&writer, &db, Some(&expected), &AtomicBool::new(false))
+        .unwrap();
+
+    assert!(report.relinked.is_empty());
+    assert_eq!(report.still_missing, [id]);
+    assert_eq!(catalog.get(id).unwrap().unwrap().path, old);
+}
+
+#[test]
+fn relink_worker_ignores_candidate_disconnected_after_discovery() {
+    use rpe_catalog::relink::RelinkPreview;
+    use std::sync::atomic::AtomicBool;
+
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("catalog.rpedb");
+    let catalog = Catalog::open(&db).unwrap();
+    let old = dir.path().join("missing/photo.arw");
+    let candidate = dir.path().join("photo.arw");
+    let hash = write_raw(&candidate, b"original");
+    let id = insert_at(&catalog, &old, &hash);
+    let options = RelinkOptions {
+        target: RelinkTarget::Asset(id),
+        search: RelinkSearch::File(candidate.clone()),
+        fan_out: false,
+    };
+    let preview = RelinkPreview::discover(options, &AtomicBool::new(false)).unwrap();
+    let expected =
+        rpe_catalog::relink::RelinkExpectedTarget::capture(&catalog.get(id).unwrap().unwrap());
+    let writer = rpe_catalog::management::connect(&db).unwrap();
+
+    // Simulate a removable volume disappearing after candidate discovery.
+    std::fs::remove_file(&candidate).unwrap();
+    let report = preview
+        .apply_checked(&writer, &db, Some(&expected), &AtomicBool::new(false))
+        .unwrap();
+
+    assert!(report.relinked.is_empty());
+    assert_eq!(report.still_missing, [id]);
+    assert_eq!(catalog.get(id).unwrap().unwrap().path, old);
+}
+
+#[test]
+fn relink_preview_uses_current_row_eligibility_after_discovery() {
+    use rpe_catalog::relink::RelinkPreview;
+    use std::sync::atomic::AtomicBool;
+
+    let dir = tempfile::tempdir().unwrap();
+    let catalog = Catalog::open_in_memory().unwrap();
+    let old = dir.path().join("missing/photo.arw");
+    let new = dir.path().join("photo.arw");
+    let hash = write_raw(&new, b"original");
+    let id = insert_at(&catalog, &old, &hash);
+    let options = RelinkOptions {
+        target: RelinkTarget::Asset(id),
+        search: RelinkSearch::File(new.clone()),
+        fan_out: false,
+    };
+    let preview = RelinkPreview::discover(options, &AtomicBool::new(false)).unwrap();
+
+    // The original returns at its catalogued path after discovery. The apply
+    // step must re-read eligibility instead of using a stale row snapshot.
+    std::fs::create_dir_all(old.parent().unwrap()).unwrap();
+    write_raw(&old, b"original");
+    catalog.set_missing(id, false).unwrap();
+    let report = preview.apply(&catalog).unwrap();
+
+    assert!(report.relinked.is_empty());
+    assert!(report.still_missing.is_empty());
+    assert_eq!(catalog.get(id).unwrap().unwrap().path, old);
+}
+
+#[test]
+fn relink_worker_rejects_a_target_row_changed_after_discovery() {
+    use rpe_catalog::relink::RelinkPreview;
+    use std::sync::atomic::AtomicBool;
+
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("catalog.rpedb");
+    let catalog = Catalog::open(&db).unwrap();
+    let old = dir.path().join("missing/photo.arw");
+    let new = dir.path().join("photo.arw");
+    let hash = write_raw(&new, b"original");
+    let id = insert_at(&catalog, &old, &hash);
+    let expected =
+        rpe_catalog::relink::RelinkExpectedTarget::capture(&catalog.get(id).unwrap().unwrap());
+    let preview = RelinkPreview::discover(
+        RelinkOptions {
+            target: RelinkTarget::Asset(id),
+            search: RelinkSearch::File(new.clone()),
+            fan_out: false,
+        },
+        &AtomicBool::new(false),
+    )
+    .unwrap();
+
+    let changed = dir.path().join("updated/photo.arw");
+    catalog.relink_path(id, &changed).unwrap();
+    let writer = Catalog::open(&db).unwrap();
+    let result = preview.apply_checked(&writer, &db, Some(&expected), &AtomicBool::new(false));
+
+    assert!(result.is_err());
+    assert_eq!(catalog.get(id).unwrap().unwrap().path, changed);
+    assert_ne!(catalog.get(id).unwrap().unwrap().path, new);
+}
+
+#[test]
+fn relink_preview_uses_current_path_owners_after_discovery() {
+    use rpe_catalog::relink::RelinkPreview;
+    use std::sync::atomic::AtomicBool;
+
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("catalog.rpedb");
+    let catalog = Catalog::open(&db).unwrap();
+    let old = dir.path().join("missing/photo.arw");
+    let new = dir.path().join("photo.arw");
+    let hash = write_raw(&new, b"original");
+    let target = insert_at(&catalog, &old, &hash);
+    let owner_old = dir.path().join("owner/other.arw");
+    let owner = insert_at(&catalog, &owner_old, "different-content");
+    let options = RelinkOptions {
+        target: RelinkTarget::Asset(target),
+        search: RelinkSearch::File(new.clone()),
+        fan_out: false,
+    };
+    let preview = RelinkPreview::discover(options, &AtomicBool::new(false)).unwrap();
+    let expected =
+        rpe_catalog::relink::RelinkExpectedTarget::capture(&catalog.get(target).unwrap().unwrap());
+
+    // Another catalog operation claims the candidate after discovery. Its
+    // path ownership must be observed before relink writes.
+    catalog.relink_path(owner, &new).unwrap();
+    let writer = Catalog::open(&db).unwrap();
+    let report = preview
+        .apply_checked(&writer, &db, Some(&expected), &AtomicBool::new(false))
+        .unwrap();
+
+    assert!(report.relinked.is_empty());
+    assert_eq!(report.already_used, [(target, new.clone())]);
+    assert_eq!(catalog.get(target).unwrap().unwrap().path, old);
+    assert_eq!(catalog.get(owner).unwrap().unwrap().path, new);
+}
+
+#[test]
+fn relink_preview_second_pass_does_not_use_a_stale_discovery_match() {
+    use rpe_catalog::relink::RelinkPreview;
+    use std::sync::atomic::AtomicBool;
+
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("catalog.rpedb");
+    let catalog = Catalog::open(&db).unwrap();
+    let old = dir.path().join("missing/photo.arw");
+    let found = dir.path().join("found");
+    std::fs::create_dir_all(&found).unwrap();
+    let stale = found.join("photo.arw");
+    let owned = found.join("alternate.arw");
+    let hash = write_raw(&stale, b"original");
+    write_raw(&owned, b"original");
+    let target = insert_at(&catalog, &old, &hash);
+    let owner_old = dir.path().join("owner/other.arw");
+    let owner = insert_at(&catalog, &owner_old, "different-content");
+    let options = RelinkOptions {
+        target: RelinkTarget::Asset(target),
+        search: RelinkSearch::Directory(found),
+        fan_out: false,
+    };
+    let preview = RelinkPreview::discover(options, &AtomicBool::new(false)).unwrap();
+    let expected =
+        rpe_catalog::relink::RelinkExpectedTarget::capture(&catalog.get(target).unwrap().unwrap());
+
+    // One initial match goes stale while the other becomes owned. The second
+    // pass must only consider the revalidated match set, never the old stale
+    // discovery paths.
+    catalog.relink_path(owner, &owned).unwrap();
+    let modified = std::fs::metadata(&stale).unwrap().modified().unwrap();
+    std::fs::write(&stale, b"impostor").unwrap();
+    std::fs::File::options()
+        .write(true)
+        .open(&stale)
+        .unwrap()
+        .set_times(std::fs::FileTimes::new().set_modified(modified))
+        .unwrap();
+    let writer = Catalog::open(&db).unwrap();
+    let report = preview
+        .apply_checked(&writer, &db, Some(&expected), &AtomicBool::new(false))
+        .unwrap();
+
+    assert!(report.relinked.is_empty());
+    assert_eq!(report.already_used, [(target, owned.clone())]);
+    assert_eq!(catalog.get(target).unwrap().unwrap().path, old);
+    assert_eq!(catalog.get(owner).unwrap().unwrap().path, owned);
+}

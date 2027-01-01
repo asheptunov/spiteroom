@@ -130,10 +130,15 @@ fn open(screen: &str, preview: bool) -> App {
                 ids: vec![id],
             })
         }
-        "choose the original" => app
-            .overlays
-            .relink_choices
-            .push((id, vec!["one/a.arw".into(), "two/a.arw".into()])),
+        "choose the original" => {
+            let target = rpe_catalog::relink::RelinkExpectedTarget::capture(
+                &app.session.catalog.get(id).unwrap().unwrap(),
+            );
+            app.overlays.relink_choices.push(overlays::RelinkChoice {
+                target,
+                paths: vec!["one/a.arw".into(), "two/a.arw".into()],
+            });
+        }
         "rename" => app.overlays.rename.dialog = Some(ui_rename::Dialog::new(Path::new("a.arw"))),
         "copy edits" => {
             app.develop.working_mut().exposure = 1.;
