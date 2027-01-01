@@ -236,8 +236,17 @@ fn ambiguous(dir: &Path) -> (RpeApp, Vec<AssetId>, Vec<PathBuf>) {
         copy
     });
     let mut app = RpeApp::new(catalog);
+    let ambiguous_targets = ids
+        .iter()
+        .map(|&id| {
+            rpe_catalog::relink::RelinkExpectedTarget::capture(
+                &app.session.catalog.get(id).unwrap().unwrap(),
+            )
+        })
+        .collect();
     app.apply_relink_report(RelinkReport {
         ambiguous: ids.iter().map(|&id| (id, copies.to_vec())).collect(),
+        ambiguous_targets,
         ..Default::default()
     });
     (app, ids, copies.to_vec())
@@ -250,9 +259,19 @@ fn choosing_a_copy_reconnects_every_frame_of_the_file() {
     assert!(app.status.contains("2 found in more than one place"));
     let mut h = harness(app);
     h.get_by_label(&copies[1].display().to_string()).click();
-    h.run_steps(5);
+    h.run_steps(40);
+    assert!(
+        h.state().catalog_flow.relink.is_none(),
+        "{}",
+        h.state().status
+    );
     for id in ids {
-        assert_eq!(h.state().asset(id).unwrap().path, copies[1]);
+        assert_eq!(
+            h.state().asset(id).unwrap().path,
+            copies[1],
+            "{}",
+            h.state().status
+        );
     }
     assert!(!h.state().overlays.asking_about_originals());
 }

@@ -4,6 +4,9 @@
 //! privacy, split out only to keep any one file and `impl` block under the
 //! architecture budgets.
 
+#[path = "relink_job.rs"]
+pub(crate) mod relink_job;
+
 use super::*;
 
 impl RpeApp {
@@ -127,38 +130,40 @@ impl RpeApp {
 
     pub(crate) fn relink_missing_folder(&mut self, old_folder: PathBuf) {
         if let Some(new_folder) = platform::pick_folder() {
-            self.run_relink(RelinkOptions {
-                target: RelinkTarget::Folder(old_folder),
-                search: RelinkSearch::Directory(new_folder),
-                fan_out: true,
-            });
+            relink_job::start(
+                self,
+                RelinkOptions {
+                    target: RelinkTarget::Folder(old_folder),
+                    search: RelinkSearch::Directory(new_folder),
+                    fan_out: true,
+                },
+            );
         }
     }
 
     pub(crate) fn relink_missing_asset_from_file(&mut self, id: AssetId) {
         if let Some(file) = platform::pick_file() {
-            self.run_relink(RelinkOptions {
-                target: RelinkTarget::Asset(id),
-                search: RelinkSearch::File(file),
-                fan_out: true,
-            });
+            relink_job::start(
+                self,
+                RelinkOptions {
+                    target: RelinkTarget::Asset(id),
+                    search: RelinkSearch::File(file),
+                    fan_out: true,
+                },
+            );
         }
     }
 
     pub(crate) fn relink_missing_asset_from_folder(&mut self, id: AssetId) {
         if let Some(folder) = platform::pick_folder() {
-            self.run_relink(RelinkOptions {
-                target: RelinkTarget::Asset(id),
-                search: RelinkSearch::Directory(folder),
-                fan_out: true,
-            });
-        }
-    }
-
-    fn run_relink(&mut self, options: RelinkOptions) {
-        match rpe_catalog::relink_with(&self.session.catalog, &options) {
-            Ok(report) => self.apply_relink_report(report),
-            Err(e) => self.status = format!("relink failed: {e}"),
+            relink_job::start(
+                self,
+                RelinkOptions {
+                    target: RelinkTarget::Asset(id),
+                    search: RelinkSearch::Directory(folder),
+                    fan_out: true,
+                },
+            );
         }
     }
 
@@ -168,7 +173,21 @@ impl RpeApp {
         let candidates = report.candidates_hashed;
         let in_use = report.already_used.len();
         let ambiguous = report.ambiguous.len();
-        self.overlays.relink_choices = report.ambiguous;
+        let targets: std::collections::HashMap<_, _> = report
+            .ambiguous_targets
+            .into_iter()
+            .map(|target| (target.id, target))
+            .collect();
+        self.overlays.relink_choices = report
+            .ambiguous
+            .into_iter()
+            .filter_map(|(id, paths)| {
+                targets
+                    .get(&id)
+                    .cloned()
+                    .map(|target| crate::overlays::RelinkChoice { target, paths })
+            })
+            .collect();
         self.reload_assets();
         let filter = self.browse.library_filter().cloned();
         self.set_library_filter(filter);
@@ -185,18 +204,49 @@ impl RpeApp {
 
     /// Use `file` for every waiting photo that was at `old`: the frames of a
     /// burst share one file, so they move together.
-    pub(crate) fn resolve_relink(&mut self, old: &Path, file: &Path) {
-        let waiting = std::mem::take(&mut self.overlays.relink_choices);
-        let (matching, rest): (Vec<_>, Vec<_>) = waiting
-            .into_iter()
-            .partition(|(id, _)| self.asset(*id).is_some_and(|a| a.path == old));
-        for (id, _) in matching {
-            self.run_relink(RelinkOptions {
-                target: RelinkTarget::Asset(id),
-                search: RelinkSearch::File(file.to_path_buf()),
-                fan_out: false,
-            });
+    pub(crate) fn resolve_relink(
+        &mut self,
+        displayed: &rpe_catalog::relink::RelinkExpectedTarget,
+        file: &Path,
+    ) {
+        if self.catalog_flow.relink.is_some() {
+            self.status = "Finish or cancel the current search first.".into();
+            return;
         }
-        self.overlays.relink_choices = rest;
+        let current = self.session.catalog.get(displayed.id).ok().flatten();
+        if !current
+            .as_ref()
+            .is_some_and(|asset| displayed.matches(asset))
+        {
+            self.status = "The photo changed while this choice was open. Search again.".into();
+            return;
+        }
+        let waiting = std::mem::take(&mut self.overlays.relink_choices);
+        let (matching, rest): (Vec<_>, Vec<_>) = waiting.into_iter().partition(|choice| {
+            choice.target.path == displayed.path && choice.paths.contains(&file.to_path_buf())
+        });
+        self.overlays.relink_choices = rest.clone();
+        if matching.is_empty() {
+            return;
+        }
+        let ids = matching.iter().map(|choice| choice.target.id).collect();
+        let expected = matching.into_iter().map(|choice| choice.target).collect();
+        let options = RelinkOptions {
+            target: RelinkTarget::Assets(ids),
+            search: RelinkSearch::File(file.to_path_buf()),
+            fan_out: false,
+        };
+        if self.session.catalog.path().is_some() {
+            relink_job::start_expected(self, options, expected, rest);
+        } else {
+            match rpe_catalog::relink::relink_with_expected(
+                &self.session.catalog,
+                &options,
+                &expected,
+            ) {
+                Ok(report) => self.apply_relink_report(report),
+                Err(e) => self.status = format!("relink failed: {e}"),
+            }
+        }
     }
 }

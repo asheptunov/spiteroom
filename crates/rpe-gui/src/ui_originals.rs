@@ -87,17 +87,23 @@ pub(crate) fn destructive(ui: &mut egui::Ui, label: &str) -> bool {
 
 /// Ask which of several identical files a missing photo should use.
 pub(crate) fn relink_choice(app: &mut RpeApp, ctx: &egui::Context) {
-    if app.overlays.bursts.is_open() {
+    if app.overlays.bursts.is_open() || app.catalog_flow.relink.is_some() {
         return;
     }
-    let Some((id, paths)) = app.overlays.relink_choices.first().cloned() else {
+    let Some(pending) = app.overlays.relink_choices.first().cloned() else {
         return;
     };
-    let Some(asset) = app.asset(id) else {
+    let asset = app.session.catalog.get(pending.target.id).ok().flatten();
+    let Some(asset) = asset else {
         app.overlays.relink_choices.remove(0);
         return;
     };
-    let old = asset.path.clone();
+    if !pending.target.matches(&asset) {
+        app.overlays.relink_choices.remove(0);
+        app.status = "The photo changed while this choice was open. Search again.".into();
+        return;
+    }
+    let old = pending.target.path.clone();
     let mut chosen = None;
     let mut skip = false;
     let closed = choice(ctx, "Choose the original", |ui| {
@@ -108,7 +114,7 @@ pub(crate) fn relink_choice(app: &mut RpeApp, ctx: &egui::Context) {
         crate::v2::note(ui, format!("Last location: {}", old.display()));
         ui.add_space(5.);
         scroll(ctx, ui, |ui| {
-            for path in &paths {
+            for path in &pending.paths {
                 if ui.button(path.display().to_string()).clicked() {
                     chosen = Some(path.clone());
                 }
@@ -118,7 +124,7 @@ pub(crate) fn relink_choice(app: &mut RpeApp, ctx: &egui::Context) {
         skip = ui.button("Skip this photo").clicked();
     });
     if let Some(path) = chosen {
-        app.resolve_relink(&old, &path);
+        app.resolve_relink(&pending.target, &path);
     } else if closed {
         app.overlays.relink_choices.clear();
     } else if skip {

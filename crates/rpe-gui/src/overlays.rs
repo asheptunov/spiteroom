@@ -85,7 +85,7 @@ pub struct Overlays {
     /// A running Copy to folder.
     pub copy: crate::copy_flow::FolderCopy,
     /// Missing photos found in several places, each awaiting a choice.
-    pub relink_choices: Vec<(AssetId, Vec<std::path::PathBuf>)>,
+    pub relink_choices: Vec<RelinkChoice>,
     /// Where Delete from Disk and burst cleanup send files.
     pub trash: crate::originals_flow::TrashSink,
     /// Whether the About window is open. Carries no state of its own -- it
@@ -95,6 +95,12 @@ pub struct Overlays {
     pub rename: crate::rename_flow::RenameFlow,
     /// The message card.
     pub notices: notices::Notices,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct RelinkChoice {
+    pub target: rpe_catalog::relink::RelinkExpectedTarget,
+    pub paths: Vec<std::path::PathBuf>,
 }
 
 impl Overlays {
