@@ -1,0 +1,9 @@
+{
+  "schema_version": 1,
+  "id": "937",
+  "section": "Fixed",
+  "area": "Import",
+  "surface": "app",
+  "platforms": ["all"],
+  "summary": "Cancel scan still responds when the pointer moves slightly inside the button."
+}

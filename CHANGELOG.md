@@ -67,6 +67,7 @@ SemVer with `vX.Y.Z` Git tags.
 - Export: Keep the full Export dialog visible when the app window is resized.
 - Import: Successful import notifications now disappear on their own, while import errors stay visible until dismissed.
 - Import: Keep shoot groups collapsed as photos arrive, accept small pointer movements on checkboxes, and update gallery order faster when importing older photos.
+- Import: Cancel scan still responds when the pointer moves slightly inside the button.
 - Installation: Installed apps now show Spiteroom in the macOS application menu and in Windows Task Manager and file properties instead of an internal program name.
 - Library: In the New UI, Catalog settings start with General instead of the catalog name, and long Settings sidebar labels shorten to fit narrow windows.
 - Library: See photo counts for the current collection, highlight shared-cover cards separately on hover, and follow moves to the Trash or Recycle Bin without misleading missing-file badges.
