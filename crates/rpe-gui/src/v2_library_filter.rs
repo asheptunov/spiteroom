@@ -265,6 +265,8 @@ fn slight_mouse_motion_clears_gallery_filters_in_both_interfaces() {
             },
             app,
         );
+        h.set_size(egui::vec2(1800., 600.));
+        h.run_steps(4);
         let reset = h.get_all_by_label(label).next().unwrap().rect();
         let start = reset.center();
         let end = start + egui::vec2(8., 0.);
