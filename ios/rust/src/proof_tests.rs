@@ -242,3 +242,22 @@ fn stale_proof_frames_do_not_replace_current_display_or_edit_history() {
     assert_eq!(app.shown.unwrap().id, 4);
     assert!(app.edits.undo());
 }
+
+#[test]
+fn pending_profile_preparation_follows_the_session_between_photos() {
+    let ctx = egui::Context::default();
+    let mut proof = Proof::default();
+    proof.min_id = 12;
+    proof.prepare(&ctx, || {
+        prepare_profile("Output.icc".into(), &srgb(), Intent::RelativeColorimetric)
+    });
+    let mut next = proof.take_session();
+    assert!(proof.pending.is_none());
+    assert_eq!(next.min_id, 0);
+    let started = std::time::Instant::now();
+    while !next.poll(&ctx) {
+        assert!(started.elapsed() < std::time::Duration::from_secs(2));
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    assert_eq!(next.choice.selected.as_ref().unwrap().name, "Output.icc");
+}

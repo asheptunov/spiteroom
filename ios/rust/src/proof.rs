@@ -17,7 +17,7 @@ struct Selected {
     intent: Intent,
 }
 
-#[derive(Clone, Default)]
+#[derive(Default)]
 pub(super) struct Choice {
     selected: Option<Selected>,
     enabled: bool,
@@ -72,6 +72,14 @@ pub(super) struct Proof {
 }
 
 impl Proof {
+    /// Carry one preparation and the current choice across photo navigation.
+    /// The render generation is local to the departing photo.
+    pub fn take_session(&mut self) -> Self {
+        let mut session = std::mem::take(self);
+        session.min_id = 0;
+        session
+    }
+
     fn prepare(
         &mut self,
         ctx: &egui::Context,

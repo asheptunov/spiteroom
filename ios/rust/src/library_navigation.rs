@@ -62,7 +62,7 @@ impl EmptyApp {
             pair.select(id);
         }
         next.scopes.restore_options(self.scope_options);
-        next.proof.choice = std::mem::take(&mut self.proof_choice);
+        next.proof = std::mem::take(&mut self.proof_session);
         self.preview = Some(next);
         crate::files::set_drop_enabled(false);
     }
@@ -94,7 +94,7 @@ impl EmptyApp {
             return;
         };
         self.scope_options = preview.scopes.options();
-        self.proof_choice = preview.proof.choice.clone();
+        self.proof_session = preview.proof.take_session();
         if let Some(source) = &preview.source {
             self.thumbs.invalidate(source.asset.id);
             self.inspection_thumbs.invalidate(source.asset.id);
