@@ -1,5 +1,8 @@
 # iOS engine port
 
+Track application capabilities and their evidence in the [iPad feature parity
+inventory](parity.md).
+
 ## Cross-check from a Mac
 
 Use full Xcode with the iOS device and simulator SDKs and the Xcode command-line

@@ -1,0 +1,14 @@
+Decision,Status,Affected capability,Current direction or proposal,Basis,Acceptance or outstanding question
+D-01,Recorded,Classic interface and style switching,The iPad uses the new UI only.,#357;docs/ios/frontend-decision.md,Keep Classic and the style selector outside the iPad app.
+D-02,Recorded,Graphics backend,Use egui over wgpu/Metal with UIKit platform services.,#357;docs/ios/frontend-decision.md,Verify on supported simulator and physical hardware.
+D-03,Recorded,Updates,Use TestFlight and the system distribution path instead of the desktop self-updater.,#357;#372,Verify upgrades preserve the catalog.
+D-04,Recorded,Cloud synchronization,Sequence SSD handoff and card ingest before the separate sync epic.,#357;#792;#795,Keep sync tracked by #792.
+D-05,Recorded,Photos library integration,Use the Files model in v1.,#357;#362,Photos-library integration requires a later scope decision.
+D-06,Recorded,File deletion,Use native iPad deletion semantics.,#357;docs/ios/PORT.md,Verify destructive confirmation and recoverability on real scoped storage. Any additional omission needs approval.
+D-07,Recorded,Export sharing,Use the native share sheet.,#370,Verify standard share destinations and exact output.
+D-08,Pending,Desktop-specific AI acceleration,Use a supported iPad acceleration backend with equivalent output.,#371,Confirm whether any device-specific acceleration choices or models may be omitted. AI feature parity remains required.
+D-09,Pending,Agent and MCP workflows,Determine which connected agent and local MCP capabilities should be available on iPad.,#357,Confirm whether desktop agent capabilities require equivalent iPad workflows or a scoped exception.
+D-10,Pending,Desktop native system interactions,Map native menus and external app discovery to iPad equivalents.,#357;docs/ios/PORT.md,Confirm the required equivalents for desktop app discovery and menus.
+D-11,Pending,Drag-and-drop,Determine whether multitasking drag/drop is required alongside native picker access.,#357,Confirm supported import and export drag/drop interactions.
+D-12,Recorded,iPhone layout,Scope this epic to iPad only.,#357,A phone layout requires its own scope decision.
+D-13,Recorded,Public App Store distribution,TestFlight is the epic finish line.,#357;#372,A public release requires separate authorization.

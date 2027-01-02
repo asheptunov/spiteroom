@@ -20,6 +20,8 @@ base="$(merge_base gate "$base_ref")"
 ci_step gate "test_release_notes.py" "$PY" scripts/test_release_notes.py
 ci_step gate "test_check_git_sha.py" "$PY" scripts/test_check_git_sha.py
 ci_step gate "test_run_cov_tests.py" "$PY" scripts/test_run_cov_tests.py
+ci_step gate "test_check_parity.py" "$PY" scripts/ios/test_check_parity.py
+ci_step gate "check_parity.py" "$PY" scripts/ios/check_parity.py
 [[ -n "$base" ]] || exit 3
 changed="$(git diff --name-only "$base"...HEAD)" || exit 1
 body="${PR_BODY:-}"
