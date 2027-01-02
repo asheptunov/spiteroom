@@ -23,6 +23,12 @@ impl Harness {
                 egui::CentralPanel::default().show_inside(ui, |ui| {
                     self.backups.show(ui, Some(&self.path), self.ready);
                     self.backups.remove_button(ui, &self.selected, self.ready);
+                    let local = if let [id] = self.selected.as_slice() {
+                        Some((*id, "card.dng"))
+                    } else {
+                        None
+                    };
+                    self.backups.rename_button(ui, local, self.ready);
                 });
                 self.backups.show_confirmation(
                     &context,
@@ -253,4 +259,41 @@ fn failed_replacement_recovery_leaves_gallery_closed() {
         .message
         .contains("Could not complete the catalog change"));
     assert!(record.join("transaction.json").exists());
+}
+
+#[test]
+fn rename_requires_one_local_original_and_explicit_confirmation() {
+    let root = tempfile::tempdir().unwrap();
+    for (width, visuals) in [
+        (300.0, egui::Visuals::dark()),
+        (820.0, egui::Visuals::light()),
+    ] {
+        let mut app = Harness {
+            context: Default::default(),
+            size: egui::vec2(width, 600.),
+            path: root.path().join("FilesLibrary.json"),
+            ready: true,
+            backups: Default::default(),
+            selected: vec![1, 2],
+        };
+        app.context.set_visuals(visuals);
+        app.click("Rename original…");
+        assert!(!app.backups.confirming());
+        app.selected = vec![2];
+        app.click("Rename original…");
+        assert!(app.backups.confirming());
+        app.click("Rename original");
+        assert!(!app.backups.active()); // The unchanged filename cannot be confirmed.
+        app.click("Cancel");
+        assert!(!app.backups.confirming());
+        app.click("Rename original…");
+        // Simulate a name entered in the confirmation. The modal keeps the
+        // original selection and filename even if gallery selection changes.
+        app.backups.confirm = Some(Confirmation::Rename(2, "card.dng".into(), "Beach".into()));
+        app.selected = vec![99];
+        app.click("Rename original");
+        assert!(
+            matches!(app.backups.pending.take(), Some(Action::Rename(2, old, stem)) if old == "card.dng" && stem == "Beach")
+        );
+    }
 }

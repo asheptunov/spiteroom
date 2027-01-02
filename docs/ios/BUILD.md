@@ -1018,6 +1018,38 @@ result=$(xcrun simctl get_app_container "$sim" com.spiteroom.simulator-tests.pro
 cat "$result/engine-tests.log"
 ```
 
+### Rename a private original (LIB-14)
+
+In Photos, select one photo copied to this iPad, then choose **Rename original…**.
+Enter a new name without its extension and confirm the resulting filename.
+The original and either conventional XMP sidecar are renamed together. Every
+catalogued roll frame reflects the renamed local file. Separately granted
+Files copies are retained. The operation reserves the whole private file
+family, so collisions, ambiguous companions, changed bytes, linked files, and
+case-only names are refused before publication. The app serializes the task
+with import, export, catalog backups and removal.
+
+The private rename intent stores names and verified file identities in the
+registered hash directory. It completes on startup after an interruption,
+even if the app's private storage root moved. A conflicting or unverified
+recovery closes access to the library until it can be resolved. Restoring a
+catalog backup taken before the rename repairs existing local bindings in the
+restore stage using a unique verified file in the same hash directory. The
+archived backup is retained byte-for-byte.
+
+Generated host fixtures exercise interrupted publication and replay, roll
+catalog rows, both XMP conventions, the original hash, external grant
+retention, collisions, changed and linked files, backup recovery and
+confirmation at compact and wide widths:
+
+```sh
+cargo test --locked --manifest-path ios/rust/Cargo.toml --test catalog_session
+python3 scripts/ios/run_parity.py /tmp/ipad-rename-original --capability LIB-14
+```
+
+Batch rename, case-only rename, external Files rename, folder reorganization
+and running-app iPad acceptance remain open in LIB-14.
+
 ### Copy originals to a Files folder (LIB-15)
 
 In Photos, select the originals and choose **Copy originals to folder**.

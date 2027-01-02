@@ -100,6 +100,7 @@ impl EmptyApp {
             let path = path
                 .as_ref()
                 .ok_or("Photo library storage is unavailable.")?;
+            crate::local_rename::resume(path)?;
             crate::local_backup::resume_restore(path).map_err(|error| error.to_string())?;
             let registry = Registry::load(path)?;
             let catalog = catalog_session::open_local(path)?;
@@ -556,7 +557,36 @@ impl EmptyApp {
             if self.selection.active() {
                 let ids = self.selected_order();
                 let ready = self.backup_ready() && !self.settings.open;
-                self.backups.remove_button(ui, &ids, ready);
+                let local = if let [id] = ids.as_slice() {
+                    self.assets
+                        .iter()
+                        .find(|asset| asset.id == *id)
+                        .and_then(|asset| {
+                            let candidates = self.registry.candidates(&asset.content_hash);
+                            (candidates
+                                .iter()
+                                .filter(|source| source.grant.managed)
+                                .count()
+                                == 1
+                                && candidates
+                                    .first()
+                                    .is_some_and(|source| source.grant.managed))
+                            .then(|| {
+                                (
+                                    *id,
+                                    self.registry
+                                        .preferred_name(&asset.content_hash)
+                                        .unwrap_or(&asset.filename),
+                                )
+                            })
+                        })
+                } else {
+                    None
+                };
+                ui.horizontal_wrapped(|ui| {
+                    self.backups.remove_button(ui, &ids, ready);
+                    self.backups.rename_button(ui, local, ready);
+                });
             }
         });
         if let (Some(change), Some(catalog)) = (change, self.catalog.as_ref()) {

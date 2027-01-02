@@ -14,6 +14,8 @@ mod library_backup;
 mod library_import_status;
 #[path = "../src/local_backup.rs"]
 mod local_backup;
+#[path = "../src/local_rename.rs"]
+mod local_rename;
 #[path = "../src/pending_journal.rs"]
 mod pending_journal;
 #[path = "../src/source_scan.rs"]

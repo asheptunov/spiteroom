@@ -65,7 +65,7 @@ fn render_item(
     cancel: &AtomicBool,
     quality: u8,
     progress: impl Fn(f32),
-) -> Result<export::Output, String> {
+) -> Result<(export::Output, String), String> {
     let catalog =
         rpe_catalog::v2_choice::connect(source.catalog_path()).map_err(|e| e.to_string())?;
     let edit = catalog
@@ -93,7 +93,13 @@ fn render_item(
     let renderer =
         rpe_catalog::dcp::renderer_for(Some(source.catalog_path()), &raw, lease.path(), &settings)
             .map_err(|e| e.to_string())?;
-    export::render(
+    let filename = lease
+        .path()
+        .file_name()
+        .and_then(|s| s.to_str())
+        .unwrap_or("Photo")
+        .to_owned();
+    let output = export::render(
         &renderer,
         &raw,
         &settings,
@@ -101,7 +107,8 @@ fn render_item(
         quality,
         cancel,
         progress,
-    )
+    )?;
+    Ok((output, filename))
 }
 
 fn run(
@@ -136,12 +143,12 @@ fn run(
                 let rendered = render_item(&source, &request, cancel, quality, |fraction| {
                     progress.lock().unwrap().fraction = fraction
                 })
-                .and_then(|output| {
+                .and_then(|(output, filename)| {
                     let bytes = output.path().metadata().map_err(|e| e.to_string())?.len();
                     let destination = export::stage::publish(
                         output.path(),
                         report.folder.path(),
-                        &source.asset.filename,
+                        &filename,
                         source.asset.frame_index,
                         &mut names,
                     )?;

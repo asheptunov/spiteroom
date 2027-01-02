@@ -18,6 +18,16 @@ const FINALIZING: &str = "CatalogRestoreFinalizing";
 const COMPLETE: &str = "CatalogRestoreCompleted";
 const TRANSACTION: &str = "transaction.json";
 const MAX_TRANSACTION_BYTES: usize = 16 * 1024 * 1024;
+pub fn replacement_pending(path: &Path) -> std::result::Result<bool, String> {
+    let directory = root(path).map_err(|error| error.to_string())?;
+    for name in [INTENT, FINALIZING] {
+        if transaction_directory(&directory.join(name)).map_err(|error| error.to_string())? {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 const STORES: [(&str, &str); 2] = [("dcp-profiles", ".dcp"), ("xmp-looks", ".xmp")];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -70,6 +80,11 @@ fn replace_with(
     checkpoint: impl Fn(Boundary) -> Result<()>,
 ) -> Result<Backup> {
     let directory = root(path)?;
+    if crate::local_rename::pending(path)? {
+        return Err(invalid(
+            "Finish the interrupted original rename before changing your catalog.",
+        ));
+    }
     if transaction_directory(&directory.join(INTENT))?
         || transaction_directory(&directory.join(FINALIZING))?
     {
@@ -101,6 +116,9 @@ fn replace_with(
     copy_new(&chosen.join(REGISTRY), &registry)?;
     verify(&registry, &backup.registry_hash)?;
     Registry::load(&registry)?;
+    if let Replacement::Restore(_) = replacement {
+        crate::local_rename::repair_archived(directory, &database, &registry)?;
+    }
     let resources = inventory(&staged.join(SNAPSHOT))?;
     merge_resources(
         directory,

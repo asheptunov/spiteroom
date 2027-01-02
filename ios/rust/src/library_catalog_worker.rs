@@ -8,6 +8,12 @@ use std::{rc::Rc, sync::Arc};
 
 enum Task {
     Create,
+    Rename {
+        catalog: rpe_catalog::Catalog,
+        id: AssetId,
+        old: String,
+        stem: String,
+    },
     Restore {
         catalog: rpe_catalog::Catalog,
         name: String,
@@ -39,6 +45,7 @@ impl EmptyApp {
                 },
             };
             let replacing = worker.replacing;
+            let renaming = worker.renaming;
             self.backups.flight = None;
             self.backups.message = Some(result.message);
             if replacing && result.status == ChangeStatus::Unresolved {
@@ -52,7 +59,7 @@ impl EmptyApp {
                 self.thumbs.reset();
                 self.inspection_thumbs.reset();
             } else if replacing {
-                self.reload_after_replacement(result.status == ChangeStatus::Changed);
+                self.reload_after_replacement(result.status == ChangeStatus::Changed && !renaming);
             } else if let Some(path) = &self.registry_path {
                 self.backups.refresh(path);
             }
@@ -91,6 +98,12 @@ impl EmptyApp {
                     Ok(catalog) => match action {
                         Action::Restore(name) => Task::Restore { catalog, name },
                         Action::Remove(ids) => Task::Remove { catalog, ids },
+                        Action::Rename(id, old, stem) => Task::Rename {
+                            catalog,
+                            id,
+                            old,
+                            stem,
+                        },
                         Action::Create => unreachable!(),
                     },
                     Err(catalog) => {
@@ -104,15 +117,51 @@ impl EmptyApp {
         };
         let replacing = !matches!(&task, Task::Create);
         let removing = matches!(&task, Task::Remove { .. });
+        let renaming = matches!(&task, Task::Rename { .. });
         let label = match &task {
             Task::Create => "Creating catalog backup…",
+            Task::Rename { .. } => "Renaming original…",
             Task::Restore { .. } => "Restoring catalog…",
             Task::Remove { .. } => "Removing photos from catalog…",
         };
         let (sender, receive) = mpsc::channel();
         let repaint = ctx.clone();
         std::thread::spawn(move || {
+            if let Task::Rename {
+                catalog,
+                id,
+                old,
+                stem,
+            } = task
+            {
+                let outcome = crate::local_rename::rename(&catalog, &path, id, &old, &stem);
+                drop(catalog);
+                let completion = match outcome {
+                    Ok(()) => Completion {
+                        message: "Original renamed.".into(),
+                        status: ChangeStatus::Changed,
+                    },
+                    Err(error) => match crate::local_rename::resume(&path) {
+                        Ok(true) => Completion {
+                            message: "Original renamed after an interruption.".into(),
+                            status: ChangeStatus::Changed,
+                        },
+                        Ok(false) => Completion {
+                            message: format!("Could not rename original. {error}"),
+                            status: ChangeStatus::Unchanged,
+                        },
+                        Err(recovery) => Completion {
+                            message: format!("Could not finish renaming. {recovery}"),
+                            status: ChangeStatus::Unresolved,
+                        },
+                    },
+                };
+                let _ = sender.send(completion);
+                repaint.request_repaint();
+                return;
+            }
             let result = match task {
+                Task::Rename { .. } => unreachable!(),
                 Task::Create => local_backup::create_online(&path).map(|backup| {
                     if backup.missing_sources == 0 {
                         "Catalog backup created.".into()
@@ -162,6 +211,7 @@ impl EmptyApp {
             receive,
             label,
             replacing,
+            renaming,
         });
     }
 
@@ -171,6 +221,7 @@ impl EmptyApp {
         };
         self.backups.refresh(&path);
         let loaded = (|| -> Result<_, String> {
+            crate::local_rename::resume(&path)?;
             let resumed = local_backup::resume_restore(&path).map_err(|error| error.to_string())?;
             self.assets.clear();
             self.unresolved_legacy.clear();

@@ -25,6 +25,8 @@ mod lifecycle;
 #[cfg(target_os = "ios")]
 mod local_backup;
 #[cfg(target_os = "ios")]
+mod local_rename;
+#[cfg(target_os = "ios")]
 mod pending_journal;
 #[cfg(target_os = "ios")]
 mod render;
