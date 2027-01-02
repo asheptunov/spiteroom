@@ -2651,7 +2651,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "spiteroom-ios-prototype"
+name = "spiteroom-ios"
 version = "0.1.0"
 dependencies = [
  "eframe",
