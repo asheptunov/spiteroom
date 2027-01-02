@@ -320,3 +320,73 @@ fn ai_input_lines_up_with_the_edit_it_is_blended_into() {
     assert_ne!(input(&v2).camera_rgb(), input(&v1).camera_rgb());
     assert!(!synthetic_dng_raw(w, h, None).corrects_lens(&v2));
 }
+
+#[test]
+fn native_ai_plate_matches_desktop_with_lens_opcodes_and_xtrans() {
+    use crate::{
+        render::{
+            camera_dimensions,
+            viewport::{AiWindowRender, AiWindowSource, Window},
+        },
+        AiPlate,
+    };
+    use std::sync::Arc;
+    struct Plate(AiPlate);
+    impl AiWindowSource for Plate {
+        fn read(&mut self, (x, y, w, h): Window, _: Option<&AtomicBool>) -> crate::Result<AiPlate> {
+            let rgb = (y..y + h)
+                .flat_map(|j| {
+                    self.0.rgb[j * self.0.width + x..j * self.0.width + x + w]
+                        .iter()
+                        .copied()
+                })
+                .collect();
+            Ok(AiPlate::new(w, h, rgb).unwrap())
+        }
+    }
+    let (w, h) = (264, 192);
+    for pattern in ["RGGB", crate::test_support::XTRANS] {
+        let mut raw = synthetic_dng_raw(w, h, Some(scaled_warp(w, h, 0.95)));
+        raw.metadata.cfa_pattern = pattern.into();
+        raw.metadata.wb_coeffs = [1.7, 1., 1.3, 1.];
+        let raw = Arc::new(raw);
+        let (w, h) = camera_dimensions(&raw);
+        let plate = AiPlate::new(
+            w,
+            h,
+            (0..w * h)
+                .map(|i| [4000 + (i % 1000) as u16, 5000 + (i % 719) as u16, 6000])
+                .collect(),
+        )
+        .unwrap();
+        let cpu = CpuRenderer::default();
+        let mut settings = DevelopSettings::default();
+        settings.upgrade_process();
+        crate::develop::set_ai_denoise(&mut settings, true);
+        settings.ai_denoise.amount = 52.;
+        settings.luma_nr = 30.;
+        settings.color_nr = 25.;
+        assert!(raw.corrects_lens(&settings));
+        let full = cpu
+            .render_with_ai_plate(&raw, &settings, &RenderParams::full(), Some(plate.clone()))
+            .unwrap()
+            .image;
+        let mut native = AiWindowRender::new(&cpu, Arc::clone(&raw), settings, Plate(plate), None)
+            .unwrap()
+            .unwrap();
+        for (x, y, tw, th) in [(0, 0, 70, 60), (w - 80, h - 60, 80, 60), (83, 77, 90, 66)] {
+            let tile = native
+                .render(&cpu, (x, y, tw, th), None, None)
+                .unwrap()
+                .unwrap();
+            for j in 0..th {
+                let start = ((y + j) * w + x) * 4;
+                assert_eq!(
+                    &tile.rgba[j * tw * 4..(j + 1) * tw * 4],
+                    &full.rgba[start..start + tw * 4],
+                    "{pattern}, tile {x} {y}, row {j}"
+                );
+            }
+        }
+    }
+}

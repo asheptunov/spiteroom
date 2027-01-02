@@ -3,6 +3,8 @@
 
 use super::*;
 
+mod ai_window;
+pub use ai_window::{supports_ai, AiWindowRender, AiWindowSource};
 mod cache;
 mod mask;
 mod native;
@@ -184,6 +186,10 @@ pub fn supports(settings: &DevelopSettings) -> bool {
     if settings.ai_denoise.requested() {
         return false;
     }
+    valid_crop(settings)
+}
+
+fn valid_crop(settings: &DevelopSettings) -> bool {
     if let Some(crop) = &settings.crop {
         if ![crop.x, crop.y, crop.angle].iter().all(|n| n.is_finite())
             || ![crop.width, crop.height].iter().all(|&n| n > 0. && n <= 1.)
@@ -195,7 +201,14 @@ pub fn supports(settings: &DevelopSettings) -> bool {
 }
 
 fn plan(raw: &DecodedRaw, settings: &DevelopSettings, window: Window) -> Option<Plan> {
-    if !supports(settings) || raw.width == 0 || raw.height == 0 {
+    if !supports(settings) {
+        return None;
+    }
+    plan_window(raw, settings, window)
+}
+
+fn plan_window(raw: &DecodedRaw, settings: &DevelopSettings, window: Window) -> Option<Plan> {
+    if !valid_crop(settings) || raw.width == 0 || raw.height == 0 {
         return None;
     }
     let frame = Frame::new(raw, settings);

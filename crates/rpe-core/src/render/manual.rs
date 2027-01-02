@@ -87,7 +87,9 @@ pub(super) fn local_noise(settings: &DevelopSettings, mask: &Mask) -> (f32, f32,
 }
 
 pub(super) fn support(raw: &DecodedRaw, settings: &DevelopSettings, ds: usize) -> usize {
-    if settings.process_version == ProcessVersion::V1 || settings.ai_denoise.requested() {
+    if settings.process_version == ProcessVersion::V1
+        || (settings.ai_denoise.requested() && !ai::has_manual(settings))
+    {
         return 0;
     }
     let local = settings
@@ -181,6 +183,15 @@ impl<'a> ManualNr<'a> {
             if settings.process_version == ProcessVersion::V1 {
                 return Some(None);
             }
+            // A bounded Fit AI head has already blended the plate into its
+            // camera pixels. Filter those pixels with the ordinary proxy NR.
+            let ai_proxy =
+                (head.ai_wb.is_some() && ai::has_manual(settings)).then(|| DevelopSettings {
+                    ai_denoise: Default::default(),
+                    masks: Vec::new(),
+                    ..*settings
+                });
+            let settings = ai_proxy.as_ref().unwrap_or(settings);
             let mask = local.map(|amount| local_settings(settings, amount));
             return Some(
                 preview_nr::Filter::prepare(

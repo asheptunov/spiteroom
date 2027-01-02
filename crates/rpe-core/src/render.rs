@@ -441,6 +441,7 @@ pub struct WorkingImage {
     /// Optional full-resolution AI denoise plate, injected by the caller
     /// after the expensive head is cached.
     ai_plate: Option<AiPlate>,
+    ai_wb: Option<[f32; 2]>,
     auto_mask_references: viewport::ReferenceCache,
 }
 
@@ -2056,6 +2057,7 @@ fn build_working(
         edge,
         sampling,
         lens,
+        camera_noise,
     } = how;
     let full_roi = roi(raw);
     let (mut x0, mut y0, mut rw, mut rh) = full_roi;
@@ -2080,13 +2082,11 @@ fn build_working(
     // Edit-invariant full-roi denoise planes. Region heads retain the same
     // anchored planes as whole-frame heads, so NR adds no spatial padding.
     // Coarser block-average heads skip this full-resolution Detail operation.
-    if ds == 1 && guide.is_none() {
+    if ds == 1 && guide.is_none() && camera_noise.is_none() {
         let block = 4usize.max(period);
         let balanced = (sampling == demosaic::GuideSampling::BalancedXTrans)
             .then(|| xtrans_guide::Tile::new(&frame, raw.metadata.iso));
-        let c = raw.metadata.wb_coeffs;
-        let g = if c[1] > 1e-6 { c[1] } else { 1.0 };
-        let nr_wb = [(c[0] / g).clamp(0.1, 10.0), (c[2] / g).clamp(0.1, 10.0)];
+        let nr_wb = ai::neutral_gains(raw);
         let sample_block = |mx: usize, my: usize| -> [f32; 3] {
             if sampling == demosaic::GuideSampling::Legacy {
                 return frame.demosaic_block(mx, my, block);
@@ -2193,15 +2193,24 @@ fn build_working(
         Some(op) => op.source_bounds(full_roi, (x0, y0, out_w, out_h), ds),
         None => (x0, y0, out_w, out_h),
     };
+    if camera_noise.is_some()
+        && src_w
+            .checked_mul(src_h)
+            .is_none_or(|n| n > ai::NATIVE_MAX_PIXELS)
+    {
+        return None;
+    }
     let mut cam = vec![[0.0f32; 3]; src_w * src_h];
     let source = (src_x0, src_y0, src_w);
     if let Some(minor) = edge.filter(|_| ds > 1) {
         demosaic::reduce(&frame, raw, source, ds, minor, &mut cam, cancel)?;
     } else if let Some(minor) = edge {
-        let noise = guide.as_ref().map_or_else(
-            || denoise::NoiseModel::from_iso(raw.metadata.iso),
-            |g| g.noise_model(),
-        );
+        let noise = camera_noise.unwrap_or_else(|| {
+            guide.as_ref().map_or_else(
+                || denoise::NoiseModel::from_iso(raw.metadata.iso),
+                |g| g.noise_model(),
+            )
+        });
         demosaic::fill(&frame, raw, source, minor, noise, &mut cam, cancel)?;
     } else {
         cam.par_chunks_mut(src_w).enumerate().for_each(|(oy, row)| {
@@ -2256,6 +2265,7 @@ fn build_working(
         preview_filter: Default::default(),
         denoise: guide.take(),
         ai_plate: None,
+        ai_wb: None,
         auto_mask_references: Default::default(),
     })
 }

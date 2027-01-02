@@ -1,6 +1,6 @@
 //! Optional denoise attachments travel with a catalog without changing its schema.
 //! A source hash and exact reconstruction identify the lossless camera RGB result.
-use rpe_core::{denoise_codec, AiPlate, DevelopSettings, ProcessVersion};
+use rpe_core::{denoise_codec, AiPlate, DecodedRaw, DevelopSettings};
 use std::{
     io::{self, Read, Seek, Write},
     path::{Path, PathBuf},
@@ -18,11 +18,16 @@ pub struct Identity<'a> {
 }
 
 impl<'a> Identity<'a> {
-    pub fn for_settings(source_hash: &'a str, frame: u32, settings: &DevelopSettings) -> Self {
+    pub fn for_settings(
+        source_hash: &'a str,
+        frame: u32,
+        raw: &DecodedRaw,
+        settings: &DevelopSettings,
+    ) -> Self {
         Self {
             source_hash,
             frame,
-            lens: settings.process_version == ProcessVersion::V2 && settings.dng_lens_correction,
+            lens: raw.corrects_lens(settings),
             detail: settings.ai_denoise.detailed_input(),
         }
     }
@@ -100,6 +105,21 @@ pub fn open_index(
     denoise_codec::StripIndex::open(reader, dimensions)
 }
 
+/// Validate the complete portable result, including every strip checksum, before
+/// any window may be published. Keep the file handle and index together.
+pub fn open_validated_index(
+    reader: &mut (impl Read + Seek),
+    identity: Identity<'_>,
+    dimensions: (usize, usize),
+    cancel: Option<&AtomicBool>,
+) -> io::Result<denoise_codec::StripIndex> {
+    verify_header(reader, identity, dimensions)?;
+    let start = reader.stream_position()?;
+    denoise_codec::validate(reader, dimensions, cancel)?;
+    reader.seek(io::SeekFrom::Start(start))?;
+    denoise_codec::StripIndex::open(reader, dimensions)
+}
+
 fn verify_header(
     reader: &mut impl Read,
     identity: Identity<'_>,
@@ -161,4 +181,61 @@ fn rejects_mismatched_source_frame_lens_detail_and_dimensions() {
         }
     )
     .is_none());
+}
+
+#[test]
+fn native_index_validates_all_strips_and_identity_before_windows() {
+    use std::io::Cursor;
+    let hash = "ab".repeat(32);
+    let identity = Identity {
+        source_hash: &hash,
+        frame: 3,
+        lens: false,
+        detail: true,
+    };
+    let dimensions = (1025, 520);
+    let plate = AiPlate::new(
+        dimensions.0,
+        dimensions.1,
+        vec![[300, 400, 500]; dimensions.0 * dimensions.1],
+    )
+    .unwrap();
+    let mut bytes = Vec::new();
+    write(&mut bytes, identity, &plate).unwrap();
+    let mut reader = Cursor::new(&bytes);
+    let index = open_validated_index(&mut reader, identity, dimensions, None).unwrap();
+    assert_eq!(
+        &*index
+            .read_region(&mut reader, (0, 0, 1, 1), 1, None)
+            .unwrap()
+            .rgb,
+        &[[300, 400, 500]]
+    );
+    for wrong in [
+        Identity {
+            frame: 4,
+            ..identity
+        },
+        Identity {
+            lens: true,
+            ..identity
+        },
+        Identity {
+            detail: false,
+            ..identity
+        },
+    ] {
+        assert!(open_validated_index(&mut Cursor::new(&bytes), wrong, dimensions, None).is_err());
+    }
+    assert!(open_validated_index(
+        &mut Cursor::new(&bytes),
+        identity,
+        dimensions,
+        Some(&AtomicBool::new(true))
+    )
+    .is_err());
+    let last = bytes.len() - 1;
+    bytes[last] ^= 1;
+    assert!(open_index(&mut Cursor::new(&bytes), identity, dimensions).is_ok());
+    assert!(open_validated_index(&mut Cursor::new(&bytes), identity, dimensions, None).is_err());
 }

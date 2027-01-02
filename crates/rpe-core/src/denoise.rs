@@ -5,6 +5,7 @@ use crate::calibration::Calibration;
 use rayon::prelude::*;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+mod banded;
 mod chroma;
 mod color_levels;
 mod guided;
@@ -130,6 +131,17 @@ impl DenoisePlanes {
             return None;
         }
 
+        Self::finish(roi, wb, calib, [y, raw_cr, raw_cb], cancel)
+    }
+
+    fn finish(
+        (x0, y0, w, h): (usize, usize, usize, usize),
+        wb: [f32; 2],
+        calib: &Calibration,
+        [y, raw_cr, raw_cb]: [Vec<f32>; 3],
+        cancel: Option<&AtomicBool>,
+    ) -> Option<Self> {
+        let (qw, qh) = (w.div_ceil(SCALE).max(1), h.div_ceil(SCALE).max(1));
         let radius = (calib.chroma_nr_radius.round() as usize).max(1);
         let eps = calib.chroma_nr_epsilon.max(1e-8);
         let [default_cr, default_cb] =

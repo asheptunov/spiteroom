@@ -207,11 +207,11 @@ fn decode_at(
         })
         .ok()?;
     decode_path_at(
-        &denoise::Source {
-            original: lease.path(),
-            catalog: Some(source.catalog_path()),
-            frame: source.asset.frame_index,
-        },
+        &denoise::Source::new(
+            lease.path(),
+            Some(source.catalog_path()),
+            source.asset.frame_index,
+        ),
         &settings,
         cancel,
         side,
@@ -226,11 +226,7 @@ fn decode_path(
     cancel: &AtomicBool,
 ) -> Option<PreviewImage> {
     decode_path_at(
-        &denoise::Source {
-            original: path,
-            catalog: None,
-            frame,
-        },
+        &denoise::Source::new(path, None, frame),
         settings,
         cancel,
         THUMB_SIDE,
@@ -300,11 +296,7 @@ mod tests {
         assert!(result.width.max(result.height) <= THUMB_SIDE);
         assert_ne!(result.rgba, original.rgba);
         assert!(decode_path(&paths[0], frame as u32, &settings, &cancel).is_none());
-        let source = denoise::Source {
-            original: &paths[0],
-            catalog: None,
-            frame: 1,
-        };
+        let source = denoise::Source::new(&paths[0], None, 1);
         let large =
             decode_path_at(&source, &edited, &cancel, COMPARE_SIDE).expect("comparison preview");
         assert!(large.width.max(large.height) <= COMPARE_SIDE);
@@ -328,11 +320,7 @@ mod tests {
             .map(|i| (1200 + i % 16000) as u16)
             .collect::<Vec<_>>();
         std::fs::write(&original, mosaic_dng(width, height, &samples)).unwrap();
-        let source = denoise::Source {
-            original: &original,
-            catalog: Some(&catalog),
-            frame: 0,
-        };
+        let source = denoise::Source::new(&original, Some(&catalog), 0);
         let cancel = AtomicBool::default();
         let mut settings = rpe_core::DevelopSettings::default();
         settings.upgrade_process();
@@ -345,7 +333,8 @@ mod tests {
         }
 
         let hash = hash_file_until(&original, || false).unwrap();
-        let identity = attachment::Identity::for_settings(&hash, 0, &settings);
+        let raw = decode_editable(&original, 0).unwrap();
+        let identity = attachment::Identity::for_settings(&hash, 0, &raw, &settings);
         let path = attachment::path(&catalog, identity).unwrap();
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         let (w, h) = camera_dimensions(&decode_editable(&original, 0).unwrap());

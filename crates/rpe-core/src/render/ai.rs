@@ -3,6 +3,9 @@
 use super::*;
 use std::borrow::Cow;
 
+/// Maximum camera allocation for any padded AI region, before or after lens warp.
+pub(super) const NATIVE_MAX_PIXELS: usize = 4 * 1024 * 1024;
+
 #[inline]
 fn blend(source: [f32; 3], clean: [f32; 3], amount: f32, wb: [f32; 2]) -> [f32; 3] {
     if amount >= 1. {
@@ -48,7 +51,10 @@ pub(super) fn pixel(
     if !ai.separate_chroma() {
         return std::array::from_fn(|c| source[c] + (clean[c] - source[c]) * amount);
     }
-    let wb = head.denoise.as_ref().map_or([1.; 2], |p| p.neutral_gains());
+    let wb = head
+        .denoise
+        .as_ref()
+        .map_or_else(|| head.ai_wb.unwrap_or([1.; 2]), |p| p.neutral_gains());
     blend(source, clean, amount, wb)
 }
 
@@ -73,8 +79,70 @@ pub(super) fn manual_input<'a>(
     if is_cancelled(cancel) {
         return None;
     }
+    let mut blended = blend_head(head, settings, cancel)?;
+    if let Some(original) = head.denoise.as_ref() {
+        let (w, h) = (head.width, head.height);
+        let mut planes = denoise::DenoisePlanes::build(
+            (0, 0, w, h),
+            original.neutral_gains(),
+            calib,
+            |x, y| block_mean(&blended, x, y),
+            cancel,
+        )?;
+        planes.set_noise_model(original.noise_model(), original.noise_v2_0());
+        blended.denoise = Some(std::sync::Arc::new(planes));
+    } else if head.ai_wb.is_none() || head.downsample == 1 {
+        return None;
+    }
+    Some(Cow::Owned(blended))
+}
+
+pub(super) fn neutral_gains(raw: &DecodedRaw) -> [f32; 2] {
+    let c = raw.metadata.wb_coeffs;
+    let g = if c[1] > 1e-6 { c[1] } else { 1.0 };
+    [(c[0] / g).clamp(0.1, 10.0), (c[2] / g).clamp(0.1, 10.0)]
+}
+
+pub(super) fn block_mean(head: &WorkingImage, x: usize, y: usize) -> [f32; 3] {
+    mean_block(head, x, y, |x, y| head.cam[y * head.width + x])
+}
+
+pub(super) fn blended_block_mean(
+    head: &WorkingImage,
+    settings: &DevelopSettings,
+    x: usize,
+    y: usize,
+) -> [f32; 3] {
+    mean_block(head, x, y, |x, y| pixel(head, settings, x, y))
+}
+
+fn mean_block(
+    head: &WorkingImage,
+    x: usize,
+    y: usize,
+    sample: impl Fn(usize, usize) -> [f32; 3],
+) -> [f32; 3] {
     let (w, h) = (head.width, head.height);
-    let original = head.denoise.as_ref()?;
+    let mut sum = [0.; 3];
+    let mut count = 0.;
+    for yy in y..(y + 4).min(h) {
+        for xx in x..(x + 4).min(w) {
+            let p = sample(xx, yy);
+            for c in 0..3 {
+                sum[c] += p[c];
+            }
+            count += 1.;
+        }
+    }
+    sum.map(|v| v / count)
+}
+
+pub(super) fn blend_head(
+    head: &WorkingImage,
+    settings: &DevelopSettings,
+    cancel: Option<&AtomicBool>,
+) -> Option<WorkingImage> {
+    let (w, h) = (head.width, head.height);
     let mut cam = vec![[0.; 3]; w * h];
     cam.par_chunks_mut(w).enumerate().try_for_each(|(y, row)| {
         if is_cancelled(cancel) {
@@ -85,33 +153,14 @@ pub(super) fn manual_input<'a>(
         }
         Some(())
     })?;
-    let mut planes = denoise::DenoisePlanes::build(
-        (0, 0, w, h),
-        original.neutral_gains(),
-        calib,
-        |x, y| {
-            let mut sum = [0.; 3];
-            let mut count = 0.;
-            for yy in y..(y + 4).min(h) {
-                for p in &cam[yy * w + x..yy * w + (x + 4).min(w)] {
-                    for c in 0..3 {
-                        sum[c] += p[c];
-                    }
-                    count += 1.;
-                }
-            }
-            sum.map(|v| v / count)
-        },
-        cancel,
-    )?;
-    planes.set_noise_model(original.noise_model(), original.noise_v2_0());
-    Some(Cow::Owned(WorkingImage {
+    Some(WorkingImage {
         width: w,
         height: h,
         cam,
-        denoise: Some(std::sync::Arc::new(planes)),
+        denoise: None,
         auto_mask_references: Default::default(),
         ai_plate: None,
+        ai_wb: head.ai_wb,
         demosaic: head.demosaic,
         downsample: head.downsample,
         full_dims: head.full_dims,
@@ -119,7 +168,7 @@ pub(super) fn manual_input<'a>(
         highlight_cache: Default::default(),
         haze_cache: Default::default(),
         preview_filter: Default::default(),
-    }))
+    })
 }
 
 #[cfg(test)]
