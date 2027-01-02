@@ -70,10 +70,21 @@ impl CatalogAccess {
         // format 8/9 catalogs without opting them into organization format 11.
         let identity: String =
             conn.query_row("SELECT lower(hex(randomblob(16)))", [], |row| row.get(0))?;
-        let mut file = File::create_new(&self.identity_path)?;
+        let parent = self
+            .identity_path
+            .parent()
+            .ok_or_else(|| invalid("Catalog parent is missing."))?;
+        let pending = crate::file_ops::PendingFile::create(parent).map_err(io::Error::other)?;
+        let mut file = OpenOptions::new().write(true).open(pending.path())?;
         file.write_all(identity.as_bytes())?;
         file.sync_all()?;
-        crate::file_ops::sync_parent(&self.identity_path);
+        drop(file);
+        // Never publish a partially written identity. An interrupted write
+        // leaves an ignored private file, and a retry can create a fresh one.
+        crate::file_ops::rename_noreplace(pending.path(), &self.identity_path)
+            .map_err(io::Error::other)?;
+        #[cfg(unix)]
+        File::open(parent)?.sync_all()?;
         self.identity = Some(identity.clone());
         Ok(identity)
     }

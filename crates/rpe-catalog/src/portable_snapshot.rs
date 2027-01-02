@@ -58,7 +58,11 @@ pub fn export(catalog: &Catalog, directory: &Path) -> Result<PathBuf> {
             database_sha256: crate::import::hash_file(database)?,
             resources: inventory,
         };
-        File::open(database)?.sync_all()?;
+        fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(database)?
+            .sync_all()?;
         let partial = directory.join("snapshot.partial");
         let bytes = serde_json::to_vec(&manifest)?;
         if bytes.len() > MAX_MANIFEST_BYTES {

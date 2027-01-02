@@ -344,3 +344,25 @@ fn dropping_session_does_not_release_grant_while_a_worker_permit_exists() {
     assert!(worker.read_resources(|_| Ok(())).is_err());
     assert_eq!(released.load(Ordering::SeqCst), 1);
 }
+
+#[test]
+fn a_successful_operation_cannot_return_a_result_after_invalidation() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("Library.rpedb");
+    seed(&path);
+    let session = Session::open(&path, None, (), resolver()).unwrap();
+    let permit = session.worker().unwrap();
+    let (started_tx, started_rx) = mpsc::channel();
+    let (finish_tx, finish_rx) = mpsc::channel();
+    let thread = std::thread::spawn(move || {
+        permit.read_resources(|_| {
+            started_tx.send(()).unwrap();
+            finish_rx.recv().unwrap();
+            Ok(42)
+        })
+    });
+    started_rx.recv_timeout(Duration::from_secs(10)).unwrap();
+    session.invalidate();
+    finish_tx.send(()).unwrap();
+    assert!(thread.join().unwrap().is_err());
+}

@@ -7,6 +7,8 @@
 //! A host must coordinate external document access, route its catalog work
 //! through the session, and invalidate it on loss of the native grant or mount.
 //! Legacy readers opening the database directly do not know the session lock.
+//! Checking checkpoint results and sidecars cannot prove that such a reader
+//! will not reopen the database. All host entry points must participate.
 use crate::{
     organization::locations::LocationResolver, Catalog, CatalogError, Result, MAX_READABLE_SCHEMA,
     SCHEMA_VERSION,
@@ -103,7 +105,7 @@ impl Session {
         let shared = self.shared.as_ref().ok_or_else(closed)?;
         shared.verify_active()?;
         let catalog = self.catalog.as_ref().ok_or_else(closed)?;
-        shared.observe(operation(catalog))
+        shared.complete(operation(catalog))
     }
 
     /// Obtain a one-operation worker permit before starting a thread. The
@@ -214,7 +216,7 @@ impl Worker {
                     self.shared.fail();
                 }
             })?;
-        let result = self.shared.observe(operation(&catalog));
+        let result = self.shared.complete(operation(&catalog));
         drop(catalog);
         result
     }
@@ -224,7 +226,7 @@ impl Worker {
     /// All such reads must finish before returning from the operation.
     pub fn read_resources<T>(self, operation: impl FnOnce(&Path) -> Result<T>) -> Result<T> {
         self.shared.verify_active()?;
-        self.shared.observe(operation(self.shared.access.path()))
+        self.shared.complete(operation(self.shared.access.path()))
     }
 }
 
@@ -257,6 +259,17 @@ impl Shared {
 
     fn fail(&self) {
         self.state.lock().unwrap().phase = Phase::Failed;
+    }
+
+    fn complete<T>(&self, result: Result<T>) -> Result<T> {
+        let value = self.observe(result)?;
+        self.verify_access()?;
+        // A worker already running may finish during an orderly drain. A
+        // revoked scope, however, must never deliver a stale successful result.
+        if self.state.lock().unwrap().phase == Phase::Failed {
+            return Err(closed());
+        }
+        Ok(value)
     }
 
     fn observe<T>(&self, result: Result<T>) -> Result<T> {
