@@ -226,19 +226,30 @@ impl LightPanel {
         let help_id = panel.id().with("adjustment-help");
         panel.horizontal(|ui| {
             if ui
-                .add_enabled(history.can_undo(), egui::Button::new("Undo"))
+                .add_enabled_ui(history.can_undo(), |ui| {
+                    ui.add_sized([50.0, CONTROL], egui::Button::new("Undo"))
+                })
+                .inner
                 .clicked()
             {
                 history.undo();
             }
             if ui
-                .add_enabled(history.can_redo(), egui::Button::new("Redo"))
+                .add_enabled_ui(history.can_redo(), |ui| {
+                    ui.add_sized([50.0, CONTROL], egui::Button::new("Redo"))
+                })
+                .inner
                 .clicked()
             {
                 history.redo();
             }
-            ui.toggle_value(before, "Before")
-                .on_hover_text("Compare with the imported photo");
+            if ui
+                .add_sized([60.0, CONTROL], egui::Button::selectable(*before, "Before"))
+                .on_hover_text("Compare with the imported photo")
+                .clicked()
+            {
+                *before = !*before;
+            }
             let help = ui.add_sized([CONTROL, CONTROL], egui::Button::new("?"));
             help.widget_info(|| {
                 egui::WidgetInfo::labeled(
@@ -252,15 +263,26 @@ impl LightPanel {
                 ui.data_mut(|data| data.insert_temp(help_id, !visible));
             }
         });
-        let help = panel.data(|data| data.get_temp::<bool>(help_id).unwrap_or(false));
+        let mut help = panel.data(|data| data.get_temp::<bool>(help_id).unwrap_or(false));
         panel.separator();
         if *lens == Lens::Color {
             panel.horizontal(|ui| {
                 let custom = matches!(history.working().white_balance, WhiteBalance::Custom { .. });
-                if ui.selectable_label(!custom, "As shot").clicked() && custom {
+                if ui
+                    .add_sized(
+                        [85.0, CONTROL],
+                        egui::Button::selectable(!custom, "As shot"),
+                    )
+                    .clicked()
+                    && custom
+                {
                     history.working_mut().white_balance = WhiteBalance::AsShot;
                 }
-                if ui.selectable_label(custom, "Custom").clicked() && !custom {
+                if ui
+                    .add_sized([85.0, CONTROL], egui::Button::selectable(custom, "Custom"))
+                    .clicked()
+                    && !custom
+                {
                     history.working_mut().white_balance = WhiteBalance::Custom {
                         temperature: as_shot.0,
                         tint: as_shot.1,
@@ -274,15 +296,23 @@ impl LightPanel {
         };
         let mut next = None;
         if help {
-            egui::Window::new("Adjustment help").collapsible(false).resizable(false).show(ui.ctx(), |ui| {
-                ui.label("Drag a slider to adjust. Choose Fine for small steps, or tap the number to enter a value.");
-                for kind in controls {
-                    ui.label(format!("{}: {}", kind.label(), kind.description()));
-                }
-                if ui.button("Close").clicked() {
-                    ui.data_mut(|data| data.insert_temp(help_id, false));
-                }
-            });
+            if ui.input(|input| input.key_pressed(egui::Key::Escape)) {
+                help = false;
+            }
+            let mut close = false;
+            egui::Window::new("Adjustment help")
+                .open(&mut help)
+                .collapsible(false)
+                .resizable(false)
+                .default_width(320.0)
+                .show(ui.ctx(), |ui| {
+                    ui.label("Drag a slider to adjust. Choose Fine for small steps, or tap the number to enter a value.");
+                    for kind in controls {
+                        ui.label(format!("{}: {}", kind.label(), kind.description()));
+                    }
+                    close = ui.add_sized([70.0, CONTROL], egui::Button::new("Close")).clicked();
+                });
+            ui.data_mut(|data| data.insert_temp(help_id, help && !close));
         }
         egui::ScrollArea::vertical()
             .id_salt("lens-controls")
@@ -338,6 +368,19 @@ pub(super) fn style(ctx: &egui::Context) {
         style.visuals.widgets.hovered.corner_radius = 12.into();
         style.visuals.widgets.active.corner_radius = 12.into();
     });
+}
+
+pub(super) fn before_status(ui: &Ui, area: Rect) {
+    let painter = ui.painter();
+    let rect = Rect::from_min_size(area.left_top() + vec2(12.0, 12.0), vec2(74.0, 32.0));
+    glass(painter, rect, 14);
+    painter.text(
+        rect.center(),
+        egui::Align2::CENTER_CENTER,
+        "Before",
+        FontId::proportional(14.0),
+        INK,
+    );
 }
 
 pub(super) fn detail_status(ui: &Ui, area: Rect, state: DetailState) {

@@ -41,6 +41,7 @@ pub struct PreviewApp {
     before: bool,
     as_shot: (f32, f32),
     latest_id: u64,
+    require_latest: bool,
     shown: Option<Shown>,
     error: Option<String>,
     adjustments_open: bool,
@@ -87,6 +88,7 @@ impl PreviewApp {
             before: false,
             as_shot: (5500.0, 0.0),
             latest_id: 0,
+            require_latest: false,
             shown: None,
             error: None,
             adjustments_open: true,
@@ -113,6 +115,7 @@ impl PreviewApp {
             self.edits.working()
         }
         .clone();
+        self.require_latest = exact;
         self.latest_id = if exact {
             worker.submit_final(settings)
         } else {
@@ -127,7 +130,7 @@ impl PreviewApp {
     }
 
     fn accept(&mut self, ctx: &egui::Context, preview: Preview) {
-        if self.before && preview.id != self.latest_id {
+        if self.require_latest && preview.id != self.latest_id {
             return;
         }
         if self.shown.is_some_and(|shown| {
@@ -136,6 +139,7 @@ impl PreviewApp {
         }) {
             return;
         }
+        self.require_latest = false;
         self.as_shot = preview.as_shot;
         self.photo.set_fit(ctx, &preview);
         self.shown = Some(Shown {
@@ -215,6 +219,7 @@ impl eframe::App for PreviewApp {
             self.photo.viewport = viewport;
             self.shown = None;
             self.latest_id = 0;
+            self.require_latest = false;
             self.error = None;
             // The old decode may still be inside an uninterruptible library call.
             // Retain its handle until it exits, without waiting on the UI thread.
@@ -304,6 +309,9 @@ impl eframe::App for PreviewApp {
                     }
                     tablet::detail_status(ui, layout.canvas, detail.state);
                 }
+                if self.before {
+                    tablet::before_status(ui, layout.canvas);
+                }
                 if self.photo.source.is_none() || self.error.is_some() {
                     tablet::empty_canvas(ui, layout.canvas, self.error.as_deref());
                 }
@@ -321,7 +329,11 @@ impl eframe::App for PreviewApp {
                         HeaderAction::Fit => self.photo.select_zoom(Zoom::Fit),
                         HeaderAction::Actual => self.photo.select_zoom(Zoom::Actual),
                         HeaderAction::ToggleAdjustments => {
-                            self.adjustments_open = !self.adjustments_open
+                            self.adjustments_open = !self.adjustments_open;
+                            if !self.adjustments_open && self.active_control.take().is_some() {
+                                self.edits.commit();
+                                self.submit(true);
+                            }
                         }
                     }
                     ui.ctx().request_repaint();
