@@ -153,7 +153,7 @@ with adapter-dependent Metal limits and render timings.
 The development app includes the Rust preview engine. `rpe-update` is excluded
 from the iPad graph. Distribution and updates will use TestFlight or the
 App Store, which requires App Store-managed application updates. Distribution
-setup is a later phase.
+readiness and internal TestFlight steps are in [RELEASE.md](RELEASE.md).
 
 ## Verify Files access
 

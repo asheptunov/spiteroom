@@ -118,6 +118,33 @@ check(
     release_notes.unreleased_section((ROOT / "CHANGELOG.md").read_text(encoding="utf-8"))
     == release_notes.render_unreleased(fragments, config),
 )
+# Scope native iPad vocabulary in the shared release changelog.
+with tempfile.TemporaryDirectory() as folder:
+    root = Path(folder)
+    directory = root / release_notes.FRAGMENT_DIR
+    directory.mkdir(parents=True)
+    fragment = {
+        "schema_version": 1, "id": "1", "section": "Changed",
+        "area": "Import", "surface": "app", "platforms": ["ios"],
+        "summary": "On iPad, open photos from the Files app.",
+    }
+    path = directory / "1.json"
+    for platforms, summary, accepted in [
+        (["ios"], fragment["summary"], True),
+        (["windows"], fragment["summary"], False),
+        (["all"], "Open photos from the Files app.", False),
+        (["ios", "ios"], fragment["summary"], False),
+        (["macos", "ios"], "Open photos through the Files app.", False),
+        (["macos", "ios"], "Update through TestFlight on iPad and the system updater on macOS.", True),
+        (["all"], "Open photos through the Files app on iPad and the system file browser on desktop.", True),
+        (["ios"], "Open photos from the Files app.", False),
+        (["windows", "macos", "ios"], "Open photos from the system file browser.", True),
+        (["all", "ios"], "Open photos from the system file browser.", False),
+    ]:
+        path.write_text(json.dumps(dict(fragment, platforms=platforms, summary=summary)))
+        loaded, errors = release_notes.load_fragments(root, config)
+        check(f"platform scope: {platforms}, {summary}", bool(loaded) == accepted and bool(errors) != accepted)
+
 # The packet, context-binding, and per-fragment freshness protocol run against a
 # self-contained fixture set in a tempdir — never the live
 # release-notes/fragments/ tree. A real note landing there shifts every sibling's

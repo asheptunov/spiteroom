@@ -76,7 +76,8 @@ engine behavior stays headlessly testable.
   Every fragment needs an **independent** review (`review-packet --fragment <id>`
   -> `release-notes/reviews/fragments/<id>.json`; authoring agent must not
   approve its own prose). Verify Windows *and* macOS explicitly for OS-sensitive
-  behavior. See `docs/RELEASE_NOTES.md`.
+  behavior, and verify iPadOS where a change touches shared paths, document
+  pickers, permissions or storage. See `docs/RELEASE_NOTES.md`.
 - **iPad parity:** review the [capability inventory](docs/ios/parity.md) when
   changing a photographer-visible feature on either platform. Update the
   affected capability, evidence, acceptance and scope decision in the same PR.
