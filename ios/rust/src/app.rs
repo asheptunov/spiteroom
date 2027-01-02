@@ -40,7 +40,7 @@ mod viewport;
 
 use bench::{Benchmark, Command};
 use photo::Photo;
-use tablet::{HeaderAction, Knob, Lens, TabletLayout};
+use tablet::{ActiveControl, HeaderAction, Lens, TabletLayout};
 #[path = "edit_clipboard.rs"]
 mod edit_clipboard;
 #[path = "edit_history.rs"]
@@ -82,7 +82,7 @@ pub struct PreviewApp {
     shown: Option<Shown>,
     error: Option<String>,
     panel: PanelMode,
-    active_control: Option<Knob>,
+    active_control: Option<ActiveControl>,
     versions: versions_ui::VersionsUi,
     crop_edit: Option<CropEdit>,
     benchmark: Option<Benchmark>,

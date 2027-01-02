@@ -66,13 +66,15 @@ CHECKS = (
     Check("gallery", ("LIB-01", "LIB-02"), TABLET, "gallery_thumbs",
           ("only_the_latest_viewport_is_queued_and_old_results_are_discarded",
            "cache_capacity_and_source_rebind"), "Synthetic thumbnail queue/cache."),
-    Check("input", ("DEV-01", "DEV-02", "DEV-08", "HIST-01"), TABLET, "interaction",
+    Check("input", ("DEV-01", "DEV-02", "DEV-08", "DEV-13", "HIST-01"), TABLET, "interaction",
           ("native_zoom_uses_one_display_pixel_per_raw_pixel",
            "adjacent_tiles_share_edges_at_fractional_zoom",
            "pinch_keeps_the_same_source_point_under_the_moving_anchor",
            "trackpad_pan_moves_the_photo_against_the_scroll_vector",
            "displaying_a_fractional_as_shot_value_does_not_edit_it",
-           "gestures_reset_and_branching"), "Host input, viewport and history logic."),
+           "gestures_reset_and_branching",
+           "wheel_band_selection_drag_and_fine_steps_share_history",
+           "grading_lens_and_reset_are_reachable_at_tablet_sizes"), "Host input, viewport and history logic."),
     Check("subject", ("MASK-08", "MASK-12"), BRIDGE, "subject",
           ("subject_and_background_round_trip_with_exact_inverse_and_anchor",
            "no_subject_and_invalid_output_do_not_create_a_mask",
@@ -88,7 +90,7 @@ CHECKS = (
            "startup_reclaims_unpublished_jobs_and_keeps_recent_share_handoffs",
            "truncated_rgb_spool_records_the_read_error"),
           "Generated RAW, exact JPEG bytes, cancellation and failed spool."),
-    Check("render", ("PLAT-08", "DEV-04", "DEV-05", "DEV-08", "DEV-09", "DEV-10", "DEV-12"),
+    Check("render", ("PLAT-08", "DEV-04", "DEV-05", "DEV-08", "DEV-09", "DEV-10", "DEV-12", "DEV-13"),
           TABLET, "render_worker", ("settles_edits_and_renders_exact_native_tiles",
                                       "interrupted_generation_cannot_publish_and_fresh_generation_renders",
                                       "shutdown_during_raw_open_retires_without_publishing"),
@@ -96,11 +98,11 @@ CHECKS = (
     Check("large-export", ("EXP-01",), TABLET, "interaction",
           ("fifty_megapixel_export_matches_desktop",),
           "Verified 50 MP RAW: exact desktop JPEG comparison.", True),
-    Check("recipe", ("DEV-04", "DEV-08", "DEV-09", "DEV-10", "DEV-12", "DEV-14"),
+    Check("recipe", ("DEV-04", "DEV-08", "DEV-09", "DEV-10", "DEV-12", "DEV-13", "DEV-14"),
           CORE, "develop_recipe_parity", ("replays_tablet_develop_recipe",),
           "Verified 50 MP RAW: shared serialized recipe and bounded rendering.", True),
 )
-SIM_CAPABILITIES = ("PLAT-02", "DEV-04", "DEV-08", "DEV-09", "DEV-10", "DEV-12", "DEV-14")
+SIM_CAPABILITIES = ("PLAT-02", "DEV-04", "DEV-08", "DEV-09", "DEV-10", "DEV-12", "DEV-13", "DEV-14")
 RESULT = re.compile(r"test result: (\w+)\. (\d+) passed; (\d+) failed; (\d+) ignored;")
 PASSED = re.compile(r"^test ([\w:]+) \.\.\. ok$", re.MULTILINE)
 

@@ -49,6 +49,31 @@ fn settles_edits_and_renders_exact_native_tiles() {
     Adjustment::Tint.set(&mut recipe, as_shot.1 + 8.0, as_shot);
     Adjustment::Vibrance.set(&mut recipe, 20.0, as_shot);
     Adjustment::Saturation.set(&mut recipe, -5.0, as_shot);
+    use rpe_core::develop::{ColorGrade, GradeWheel};
+    recipe.color_grade = ColorGrade {
+        shadows: GradeWheel {
+            hue: 220.0,
+            sat: 24.0,
+            luma: -8.0,
+        },
+        midtones: GradeWheel {
+            hue: 140.0,
+            sat: 12.0,
+            luma: 3.0,
+        },
+        highlights: GradeWheel {
+            hue: 40.0,
+            sat: 18.0,
+            luma: 6.0,
+        },
+        global: GradeWheel {
+            hue: 15.0,
+            sat: 7.0,
+            luma: -2.0,
+        },
+        blending: 72.0,
+        balance: -17.0,
+    };
     let recipe = DevelopSettings::from_json(&recipe.to_json().unwrap()).unwrap();
     let edit_id = worker.submit(recipe.clone());
     let fast = fit(&worker);
