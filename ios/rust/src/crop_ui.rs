@@ -39,7 +39,7 @@ pub(super) fn keyboard(
     active: bool,
     map: &Bindings,
 ) -> Option<KeyCommand> {
-    if ctx.any_popup_open() {
+    if keyboard::popup_or_modal_open(ctx) {
         return None;
     }
     let widget_focused = ctx.memory(|memory| memory.focused().is_some_and(|id| Some(id) != canvas));
@@ -323,6 +323,36 @@ pub(super) fn paint_overlay(
 mod tests {
     use super::*;
     use egui::{Context, Event, Id, Key, Modifiers, RawInput};
+
+    #[test]
+    fn crop_raw_escape_belongs_to_the_persistent_popup_first() {
+        let ctx = Context::default();
+        let canvas = Id::new("canvas");
+        ctx.memory_mut(|memory| memory.request_focus(canvas));
+        let popup = Id::new("aspect-ratio-popup");
+        egui::Popup::open_id(&ctx, popup);
+        assert!(!ctx.any_popup_open());
+        let event = Event::Key {
+            key: Key::Escape,
+            physical_key: Some(Key::Escape),
+            pressed: true,
+            repeat: false,
+            modifiers: Modifiers::NONE,
+        };
+        let mut raw = RawInput {
+            events: vec![event.clone()],
+            ..Default::default()
+        };
+        let map = Bindings::default();
+        assert_eq!(keyboard(&ctx, Some(canvas), &mut raw, true, &map), None);
+        assert_eq!(raw.events, vec![event]);
+        egui::Popup::close_id(&ctx, popup);
+        assert_eq!(
+            keyboard(&ctx, Some(canvas), &mut raw, true, &map),
+            Some(KeyCommand::Cancel)
+        );
+        assert!(raw.events.is_empty());
+    }
 
     #[test]
     fn crop_keys_use_canvas_focus_and_consume_only_the_matched_event() {

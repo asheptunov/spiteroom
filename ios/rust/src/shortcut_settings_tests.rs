@@ -226,3 +226,26 @@ fn capture_and_apply_are_reachable_with_pointer_and_keyboard() {
         Some(Action::Undo)
     );
 }
+
+#[test]
+fn command_sections_name_only_the_supported_surfaces() {
+    let rows = Bindings::default().rows();
+    let heading = |id| section(rows.iter().find(|row| row.id == id).unwrap());
+    for id in [
+        "develop.rate-1",
+        "develop.flag-pick",
+        "develop.label-red",
+        "develop.previous-photo",
+        "develop.next-photo",
+    ] {
+        assert_eq!(heading(id), "Develop and Review");
+    }
+    for id in [
+        "develop.enter-crop",
+        "develop.zoom-in",
+        "develop.brush-smaller",
+    ] {
+        assert_eq!(heading(id), "Develop");
+    }
+    assert_eq!(heading("crop.cancel"), "Crop");
+}

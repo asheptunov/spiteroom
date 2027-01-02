@@ -27,6 +27,22 @@ fn editable(row: &KeybindingEntry) -> bool {
     row.id != "crop.cancel"
 }
 
+const SECTIONS: &[&str] = &["History", "Develop and Review", "Develop", "Crop"];
+
+fn section(row: &KeybindingEntry) -> &'static str {
+    match row.context {
+        InputContext::App => SECTIONS[0],
+        InputContext::Develop
+            if keyboard::metadata_row(row)
+                || matches!(row.id, "develop.previous-photo" | "develop.next-photo") =>
+        {
+            SECTIONS[1]
+        }
+        InputContext::Develop => SECTIONS[2],
+        InputContext::Crop => SECTIONS[3],
+    }
+}
+
 fn row_values(rows: &[KeybindingEntry]) -> Vec<(String, String)> {
     rows.iter()
         .map(|row| (row.id.to_owned(), row.binding.clone().unwrap_or_default()))
@@ -42,7 +58,7 @@ fn readable_error(mut error: String, rows: &[KeybindingEntry]) -> String {
         } else {
             row.label.clone()
         };
-        error = error.replace(row.id, &format!("{} ({})", label, row.context.label()));
+        error = error.replace(row.id, &format!("{} ({})", label, section(row)));
     }
     error.replace(
         " in overlapping contexts",
@@ -174,7 +190,9 @@ impl Shortcuts {
                 });
             });
             ui.label("Select a shortcut, then press the new keys.");
-            ui.weak("Rating, flag and label shortcuts also work in Photos.");
+            ui.weak(
+                "Undo also works in Review. Rating, flag and label shortcuts also work in Photos.",
+            );
             let mut footer_height = if ui.available_width() < 250. {
                 116.
             } else {
@@ -194,14 +212,10 @@ impl Shortcuts {
                     if draft.confirm.is_some() {
                         ui.disable();
                     }
-                    for (context, heading) in [
-                        (InputContext::App, "Editing"),
-                        (InputContext::Develop, "Develop and review"),
-                        (InputContext::Crop, "Crop"),
-                    ] {
+                    for &heading in SECTIONS {
                         ui.heading(heading);
                         for (index, row) in draft.rows.iter_mut().enumerate() {
-                            if row.context == context {
+                            if section(row) == heading {
                                 let response = ui
                                     .push_id(row.id, |ui| {
                                         shortcut_row(ui, row, draft.capture == Some(index))

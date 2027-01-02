@@ -25,6 +25,9 @@ impl Cull {
 
 /// Cull shortcuts on a focused gallery tile.
 pub fn gallery_shortcuts(ui: &egui::Ui, map: &Bindings) -> Vec<Cull> {
+    if keyboard::popup_or_modal_open(ui.ctx()) || ui.ctx().text_edit_focused() {
+        return Vec::new();
+    }
     let mut changes = Vec::new();
     ui.input_mut(|input| {
         keyboard::take_actions(
@@ -115,5 +118,34 @@ pub fn label_name(label: ColorLabel) -> &'static str {
         ColorLabel::Green => "Green",
         ColorLabel::Blue => "Blue",
         ColorLabel::Purple => "Purple",
+    }
+}
+
+#[cfg(test)]
+mod shortcut_tests {
+    use super::*;
+
+    #[test]
+    fn gallery_mark_shortcuts_respect_open_popup() {
+        let ctx = egui::Context::default();
+        let map = Bindings::default();
+        let key = egui::Event::Key {
+            key: egui::Key::P,
+            physical_key: Some(egui::Key::P),
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        };
+        let _ = ctx.run_ui(
+            egui::RawInput {
+                events: vec![key.clone()],
+                ..Default::default()
+            },
+            |ui| {
+                egui::Popup::open_id(ui.ctx(), egui::Id::new("gallery-menu"));
+                assert!(gallery_shortcuts(ui, &map).is_empty());
+                assert_eq!(ui.input(|input| input.events.clone()), vec![key.clone()]);
+            },
+        );
     }
 }

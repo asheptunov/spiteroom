@@ -1101,6 +1101,15 @@ Synthesized Escape did not reach capture in the simulator, including with
 UIKit Escape priority enabled. Host input tests verify Escape cancellation,
 and the editor offers a visible Cancel action while capturing.
 
+The follow-up review narrowed the keyboard section headings to the commands
+served by each view. The host tests exercise the first raw input hook after a
+popup opens. They verify that Review, Develop, Crop and Photos defer keyboard
+commands to the popup. Review tests also feed repeated key-down events
+without a release and verify that a cull decision advances exactly one photo.
+A new press after release can advance again. UIKit can synthesize a complete
+press/release pair for each callback, so those events do not establish how a
+physical held key repeats.
+
 Physical Magic Keyboard acceptance still needs a populated catalog, including
 executing remapped actions, keyboard traversal, text editing, modifier and
 repeat handling, and VoiceOver. Custom trackpad/mouse modifier gestures and

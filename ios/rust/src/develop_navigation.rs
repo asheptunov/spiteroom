@@ -81,7 +81,7 @@ pub(super) fn keyboard(
     map: &Bindings,
 ) -> Vec<Command> {
     let mut commands = Vec::new();
-    let allowed = !ctx.any_popup_open()
+    let allowed = !keyboard::popup_or_modal_open(ctx)
         && !ctx.text_edit_focused()
         && ctx.memory(|memory| memory.focused().is_none_or(|id| Some(id) == canvas));
     keyboard::take_actions(
@@ -194,6 +194,35 @@ mod tests {
         );
         assert!(raw.events.is_empty());
     }
+    #[test]
+    fn develop_raw_shortcuts_wait_for_persistent_popup_to_close() {
+        let ctx = Context::default();
+        let canvas = Id::new("canvas");
+        ctx.memory_mut(|memory| memory.request_focus(canvas));
+        let map = Bindings::default();
+        let event = egui::Event::Key {
+            key: Key::ArrowRight,
+            physical_key: Some(Key::ArrowRight),
+            pressed: true,
+            repeat: false,
+            modifiers: Modifiers::NONE,
+        };
+        let popup = Id::new("develop-popup");
+        egui::Popup::open_id(&ctx, popup);
+        assert!(!ctx.any_popup_open());
+        let mut raw = RawInput {
+            events: vec![event.clone()],
+            ..Default::default()
+        };
+        assert!(keyboard(&ctx, Some(canvas), &mut raw, false, false, &map).is_empty());
+        assert_eq!(raw.events, vec![event]);
+        egui::Popup::close_id(&ctx, popup);
+        assert_eq!(
+            keyboard(&ctx, Some(canvas), &mut raw, false, false, &map),
+            vec![Command::Navigate(Direction::Next)]
+        );
+    }
+
     #[test]
     fn brush_character_keys_are_scoped_to_the_canvas_and_brush_tool() {
         let context = Context::default();

@@ -1,21 +1,15 @@
 //! Frozen review order, independent of live gallery filters.
 use super::cull::{self, Cull};
 use super::keyboard::{self, Action as Command, Bindings, InputContext};
-#[cfg(test)]
-use egui::InputState;
-use egui::{Context, Event, Id, RawInput};
+use egui::{Context, Event, Id, Key, RawInput};
 use rpe_catalog::{AssetId, Catalog};
+use std::collections::HashSet;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Action {
     Mark(Cull),
     Step(bool),
     Undo,
-}
-
-#[cfg(test)]
-pub fn keyboard(input: &InputState, navigation_allowed: bool, map: &Bindings) -> Option<Action> {
-    keyboard_events(&mut input.events.clone(), navigation_allowed, map)
 }
 
 fn keyboard_events(
@@ -54,6 +48,7 @@ pub struct Review {
     undo: Vec<(usize, Cull)>,
     canvas: Option<Id>,
     pending: Option<Action>,
+    held_keys: HashSet<Key>,
 }
 
 impl Review {
@@ -65,12 +60,42 @@ impl Review {
             undo: Vec::new(),
             canvas: None,
             pending: None,
+            held_keys: HashSet::new(),
         })
     }
 
     pub fn raw_input(&mut self, ctx: &Context, raw: &mut RawInput, map: &Bindings) {
         self.pending = None;
-        if !ctx.any_popup_open() && !ctx.text_edit_focused() {
+        if !raw.focused {
+            self.held_keys.clear();
+            return;
+        }
+        // egui-winit leaves repeat false until egui's input pass. Review
+        // consumes app commands before that pass, so track key ownership here.
+        // UIKit callbacks that synthesize whole press/release pairs cannot
+        // reveal physical holds; this covers streams with real release events.
+        for event in &mut raw.events {
+            match event {
+                Event::Key {
+                    key,
+                    pressed: true,
+                    repeat,
+                    ..
+                } => {
+                    *repeat |= !self.held_keys.insert(*key);
+                }
+                Event::Key {
+                    key,
+                    pressed: false,
+                    ..
+                } => {
+                    self.held_keys.remove(key);
+                }
+                Event::WindowFocused(false) => self.held_keys.clear(),
+                _ => {}
+            }
+        }
+        if !keyboard::popup_or_modal_open(ctx) && !ctx.text_edit_focused() {
             let navigation_allowed =
                 ctx.memory(|memory| memory.focused().is_none_or(|id| Some(id) == self.canvas));
             self.pending = keyboard_events(&mut raw.events, navigation_allowed, map);

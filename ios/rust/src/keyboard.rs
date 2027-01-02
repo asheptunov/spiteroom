@@ -175,6 +175,20 @@ fn command_key(key: Key) -> bool {
         || (name.chars().count() == 1 && COMMAND_INPUTS.to_str().unwrap().contains(&name))
 }
 
+/// Raw input is routed before egui begins the next UI pass. Popup memory
+/// tracks the open menu at that point, unlike the current-pass popup list.
+pub(crate) fn popup_or_modal_open(ctx: &egui::Context) -> bool {
+    egui::Popup::is_any_open(ctx)
+        || ctx.any_popup_open()
+        || ctx.memory(|memory| memory.top_modal_layer().is_some())
+}
+
+pub(crate) fn metadata_row(row: &KeybindingEntry) -> bool {
+    row.id.starts_with("develop.rate-")
+        || row.id.starts_with("develop.flag-")
+        || row.id.starts_with("develop.label-")
+}
+
 pub(crate) fn capture_binding(row: &KeybindingEntry, key: Key, mods: Modifiers) -> Option<String> {
     let (key, mods) = canonical_chord(key, mods)?;
     if mods.command {
@@ -193,12 +207,7 @@ pub(crate) fn capture_binding(row: &KeybindingEntry, key: Key, mods: Modifiers) 
         );
         // Metadata and app history can act in focused Gallery and Review
         // controls. Their widget navigation and activation keys are reserved.
-        if widget_key
-            && (row.context == InputContext::App
-                || row.id.starts_with("develop.rate-")
-                || row.id.starts_with("develop.flag-")
-                || row.id.starts_with("develop.label-"))
-        {
+        if widget_key && (row.context == InputContext::App || metadata_row(row)) {
             return None;
         }
         if !widget_key
