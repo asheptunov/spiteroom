@@ -8,6 +8,7 @@ fn export_size_follows_current_crop_and_orientation_even_with_a_stale_preview() 
     app.shown = Some(Shown {
         id: 0,
         interactive: false,
+        crop: None,
         oriented_size: (4000, 6000),
         orientation: Some(Orientation::Rotate90),
     });

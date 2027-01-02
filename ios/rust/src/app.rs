@@ -445,6 +445,7 @@ impl eframe::App for PreviewApp {
             .inner_margin(0)
             .show(ui, |ui| {
                 if self.export_modal_open() {
+                    self.masking.cancel_brush();
                     ui.disable();
                 }
                 let content = ui.ctx().content_rect();
@@ -542,7 +543,10 @@ impl eframe::App for PreviewApp {
                     cropping,
                 ) {
                     match action {
-                        HeaderAction::Export => self.export_options = true,
+                        HeaderAction::Export => {
+                            self.masking.cancel_brush();
+                            self.export_options = true;
+                        }
                         HeaderAction::Back => {
                             if cropping {
                                 self.finish_crop(true);
