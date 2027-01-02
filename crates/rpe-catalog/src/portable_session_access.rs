@@ -10,6 +10,8 @@ use std::{
     path::{Component, Path, PathBuf},
 };
 
+type CoordinateResources = dyn Fn(&[PathBuf]) -> Result<Coordination> + Send + Sync;
+
 pub(super) struct CatalogAccess {
     path: PathBuf,
     identity_path: PathBuf,
@@ -19,7 +21,7 @@ pub(super) struct CatalogAccess {
     _lock: File,
     _grant: Box<dyn Send + Sync>,
     valid: Box<dyn Fn() -> bool + Send + Sync>,
-    coordinate: Box<dyn Fn(&[PathBuf]) -> Result<Coordination> + Send + Sync>,
+    coordinate: Box<CoordinateResources>,
 }
 
 impl CatalogAccess {
