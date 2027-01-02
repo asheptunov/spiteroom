@@ -402,7 +402,7 @@ fn run_worker(
                 }
                 full_size = viewport::full_size(&raw, &settings);
                 if !head.matches_settings(&raw, &settings) {
-                    reduced = None;
+                    drop(reduced.take());
                     let Some(next) = fit.prepare(&renderer, &raw, &settings, Some(&cold_cancel))
                     else {
                         if mailbox.cancelled() {

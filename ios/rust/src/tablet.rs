@@ -185,6 +185,8 @@ impl LightPanel {
         panel.set_clip_rect(content);
         let previous = history.working().clone();
         let compared = *before;
+        let fine_id = panel.id().with("fine-adjustments");
+        let mut fine = panel.data(|data| data.get_temp::<bool>(fine_id).unwrap_or(false));
         panel.horizontal(|ui| {
             if ui
                 .add_sized(
@@ -203,6 +205,11 @@ impl LightPanel {
                 .clicked()
             {
                 *lens = Lens::Color;
+            }
+            let response = ui.add_sized([44.0, CONTROL], egui::Button::selectable(fine, "Fine"));
+            if response.on_hover_text("Adjust in small steps").clicked() {
+                fine = !fine;
+                ui.data_mut(|data| data.insert_temp(fine_id, fine));
             }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 if ui
@@ -268,7 +275,7 @@ impl LightPanel {
         let mut next = None;
         if help {
             egui::Window::new("Adjustment help").collapsible(false).resizable(false).show(ui.ctx(), |ui| {
-                ui.label("Drag a slider to adjust. Drag the number to fine-tune, or tap it to enter a value.");
+                ui.label("Drag a slider to adjust. Choose Fine for small steps, or tap the number to enter a value.");
                 for kind in controls {
                     ui.label(format!("{}: {}", kind.label(), kind.description()));
                 }
@@ -294,7 +301,7 @@ impl LightPanel {
                         );
                         let mut value = kind.value(history.working(), as_shot);
                         let original = value;
-                        if adjustment(ui, row, kind, &mut value, *active) {
+                        if adjustment(ui, row, kind, &mut value, *active, fine) {
                             next = Some(kind);
                         }
                         if original != value {

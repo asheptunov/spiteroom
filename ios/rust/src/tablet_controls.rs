@@ -83,6 +83,7 @@ pub(super) fn adjustment(
     kind: Knob,
     value: &mut f32,
     active: Option<Knob>,
+    fine: bool,
 ) -> bool {
     let title = kind.label();
     let range = kind.range();
@@ -118,7 +119,7 @@ pub(super) fn adjustment(
         INK,
     );
     let tick = rail.center();
-    if !matches!(kind, Knob::Temperature | Knob::Tint) {
+    if !fine && !matches!(kind, Knob::Temperature | Knob::Tint) {
         child.painter().line_segment(
             [tick - vec2(0.0, 5.0), tick + vec2(0.0, 5.0)],
             Stroke::new(1.0, SECONDARY.gamma_multiply(0.55)),
@@ -135,14 +136,47 @@ pub(super) fn adjustment(
         widget.bg_fill = Color32::from_gray(fill);
         widget.fg_stroke = Stroke::new(1.0, Color32::from_white_alpha(174));
     }
-    let control = slider.add(
-        egui::Slider::new(&mut display, range.clone())
-            .show_value(false)
-            .fixed_decimals(decimals)
-            .logarithmic(kind == Knob::Temperature)
-            .trailing_fill(false),
-    );
-    control.widget_info(|| WidgetInfo::slider(ui.is_enabled(), display as f64, title));
+    let control = if fine {
+        let step = match kind {
+            Knob::Exposure => 0.01,
+            Knob::Temperature => 10.0,
+            _ => 1.0,
+        };
+        let mut active = false;
+        slider.horizontal(|ui| {
+            for (glyph, direction, accessible) in [("−", -1.0, "Decrease"), ("+", 1.0, "Increase")]
+            {
+                let response = ui.add_sized(
+                    [(rail.width() - ui.spacing().item_spacing.x) / 2.0, CONTROL],
+                    egui::Button::new(glyph),
+                );
+                response.widget_info(|| {
+                    WidgetInfo::labeled(
+                        WidgetType::Button,
+                        ui.is_enabled(),
+                        format!("{accessible} {title}"),
+                    )
+                });
+                if response.clicked() {
+                    display = (display + direction * step).clamp(*range.start(), *range.end());
+                }
+                active |= response.is_pointer_button_down_on();
+            }
+        });
+        active
+    } else {
+        let response = slider.add(
+            egui::Slider::new(&mut display, range.clone())
+                .show_value(false)
+                .fixed_decimals(decimals)
+                .logarithmic(kind == Knob::Temperature)
+                .trailing_fill(false),
+        );
+        response.widget_info(|| WidgetInfo::slider(ui.is_enabled(), display as f64, title));
+        response
+            .on_hover_text(kind.description())
+            .is_pointer_button_down_on()
+    };
     let mut numeric = child.new_child(UiBuilder::new().id_salt("value").max_rect(field));
     numeric.spacing_mut().interact_size.y = field.height();
     let number = egui::DragValue::new(&mut display)
@@ -163,11 +197,9 @@ pub(super) fn adjustment(
     if original != display {
         *value = display;
     }
-    let help = format!("{} Drag the number to fine-tune.", kind.description());
+    let help = format!("{} Tap the number to enter a value.", kind.description());
     let numeric = numeric.on_hover_text(help);
-    control.on_hover_text(&help).is_pointer_button_down_on()
-        || numeric.is_pointer_button_down_on()
-        || numeric.has_focus()
+    control || numeric.is_pointer_button_down_on() || numeric.has_focus()
 }
 
 #[test]
@@ -178,13 +210,14 @@ fn displaying_a_fractional_as_shot_value_does_not_edit_it() {
     let _ = ctx.run_ui(egui::RawInput::default(), |ui| {
         egui::CentralPanel::default().show_inside(ui, |ui| {
             let row = Rect::from_min_size(ui.min_rect().min, vec2(250.0, 88.0));
-            adjustment(ui, row, Knob::Temperature, &mut temperature, None);
+            adjustment(ui, row, Knob::Temperature, &mut temperature, None, false);
             adjustment(
                 ui,
                 row.translate(vec2(0.0, 88.0)),
                 Knob::Tint,
                 &mut tint,
                 None,
+                false,
             );
         });
     });
