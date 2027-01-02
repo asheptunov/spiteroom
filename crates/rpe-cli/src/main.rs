@@ -937,8 +937,9 @@ fn cmd_develop(catalog: &Catalog, action: DevelopAction) -> Result<()> {
                 let catalog_path = catalog
                     .path()
                     .context("A local camera profile needs an on-disk catalog.")?;
-                let metadata = rpe_core::probe_frame(&a.path, a.frame_index as usize)?;
-                let input = rpe_core::raw::dcp_input(&a.path, &metadata)?;
+                let original = catalog.resolve_original(a.id)?;
+                let metadata = rpe_core::probe_frame(original.path(), a.frame_index as usize)?;
+                let input = rpe_core::raw::dcp_input(original.path(), &metadata)?;
                 rpe_catalog::dcp::ProfileStore::for_catalog(catalog_path).select(
                     &mut d,
                     &input,
@@ -1063,7 +1064,8 @@ fn cmd_render(
         .get(id)?
         .ok_or_else(|| anyhow!("asset {id} not found"))?;
     println!("Decoding {} ...", a.path.display());
-    let decoded = rpe_core::raw::decode_editable(&a.path, a.frame_index as usize)
+    let original = catalog.resolve_original(a.id)?;
+    let decoded = rpe_core::raw::decode_editable(original.path(), a.frame_index as usize)
         .with_context(|| format!("decoding {}", a.path.display()))?;
     if !decoded.metadata.is_renderable() {
         eprintln!(
@@ -1073,7 +1075,7 @@ fn cmd_render(
         );
     }
     let mut renderer =
-        rpe_catalog::dcp::renderer_for(catalog.path(), &decoded, &a.path, &a.develop)?;
+        rpe_catalog::dcp::renderer_for(catalog.path(), &decoded, original.path(), &a.develop)?;
     renderer.histogram_bins = bins;
     let params = match max_dim {
         Some(d) => RenderParams::for_max_dim(&decoded, d),
