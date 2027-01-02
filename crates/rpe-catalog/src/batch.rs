@@ -25,11 +25,20 @@ pub fn commit(catalog: &Catalog) -> Result<()> {
 /// Change one tag across several selected photos as one catalog transaction.
 pub fn tags(catalog: &Catalog, ids: &[AssetId], tag: &str, add: bool) -> Result<()> {
     let tx = catalog.conn.unchecked_transaction()?;
+    let tag = tag.trim();
+    if tag.is_empty() {
+        return Err(crate::CatalogError::EmptyTagName);
+    }
+    let canonical = catalog
+        .list_tags()?
+        .into_iter()
+        .find(|(name, _)| name.eq_ignore_ascii_case(tag))
+        .map_or_else(|| tag.to_owned(), |(name, _)| name);
     for &id in ids {
         if add {
-            catalog.add_tag(id, tag)?;
+            catalog.add_tag(id, &canonical)?;
         } else {
-            catalog.remove_tag(id, tag)?;
+            catalog.remove_tag(id, &canonical)?;
         }
     }
     tx.commit()?;

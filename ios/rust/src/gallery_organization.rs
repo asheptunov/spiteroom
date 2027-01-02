@@ -69,7 +69,7 @@ impl Organization {
                 self.action = Some(Action::Create(String::new()));
             }
             if let Scope::Album(id) = self.scope {
-                if ui.button("Rename album").clicked() {
+                if self.index.is_album(id) && ui.button("Rename album").clicked() {
                     self.action_error = None;
                     self.action = Some(Action::Rename(id, self.index.label(&self.scope)));
                 }
@@ -210,7 +210,12 @@ impl Organization {
             ui.spacing_mut().interact_size.y = 44.0;
             ui.add_enabled_ui(!self.index.albums.groups.is_empty(), |ui| {
                 ui.menu_button("Add to album", |ui| {
-                    for (id, name) in self.index.album_names() {
+                    for (id, name) in self
+                        .index
+                        .album_names()
+                        .into_iter()
+                        .filter(|(id, _)| self.index.is_album(*id))
+                    {
                         if ui.button(name).clicked() {
                             add = Some(id);
                             ui.close();
@@ -231,7 +236,7 @@ impl Organization {
                 }
             });
             if let Scope::Album(id) = self.scope {
-                if ui.button("Remove from album").clicked() {
+                if self.index.is_album(id) && ui.button("Remove from album").clicked() {
                     remove = Some(id);
                 }
             }
@@ -257,17 +262,18 @@ impl Organization {
         let hide = matches!(&action, Action::Hide(_));
         let rename = matches!(&action, Action::Rename(_, _));
         let response = tablet::dialog("gallery-organization", ctx).show(ctx, |ui| {
-            ui.set_min_width((ctx.content_rect().width() - 72.0).clamp(200.0, 360.0));
+            ui.set_width((ctx.content_rect().width() - 72.0).clamp(200.0, 360.0));
             let (label, enabled, destructive) = match &mut action {
                 Action::Create(name) | Action::Rename(_, name) => {
                     ui.heading(if rename { "Rename album" } else { "New album" });
-                    ui.add(egui::TextEdit::singleline(name).hint_text("Album name"));
-                    ("Save", !name.trim().is_empty(), false)
+                    if !rename && !selected.is_empty() { ui.label(format!("{} selected photos", selected.len())); }
+                    ui.add(egui::TextEdit::singleline(name).hint_text("Album name").id(egui::Id::new("gallery-album-name")));
+                    (if rename { "Save" } else { "Create" }, !name.trim().is_empty(), false)
                 }
                 Action::Tag { name, add } => {
                     ui.heading(if *add { "Add tag" } else { "Remove tag" });
                     ui.label(format!("{} selected photos", selected.len()));
-                    ui.add(egui::TextEdit::singleline(name).hint_text("Tag"));
+                    ui.add(egui::TextEdit::singleline(name).id(egui::Id::new("gallery-tag-name")).hint_text("Tag"));
                     (if *add { "Add" } else { "Remove" }, !name.trim().is_empty() && !selected.is_empty(), false)
                 }
                 Action::Hide(folder) | Action::Restore(folder) => {

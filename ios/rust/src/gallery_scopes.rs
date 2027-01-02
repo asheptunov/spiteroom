@@ -87,6 +87,10 @@ impl ScopeIndex {
         ids.len()
     }
 
+    pub fn is_album(&self, id: i64) -> bool {
+        self.albums.groups.contains_key(&id) && !self.albums.shoots.contains(&id)
+    }
+
     pub fn album_count(&self, id: i64) -> usize {
         self.albums.groups.get(&id).map_or(0, |(_, members)| {
             members

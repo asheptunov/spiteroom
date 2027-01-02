@@ -42,8 +42,12 @@ fn scopes_use_catalog_paths_and_membership_and_preserve_schema() {
     let (a, first_import) = import(&catalog, &a_path, 7000);
     let (b, _) = import(&catalog, &b_path, 8000);
     let (c, _) = import(&catalog, &c_path, 9000);
-    catalog.set_rating(a, 4).unwrap();
-    catalog.set_rating(c, 4).unwrap();
+    for id in [a, c] {
+        catalog.set_rating(id, 4).unwrap();
+        catalog.set_flag(id, rpe_catalog::Flag::Pick).unwrap();
+        catalog.set_label(id, rpe_catalog::ColorLabel::Red).unwrap();
+        catalog.add_tag(id, "Travel").unwrap();
+    }
     let album = collections::create(&catalog, "Favorites", &[a, b]).unwrap();
     let empty = collections::create(&catalog, "Empty", &[]).unwrap();
     collections::alias(&catalog, &format!("Known({first_import})"), "First trip").unwrap();
@@ -64,6 +68,9 @@ fn scopes_use_catalog_paths_and_membership_and_preserve_schema() {
         .query_photo_summaries(&QuerySpec {
             filter: Filter {
                 min_rating: Some(4),
+                flag: Some(rpe_catalog::Flag::Pick),
+                label: Some(rpe_catalog::ColorLabel::Red),
+                tag: Some("travel".into()),
                 ..Default::default()
             },
             ..Default::default()
@@ -134,4 +141,168 @@ fn organization_controls_render_on_narrow_and_wide_layouts() {
             assert!(!change.scope && !change.contents);
         });
     }
+}
+
+#[test]
+fn album_dialog_creates_and_reopens_selected_members() {
+    use eframe::egui::{self, Event, Id, Modifiers, PointerButton, Pos2, RawInput};
+    let temp = tempfile::tempdir().unwrap();
+    let catalog = Catalog::open_in_memory().unwrap();
+    let (a, _) = import(&catalog, &temp.path().join("a.dng"), 7000);
+    let mut org = organization::Organization::default();
+    org.reload(&catalog).unwrap();
+    let mut selection = selection::Selection::default();
+    selection.enter();
+    selection.toggle(a);
+    let ctx = egui::Context::default();
+    let mut draw = |events: Vec<Event>| {
+        ctx.run_ui(
+            RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    Pos2::ZERO,
+                    egui::vec2(768.0, 800.0),
+                )),
+                events,
+                ..Default::default()
+            },
+            |ui| {
+                egui::CentralPanel::default().show_inside(ui, |ui| {
+                    org.show(ui, &catalog, &selection).unwrap();
+                });
+            },
+        )
+    };
+    fn center(output: &egui::FullOutput, label: &str) -> Pos2 {
+        output
+            .shapes
+            .iter()
+            .find_map(|shape| match &shape.shape {
+                egui::Shape::Text(text) if text.galley.job.text == label => {
+                    Some(text.visual_bounding_rect().center())
+                }
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("Missing control {label}"))
+    }
+    fn click(pos: Pos2) -> Vec<Event> {
+        vec![
+            Event::PointerMoved(pos),
+            Event::PointerButton {
+                pos,
+                button: PointerButton::Primary,
+                pressed: true,
+                modifiers: Modifiers::NONE,
+            },
+            Event::PointerButton {
+                pos,
+                button: PointerButton::Primary,
+                pressed: false,
+                modifiers: Modifiers::NONE,
+            },
+        ]
+    }
+    let initial = draw(vec![]);
+    draw(click(center(&initial, "New album")));
+    draw(vec![]);
+    ctx.memory_mut(|memory| memory.request_focus(Id::new("gallery-album-name")));
+    let dialog = draw(vec![Event::Text("Selected photos".into())]);
+    draw(click(center(&dialog, "Create")));
+    let after = draw(vec![]);
+    assert!(after.shapes.iter().any(|shape| matches!(&shape.shape, egui::Shape::Text(text) if text.galley.job.text == "Library · Selected photos")));
+    let Scope::Album(id) = org.scope else {
+        panic!("album did not open");
+    };
+    assert_eq!(org.index.ids(&org.scope, false), HashSet::from([a]));
+    assert_eq!(
+        collections::list(&catalog).unwrap().groups[&id].0,
+        "Selected photos"
+    );
+}
+
+#[test]
+fn folder_picker_hide_confirmation_and_undo() {
+    use eframe::egui::{self, Event, Modifiers, PointerButton, Pos2, RawInput};
+    let temp = tempfile::tempdir().unwrap();
+    let catalog = Catalog::open_in_memory().unwrap();
+    let folder = temp.path().join("Travel");
+    let (id, _) = import(&catalog, &folder.join("a.dng"), 7000);
+    catalog.relink_path(id, Path::new("/Travel/a.dng")).unwrap();
+    let mut org = organization::Organization::default();
+    org.reload(&catalog).unwrap();
+    let selection = selection::Selection::default();
+    let ctx = egui::Context::default();
+    let mut draw = |events: Vec<Event>| {
+        ctx.run_ui(
+            RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    Pos2::ZERO,
+                    egui::vec2(768.0, 800.0),
+                )),
+                events,
+                ..Default::default()
+            },
+            |ui| {
+                egui::CentralPanel::default().show_inside(ui, |ui| {
+                    org.show(ui, &catalog, &selection).unwrap();
+                });
+            },
+        )
+    };
+    fn click(output: &egui::FullOutput, matched: impl Fn(&str) -> bool) -> Vec<Event> {
+        let pos = output
+            .shapes
+            .iter()
+            .find_map(|shape| match &shape.shape {
+                egui::Shape::Text(text) if matched(&text.galley.job.text) => {
+                    Some(text.visual_bounding_rect().center())
+                }
+                _ => None,
+            })
+            .unwrap_or_else(|| {
+                panic!(
+                    "control in rendered Gallery: {:?}",
+                    output
+                        .shapes
+                        .iter()
+                        .filter_map(|shape| match &shape.shape {
+                            egui::Shape::Text(text) => Some(&text.galley.job.text),
+                            _ => None,
+                        })
+                        .collect::<Vec<_>>()
+                )
+            });
+        vec![
+            Event::PointerMoved(pos),
+            Event::PointerButton {
+                pos,
+                button: PointerButton::Primary,
+                pressed: true,
+                modifiers: Modifiers::NONE,
+            },
+            Event::PointerButton {
+                pos,
+                button: PointerButton::Primary,
+                pressed: false,
+                modifiers: Modifiers::NONE,
+            },
+        ]
+    }
+    let output = draw(vec![]);
+    draw(click(&output, |label| label == "Library · All photos"));
+    let picker = draw(vec![]);
+    draw(click(&picker, |label| label.ends_with("/Travel (1)")));
+    let folder_view = draw(vec![]);
+    draw(click(&folder_view, |label| label == "Hide folder"));
+    let confirm = draw(vec![]);
+    draw(click(&confirm, |label| label == "Cancel"));
+    assert!(!catalog.get(id).unwrap().unwrap().hidden);
+    let folder_view = draw(vec![]);
+    draw(click(&folder_view, |label| label == "Hide folder"));
+    let confirm = draw(vec![]);
+    draw(click(&confirm, |label| label == "Hide"));
+    assert!(catalog.get(id).unwrap().unwrap().hidden);
+    let after = draw(vec![]);
+    draw(click(&after, |label| label == "Undo hide"));
+    assert!(!catalog.get(id).unwrap().unwrap().hidden);
+    assert!(folder.join("a.dng").exists());
 }
