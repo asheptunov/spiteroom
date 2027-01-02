@@ -1,4 +1,4 @@
-use super::*;
+use super::{preview::filter_preview_bands, *};
 use crate::{
     calibration::Calibration,
     denoise::{ChromaTuning, DenoiseApply, NoiseModel},
@@ -573,4 +573,56 @@ fn crops_match_the_whole_photo_and_cancel_stops() {
         Some(&cancel)
     )
     .is_none());
+}
+
+#[test]
+fn preview_color_bands_match_the_full_grid() {
+    let (width, height) = (43, 547);
+    let model = NoiseModel::from_iso(Some(3200));
+    let gains = [1.5, 2.];
+    let cell = |k: usize| {
+        let (x, y) = (k % width, k / width);
+        let l = if y < 256 { 0.02 } else { 0.35 };
+        [
+            l + noise(x, y, 0) * 0.003,
+            noise(x, y, 1) * 0.008,
+            noise(x, y, 2) * 0.009,
+        ]
+    };
+    for (downsample, areas) in [(2, Limit::V2_1), (4, Limit::Strict), (8, Limit::Strict)] {
+        let reach = Reach::new(65., -0.7, 0.8, areas);
+        let expected = Grid {
+            width,
+            height,
+            roots: Roots::new(model),
+            gains,
+            samples: (downsample * downsample) as f32 / 4.,
+            first: preview_level(downsample),
+            cell,
+            pattern: |_| 0.,
+        }
+        .smooth(reach, height, None)
+        .unwrap();
+        let mut actual = (0..width * height).map(cell).collect::<Vec<_>>();
+        filter_preview_bands(
+            &mut actual,
+            (width, downsample),
+            (gains, model),
+            reach,
+            cell,
+            None,
+            256,
+        )
+        .unwrap();
+        for (i, pixel) in actual.iter().enumerate() {
+            let y = expected.y[i];
+            for (c, color) in pixel[1..].iter().zip(expected.color[i]) {
+                assert_eq!(
+                    c.to_bits(),
+                    ((y + color).max(0.).powi(2) - y * y).to_bits(),
+                    "{downsample}: {i}"
+                );
+            }
+        }
+    }
 }

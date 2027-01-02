@@ -7,8 +7,12 @@ use std::time::{Duration, Instant};
 
 use eframe::egui;
 use rpe_core::{
-    raw::decode_editable, render::viewport, CpuRenderer, DecodedRaw, DevelopSettings, RenderParams,
-    WorkingImage,
+    raw::decode_editable,
+    render::{
+        bounded_preview::{BoundedPreview, PreviewHead},
+        viewport,
+    },
+    CpuRenderer, DecodedRaw, DevelopSettings,
 };
 
 #[path = "render_detail.rs"]
@@ -16,6 +20,7 @@ mod detail;
 pub use detail::{Detail, DetailKey, DETAIL_TILE_SIDE};
 
 const MAX_PREVIEW_DIM: usize = 2_160;
+const MAX_PREVIEW_PIXELS: usize = 2_160 * 1_440;
 const SETTLE_DELAY: Duration = Duration::from_millis(120);
 
 pub struct Preview {
@@ -302,11 +307,12 @@ fn run_worker(
         settings.set_edge_demosaic(false);
         settings.sharpen.amount = 0.0;
     }
-    let params = RenderParams::for_max_dim(&raw, MAX_PREVIEW_DIM);
     let cold_cancel = Arc::new(AtomicBool::new(false));
     mailbox.bind_cancellation(&cold_cancel);
-    let head = renderer
-        .working_image_for_settings(&raw, &params, &settings, Some(&cold_cancel))
+    let mut fit = BoundedPreview::new(MAX_PREVIEW_DIM, MAX_PREVIEW_PIXELS)
+        .map_err(|error| error.to_string())?;
+    let head = fit
+        .prepare(&renderer, &raw, &settings, Some(&cold_cancel))
         .ok_or("Could not construct the sensor preview")?;
     if benchmark {
         log_footprint("fit_head");
@@ -321,6 +327,7 @@ fn run_worker(
         cancel: cold_cancel.clone(),
     };
     let first = render_fit(
+        &mut fit,
         &renderer,
         &head,
         &raw,
@@ -338,31 +345,22 @@ fn run_worker(
     if mailbox.cancelled() {
         return Ok(());
     }
-    let reduced_scale = params.downsample * 2;
-    let reduced = head
-        .zoom_background(reduced_scale, Some(&cold_cancel))
-        .map(|(_, head)| head)
-        .or_else(|| {
-            renderer.working_image_for_settings(
-                &raw,
-                &RenderParams {
-                    downsample: reduced_scale,
-                    region: None,
-                },
-                &settings,
-                Some(&cold_cancel),
-            )
-        });
+    let reduced = fit.reduced(&renderer, &head, &raw, &settings, Some(&cold_cancel));
     let mut native = viewport::NativeHeadCache::progressive_preview();
     let mut refine = None;
     while let Some(work) = mailbox.next(&mut refine) {
         match work {
             Work::Fit(mut request) => {
+                // Detail textures are invalidated by a new edit. Release the
+                // full-sensor native guide and previous window before fit
+                // scratch is allocated, then reuse a fresh guide across pans.
+                native = viewport::NativeHeadCache::progressive_preview();
                 settings.exposure = request.exposure;
                 settings.contrast = request.contrast;
                 let working = reduced.as_ref().filter(|_| request.interactive);
                 request.interactive = working.is_some();
                 if let Some(preview) = render_fit(
+                    &mut fit,
                     &renderer,
                     working.unwrap_or(&head),
                     &raw,
@@ -400,8 +398,9 @@ fn run_worker(
 }
 
 fn render_fit(
+    fit: &mut BoundedPreview,
     renderer: &CpuRenderer,
-    head: &WorkingImage,
+    head: &PreviewHead,
     raw: &DecodedRaw,
     settings: &DevelopSettings,
     (full_width, full_height): (usize, usize),
@@ -415,8 +414,8 @@ fn render_fit(
     } else {
         request.cancel.as_ref()
     });
-    let image = renderer
-        .render_working_checked(head, raw, settings, cancel)
+    let image = fit
+        .render(renderer, head, raw, settings, cancel)
         .map_err(|error| error.to_string())?;
     if image.is_none() && !cancel.is_some_and(|flag| flag.load(Ordering::Relaxed)) {
         return Err("Could not develop the sensor preview".into());

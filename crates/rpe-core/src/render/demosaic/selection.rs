@@ -1,7 +1,6 @@
 //! Resolution-independent selection, cache identity and fit rendering.
 use super::{
-    build_working, fill, is_cancelled, roi, CpuRenderer, DecodedRaw, Frame, RenderParams,
-    WorkingImage, BAND,
+    build_working, is_cancelled, roi, CpuRenderer, DecodedRaw, Frame, RenderParams, WorkingImage,
 };
 use crate::{develop::V2Minor, dng_opcodes::DngLensOpcodes, DevelopSettings, ImageMetadata};
 use rayon::prelude::*;
@@ -319,7 +318,6 @@ pub(in crate::render) fn reduce(
 ) -> Option<()> {
     let (rx, ry, rw, rh) = roi(raw);
     let pitch = width.saturating_mul(ds).min(rx + rw - x);
-    let group = (BAND / ds).max(1);
     let noise = crate::denoise::NoiseModel::estimate_mosaic(
         (rx, ry, rw, rh),
         raw.metadata.iso,
@@ -335,38 +333,5 @@ pub(in crate::render) fn reduce(
     {
         return super::fit::reduce(frame, raw, (x, y, width), ds, noise, cam, cancel);
     }
-    cam.par_chunks_mut(width * group)
-        .enumerate()
-        .try_for_each(|(index, out)| {
-            let top = y + index * group * ds;
-            let height = (out.len() / width).saturating_mul(ds).min(ry + rh - top);
-            let mut pixels = vec![[0.; 3]; pitch * height.min(BAND)];
-            for first in (0..height).step_by(BAND) {
-                if is_cancelled(cancel) {
-                    return None;
-                }
-                let rows = &mut pixels[..pitch * (height - first).min(BAND)];
-                let area = (x, top + first, pitch);
-                fill(frame, raw, area, minor, noise, rows, cancel)?;
-                for (j, row) in rows.chunks_exact(pitch).enumerate() {
-                    let base = (first + j) / ds * width;
-                    for (dst, block) in out[base..].iter_mut().zip(row.chunks(ds)) {
-                        for p in block {
-                            for (value, c) in dst.iter_mut().zip(p) {
-                                *value += c;
-                            }
-                        }
-                    }
-                }
-            }
-            // Non-integral last blocks are discarded by build_working. A
-            // one-pixel head can still be narrower or shorter than the scale.
-            let n = (ds.min(pitch) * ds.min(height)) as f32;
-            for pixel in out {
-                for value in pixel {
-                    *value /= n;
-                }
-            }
-            Some(())
-        })
+    super::fit::reduce_strips(frame, raw, (x, y, width), ds, minor, noise, cam, cancel)
 }

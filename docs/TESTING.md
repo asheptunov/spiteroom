@@ -66,6 +66,69 @@ RPE_UPDATE_BASELINE=1 cargo test -p rpe-core --release --test parity_samples -- 
 RPE_UPDATE_BASELINE=1 cargo test -p rpe-core --release --test micro_samples -- --ignored
 ```
 
+## Bounded whole-photo previews
+
+`render::bounded_preview::BoundedPreview` limits the longest working side
+and the total working pixel count before camera RGB is reconstructed. Its
+four-worker pool bounds simultaneous demosaic scratch independently of the
+host's core count. Fine-detail Bayer tiles and other CFA strips reduce
+straight into the fit head. Large Color Levels previews filter overlapping
+bands, and coarse donor-based highlight recovery retains only the sampled
+estimates when its sensor grid would outgrow the preview. The reduced head
+used during scrubbing keeps the small-image fast path.
+
+The retained integer RAW still scales with source size. Preview heads,
+rendered outputs, caller-side caches, and per-mask coverage have their own
+costs. Native 1:1 windows and full-resolution exports use the ordinary render
+path. An edit that changes reconstruction requires a fresh fit head.
+
+The `preview_memory` integration binary has an instrumented allocator so
+worker allocations are counted without unrelated tests sharing its heap.
+It guards decode through fit and tests a smaller target on the same 50 MP
+Sony `DSC00121.ARW` fixture. At 2160 × 1440, the total requested live-byte
+high-water must stay within 300 MiB, including the decoded RAW, and preview
+work must add at most 160 MiB to the retained RAW. At 1080 × 720 the latter
+limit is 140 MiB. Run with fixtures required:
+
+```bash
+RPE_REQUIRE_SAMPLES=1 cargo test -p rpe-core --release --test preview_memory -- --nocapture
+```
+
+Optimized macOS measurements on the 50 MP fixture at 2160 × 1440 with
+upgraded V2 defaults (requested live heap bytes, MiB):
+
+| Stage | Before #363 | After #363 |
+| --- | ---: | ---: |
+| Decode peak | 102.88 | 102.88 |
+| Demosaic/fit head peak | 495.65 | 228.04 |
+| Develop tail peak | 331.47 | 209.56 |
+| Highest allocation | 495.65 | 228.04 |
+
+The ordinary reduced preview and bounded preview use the same rendering
+math. `preview_fit::bounded_fit_matches_the_regular_preview_on_bayer_and_xtrans`
+requires identical RGBA on the Canon and Fuji fixtures. Additional tests
+compare tiled reconstruction, banded Color Levels, and compact donor estimates
+bit for bit with their original working grids. Keep the export parity ratchet
+independent: reconstructing and averaging the sensor before Detail operations
+can change local texture versus developing full resolution first.
+
+To quantify that existing preview/export distinction using V2 defaults plus
+Exposure +0.5 and Highlights −45, compare a bounded 1080-side fit with a
+full-resolution export resized by a triangle filter:
+
+```bash
+RPE_REQUIRE_SAMPLES=1 cargo run --release -p rpe-core --example preview_export_difference
+```
+
+| Fixture | Mean absolute RGB difference (8-bit codes) | Maximum |
+| --- | ---: | ---: |
+| Canon CR2 | 2.016 | 46 |
+| Fuji X-T1 RAF | 5.517 | 149 |
+
+The maximum can reflect local detail and edges. The Lightroom export
+`parity_baseline.json` is not adjusted for fit-preview differences.
+For the device process footprint, see the [iPad decision](ios/frontend-decision.md).
+
 ## Test fixtures
 
 RAW samples and Lightroom reference renders live on the `test-fixtures` GitHub
