@@ -28,6 +28,7 @@ impl RpeApp {
             img_rect.min + egui::vec2(uv[0] * img_rect.width(), uv[1] * img_rect.height())
         };
         let line = egui::Stroke::new(1.5_f32, egui::Color32::from_white_alpha(200));
+        let mut radial_tip = None;
         match geometry {
             // No handles: brushes are painted, rasters are baked.
             MaskGeometry::Brush { .. } | MaskGeometry::Raster { .. } => return,
@@ -85,10 +86,13 @@ impl RpeApp {
                 // A stem from the center to the rotation handle so the tilt reads
                 // at a glance.
                 let stem = rotate_uv([0.0, -(radius[1] + RADIAL_ROTATE_GAP)], *angle);
-                painter.line_segment(
-                    [c, to_screen([center[0] + stem[0], center[1] + stem[1]])],
-                    line,
-                );
+                // Drawing and hit-testing share the last transported guide.
+                let guide = self
+                    .mask_edit()
+                    .and_then(|edit| edit.review.radial_tip((mi, ci), geometry));
+                let tip = to_screen(guide.unwrap_or([center[0] + stem[0], center[1] + stem[1]]));
+                painter.line_segment([c, tip], line);
+                radial_tip = Some(tip);
             }
             MaskGeometry::Rect { min, max, .. } => {
                 // Outline the axis-aligned box through its four corners.
@@ -103,7 +107,11 @@ impl RpeApp {
             }
         }
         for (handle, uv) in mask_handles(geometry) {
-            let p = to_screen(uv);
+            let p = if handle == MaskHandle::RadialRotate {
+                radial_tip.unwrap_or_else(|| to_screen(uv))
+            } else {
+                to_screen(uv)
+            };
             // Move handles (translate the whole mask) get a distinct accent
             // color, and the feather handle matches its dashed ring, so the
             // handle set doesn't read as one undifferentiated blob of dots.
