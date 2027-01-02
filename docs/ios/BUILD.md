@@ -251,8 +251,10 @@ preserved seven completed catalog entries and one verified pending entry.
 Retry importing recovered the pending photo, and reselecting the folder
 finished the batch. All 33 resulting original files matched their source
 SHA-256 hashes, the catalog passed SQLite integrity checking, and no partial
-files or duplicate original files remained. Actual card removal and disk-full
-behavior still require physical iPad testing.
+files or duplicate original files remained. A separate synthetic original
+staged in the published-file location without any registry row or source grant
+was automatically recovered into the registry and catalog on relaunch. Actual
+card removal and disk-full behavior still require physical iPad testing.
 
 ## Develop recipe parity
 
