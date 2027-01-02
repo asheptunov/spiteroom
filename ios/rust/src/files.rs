@@ -152,6 +152,7 @@ unsafe extern "C" fn spiteroom_picker_finished(error: *const c_char) {
     FINISHED.with_borrow_mut(|finished| *finished = Some(selection));
 }
 
+#[cfg(target_os = "ios")]
 pub fn enumerate(
     grant: Grant,
     request: &spiteroom_ios_bridge::Request,
