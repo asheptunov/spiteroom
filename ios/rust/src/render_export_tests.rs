@@ -338,3 +338,20 @@ fn ai_denoise_never_exports_ordinary_raw() {
     );
     assert!(matches!(result, Err(error) if error.contains("AI-denoised")));
 }
+
+#[test]
+fn catalog_export_names_use_resolved_original_and_roll_frame() {
+    let resolved = std::path::Path::new("/private/Originals/hash/New name.dng");
+    assert_eq!(
+        source_name(resolved, 0, true, "Old name.dng"),
+        "New name.jpg"
+    );
+    assert_eq!(
+        source_name(resolved, 3, true, "Old name.dng#3"),
+        "New name-3.jpg"
+    );
+    assert_eq!(
+        source_name(resolved, 0, false, "Preview.dng"),
+        "Preview.dng"
+    );
+}

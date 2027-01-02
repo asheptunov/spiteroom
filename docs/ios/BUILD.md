@@ -1047,8 +1047,22 @@ cargo test --locked --manifest-path ios/rust/Cargo.toml --test catalog_session
 python3 scripts/ios/run_parity.py /tmp/ipad-rename-original --capability LIB-14
 ```
 
+The Debug running app at revision `d7f414fd` was exercised on an isolated
+portrait iPad (A16) simulator running iPadOS 27.3. A generated two-photo
+catalog with synthetic XMP and RAW-name XMP sidecars was copied into the
+separate synthetic application container. Select, cancel, reopen, type and
+confirm renamed `Synthetic Coast.dng` to `Synthetic Coast Renamed.dng`.
+The filename and selection appeared immediately in Photos and the new name
+survived relaunch. The registry binding and catalog path pointed to the new
+filename. Both DNG SHA-256 values and all sidecar bytes matched their inputs,
+and catalog asset metadata, edits, history, tags and collection memberships
+were identical before and after. The old file family and completed intent
+were absent. Host dialog tests cover light and dark compact/wide layouts,
+while the simulator walkthrough visually checked the dark confirmation and
+filename field. No physical iPad or external drive was used.
+
 Batch rename, case-only rename, external Files rename, folder reorganization
-and running-app iPad acceptance remain open in LIB-14.
+and physical-device acceptance remain open in LIB-14.
 
 ### Copy originals to a Files folder (LIB-15)
 
