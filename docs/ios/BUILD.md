@@ -526,3 +526,38 @@ Refine header was added. The red overlay followed
 actual image intensity, including branches and background detail. The
 temporary fixture and startup code were removed. Touch, Pencil,
 VoiceOver and sustained physical-device behavior await acceptance.
+
+### Auto Mask brush edge guidance
+
+In Masking, choose Brush, enable Auto Mask, and paint across an obvious color
+edge. Start on one side and move the tip onto the other. The stroke uses the
+color sampled at its first point. Switch Auto Mask off and paint a second
+stroke; the first stroke retains its setting. Repeat with Erase on an existing
+brush component. Undo and Redo each stroke, recrop the photo, and reopen the
+saved recipe on desktop. Auto Mask uses the same vector recipe and shared
+rasterizer on both platforms.
+
+During a gesture the overlay displays the bounded geometric approximation
+with an Approximate mask label. On release the bounded Fit worker calculates
+pixel-aware coverage, showing Updating mask while the selected overlay is
+pending. Native and reduced zoom tiles for Auto Mask photos are currently
+unsupported because a stroke's first point may be outside the requested
+sensor window. The zoomed view uses the bounded Fit texture. Full-size JPEG
+export for these photos currently requires desktop rendering. The shared
+native and export follow-up is [#1019](https://github.com/asheptunov/spiteroom/issues/1019).
+
+The host tests exercise the actual switch at 270- and 620-point panel widths,
+keyboard activation, help, mixed Paint and Erase history, canceled strokes,
+reopened catalog recipes and stale overlay rejection. The worker test uses a
+generated DNG with a sharp brightness edge to verify coverage with Auto Mask
+off and on, Auto Mask erasure, JSON round-trip and normal render equality.
+
+A Debug build with a temporary launch-only probe opened Masking on the
+isolated iPad (A16), iPadOS 27.3 simulator using the checksum-verified 50 MP
+Sony fixture. The probe created an Auto Mask brush with the normal gesture
+path and displayed its selected coverage at Fit. The settled request was
+2160 × 1440, with a sampled peak physical footprint of 247.0 MiB. The brush
+switch and controls rendered in portrait. The probe is excluded from the
+committed source. Repeat with direct touch, Apple Pencil, Magic Keyboard,
+VoiceOver and sustained drawing on a physical iPad before marking parity
+Matched. Private screenshots and the fixture are retained locally.

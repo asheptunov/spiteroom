@@ -426,6 +426,16 @@ impl eframe::App for PreviewApp {
             let worker = worker();
             self.worker = Some(worker);
             self.request = Some(request);
+            // A replacement worker's cold preview has no selected coverage.
+            // Re-request it when returning from a suspended masking session.
+            if self.panel == PanelMode::Masking
+                && self
+                    .masking
+                    .pixel_overlay_request(self.edits.working())
+                    .is_some()
+            {
+                self.submit(true);
+            }
         }
         while let Some(result) = self.worker.as_ref().and_then(RenderWorker::try_recv) {
             match result {
@@ -571,6 +581,14 @@ impl eframe::App for PreviewApp {
                 }
                 if self.before {
                     tablet::before_status(ui, layout.canvas, self.edits.before_name());
+                }
+                if self.panel == PanelMode::Masking && mask_geometry_ready && self.error.is_none() {
+                    if let Some(status) = self.shown.and_then(|shown| {
+                        self.masking
+                            .overlay_status(self.edits.working(), shown.id, self.latest_id)
+                    }) {
+                        tablet::canvas_status(ui, layout.canvas, status);
+                    }
                 }
                 if self.photo.source.is_none()
                     || self.error.is_some()

@@ -14,6 +14,7 @@ pub(super) struct BrushOptions {
     pub flow: f32,
     pub density: f32,
     pub erase: bool,
+    pub auto_mask: bool,
 }
 
 impl Default for BrushOptions {
@@ -24,6 +25,7 @@ impl Default for BrushOptions {
             flow: 50.0,
             density: 100.0,
             erase: false,
+            auto_mask: false,
         }
     }
 }
@@ -101,7 +103,7 @@ impl Draft {
             flow: options.flow / 100.0,
             density: options.density / 100.0,
             erase: options.erase,
-            auto_mask: false,
+            auto_mask: options.auto_mask,
         });
         let mut draft = Self {
             mask,
