@@ -51,6 +51,7 @@ pub(super) enum Lens {
     Detail,
 }
 
+#[derive(Debug, PartialEq, Eq)]
 pub(super) enum HeaderAction {
     Back,
     Export,
