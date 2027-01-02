@@ -290,4 +290,53 @@ mod tests {
         assert_eq!(title(&app, &ctx).0, "Library");
         assert!(app.browse.cull_filter().is_active());
     }
+
+    #[test]
+    fn filtered_develop_rating_advances_and_label_uses_previous_at_the_end() {
+        let (mut app, ids) = app_with_photos(3);
+        for &id in &ids {
+            app.set_rating(id, 4);
+            app.set_label(id, ColorLabel::Red);
+        }
+        app.set_cull_filter(CullFilter {
+            rating: Some(RatingFilter::AtLeast(4)),
+            label: Some(ColorLabel::Red),
+            ..Default::default()
+        });
+        let order = app.visible_asset_ids();
+        app.session.select_single(order[1]);
+        app.session.enter_module(Module::Develop);
+
+        apply_mark(&mut app, Action::Rate(2));
+        assert_eq!(app.asset(order[1]).unwrap().cull.rating, 2);
+        assert_eq!(app.session.active_id(), Some(order[2]));
+        app.navigate(-1);
+        assert_eq!(app.session.active_id(), Some(order[0]));
+        app.navigate(1);
+        assert_eq!(app.session.active_id(), Some(order[2]));
+        apply_mark(&mut app, Action::Label(ColorLabel::Green));
+        assert_eq!(app.asset(order[2]).unwrap().cull.label, ColorLabel::Green);
+        assert_eq!(app.session.active_id(), Some(order[0]));
+
+        apply_mark(&mut app, Action::Rate(2));
+        assert!(app.visible_asset_ids().is_empty());
+        assert_eq!(app.session.active_id(), Some(order[0]));
+    }
+
+    #[test]
+    fn filtered_develop_batch_mark_keeps_the_existing_selection() {
+        let (mut app, ids) = app_with_photos(3);
+        app.set_cull_filter(CullFilter {
+            rating: Some(RatingFilter::Unrated),
+            ..Default::default()
+        });
+        app.session.select_single(ids[0]);
+        app.session.enter_module(Module::Develop);
+        app.session.select(ids[..2].to_vec());
+        let active = app.session.active_id();
+        apply_mark(&mut app, Action::Rate(4));
+        assert_eq!(app.visible_asset_ids(), [ids[2]]);
+        assert_eq!(app.session.selection(), &ids[..2]);
+        assert_eq!(app.session.active_id(), active);
+    }
 }
