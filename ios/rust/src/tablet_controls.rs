@@ -89,6 +89,8 @@ pub(super) fn adjustment(
     let format = match kind {
         Knob::Exposure => ValueFormat::Exposure,
         Knob::Temperature => ValueFormat::Kelvin,
+        Knob::SharpenRadius => ValueFormat::Radius,
+        kind if *kind.range().start() >= 0.0 => ValueFormat::Unsigned,
         _ => ValueFormat::Relative,
     };
     draw_adjustment(
@@ -100,7 +102,7 @@ pub(super) fn adjustment(
             range: kind.range(),
             format,
             description: kind.description(),
-            center_tick: !matches!(kind, Knob::Temperature | Knob::Tint),
+            center_tick: *kind.range().start() < 0.0,
         },
         active.is_some_and(|active| active != kind),
         fine,
@@ -112,6 +114,8 @@ enum ValueFormat {
     Exposure,
     Kelvin,
     Relative,
+    Radius,
+    Unsigned,
 }
 
 struct SliderSpec {
@@ -171,7 +175,8 @@ fn draw_adjustment(
     let (decimals, speed, step) = match format {
         ValueFormat::Exposure => (2, 0.01, 0.01),
         ValueFormat::Kelvin => (0, 10.0, 10.0),
-        ValueFormat::Relative => (0, 0.3, 1.0),
+        ValueFormat::Radius => (1, 0.01, 0.1),
+        ValueFormat::Relative | ValueFormat::Unsigned => (0, 0.3, 1.0),
     };
     // Display rounding is not an edit. In particular, merely opening Color
     // while as-shot is selected must preserve the camera's exact estimate.
@@ -182,7 +187,7 @@ fn draw_adjustment(
     if dimmed {
         child.set_opacity(0.48);
     }
-    let value_width = if format != ValueFormat::Relative {
+    let value_width = if matches!(format, ValueFormat::Exposure | ValueFormat::Kelvin) {
         80.0
     } else {
         54.0
@@ -263,6 +268,10 @@ fn draw_adjustment(
             if format == ValueFormat::Exposure {
                 format!("{value:+.2} EV")
             } else if format == ValueFormat::Kelvin {
+                format!("{value:.0}")
+            } else if format == ValueFormat::Radius {
+                format!("{value:.1}")
+            } else if format == ValueFormat::Unsigned {
                 format!("{value:.0}")
             } else {
                 format!("{value:+.0}")

@@ -5,6 +5,13 @@ use super::{tablet, PreviewApp};
 use crate::render::{ExportOutput, ExportTask};
 
 impl PreviewApp {
+    pub(super) fn export_modal_open(&self) -> bool {
+        self.export_options
+            || self.export.is_some()
+            || self.export_error.is_some()
+            || sharing_export()
+    }
+
     fn export_dimensions(&self) -> Option<(usize, usize)> {
         let shown = self.shown?;
         let recipe = self.edits.working();

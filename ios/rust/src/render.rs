@@ -39,6 +39,7 @@ pub struct Preview {
     pub exposure: f32,
     pub contrast: f32,
     pub as_shot: (f32, f32),
+    pub fine_detail_supported: bool,
     pub width: usize,
     pub height: usize,
     pub full_width: usize,
@@ -46,6 +47,7 @@ pub struct Preview {
     pub oriented_size: (usize, usize),
     pub orientation: Option<rpe_core::Orientation>,
     pub interactive: bool,
+    pub supports_reduced_detail: bool,
     pub rgba: Vec<u8>,
     pub timing: Timing,
 }
@@ -681,6 +683,7 @@ fn render_fit(
         exposure: settings.exposure,
         contrast: settings.contrast,
         as_shot: raw.as_shot_wb_label(settings),
+        fine_detail_supported: rpe_core::render::demosaic::supported(&raw.metadata),
         width: image.width,
         height: image.height,
         full_width,
@@ -694,6 +697,7 @@ fn render_fit(
         ),
         orientation: settings.orientation,
         interactive: request.interactive,
+        supports_reduced_detail: viewport::supports_reduced(settings),
         rgba: image.rgba,
         timing: Timing {
             cold_ms: (request.id == 0).then_some(elapsed_ms),
