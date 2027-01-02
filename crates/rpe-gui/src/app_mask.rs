@@ -6,6 +6,9 @@
 
 use super::*;
 
+pub(crate) const MIN_BRUSH_SIZE: f32 = 0.005;
+pub(crate) const MAX_BRUSH_SIZE: f32 = 0.5;
+
 impl RpeApp {
     /// Seed an empty Brush layer for tests that need an existing mask.
     #[cfg(test)]
@@ -63,6 +66,25 @@ impl RpeApp {
             edit.overlay = None;
         }
         self.stage_working(DevelopAction::Mask);
+    }
+
+    pub(crate) fn step_mask_brush(&mut self, ctx: &egui::Context, factor: f32) {
+        let brush_component = self.active_mask_component().is_some_and(|(mi, ci)| {
+            matches!(
+                self.develop.working().masks[mi].components[ci].geometry,
+                MaskGeometry::Brush { .. }
+            )
+        });
+        let Some(edit) = self.mask_edit_mut() else {
+            return;
+        };
+        let lazy_brush = edit.active.is_none() && edit.allow_lazy_brush;
+        if edit.painting || edit.placement.is_some() || (!brush_component && !lazy_brush) {
+            return;
+        }
+        edit.brush.size = (edit.brush.size * factor).clamp(MIN_BRUSH_SIZE, MAX_BRUSH_SIZE);
+        ctx.data_mut(|d| d.insert_temp(egui::Id::new("brush-preview"), true));
+        ctx.request_repaint();
     }
 
     /// The active mask + component indices, each clamped to what exists.

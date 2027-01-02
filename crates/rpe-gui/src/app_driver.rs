@@ -251,6 +251,8 @@ impl RpeApp {
                     self.set_develop_tool_mode(target);
                 }
                 Action::ToggleMaskMode => self.toggle_mask_mode(),
+                Action::BrushSmaller => self.step_mask_brush(ctx, 1. / 1.15),
+                Action::BrushLarger => self.step_mask_brush(ctx, 1.15),
                 Action::FinishMask => {
                     if self.mask_edit().is_some_and(|e| {
                         e.review.rename.is_none()
