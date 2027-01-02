@@ -17,30 +17,58 @@ pub fn render_preview_pair(
     if is_cancelled(cancel) {
         return Ok(None);
     }
-    let native = window
-        .map(|w| checked_plan(head, raw, settings, w))
-        .transpose()?
-        .zip(window);
-    if native.is_none() && (head.origin != (0., 0.) || (head.width, head.height) != head.full_dims)
-    {
+    if let Some(window) = window {
+        let Some(native) =
+            NativeRender::prepare(renderer, head, raw, settings, window, None, cancel)?
+        else {
+            return Ok(None);
+        };
+        return native.pair(convert, cancel);
+    }
+    if head.origin != (0., 0.) || (head.width, head.height) != head.full_dims {
         return Err(CoreError::Decode(
             "A whole preview needs the entire cached image.".into(),
         ));
     }
     // A full-resolution fallback (e.g. AI) can be much larger than its
-    // visible crop. Limit the extra untrimmed sRGB plane to 32 MiB. For
-    // larger crops finish geometry before allocating the device image.
-    if needs_separate_passes(head.width, head.height, window, settings) {
-        let render = |output: Option<&OutputTransform<'_>>| match window {
-            Some(w) => render_checked_with_output(renderer, head, raw, settings, w, output, cancel),
-            None => renderer.render_working_with_output(head, raw, settings, output, cancel),
-        };
-        return output::separate_previews(render, convert, cancel);
+    // visible crop. Limit the extra untrimmed sRGB plane to 32 MiB.
+    if needs_separate_passes(head.width, head.height, None, settings) {
+        return output::separate_previews(
+            |output| renderer.render_working_with_output(head, raw, settings, output, cancel),
+            convert,
+            cancel,
+        );
     }
     let pipeline = DisplayPipeline::new(raw, settings, renderer)?;
     let Some(head) = demosaic::matching(renderer, head, raw, settings, cancel) else {
         return Ok(None);
     };
+    let Some((original, display)) =
+        develop_pair(&head, raw, settings, &pipeline, convert, None, cancel)?
+    else {
+        return Ok(None);
+    };
+    let finish = |image| {
+        if is_cancelled(cancel) {
+            return None;
+        }
+        Some(apply_geometry(image, raw.metadata.orientation, settings))
+    };
+    Ok(finish(original)
+        .zip(finish(display))
+        .filter(|_| !is_cancelled(cancel)))
+}
+
+/// Produce the two pre-geometry planes using the same input and references.
+pub(super) fn develop_pair(
+    head: &WorkingImage,
+    raw: &DecodedRaw,
+    settings: &DevelopSettings,
+    pipeline: &DisplayPipeline<'_>,
+    convert: &OutputTransform<'_>,
+    references: Option<&ReferenceSamples>,
+    cancel: Option<&AtomicBool>,
+) -> Result<Option<(RenderedImage, RenderedImage)>> {
     let mut original = RenderedImage {
         width: head.width,
         height: head.height,
@@ -50,41 +78,13 @@ pub fn render_preview_pair(
         convert: Some(convert),
         original: Some(&mut original),
     };
-    let references = if native.is_some() {
-        let Some(references) = head
-            .auto_mask_references
-            .resolve(renderer, &head, raw, settings, &pipeline, None, cancel)?
-        else {
-            return Ok(None);
-        };
-        Some(references)
-    } else {
-        None
-    };
     let Some(display) = develop_display_with_references(
-        &head,
-        raw,
-        settings,
-        &pipeline,
-        false,
-        target,
-        references.as_deref(),
-        cancel,
+        head, raw, settings, pipeline, false, target, references, cancel,
     )?
     else {
         return Ok(None);
     };
-    let finish = |image| {
-        if is_cancelled(cancel) {
-            return None;
-        }
-        match &native {
-            Some((plan, window)) => plan.finish(image, *window, cancel),
-            None => Some(apply_geometry(image, raw.metadata.orientation, settings)),
-        }
-    };
-    let pair = finish(original).zip(finish(display));
-    Ok(pair.filter(|_| !is_cancelled(cancel)))
+    Ok(Some((original, display)))
 }
 
 pub(in crate::render) fn needs_separate_passes(

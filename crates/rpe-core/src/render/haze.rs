@@ -284,6 +284,16 @@ impl Pass {
         }))
     }
 
+    /// Sample the same measured atmosphere from another window on this grid.
+    pub(super) fn at_origin(&self, origin: (f32, f32)) -> Self {
+        Self {
+            model: self.model.clone(),
+            origin,
+            scale: self.scale,
+            global: self.global,
+        }
+    }
+
     /// Strength of a mask's Dehaze relative to the global slider.
     #[inline]
     fn local_gain(&self) -> f32 {

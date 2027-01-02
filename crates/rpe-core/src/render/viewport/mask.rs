@@ -16,38 +16,26 @@ pub fn render_mask_checked(
     if is_cancelled(cancel) {
         return Ok(None);
     }
-    let plan = checked_plan(head, raw, settings, window)?;
     let mask = settings
         .masks
         .get(index)
         .ok_or_else(|| CoreError::Decode("The selected mask is unavailable.".into()))?;
-    let Some(head) = demosaic::matching(renderer, head, raw, settings, cancel) else {
-        return Ok(None);
-    };
-    let head = head.as_ref();
-    let pipeline = DisplayPipeline::new(raw, settings, renderer)?;
-    let Some(references) = head.auto_mask_references.resolve(
-        renderer,
-        head,
-        raw,
-        settings,
-        &pipeline,
-        Some(index),
-        cancel,
-    )?
+    let Some(native) =
+        NativeRender::prepare(renderer, head, raw, settings, window, Some(index), cancel)?
     else {
         return Ok(None);
     };
+    let head = native.head.as_ref();
+    let plan = &native.plan;
+    let references = native.references.as_ref();
     let (image, screen, values) = if mask_preview::needs_separate(head, settings, mask) {
         let (image, screen) = if let Some(f) = convert {
-            let Some((image, screen)) =
-                render_preview_pair(renderer, head, raw, settings, Some(window), f, cancel)?
-            else {
+            let Some((image, screen)) = native.pair(f, cancel)? else {
                 return Ok(None);
             };
             (image, Some(screen))
         } else {
-            let Some(image) = render_checked(renderer, head, raw, settings, window, cancel)? else {
+            let Some(image) = native.render(None, cancel)? else {
                 return Ok(None);
             };
             (image, None)
@@ -58,7 +46,7 @@ pub fn render_mask_checked(
             raw,
             settings,
             mask,
-            Some(&references),
+            Some(references),
             cancel,
         ) else {
             return Ok(None);
@@ -72,7 +60,7 @@ pub fn render_mask_checked(
             settings,
             index,
             convert,
-            Some(&references),
+            Some(references),
             cancel,
         )?
         else {

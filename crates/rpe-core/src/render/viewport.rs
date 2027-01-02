@@ -5,6 +5,8 @@ use super::*;
 
 mod cache;
 mod mask;
+mod native;
+use native::NativeRender;
 mod pair;
 mod reduced;
 #[cfg(test)]
@@ -249,34 +251,11 @@ pub fn render_checked_with_output(
     output: Option<&OutputTransform<'_>>,
     cancel: Option<&AtomicBool>,
 ) -> Result<Option<RenderedImage>> {
-    if is_cancelled(cancel) {
-        return Ok(None);
-    }
-    let plan = checked_plan(head, raw, settings, window)?;
-    let pipeline = DisplayPipeline::new(raw, settings, renderer)?;
-    let Some(head) = demosaic::matching(renderer, head, raw, settings, cancel) else {
-        return Ok(None);
-    };
-    let Some(references) = head
-        .auto_mask_references
-        .resolve(renderer, &head, raw, settings, &pipeline, None, cancel)?
+    let Some(native) = NativeRender::prepare(renderer, head, raw, settings, window, None, cancel)?
     else {
         return Ok(None);
     };
-    let Some(image) = develop_display_with_references(
-        &head,
-        raw,
-        settings,
-        &pipeline,
-        false,
-        output::Target::single(output),
-        Some(&references),
-        cancel,
-    )?
-    else {
-        return Ok(None);
-    };
-    Ok(plan.finish(image, window, cancel))
+    native.render(output, cancel)
 }
 
 fn checked_plan(

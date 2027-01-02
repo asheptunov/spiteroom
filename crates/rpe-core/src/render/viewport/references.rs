@@ -27,8 +27,15 @@ impl std::fmt::Debug for ReferenceCache {
     }
 }
 
-struct Entry {
+type Points = BTreeSet<(usize, usize)>;
+
+struct Request {
     key: Key,
+    points: Points,
+}
+
+struct Entry {
+    request: Arc<Request>,
     samples: Arc<ReferenceSamples>,
 }
 
@@ -103,58 +110,106 @@ impl ReferenceCache {
                 reference_points(mask, &frame, &mut points);
             }
         }
-        if points.is_empty() {
-            return Ok(Some(Arc::new(ReferenceSamples::new())));
-        }
         let key = Key::new(renderer, head, settings);
-        let mut slot = self.0.lock().unwrap_or_else(|e| e.into_inner());
-        if is_cancelled(cancel) {
-            return Ok(None);
-        }
-        if !slot.as_ref().is_some_and(|entry| entry.key.matches(&key)) {
-            *slot = Some(Entry {
-                key,
-                samples: Arc::new(ReferenceSamples::new()),
-            });
-        }
-        let entry = slot.as_mut().unwrap();
-        if points.len() == entry.samples.len()
-            && points.iter().all(|point| entry.samples.contains_key(point))
-        {
-            return Ok(Some(Arc::clone(&entry.samples)));
-        }
-        let samples = Arc::make_mut(&mut entry.samples);
-        // One RGB per distinct live pointer-down pixel; no asset or edit history.
-        samples.retain(|point, _| points.contains(point));
-        for point in points {
-            if is_cancelled(cancel) {
-                return Ok(None);
-            }
-            if let std::collections::btree_map::Entry::Vacant(sample_slot) = samples.entry(point) {
-                let Some(rgb) = sample(
-                    renderer,
-                    head,
-                    raw,
-                    settings,
-                    &entry.key.global,
-                    pipeline,
-                    point,
-                    cancel,
-                ) else {
-                    if is_cancelled(cancel) {
-                        return Ok(None);
-                    }
-                    return Err(CoreError::Decode(
-                        "Could not resolve the Auto Mask stroke reference.".into(),
-                    ));
-                };
+        self.resolve_samples(key, points, cancel, |request, samples| {
+            // The haze model belongs to the whole RAW, not a patch. Measure
+            // once and retarget its coordinates for each reference sample.
+            let Some(haze) = haze::Pass::prepare(head, raw, settings, pipeline, cancel) else {
+                return sample_failed(cancel);
+            };
+            for &point in &request.points {
                 if is_cancelled(cancel) {
                     return Ok(None);
                 }
-                sample_slot.insert(rgb);
+                if let std::collections::btree_map::Entry::Vacant(slot) = samples.entry(point) {
+                    let Some(rgb) = sample(
+                        renderer,
+                        head,
+                        raw,
+                        settings,
+                        &request.key.global,
+                        pipeline,
+                        haze.as_ref(),
+                        point,
+                        cancel,
+                    ) else {
+                        return sample_failed(cancel);
+                    };
+                    slot.insert(rgb);
+                }
             }
+            Ok(Some(()))
+        })
+    }
+
+    fn resolve_samples(
+        &self,
+        key: Key,
+        points: Points,
+        cancel: Option<&AtomicBool>,
+        build: impl FnOnce(&Request, &mut ReferenceSamples) -> Result<Option<()>>,
+    ) -> Result<Option<Arc<ReferenceSamples>>> {
+        let lock = || self.0.lock().unwrap_or_else(|e| e.into_inner());
+        let (request, mut samples) = {
+            let mut slot = lock();
+            if is_cancelled(cancel) {
+                return Ok(None);
+            }
+            if points.is_empty() {
+                *slot = None;
+                return Ok(Some(Arc::default()));
+            }
+            let same_key = slot
+                .as_ref()
+                .filter(|entry| entry.request.key.matches(&key));
+            if let Some(entry) = same_key.filter(|entry| entry.request.points == points) {
+                (Arc::clone(&entry.request), Arc::clone(&entry.samples))
+            } else {
+                let mut samples =
+                    same_key.map_or_else(Arc::default, |entry| Arc::clone(&entry.samples));
+                Arc::make_mut(&mut samples).retain(|point, _| points.contains(point));
+                let request = Arc::new(Request { key, points });
+                *slot = Some(Entry {
+                    request: Arc::clone(&request),
+                    samples: Arc::clone(&samples),
+                });
+                (request, samples)
+            }
+        };
+        if samples.len() == request.points.len() {
+            return Ok(Some(samples));
         }
-        Ok(Some(Arc::clone(&entry.samples)))
+        // Compute without a mutex across Rayon work. The request allocation
+        // identifies this exact generation, including the live point set.
+        if build(&request, Arc::make_mut(&mut samples))?.is_none() || is_cancelled(cancel) {
+            return Ok(None);
+        }
+        let mut slot = lock();
+        if is_cancelled(cancel) {
+            return Ok(None);
+        }
+        if let Some(entry) = slot
+            .as_mut()
+            .filter(|entry| Arc::ptr_eq(&entry.request, &request))
+        {
+            if entry.samples.len() == request.points.len() {
+                return Ok(Some(Arc::clone(&entry.samples)));
+            }
+            entry.samples = Arc::clone(&samples);
+        }
+        // An overlapping render may have replaced or removed this generation.
+        // Its own cache remains current; this render still has its exact result.
+        Ok(Some(samples))
+    }
+}
+
+fn sample_failed(cancel: Option<&AtomicBool>) -> Result<Option<()>> {
+    if is_cancelled(cancel) {
+        Ok(None)
+    } else {
+        Err(CoreError::Decode(
+            "Could not resolve the Auto Mask stroke reference.".into(),
+        ))
     }
 }
 
@@ -166,6 +221,7 @@ fn sample(
     settings: &DevelopSettings,
     global: &DevelopSettings,
     pipeline: &DisplayPipeline<'_>,
+    haze: Option<&haze::Pass>,
     (x, y): (usize, usize),
     cancel: Option<&AtomicBool>,
 ) -> Option<[f32; 3]> {
@@ -183,7 +239,7 @@ fn sample(
     let denoise = ManualNr::prepare(&patch, raw, settings, pipeline.calib, None, cancel)?;
     let scene =
         scene_mapping::Mapping::prepare(&patch, raw, settings, pipeline.short_gains, None, cancel)?;
-    let haze = haze::Pass::prepare(&patch, raw, settings, pipeline, cancel)?;
+    let haze = haze.map(|pass| pass.at_origin(patch.origin));
     let rgb = pre_local_pixel(
         &patch,
         (x, y),
@@ -195,3 +251,7 @@ fn sample(
     );
     (!is_cancelled(cancel)).then_some(rgb)
 }
+
+#[cfg(test)]
+#[path = "references_tests.rs"]
+mod tests;
