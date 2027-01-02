@@ -15,6 +15,8 @@ use rpe_core::{develop::controls::Adjustment, WhiteBalance};
 #[path = "tablet_controls.rs"]
 pub(super) mod controls;
 use controls::{adjustment, glass_button};
+#[path = "tablet_detail_controls.rs"]
+mod detail_controls;
 
 const MATTE: Color32 = Color32::from_gray(22);
 const INK: Color32 = Color32::from_gray(246);
@@ -41,11 +43,12 @@ pub(super) struct Edits {
     pub contrast: f32,
 }
 
-#[derive(Clone, Copy, Default, PartialEq)]
+#[derive(Clone, Copy, Default, PartialEq, Hash)]
 pub(super) enum Lens {
     #[default]
     Light,
     Color,
+    Detail,
 }
 
 pub(super) enum HeaderAction {
@@ -290,6 +293,7 @@ impl LightPanel {
         lens: &mut Lens,
         before: &mut bool,
         as_shot: (f32, f32),
+        fine_detail_supported: bool,
     ) -> bool {
         let rect = self.rect;
         glass(ui.painter(), rect, 22);
@@ -301,46 +305,33 @@ impl LightPanel {
         let fine_id = panel.id().with("fine-adjustments");
         let mut fine = panel.data(|data| data.get_temp::<bool>(fine_id).unwrap_or(false));
         panel.horizontal(|ui| {
-            if ui
-                .add_sized(
-                    [55.0, CONTROL],
-                    egui::Button::selectable(*lens == Lens::Light, "Light"),
-                )
-                .clicked()
-            {
-                *lens = Lens::Light;
-            }
-            if ui
-                .add_sized(
-                    [55.0, CONTROL],
-                    egui::Button::selectable(*lens == Lens::Color, "Color"),
-                )
-                .clicked()
-            {
-                *lens = Lens::Color;
+            for (candidate, label) in [
+                (Lens::Light, "Light"),
+                (Lens::Color, "Color"),
+                (Lens::Detail, "Detail"),
+            ] {
+                if ui
+                    .add_sized(
+                        [55.0, CONTROL],
+                        egui::Button::selectable(*lens == candidate, label),
+                    )
+                    .clicked()
+                {
+                    *lens = candidate;
+                }
             }
             let response = ui.add_sized([44.0, CONTROL], egui::Button::selectable(fine, "Fine"));
             if response.on_hover_text("Adjust in small steps").clicked() {
                 fine = !fine;
                 ui.data_mut(|data| data.insert_temp(fine_id, fine));
             }
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if ui
-                    .add_enabled(
-                        history.working() != history.initial(),
-                        egui::Button::new("Reset"),
-                    )
-                    .clicked()
-                {
-                    history.reset();
-                }
-            });
         });
         let help_id = panel.id().with("adjustment-help");
         panel.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 3.0;
             if ui
                 .add_enabled_ui(history.can_undo(), |ui| {
-                    ui.add_sized([50.0, CONTROL], egui::Button::new("Undo"))
+                    ui.add_sized([44.0, CONTROL], egui::Button::new("Undo"))
                 })
                 .inner
                 .clicked()
@@ -349,7 +340,7 @@ impl LightPanel {
             }
             if ui
                 .add_enabled_ui(history.can_redo(), |ui| {
-                    ui.add_sized([50.0, CONTROL], egui::Button::new("Redo"))
+                    ui.add_sized([44.0, CONTROL], egui::Button::new("Redo"))
                 })
                 .inner
                 .clicked()
@@ -357,11 +348,21 @@ impl LightPanel {
                 history.redo();
             }
             if ui
-                .add_sized([60.0, CONTROL], egui::Button::selectable(*before, "Before"))
+                .add_sized([48.0, CONTROL], egui::Button::selectable(*before, "Before"))
                 .on_hover_text("Compare with the imported photo")
                 .clicked()
             {
                 *before = !*before;
+            }
+            if ui
+                .add_enabled_ui(history.working() != history.initial(), |ui| {
+                    ui.add_sized([44.0, CONTROL], egui::Button::new("Reset"))
+                        .on_hover_text("Reset all adjustments")
+                })
+                .inner
+                .clicked()
+            {
+                history.reset();
             }
             let help = ui.add_sized([CONTROL, CONTROL], egui::Button::new("?"));
             help.widget_info(|| {
@@ -406,6 +407,7 @@ impl LightPanel {
         let controls: &[Knob] = match lens {
             Lens::Light => &Adjustment::LIGHT,
             Lens::Color => &Adjustment::COLOR,
+            Lens::Detail => &[],
         };
         let mut next = None;
         if help {
@@ -420,7 +422,7 @@ impl LightPanel {
                 .default_width(320.0)
                 .show(ui.ctx(), |ui| {
                     ui.label("Drag a slider to adjust. Choose Fine for small steps, or tap the number to enter a value.");
-                    for kind in controls {
+                    for kind in controls.iter().chain(if *lens == Lens::Detail { Adjustment::SHARPEN.as_slice() } else { &[] }).chain(if *lens == Lens::Detail { Adjustment::NOISE.as_slice() } else { &[] }) {
                         ui.label(format!("{}: {}", kind.label(), kind.description()));
                     }
                     close = ui.add_sized([70.0, CONTROL], egui::Button::new("Close")).clicked();
@@ -428,30 +430,25 @@ impl LightPanel {
             ui.data_mut(|data| data.insert_temp(help_id, help && !close));
         }
         egui::ScrollArea::vertical()
-            .id_salt("lens-controls")
+            .id_salt(("lens-controls", *lens))
             .show(&mut panel, |ui| {
                 let columns = if self.side_by_side { 2 } else { 1 };
-                let width = (ui.available_width() - 12.0 * (columns - 1) as f32) / columns as f32;
-                for group in controls.chunks(columns) {
-                    let (row, _) = ui.allocate_exact_size(
-                        vec2(ui.available_width(), 88.0),
-                        egui::Sense::hover(),
+                if *lens == Lens::Detail {
+                    super::tablet::detail_controls::show(
+                        ui,
+                        history,
+                        active,
+                        fine,
+                        columns,
+                        &mut next,
+                        fine_detail_supported,
                     );
-                    for (column, &kind) in group.iter().enumerate() {
-                        let row = Rect::from_min_size(
-                            row.min + vec2(column as f32 * (width + 12.0), 0.0),
-                            vec2(width, 88.0),
-                        );
-                        let mut value = kind.value(history.working(), as_shot);
-                        let original = value;
-                        if adjustment(ui, row, kind, &mut value, *active, fine) {
-                            next = Some(kind);
-                        }
-                        if original != value {
-                            kind.set(history.working_mut(), value, as_shot);
-                        }
-                    }
+                    return;
                 }
+                detail_controls::processing(ui, history.working_mut(), *lens);
+                detail_controls::rows(
+                    ui, history, active, fine, columns, &mut next, controls, as_shot,
+                );
             });
         *active = next;
         if active.is_none() {
