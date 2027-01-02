@@ -1,6 +1,5 @@
 //! Darwin calls. Declared here because the standard library does not expose
-//! exclusive renames or filesystem names, and two functions do not justify
-//! another direct dependency.
+//! exclusive renames or persistent file ID capabilities.
 use super::identity::Snapshot;
 use std::{
     ffi::{c_char, c_int, c_uint, CString},
@@ -16,6 +15,7 @@ const RENAME_EXCL: c_uint = 0x4;
 pub(super) const VOLUME_IDS_PERSIST: bool = false;
 
 /// `struct statfs` with 64-bit inodes, from `<sys/mount.h>`.
+#[cfg(target_os = "macos")]
 #[repr(C)]
 struct StatFs {
     sizes: [u32; 2],
@@ -28,15 +28,15 @@ struct StatFs {
     flags_ext: u32,
     reserved: [u32; 7],
 }
+#[cfg(target_os = "macos")]
 const _: () = assert!(size_of::<StatFs>() == 2168);
+#[cfg(target_os = "macos")]
 const _: () = assert!(std::mem::offset_of!(StatFs, type_name) == 72);
 
 unsafe extern "C" {
     fn renamex_np(from: *const c_char, to: *const c_char, flags: c_uint) -> c_int;
-    #[cfg_attr(
-        all(target_os = "macos", target_arch = "x86_64"),
-        link_name = "statfs$INODE64"
-    )]
+    #[cfg(target_os = "macos")]
+    #[cfg_attr(target_arch = "x86_64", link_name = "statfs$INODE64")]
     fn statfs(path: *const c_char, buf: *mut StatFs) -> c_int;
 }
 
@@ -76,6 +76,7 @@ pub(super) fn volume(path: &Path) -> io::Result<u64> {
 
 /// FAT, exFAT and network filesystems may invent file ids, so trust only the
 /// native ones.
+#[cfg(target_os = "macos")]
 fn has_persistent_ids(path: &Path) -> bool {
     let Ok(path) = native_path(path) else {
         return false;
@@ -92,6 +93,16 @@ fn has_persistent_ids(path: &Path) -> bool {
     let name = info.type_name.split(|&c| c == 0).next();
     matches!(name, Some(b"apfs" | b"hfs"))
 }
+
+// iOS requires an approved reason to use statfs. The filesystem's persistent
+// ID capability is available directly from CoreFoundation, without disk-space
+// APIs. Missing or unsupported values retain the existing content-hash fallback.
+#[cfg(any(target_os = "ios", test))]
+#[path = "darwin_volume.rs"]
+mod volume_capability;
+
+#[cfg(target_os = "ios")]
+use volume_capability::has_persistent_ids;
 
 /// Best effort: the rename already happened, and some filesystems cannot sync a
 /// folder.
