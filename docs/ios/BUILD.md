@@ -299,3 +299,10 @@ below Sharpening. The core regression test verifies parameter ranges,
 fractional values, noise revision updates and JSON round-trip. Gesture
 acceptance, edge-mask preview, rendered reference comparisons for the new
 controls and physical-device checks remain open.
+
+Expensive sensor-preview rebuilds retain lifecycle cancellation. A subsequent
+edit can supersede the result, though rebuilding the head for a legacy
+processing switch may delay the newest preview until that preparation
+finishes. Request-level cancellation needs a transactional head, renderer
+and reduced-preview replacement so interrupted preparation cannot publish
+inconsistent processing state.

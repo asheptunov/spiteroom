@@ -37,7 +37,7 @@ pub(super) struct Edits {
     pub contrast: f32,
 }
 
-#[derive(Clone, Copy, Default, PartialEq)]
+#[derive(Clone, Copy, Default, PartialEq, Hash)]
 pub(super) enum Lens {
     #[default]
     Light,
@@ -268,9 +268,10 @@ impl LightPanel {
         });
         let help_id = panel.id().with("adjustment-help");
         panel.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 3.0;
             if ui
                 .add_enabled_ui(history.can_undo(), |ui| {
-                    ui.add_sized([50.0, CONTROL], egui::Button::new("Undo"))
+                    ui.add_sized([44.0, CONTROL], egui::Button::new("Undo"))
                 })
                 .inner
                 .clicked()
@@ -279,7 +280,7 @@ impl LightPanel {
             }
             if ui
                 .add_enabled_ui(history.can_redo(), |ui| {
-                    ui.add_sized([50.0, CONTROL], egui::Button::new("Redo"))
+                    ui.add_sized([44.0, CONTROL], egui::Button::new("Redo"))
                 })
                 .inner
                 .clicked()
@@ -287,11 +288,21 @@ impl LightPanel {
                 history.redo();
             }
             if ui
-                .add_sized([60.0, CONTROL], egui::Button::selectable(*before, "Before"))
+                .add_sized([48.0, CONTROL], egui::Button::selectable(*before, "Before"))
                 .on_hover_text("Compare with the imported photo")
                 .clicked()
             {
                 *before = !*before;
+            }
+            if ui
+                .add_enabled_ui(history.working() != history.initial(), |ui| {
+                    ui.add_sized([44.0, CONTROL], egui::Button::new("Reset"))
+                        .on_hover_text("Reset all adjustments")
+                })
+                .inner
+                .clicked()
+            {
+                history.reset();
             }
             let help = ui.add_sized([CONTROL, CONTROL], egui::Button::new("?"));
             help.widget_info(|| {
@@ -359,18 +370,9 @@ impl LightPanel {
             ui.data_mut(|data| data.insert_temp(help_id, help && !close));
         }
         egui::ScrollArea::vertical()
-            .id_salt("lens-controls")
+            .id_salt(("lens-controls", *lens))
             .show(&mut panel, |ui| {
                 let columns = if self.side_by_side { 2 } else { 1 };
-                if ui
-                    .add_enabled(
-                        history.working() != history.initial(),
-                        egui::Button::new("Reset"),
-                    )
-                    .clicked()
-                {
-                    history.reset();
-                }
                 if *lens == Lens::Detail {
                     super::tablet::detail_controls::show(
                         ui,

@@ -25,24 +25,28 @@ pub(super) fn show(
     let edit = history.working_mut();
     if offers_v2_switch(edit, edit.edge_demosaic) {
         let ai = edit.ai_denoise.requested();
-        let mut enabled = if ai {
-            edit.ai_denoise.detailed_input()
-        } else {
-            edit.edge_demosaic
-        };
+        let mut enabled = fine_detail_supported
+            && if ai {
+                edit.ai_denoise.detailed_input()
+            } else {
+                edit.edge_demosaic
+            };
         let help = if !fine_detail_supported {
             "Choose a Bayer or X-Trans RAW photo to use this setting."
+        } else if ai && edit.ai_denoise.detailed_input() {
+            "Denoise recovers fine detail automatically. Turn off Denoise to choose this setting."
         } else if ai {
             "Turn off Denoise to recover fine detail."
         } else {
             "Rebuild fine edges from the original RAW samples. The first preview can take longer."
         };
-        if ui
-            .add_enabled_ui(fine_detail_supported && !ai, |ui| {
-                toggle(ui, &mut enabled, "Recover fine detail", help)
-            })
-            .inner
-        {
+        if toggle_enabled(
+            ui,
+            &mut enabled,
+            "Recover fine detail",
+            help,
+            fine_detail_supported && !ai,
+        ) {
             edit.set_edge_demosaic(enabled);
         }
     }
@@ -98,18 +102,53 @@ pub(super) fn rows(
 }
 
 fn toggle(ui: &mut Ui, value: &mut bool, label: &str, help: &str) -> bool {
+    toggle_enabled(ui, value, label, help, true)
+}
+
+fn toggle_enabled(ui: &mut Ui, value: &mut bool, label: &str, help: &str, enabled: bool) -> bool {
     ui.horizontal(|ui| {
         ui.add_sized(
-            [ui.available_width() - 60.0, CONTROL],
-            egui::Label::new(label).truncate(),
+            [ui.available_width() - 112.0, CONTROL],
+            egui::Label::new(label).wrap(),
         )
         .on_hover_text(help);
+        let help_id = ui.id().with((label, "help"));
+        let info = ui.add_sized([44.0, CONTROL], egui::Button::new("ⓘ"));
+        info.widget_info(|| {
+            egui::WidgetInfo::labeled(egui::WidgetType::Button, true, format!("{label} help"))
+        });
+        if info.clicked() {
+            let open = ui.data(|d| d.get_temp::<bool>(help_id).unwrap_or(false));
+            ui.data_mut(|d| d.insert_temp(help_id, !open));
+        }
+        if info.has_focus() {
+            info.show_tooltip_text(help);
+        }
+        if ui.data(|d| d.get_temp::<bool>(help_id).unwrap_or(false)) {
+            let mut open = true;
+            egui::Window::new(label)
+                .id(help_id)
+                .open(&mut open)
+                .collapsible(false)
+                .resizable(false)
+                .show(ui.ctx(), |ui| {
+                    ui.label(help);
+                });
+            if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+                open = false;
+            }
+            ui.data_mut(|d| d.insert_temp(help_id, open));
+        }
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            let (hit, response) = ui.allocate_exact_size(vec2(52.0, CONTROL), Sense::click());
+            let (hit, response) = ui
+                .add_enabled_ui(enabled, |ui| {
+                    ui.allocate_exact_size(vec2(52.0, CONTROL), Sense::click())
+                })
+                .inner;
             response.widget_info(|| {
                 egui::WidgetInfo::selected(
                     egui::WidgetType::Checkbox,
-                    ui.is_enabled(),
+                    enabled && ui.is_enabled(),
                     *value,
                     label,
                 )
@@ -126,13 +165,17 @@ fn toggle(ui: &mut Ui, value: &mut bool, label: &str, help: &str) -> bool {
                 SECONDARY
             };
             let painter = ui.painter();
+            let ink = if enabled { INK } else { SECONDARY };
             painter.rect(rail, 13, fill, Stroke::new(1.0, rim), StrokeKind::Inside);
             let x = if *value {
                 rail.right() - 13.0
             } else {
                 rail.left() + 13.0
             };
-            painter.circle_filled(egui::pos2(x, rail.center().y), 9.0, INK);
+            painter.circle_filled(egui::pos2(x, rail.center().y), 9.0, ink);
+            if response.has_focus() {
+                response.show_tooltip_text(help);
+            }
             let response = response.on_hover_text(help).on_disabled_hover_text(help);
             if response.clicked() {
                 *value = !*value;
@@ -187,5 +230,48 @@ pub(super) fn processing(ui: &mut Ui, edit: &mut DevelopSettings, lens: Lens) {
                 );
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn legacy_processing_switches_are_undoable() {
+        let mut legacy = DevelopSettings::default();
+        legacy.upgrade_process();
+        rpe_core::test_support::saved_in_v2_0(&mut legacy);
+        legacy.set_adaptive_tone(false);
+        let mut history = EditHistory::new(legacy.clone());
+        assert!(offers_v2_switch(history.working(), false));
+        history.working_mut().set_adaptive_tone(true);
+        assert!(history.commit());
+        assert!(history.working().adaptive_tone);
+        assert!(history.undo());
+        assert_eq!(history.working(), &legacy);
+        assert!(history.redo());
+        assert!(history.working().adaptive_tone);
+    }
+
+    #[test]
+    fn lens_scroll_ids_are_distinct_and_stable() {
+        let ctx = egui::Context::default();
+        let root = egui::Id::new("adjustments");
+        let light = root.with(("lens-controls", Lens::Light));
+        let color = root.with(("lens-controls", Lens::Color));
+        let detail = root.with(("lens-controls", Lens::Detail));
+        let mut state = egui::scroll_area::State::default();
+        state.offset.y = 260.0;
+        state.store(&ctx, detail);
+        assert!(egui::scroll_area::State::load(&ctx, light).is_none());
+        assert!(egui::scroll_area::State::load(&ctx, color).is_none());
+        assert_eq!(
+            egui::scroll_area::State::load(&ctx, detail)
+                .unwrap()
+                .offset
+                .y,
+            260.0
+        );
     }
 }

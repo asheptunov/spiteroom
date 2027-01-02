@@ -258,6 +258,38 @@ mod tests {
     use super::*;
 
     #[test]
+    fn noise_tuning_availability_matches_version_and_amount() {
+        let mut edit = DevelopSettings::default();
+        for kind in [
+            Adjustment::ColorDetail,
+            Adjustment::ColorSmoothness,
+            Adjustment::LuminanceDetail,
+            Adjustment::LuminanceContrast,
+        ] {
+            assert!(!kind.available(&edit));
+        }
+        edit.upgrade_process();
+        for (amount, tuning) in [
+            (
+                Adjustment::ColorNoise,
+                [Adjustment::ColorDetail, Adjustment::ColorSmoothness],
+            ),
+            (
+                Adjustment::LuminanceNoise,
+                [Adjustment::LuminanceDetail, Adjustment::LuminanceContrast],
+            ),
+        ] {
+            amount.set(&mut edit, 0.0, (0.0, 0.0));
+            for kind in tuning {
+                assert!(kind.available(&edit));
+                assert!(!kind.enabled(&edit));
+            }
+            amount.set(&mut edit, 25.0, (0.0, 0.0));
+            assert!(tuning.into_iter().all(|kind| kind.enabled(&edit)));
+        }
+    }
+
+    #[test]
     fn detail_adjustments_preserve_fractional_values_and_noise_revisions() {
         let mut edit = DevelopSettings::default();
         edit.upgrade_process();
