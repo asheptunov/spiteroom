@@ -51,6 +51,10 @@ pub(super) struct Request {
 }
 
 impl Request {
+    pub(super) fn cancel_flag(&self) -> &Arc<AtomicBool> {
+        &self.cancel
+    }
+
     pub(super) fn cancelled(&self) -> bool {
         self.cancel.load(Ordering::Relaxed)
     }

@@ -10,6 +10,7 @@
         A00000000000000000000002 /* DSC00121.ARW in Resources */ = {isa = PBXBuildFile; fileRef = A00000000000000000000012; };
         A00000000000000000000003 /* libspiteroom_ios_prototype.a in Frameworks */ = {isa = PBXBuildFile; fileRef = A00000000000000000000013; };
         A00000000000000000000004 /* Host.m in Sources */ = {isa = PBXBuildFile; fileRef = A00000000000000000000017; };
+        A00000000000000000000006 /* Scope.m in Sources */ = {isa = PBXBuildFile; fileRef = A00000000000000000000019; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -20,6 +21,7 @@
         A00000000000000000000015 /* Spike.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Spike.xcconfig; sourceTree = "<group>"; };
         A00000000000000000000016 /* SpiteroomSpike.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = SpiteroomSpike.app; sourceTree = BUILT_PRODUCTS_DIR; };
         A00000000000000000000017 /* Host.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = ../host/Host.m; sourceTree = "<group>"; };
+        A00000000000000000000019 /* Scope.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = ../bridge/Scope.m; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXGroup section */
@@ -28,6 +30,7 @@
             children = (
                 A00000000000000000000011 /* main.m */,
                 A00000000000000000000017 /* Host.m */,
+                A00000000000000000000019 /* Scope.m */,
                 A00000000000000000000014 /* Info.plist */,
                 A00000000000000000000015 /* Spike.xcconfig */,
                 A00000000000000000000012 /* DSC00121.ARW */,
@@ -83,7 +86,7 @@
         A00000000000000000000041 /* Sources */ = {
             isa = PBXSourcesBuildPhase;
             buildActionMask = 2147483647;
-            files = (A00000000000000000000001 /* main.m in Sources */, A00000000000000000000004 /* Host.m in Sources */);
+            files = (A00000000000000000000001 /* main.m in Sources */, A00000000000000000000004 /* Host.m in Sources */, A00000000000000000000006 /* Scope.m in Sources */);
             runOnlyForDeploymentPostprocessing = 0;
         };
 /* End PBXSourcesBuildPhase section */
