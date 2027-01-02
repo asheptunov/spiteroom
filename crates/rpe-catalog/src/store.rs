@@ -844,8 +844,9 @@ impl Catalog {
         Ok(DevelopVersion { name, ..existing })
     }
 
-    /// Delete an alternative Develop version. Primary cannot be deleted
-    /// (rejected, no mutation). If the deleted version was active, the
+    /// Delete an alternative Develop version. Primary remains protected unless
+    /// the caller uses [`Self::delete_develop_version_with_primary`] to name a
+    /// surviving replacement. If the deleted version was active, the
     /// selection returns to Primary as part of the same transaction; deleting
     /// a non-active alternative leaves the current selection untouched.
     /// History and Snapshots for the deleted version cascade via their
@@ -856,26 +857,85 @@ impl Catalog {
         asset_id: AssetId,
         version_id: DevelopVersionId,
     ) -> Result<()> {
+        if self.primary_version(asset_id)?.id == version_id {
+            return Err(CatalogError::CannotDeletePrimaryVersion(version_id));
+        }
+        self.delete_develop_version_with_primary(asset_id, version_id, None, None)
+    }
+
+    /// Delete one Develop version. Deleting Primary requires the caller to
+    /// explicitly name a surviving alternative to promote in the same
+    /// transaction. The final version can never be removed.
+    pub fn delete_develop_version_with_primary(
+        &self,
+        asset_id: AssetId,
+        version_id: DevelopVersionId,
+        expected_ordinal: Option<i64>,
+        replacement_primary: Option<(DevelopVersionId, i64)>,
+    ) -> Result<()> {
         self.ensure_asset(asset_id)?;
         let tx = self.conn.unchecked_transaction()?;
-        let is_primary: Option<bool> = tx
+        let target: Option<(i64, bool)> = tx
             .query_row(
-                "SELECT is_primary FROM develop_versions WHERE id = ?1 AND asset_id = ?2",
+                "SELECT ordinal, is_primary FROM develop_versions WHERE id = ?1 AND asset_id = ?2",
                 params![version_id, asset_id],
-                |row| row.get::<_, i64>(0),
+                |row| Ok((row.get(0)?, row.get::<_, i64>(1)? != 0)),
             )
-            .optional()?
-            .map(|v| v != 0);
-        let is_primary = match is_primary {
-            Some(is_primary) => is_primary,
+            .optional()?;
+        let (ordinal, is_primary) = match target {
+            Some(target) => target,
             None => {
                 return Err(version_owner_mismatch(&tx, asset_id, version_id)?
                     .unwrap_or(CatalogError::DevelopVersionNotFound(version_id)))
             }
         };
-        if is_primary {
-            return Err(CatalogError::CannotDeletePrimaryVersion(version_id));
+        if expected_ordinal.is_some_and(|expected| expected != ordinal) {
+            return Err(CatalogError::DevelopVersionChanged(version_id));
         }
+        let count: i64 = tx.query_row(
+            "SELECT count(*) FROM develop_versions WHERE asset_id = ?1",
+            params![asset_id],
+            |row| row.get(0),
+        )?;
+        if count <= 1 {
+            return Err(CatalogError::CannotDeleteFinalDevelopVersion);
+        }
+        let replacement = if is_primary {
+            let (replacement_id, replacement_ordinal) =
+                replacement_primary.ok_or(CatalogError::CannotDeletePrimaryVersion(version_id))?;
+            if expected_ordinal != Some(ordinal) {
+                return Err(CatalogError::DevelopVersionChanged(version_id));
+            }
+            if replacement_id == version_id {
+                return Err(CatalogError::InvalidPrimaryReplacement);
+            }
+            let replacement_role: Option<(i64, i64)> = tx
+                .query_row(
+                    "SELECT ordinal, is_primary FROM develop_versions WHERE id = ?1 AND asset_id = ?2",
+                    params![replacement_id, asset_id],
+                    |row| Ok((row.get(0)?, row.get(1)?)),
+                )
+                .optional()?;
+            if replacement_role != Some((replacement_ordinal, 0)) {
+                return Err(CatalogError::InvalidPrimaryReplacement);
+            }
+            // Clear the partial unique index before promoting the explicit
+            // survivor. The transaction keeps this intermediate state private.
+            tx.execute(
+                "UPDATE develop_versions SET is_primary = 0 WHERE id = ?1 AND asset_id = ?2",
+                params![version_id, asset_id],
+            )?;
+            tx.execute(
+                "UPDATE develop_versions SET is_primary = 1 WHERE id = ?1 AND asset_id = ?2",
+                params![replacement_id, asset_id],
+            )?;
+            Some(replacement_id)
+        } else {
+            if replacement_primary.is_some() {
+                return Err(CatalogError::InvalidPrimaryReplacement);
+            }
+            None
+        };
 
         let active_version_id: DevelopVersionId = tx
             .query_row(
@@ -890,11 +950,15 @@ impl Catalog {
                 other => other.into(),
             })?;
         if active_version_id == version_id {
-            let primary_id: DevelopVersionId = tx.query_row(
-                "SELECT id FROM develop_versions WHERE asset_id = ?1 AND is_primary = 1",
-                params![asset_id],
-                |row| row.get(0),
-            )?;
+            let primary_id = if is_primary {
+                replacement.ok_or(CatalogError::InvalidPrimaryReplacement)?
+            } else {
+                tx.query_row(
+                    "SELECT id FROM develop_versions WHERE asset_id = ?1 AND is_primary = 1",
+                    params![asset_id],
+                    |row| row.get(0),
+                )?
+            };
             tx.execute(
                 "UPDATE asset_active_versions SET version_id = ?2 WHERE asset_id = ?1",
                 params![asset_id, primary_id],
@@ -1911,3 +1975,7 @@ fn from_serde(field: &str, e: serde_json::Error) -> rusqlite::Error {
         )),
     )
 }
+
+#[path = "store_develop_batch.rs"]
+mod develop_batch;
+pub use develop_batch::DevelopPasteTarget;

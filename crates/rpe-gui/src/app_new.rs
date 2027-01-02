@@ -32,6 +32,7 @@ impl RpeApp {
             preview_state: PreviewState::new(FILMSTRIP_DEFAULT_HEIGHT),
             export_flow: ExportFlow::default(),
             subject: subject_select::SubjectSelector::default(),
+            ai_paste: Default::default(),
             support_flow: diagnostics::SupportFlow::disabled(),
 
             subject_error: None,

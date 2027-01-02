@@ -101,7 +101,10 @@ impl Edit {
 
         heading(ui, "Develop previews");
         ui.horizontal(|ui| {
-            let label = v2::help(ui.label("Preview processor"), PICK);
+            let label = crate::ui_settings_overlay::jump_target(
+                "Preview processor",
+                v2::help(ui.label("Preview processor"), PICK),
+            );
             v2::info(ui, PICK);
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 let width = ui.available_width().clamp(1., 320.);

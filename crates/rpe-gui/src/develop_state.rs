@@ -89,6 +89,18 @@ pub struct DevelopVersionState {
     /// Version currently being renamed in the picker, if any, together with
     /// the text typed for it. See [`RenameBuffer`].
     pub version_rename: RenameBuffer<DevelopVersionId>,
+    /// Pending Primary deletion tied to the asset and the explicitly chosen
+    /// surviving replacement. Kept in app state so a catalog switch drops it.
+    pub primary_delete: Option<PrimaryDeletePrompt>,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct PrimaryDeletePrompt {
+    pub asset_id: AssetId,
+    pub primary_id: DevelopVersionId,
+    pub primary_ordinal: i64,
+    pub replacement_id: Option<DevelopVersionId>,
+    pub replacement_ordinal: Option<i64>,
 }
 
 /// An in-progress rename: *which* thing is being renamed and the text typed

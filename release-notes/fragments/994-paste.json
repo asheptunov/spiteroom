@@ -1,0 +1,1 @@
+{"schema_version": 1, "id": "994-paste", "section": "Changed", "area": "Develop", "surface": "app", "platforms": ["all"], "summary": "Pasting AI masks onto another photo recomputes coverage for that photo and keeps the paste undoable."}

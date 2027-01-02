@@ -131,6 +131,7 @@ pub(crate) struct RpeApp {
     pub(crate) export_flow: ExportFlow,
     /// In-flight AI Select Subject job (model fetch + inference off-thread).
     pub(crate) subject: subject_select::SubjectSelector,
+    pub(crate) ai_paste: crate::transfer::ai::PasteJob,
     /// The last Select Subject failure, shown in the masking panel until the
     /// next attempt starts.
     pub(crate) subject_error: Option<String>,
@@ -241,6 +242,7 @@ impl ManageTagsOverlay {
 
 #[derive(Clone)]
 pub struct SettingsOverlay {
+    pub(crate) search: String,
     pub(crate) tab: SettingsTab,
     pub(crate) performance: Option<crate::graphics::Edit>,
     pub(crate) rows: Vec<KeybindingEdit>,
@@ -297,6 +299,7 @@ impl SettingsOverlay {
     pub(crate) fn from_state(keymap: &Keymap, settings: &Settings) -> Self {
         Self {
             tab: SettingsTab::default(),
+            search: String::new(),
             performance: None,
             rows: keymap
                 .entries()

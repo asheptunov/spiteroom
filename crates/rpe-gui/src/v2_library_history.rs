@@ -244,13 +244,20 @@ pub(crate) fn record_edits(app: &mut RpeApp, edits: Vec<Edit>) {
             }
         }
     }
-    push(
-        app,
-        Step::Edits {
-            edits: edits.into_iter().enumerate().collect(),
-            from_develop,
-        },
-    );
+    record_prepared_edits(app, edits, from_develop);
+}
+
+/// Record an atomic catalog batch that did not create local undo snapshots.
+pub(crate) fn record_prepared_edits(app: &mut RpeApp, edits: Vec<Edit>, from_develop: bool) {
+    if !edits.is_empty() {
+        push(
+            app,
+            Step::Edits {
+                edits: edits.into_iter().enumerate().collect(),
+                from_develop,
+            },
+        );
+    }
 }
 
 pub(crate) fn clear_redo(app: &mut RpeApp) {

@@ -1058,7 +1058,7 @@ impl Mask {
     /// Whether the coverage itself depends on image pixels, independent of
     /// whether the mask currently has a visible local adjustment. The overlay
     /// uses this while a newly painted identity mask is still being edited.
-    pub(crate) fn coverage_needs_pixels(&self) -> bool {
+    pub fn coverage_needs_pixels(&self) -> bool {
         self.components.iter().any(|component| {
             component.range.is_some()
                 || matches!(

@@ -41,6 +41,7 @@ pub(crate) fn pump(app: &mut RpeApp, ctx: &egui::Context, gallery: bool) {
     app.pump_update_check();
     app.pump_update_install(ctx);
     app.pump_subject_select();
+    crate::transfer::ai::pump(app, ctx);
     if gallery {
         cull_toast::finish_frame(app, ctx);
     }

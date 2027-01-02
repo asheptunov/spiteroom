@@ -241,6 +241,7 @@ pub(crate) struct ClipOverlayCache {
 /// applied after the layout closure so the widgets needn't borrow `self`.
 pub(crate) enum MaskAction {
     Select(usize),
+    Duplicate(usize),
     Add,
     AddGeometry(MaskGeometry),
     Delete,
@@ -254,6 +255,7 @@ pub(crate) enum MaskAction {
 /// and applied after the layout closure.
 pub(crate) enum ComponentAction {
     Select(usize),
+    Duplicate,
     /// Add a geometry component with the given combine op — Lightroom's
     /// Add/Subtract/Intersect tool rows create the component with its op preset
     /// (issue #267) instead of adding as Add then flipping the Combine dropdown.

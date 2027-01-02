@@ -121,6 +121,33 @@ impl ImportOverlay {
         }
     }
 
+    pub(crate) fn keeps_content_duplicates(&self) -> bool {
+        self.gallery.keep_content_duplicates
+            && !self.copy
+            && !self.organization.managed
+            && !self.move_files
+    }
+
+    pub(crate) fn duplicate_review(&mut self, ui: &mut egui::Ui) {
+        if !self.scanned() || self.copy || self.organization.managed || self.move_files {
+            self.gallery.keep_content_duplicates = false;
+            return;
+        }
+        let enabled = crate::v2::toggle(
+            ui,
+            &mut self.gallery.keep_content_duplicates,
+            "Keep identical photos at different paths for this import",
+        );
+        if self.gallery.keep_content_duplicates {
+            if enabled.changed() {
+                for (_, checked) in &mut self.rows {
+                    *checked = false;
+                }
+            }
+            ui.label("Check the single-frame photos to keep as separate catalog entries. Same files and hidden photos still use their existing entries.");
+        }
+    }
+
     pub fn needs_destination(&self) -> bool {
         if self.organization.managed {
             self.organization.root.as_os_str().is_empty()

@@ -32,6 +32,7 @@ impl Mode {
 
 #[derive(Default)]
 pub(crate) struct View {
+    pub(crate) keep_content_duplicates: bool,
     pub mode: Option<Mode>,
     pub(super) edits: manual::Edits,
     pub(crate) prefs: super::organization::Prefs,

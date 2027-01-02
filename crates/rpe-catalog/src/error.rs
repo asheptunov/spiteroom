@@ -36,11 +36,23 @@ pub enum CatalogError {
     #[error("the Primary Develop version cannot be deleted")]
     CannotDeletePrimaryVersion(i64),
 
+    #[error("the final Develop version cannot be deleted")]
+    CannotDeleteFinalDevelopVersion,
+
+    #[error("a Primary replacement must be a different Develop version for the same asset")]
+    InvalidPrimaryReplacement,
+
+    #[error("Develop version {0} changed since the action was opened")]
+    DevelopVersionChanged(i64),
+
     #[error(
         "asset {0} has no active Develop version mapping (catalog integrity fault; \
          run a deep integrity check)"
     )]
     NoActiveDevelopVersion(i64),
+
+    #[error("photo or edit version changed while preparing the paste")]
+    DevelopPasteChanged,
 
     #[error("Develop History entry not found: {0}")]
     DevelopHistoryNotFound(i64),

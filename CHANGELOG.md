@@ -49,6 +49,11 @@ SemVer with `vX.Y.Z` Git tags.
 - Develop: Drag to place a new linear, radial, or rectangular mask and press Escape to cancel placement.
 - Develop: See routine save confirmation in the New UI Develop header.
 - Develop: Use bracket keys to resize the masking brush and adjust small brush sizes more precisely on the slider.
+- Develop: Temporary mask overlays are labeled approximate while pixel-aware coverage is pending.
+- Develop: Duplicate a mask component as an independent Add mask with neutral adjustments.
+- Develop: Duplicate a whole composite mask and edit the copy independently.
+- Develop: Pasting AI masks onto another photo recomputes coverage for that photo and keeps the paste undoable.
+- Develop: Choose a surviving version to become Primary before deleting the current Primary version.
 - Export: The Export dialog shows both destination options and marks which one is selected.
 - Export: Choose an export destination from a dropdown and edit custom folder paths without opening the folder picker.
 - Import: Discover photos faster when opening large folders for import.
@@ -59,11 +64,13 @@ SemVer with `vX.Y.Z` Git tags.
 - Import: Sticky Import group headers now have an opaque background.
 - Import: Open Settings from a compact gear button in the New UI Import workspace.
 - Import: See the photo count as Import scans, with an activity indicator and a message explaining when confirmation is waiting.
+- Import: Opt in to keeping identical single-frame photos at distinct paths when using Add in Place.
 - Library: Choose V2 image processing once per catalog for new photos and photos without edits, while edited photos keep their look until you switch them.
 - Library: Screens are less cluttered: repeated hints are removed or moved to tooltips, and remaining helper text is smaller and more subtle.
 - Library: Section arrows rotate when opening or closing New UI panels and Import groups, respecting reduced motion.
 - Library: See how many files have been processed during deletion and keep Filter reset buttons accessible at narrow widths.
 - Library: Start bulk denoise from the selected photos’ context menu and see how many photos it will apply to.
+- Library: Search Settings as you type and jump directly to matching controls.
 - Performance: In Develop, V2 previews update more often as you drag sliders and show fine detail sooner when you release them.
 - Performance: See fine detail sooner when opening a RAW photo at Fit in Develop after switching it to V2.
 - Performance: Fine detail returns sooner as you pan at 100% in Develop or move back to a previous view.

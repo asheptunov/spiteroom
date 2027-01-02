@@ -267,27 +267,41 @@ impl RpeApp {
     /// (the catalog already reselected it); otherwise only the version list
     /// needs a refresh since the current selection is untouched.
     pub(crate) fn delete_version(&mut self, version_id: DevelopVersionId) {
+        self.delete_version_with_primary(version_id, None, None);
+    }
+
+    pub(crate) fn delete_version_with_primary(
+        &mut self,
+        version_id: DevelopVersionId,
+        expected_ordinal: Option<i64>,
+        replacement_primary: Option<(DevelopVersionId, i64)>,
+    ) {
         let Some(asset_id) = self.develop.working_id else {
             return;
         };
-        if self
+        let is_primary = self
             .develop
             .develop_versions
             .iter()
-            .any(|v| v.id == version_id && v.is_primary)
-        {
-            self.status = "The Primary Develop version can't be deleted.".to_string();
+            .any(|v| v.id == version_id && v.is_primary);
+        if is_primary != replacement_primary.is_some() {
+            self.status = if is_primary {
+                "Choose a surviving version to become Primary before deleting this version.".into()
+            } else {
+                "A Primary replacement is only used when deleting Primary.".into()
+            };
             return;
         }
         let was_active = self.develop.working_version == Some(version_id);
         if was_active {
             self.resolve_for_version_change();
         }
-        match self
-            .session
-            .catalog
-            .delete_develop_version(asset_id, version_id)
-        {
+        match self.session.catalog.delete_develop_version_with_primary(
+            asset_id,
+            version_id,
+            expected_ordinal,
+            replacement_primary,
+        ) {
             Ok(()) => {
                 if crate::version_compare::active(self) == Some(version_id) {
                     crate::version_compare::close(self);

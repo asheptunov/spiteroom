@@ -99,7 +99,8 @@ pub(crate) fn enable(ctx: &egui::Context, value: bool) {
 /// Independent of each monitor's display scale.
 pub(crate) fn interface_size(ui: &mut Ui) {
     ui.horizontal(|ui| {
-        let label = ui.label("Interface size");
+        let label =
+            crate::ui_settings_overlay::jump_target("Interface size", ui.label("Interface size"));
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             let current = ui.ctx().zoom_factor();
             ui.menu_button(format!("{:.0}%", current * 100.), |ui| {

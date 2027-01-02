@@ -54,9 +54,29 @@ pub(super) fn sections(ui: &mut Ui, tab: &mut SettingsTab) -> Ui {
     view
 }
 
+pub(super) fn classic_detail(
+    ui: &mut Ui,
+    tab: SettingsTab,
+    keyboard: bool,
+    draw: impl FnOnce(&mut Ui),
+) {
+    if keyboard {
+        ui.scope(draw);
+    } else {
+        let height = (ui.ctx().content_rect().height() - 180.).max(120.);
+        egui::ScrollArea::vertical()
+            .id_salt(("classic settings", tab as u8))
+            .max_height(height)
+            .show(ui, draw);
+    }
+}
+
 pub(super) fn clipping(ui: &mut Ui, flash: &mut bool) {
-    v2::toggle(ui, flash, "Flash Develop clipping overlay")
-        .on_hover_text("Pulse the warning for clipped highlights and shadows.");
+    crate::ui_settings_overlay::jump_target(
+        "Flash Develop clipping overlay",
+        v2::toggle(ui, flash, "Flash Develop clipping overlay"),
+    )
+    .on_hover_text("Pulse the warning for clipped highlights and shadows.");
 }
 
 pub(super) fn action(ui: &mut Ui, enabled: bool, name: &str) -> bool {
@@ -155,7 +175,8 @@ pub(super) fn keyboard(ui: &mut Ui, overlay: &mut SettingsOverlay, binding_width
                                 let (left, right) = overlay.rows.split_at_mut(alt_idx);
                                 let primary = &mut left[i];
                                 let alternate = &mut right[0];
-                                ui.label(&primary.action);
+                                let label = ui.label(&primary.action);
+                                super::search::jump_target(&primary.id, label);
                                 settings_binding_cell(ui, primary, binding_width);
                                 settings_binding_cell(ui, alternate, binding_width);
                                 crate::widgets_misc::keycaps(
@@ -168,7 +189,8 @@ pub(super) fn keyboard(ui: &mut Ui, overlay: &mut SettingsOverlay, binding_width
                                 ui.end_row();
                             } else {
                                 let row = &mut overlay.rows[i];
-                                ui.label(&row.action);
+                                let label = ui.label(&row.action);
+                                super::search::jump_target(&row.id, label);
                                 settings_binding_cell(ui, row, binding_width);
                                 ui.label("");
                                 crate::widgets_misc::keycaps(
@@ -235,6 +257,10 @@ pub(super) fn begin(ui: &Ui, tab: SettingsTab) {
         }
     });
 }
+pub(super) fn jump_to(ctx: &egui::Context, name: &str) {
+    ctx.data_mut(|d| d.insert_temp(outline().with(name), true));
+}
+
 pub(crate) fn heading(ui: &mut Ui, name: &str) -> egui::Response {
     let h = ui.heading(name);
     let visible = h.rect.top() <= ui.clip_rect().top() + 8.;

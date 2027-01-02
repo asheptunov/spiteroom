@@ -1,0 +1,1 @@
+{"schema_version": 1, "id": "994-coverage", "section": "Changed", "area": "Develop", "surface": "app", "platforms": ["all"], "summary": "Temporary mask overlays are labeled approximate while pixel-aware coverage is pending."}

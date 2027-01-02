@@ -1,0 +1,1 @@
+{"schema_version": 1, "id": "994-import", "section": "Changed", "area": "Import", "surface": "app", "platforms": ["all"], "summary": "Opt in to keeping identical single-frame photos at distinct paths when using Add in Place."}

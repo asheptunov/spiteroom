@@ -45,17 +45,19 @@ pub enum DevelopAction {
     ExternalUpdate,
 }
 
-/// One named Develop version. Every asset has exactly one non-deletable
-/// Primary version (`is_primary`, `ordinal` 1) plus zero or more alternatives,
-/// each independently editable (#276). Display order is Primary first, then
-/// alternatives by `ordinal` ascending — ordinals are assigned monotonically
-/// per asset and are never reused, even after a version is deleted.
+/// One named Develop version. Every asset has exactly one Primary version
+/// (`is_primary`) plus zero or more alternatives, each independently editable
+/// (#276). The Primary can be replaced when it is deleted and another version
+/// survives. Display order is Primary first, then alternatives by `ordinal`
+/// ascending — ordinals are assigned monotonically per asset and are never
+/// reused, even after a version is deleted.
 #[derive(Debug, Clone, PartialEq)]
 pub struct DevelopVersion {
     pub id: DevelopVersionId,
     pub asset_id: AssetId,
-    /// Stable creation order within the asset; 1 for Primary. Immutable and
-    /// never reused, including after this version is deleted.
+    /// Stable creation order within the asset; the first created version has
+    /// ordinal 1. Immutable and never reused, including after deletion or
+    /// Primary promotion.
     pub ordinal: i64,
     pub name: String,
     pub is_primary: bool,
@@ -70,7 +72,8 @@ pub struct VersionSummary {
     pub active_version_id: DevelopVersionId,
     pub active_version_name: String,
     pub active_is_primary: bool,
-    /// Immutable ordinal of the active version; 1 for Primary.
+    /// Immutable creation ordinal of the active version (not necessarily 1
+    /// after Primary promotion).
     pub active_ordinal: i64,
     /// Total number of versions (Primary + alternatives) for this asset. Always
     /// >= 1.

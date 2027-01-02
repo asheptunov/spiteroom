@@ -123,6 +123,15 @@ impl FileIdentity {
         })
     }
 
+    /// Physical separation requires a known stable ID for both files.
+    pub(crate) fn proves_different_file(&self, other: &Self) -> bool {
+        self.id_stable
+            && other.id_stable
+            && self.file_id.is_some()
+            && other.file_id.is_some()
+            && (self.volume != other.volume || self.file_id != other.file_id)
+    }
+
     pub fn size(&self) -> u64 {
         self.size
     }
@@ -259,3 +268,24 @@ fn unix_nanos(time: SystemTime) -> Option<i64> {
 #[cfg(test)]
 #[path = "identity_tests.rs"]
 mod tests;
+
+#[test]
+fn missing_or_unstable_file_ids_cannot_prove_distinct_originals() {
+    let first = FileIdentity {
+        volume: 1,
+        file_id: Some("1".into()),
+        id_stable: true,
+        size: 8,
+        modified_ns: Some(1),
+        sha256: None,
+    };
+    let mut second = first.clone();
+    assert!(!first.proves_different_file(&second));
+    second.file_id = None;
+    assert!(!first.proves_different_file(&second));
+    second.file_id = Some("2".into());
+    second.id_stable = false;
+    assert!(!first.proves_different_file(&second));
+    second.id_stable = true;
+    assert!(first.proves_different_file(&second));
+}

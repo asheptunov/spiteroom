@@ -126,6 +126,7 @@ fn panel(
             });
         }
         Side::Bottom => {
+            ov.duplicate_review(ui);
             let count = summary(ui, ov);
             if ov.organization.managed {
                 if ov.needs_destination() {

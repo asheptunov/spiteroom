@@ -3,6 +3,8 @@ use super::*;
 use egui::{Context, Id, Ui};
 use rpe_core::develop::transfer::{group_bits, offered, Recipe, LABELS, SECTIONS};
 use std::sync::Arc;
+#[path = "transfer_ai.rs"]
+pub(crate) mod ai;
 fn key() -> Id {
     Id::new("develop clipboard")
 }
@@ -43,6 +45,7 @@ pub(crate) fn run(app: &mut RpeApp, ctx: &Context, id: AssetId, copy: bool) {
             app.status = "This photo has no edits to copy.".into();
             return;
         }
+        ai::remember_source(app, ctx, id);
         ctx.data_mut(|d| d.insert_temp(draft(), r));
     } else if let Some(recipe) = ctx.data(|d| d.get_temp::<Recipe>(key())) {
         if app.mask_edit().is_some() || app.crop_edit().is_some() {
@@ -50,6 +53,11 @@ pub(crate) fn run(app: &mut RpeApp, ctx: &Context, id: AssetId, copy: bool) {
             return;
         }
         let targets = app.context_menu_targets(id);
+        let origin = ctx.data(|d| d.get_temp::<ai::Source>(key().with("source")));
+        if ai::requires_recompute(app, &recipe, origin.as_ref(), &targets) {
+            ai::start(app, ctx, &recipe, origin.as_ref(), targets);
+            return;
+        }
         if app.session.module() == Module::Develop
             && targets.len() > 1
             && app
@@ -235,6 +243,7 @@ pub(crate) fn dialog(ctx: &Context) {
     ctx.data_mut(|d| {
         if copy || cancel {
             d.remove::<Recipe>(draft());
+            ai::finish_source(d, copy && !cancel);
             if copy && !cancel {
                 d.insert_temp(key(), r);
             }

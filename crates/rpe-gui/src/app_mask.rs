@@ -55,6 +55,38 @@ impl RpeApp {
         }
     }
 
+    pub(crate) fn duplicate_mask(&mut self, index: usize) {
+        let Some(mask) = self.develop.working().masks.get(index).cloned() else {
+            return;
+        };
+        self.enter_mask_mode();
+        if self.mask_edit().is_some() {
+            self.push_mask(mask);
+        }
+    }
+
+    pub(crate) fn duplicate_mask_component(&mut self, index: usize, child: usize) {
+        let Some(mut component) = self
+            .develop
+            .working()
+            .masks
+            .get(index)
+            .and_then(|mask| mask.components.get(child))
+            .cloned()
+        else {
+            return;
+        };
+        component.op = CombineOp::Add;
+        let mask = Mask {
+            name: component.name.clone(),
+            components: vec![component],
+            adjustments: Default::default(),
+            invert: false,
+            opacity: 1.0,
+        };
+        self.push_mask(mask);
+    }
+
     fn push_mask(&mut self, mask: Mask) {
         self.develop.working_mut().masks.push(mask);
         let idx = self.develop.working().masks.len() - 1;

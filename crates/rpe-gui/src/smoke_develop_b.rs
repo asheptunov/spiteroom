@@ -165,28 +165,8 @@ fn delete_version_resyncs_when_active_else_only_refreshes_list() {
     );
 }
 
-/// Primary can never be deleted: the app rejects the action locally
-/// before it would reach the catalog, with a clear status message rather
-/// than a raw propagated error (#276).
-#[test]
-fn delete_version_rejects_primary_without_a_raw_error() {
-    let (mut app, _id) = app_in_develop();
-    let primary_id = app.develop.working_version.unwrap();
-
-    app.delete_version(primary_id);
-
-    assert_eq!(
-        app.develop.develop_versions.len(),
-        1,
-        "Primary is still present"
-    );
-    assert_eq!(
-        app.develop.working_version,
-        Some(primary_id),
-        "the active version is unchanged"
-    );
-    assert_eq!(app.status, "The Primary Develop version can't be deleted.");
-}
+#[path = "primary_delete_tests.rs"]
+mod primary_delete_tests;
 
 /// A photo switch restores each photo's own previously-selected Develop
 /// version - not always Primary (#276) - and the same holds after a

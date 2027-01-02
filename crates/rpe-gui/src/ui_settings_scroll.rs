@@ -18,18 +18,20 @@ pub(super) fn controls(ui: &mut egui::Ui, overlay: &mut SettingsOverlay) {
     if let Some(row) = overlay.rows.iter_mut().find(|row| row.id == GESTURE_ID) {
         gesture(ui, &mut row.chord);
     }
-    v2::toggle(
-        ui,
-        &mut overlay.scroll_reverse.photos,
-        "Reverse direction for changing photos",
-    )
-    .on_hover_text("Swap which way you scroll to reach the next photo.");
-    v2::toggle(
-        ui,
-        &mut overlay.scroll_reverse.moving,
-        "Reverse direction for moving around a photo",
-    )
-    .on_hover_text("Move a zoomed photo the opposite way when you scroll, like a scroll bar.");
+    for (value, label, help) in [
+        (
+            &mut overlay.scroll_reverse.photos,
+            "Reverse direction for changing photos",
+            "Swap which way you scroll to reach the next photo.",
+        ),
+        (
+            &mut overlay.scroll_reverse.moving,
+            "Reverse direction for moving around a photo",
+            "Move a zoomed photo the opposite way when you scroll, like a scroll bar.",
+        ),
+    ] {
+        super::jump_target(label, v2::toggle(ui, value, label)).on_hover_text(help);
+    }
 }
 
 fn gesture(ui: &mut egui::Ui, binding: &mut String) {
@@ -49,7 +51,10 @@ fn gesture(ui: &mut egui::Ui, binding: &mut String) {
         })
         .map_or_else(|| format!("{binding}+scroll"), |(_, name)| name.to_string());
     ui.horizontal(|ui| {
-        let label = ui.label("Change photos with").on_hover_text(HELP);
+        let label = super::jump_target(
+            "Change photos with",
+            ui.label("Change photos with").on_hover_text(HELP),
+        );
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             egui::ComboBox::from_id_salt("scroll changes photos")
                 .selected_text(shown.as_str())

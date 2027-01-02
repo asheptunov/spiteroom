@@ -158,6 +158,7 @@ impl RpeApp {
                 }
                 // --- selection summary + bulk toggles ---
                 let total = ov.rows.len();
+                ov.duplicate_review(ui);
                 let selected = ov.rows.iter().filter(|(_, c)| *c).count();
                 let bytes: u64 = ov
                     .rows

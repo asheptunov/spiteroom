@@ -560,3 +560,75 @@ fn brush_size_shortcuts_resize_without_adding_a_mask() {
         assert!(h.state().develop.working().masks.is_empty());
     }
 }
+
+#[test]
+fn duplicate_composite_mask_is_independent_and_undoable() {
+    let (mut app, _) = crate::smoke_helpers::app_in_develop();
+    let ctx = egui::Context::default();
+    app.enter_mask_mode();
+    app.add_geometry_mask(default_radial_geometry());
+    app.add_component(default_linear_geometry(), CombineOp::Subtract);
+    let original = &mut app.develop.working_mut().masks[0];
+    original.name = Some("Foreground".into());
+    original.adjustments.exposure = 0.75;
+    original.components[1].invert = true;
+    app.stage_working(DevelopAction::Mask);
+    app.record_history(&ctx);
+    let original = app.develop.working().masks[0].clone();
+
+    app.duplicate_mask(0);
+    app.record_history(&ctx);
+    assert_eq!(app.develop.working().masks, vec![original.clone(); 2]);
+    assert_eq!(app.mask_edit().unwrap().active, Some(1));
+    app.undo();
+    assert_eq!(app.develop.working().masks, vec![original.clone()]);
+    app.redo();
+
+    let copy = &mut app.develop.working_mut().masks[1];
+    copy.adjustments.exposure = 0.;
+    copy.components.remove(1);
+    assert_eq!(app.develop.working().masks[0], original);
+}
+
+#[test]
+fn duplicate_component_preserves_selection_geometry_and_uses_neutral_mask() {
+    let (mut app, _) = crate::smoke_helpers::app_in_develop();
+    let ctx = egui::Context::default();
+    app.enter_mask_mode();
+    app.add_geometry_mask(default_radial_geometry());
+    app.add_component(default_linear_geometry(), CombineOp::Subtract);
+    let parent = &mut app.develop.working_mut().masks[0];
+    parent.adjustments.exposure = 0.75;
+    parent.opacity = 0.45;
+    parent.invert = true;
+    let child = &mut parent.components[1];
+    child.name = Some("Refinement".into());
+    child.anchor = Some(Crop {
+        x: 0.1,
+        width: 0.7,
+        ..Crop::default()
+    });
+    child.invert = true;
+    child.range = Some(rpe_core::RangeMask {
+        low: 0.2,
+        high: 0.8,
+        ..Default::default()
+    });
+    app.stage_working(DevelopAction::Mask);
+    app.record_history(&ctx);
+    let parent = app.develop.working().masks[0].clone();
+    let mut expected = parent.components[1].clone();
+    expected.op = CombineOp::Add;
+
+    app.duplicate_mask_component(0, 1);
+    app.record_history(&ctx);
+    let masks = &app.develop.working().masks;
+    assert_eq!(masks[0], parent);
+    assert_eq!(masks[1].components, vec![expected]);
+    assert!(masks[1].adjustments.is_identity());
+    assert_eq!(masks[1].opacity, 1.0);
+    assert!(!masks[1].invert);
+    assert_eq!(app.active_mask_component(), Some((1, 0)));
+    app.undo();
+    assert_eq!(app.develop.working().masks, vec![parent]);
+}

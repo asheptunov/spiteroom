@@ -1,0 +1,15 @@
+{
+  "schema_version": 1,
+  "rubric_version": 1,
+  "subject": {
+    "kind": "fragment",
+    "id": "994-paste",
+    "sha256": "d903da4861830db923d28bf9e1454b4e26f195fffdaea91b0c97a15bf03a554f",
+    "context_sha256": "f9ce12e93fd78faa454843451d0b809a49bf370640c1287e9f79ed39f6681746"
+  },
+  "reviewed_entries": [
+    "994-paste"
+  ],
+  "verdict": "pass",
+  "findings": []
+}

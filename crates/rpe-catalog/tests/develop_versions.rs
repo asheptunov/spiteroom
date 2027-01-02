@@ -218,6 +218,200 @@ fn renaming_primary_never_changes_is_primary_and_primary_is_undeletable() {
 }
 
 #[test]
+fn deleting_primary_promotes_explicit_survivor_and_preserves_other_versions() {
+    let cat = Catalog::open_in_memory().unwrap();
+    let asset_id = insert(&cat, "remove-primary");
+    let source_path = cat.get(asset_id).unwrap().unwrap().path;
+    let primary = cat.primary_version(asset_id).unwrap();
+    let survivor = cat.create_develop_version(asset_id).unwrap();
+    let other = cat.create_develop_version(asset_id).unwrap();
+    let survivor_edit = DevelopSettings {
+        exposure: 1.25,
+        ..Default::default()
+    };
+    cat.commit_develop(survivor.id, &survivor_edit, DevelopAction::ExternalUpdate)
+        .unwrap();
+    cat.create_snapshot(
+        survivor.id,
+        rpe_catalog::SnapshotSource::Current,
+        "survivor marker",
+    )
+    .unwrap();
+    cat.select_develop_version(asset_id, primary.id).unwrap();
+    cat.delete_develop_version_with_primary(
+        asset_id,
+        primary.id,
+        Some(primary.ordinal),
+        Some((survivor.id, survivor.ordinal)),
+    )
+    .unwrap();
+
+    let promoted = cat.primary_version(asset_id).unwrap();
+    assert_eq!(promoted.id, survivor.id);
+    assert_eq!(
+        promoted.ordinal, 2,
+        "promotion preserves immutable creation order"
+    );
+    assert_eq!(promoted.develop, survivor_edit);
+    assert_eq!(
+        cat.active_develop_version(asset_id).unwrap().id,
+        survivor.id
+    );
+    assert!(matches!(
+        cat.develop_history(primary.id),
+        Err(CatalogError::DevelopVersionNotFound(id)) if id == primary.id
+    ));
+    assert_eq!(cat.develop_history(survivor.id).unwrap().len(), 2);
+    assert_eq!(cat.develop_snapshots(survivor.id).unwrap().len(), 1);
+    assert!(cat
+        .develop_versions(asset_id)
+        .unwrap()
+        .iter()
+        .any(|v| v.id == other.id));
+    assert_eq!(cat.get(asset_id).unwrap().unwrap().path, source_path);
+}
+
+#[test]
+fn primary_delete_requires_a_valid_survivor_and_final_version_is_refused() {
+    let cat = Catalog::open_in_memory().unwrap();
+    let asset_id = insert(&cat, "remove-primary-guards");
+    let primary = cat.primary_version(asset_id).unwrap();
+    assert!(matches!(
+        cat.delete_develop_version_with_primary(asset_id, primary.id, Some(primary.ordinal), None),
+        Err(CatalogError::CannotDeleteFinalDevelopVersion)
+    ));
+    assert_eq!(cat.primary_version(asset_id).unwrap().id, primary.id);
+
+    let alternative = cat.create_develop_version(asset_id).unwrap();
+    assert!(matches!(
+        cat.delete_develop_version_with_primary(
+            asset_id,
+            primary.id,
+            None,
+            Some((alternative.id, alternative.ordinal))
+        ),
+        Err(CatalogError::DevelopVersionChanged(id)) if id == primary.id
+    ));
+    assert!(matches!(
+        cat.delete_develop_version_with_primary(
+            asset_id,
+            primary.id,
+            Some(primary.ordinal),
+            Some((alternative.id, alternative.ordinal + 1))
+        ),
+        Err(CatalogError::InvalidPrimaryReplacement)
+    ));
+    assert!(matches!(
+        cat.delete_develop_version_with_primary(asset_id, primary.id, Some(primary.ordinal), None),
+        Err(CatalogError::CannotDeletePrimaryVersion(id)) if id == primary.id
+    ));
+    let foreign_asset = insert(&cat, "remove-primary-foreign");
+    let foreign = cat.create_develop_version(foreign_asset).unwrap();
+    assert!(matches!(
+        cat.delete_develop_version_with_primary(
+            asset_id,
+            primary.id,
+            Some(primary.ordinal),
+            Some((foreign.id, foreign.ordinal))
+        ),
+        Err(CatalogError::InvalidPrimaryReplacement)
+    ));
+    cat.delete_develop_version_with_primary(
+        asset_id,
+        primary.id,
+        Some(primary.ordinal),
+        Some((alternative.id, alternative.ordinal)),
+    )
+    .unwrap();
+    assert!(matches!(
+        cat.delete_develop_version_with_primary(
+            asset_id,
+            alternative.id,
+            Some(alternative.ordinal),
+            None,
+        ),
+        Err(CatalogError::CannotDeleteFinalDevelopVersion)
+    ));
+    assert_eq!(cat.primary_version(asset_id).unwrap().id, alternative.id);
+}
+
+#[test]
+fn deleting_primary_preserves_a_different_active_survivor() {
+    let cat = Catalog::open_in_memory().unwrap();
+    let asset_id = insert(&cat, "remove-primary-active-alt");
+    let primary = cat.primary_version(asset_id).unwrap();
+    let replacement = cat.create_develop_version(asset_id).unwrap();
+    let active = cat.create_develop_version(asset_id).unwrap();
+
+    cat.delete_develop_version_with_primary(
+        asset_id,
+        primary.id,
+        Some(primary.ordinal),
+        Some((replacement.id, replacement.ordinal)),
+    )
+    .unwrap();
+
+    assert_eq!(cat.primary_version(asset_id).unwrap().id, replacement.id);
+    assert_eq!(cat.active_develop_version(asset_id).unwrap().id, active.id);
+}
+
+#[test]
+fn stale_primary_prompt_cannot_delete_reused_version_id_after_two_promotions() {
+    let cat = Catalog::open_in_memory().unwrap();
+    let asset_id = insert(&cat, "primary-prompt-aba");
+    let original_primary = cat.primary_version(asset_id).unwrap();
+    let second = cat.create_develop_version(asset_id).unwrap();
+    let other = cat.create_develop_version(asset_id).unwrap();
+    let high_primary = cat.create_develop_version(asset_id).unwrap();
+    let stale_target_id = high_primary.id;
+    let stale_target_ordinal = high_primary.ordinal;
+
+    cat.delete_develop_version_with_primary(
+        asset_id,
+        original_primary.id,
+        Some(original_primary.ordinal),
+        Some((high_primary.id, high_primary.ordinal)),
+    )
+    .unwrap();
+    cat.delete_develop_version_with_primary(
+        asset_id,
+        high_primary.id,
+        Some(high_primary.ordinal),
+        Some((second.id, second.ordinal)),
+    )
+    .unwrap();
+    let reused = cat.create_develop_version(asset_id).unwrap();
+    assert_eq!(
+        reused.id, stale_target_id,
+        "SQLite reused the deleted row id"
+    );
+    assert_ne!(reused.ordinal, stale_target_ordinal);
+    cat.delete_develop_version_with_primary(
+        asset_id,
+        second.id,
+        Some(second.ordinal),
+        Some((reused.id, reused.ordinal)),
+    )
+    .unwrap();
+
+    assert!(matches!(
+        cat.delete_develop_version_with_primary(
+            asset_id,
+            stale_target_id,
+            Some(stale_target_ordinal),
+            Some((other.id, other.ordinal))
+        ),
+        Err(CatalogError::DevelopVersionChanged(id)) if id == stale_target_id
+    ));
+    assert_eq!(cat.primary_version(asset_id).unwrap().id, reused.id);
+    assert!(cat
+        .develop_versions(asset_id)
+        .unwrap()
+        .iter()
+        .any(|v| v.id == other.id));
+}
+
+#[test]
 fn deleting_the_active_alternative_reselects_primary() {
     let cat = Catalog::open_in_memory().unwrap();
     let asset_id = insert(&cat, "delete-active");
@@ -673,6 +867,37 @@ fn broken_active_mapping_surfaces_a_diagnosable_error_not_asset_not_found() {
     // Nothing was deleted: the alt version and Primary both remain.
     assert_eq!(cat.develop_versions(asset_id).unwrap().len(), 2);
     let _ = primary_id;
+}
+
+#[test]
+fn prepared_paste_rejects_relinked_or_reselected_destination_atomically() {
+    let cat = Catalog::open_in_memory().unwrap();
+    let first = insert(&cat, "prepared-paste-first");
+    let second = insert(&cat, "prepared-paste-second");
+    let version = cat.active_develop_version(first).unwrap();
+    let before = version.develop;
+    let history = cat.develop_history(version.id).unwrap();
+    let proposed = DevelopSettings {
+        exposure: 0.8,
+        ..before.clone()
+    };
+    for relink in [true, false] {
+        let a = cat.develop_paste_target(first).unwrap();
+        let b = cat.develop_paste_target(second).unwrap();
+        if relink {
+            cat.relink_path(second, std::path::Path::new("/photos/moved.arw"))
+                .unwrap();
+        } else {
+            cat.create_develop_version(second).unwrap();
+        }
+        assert!(matches!(
+            cat.commit_prepared_develop_paste(&[(a, proposed.clone()), (b, proposed.clone())]),
+            Err(CatalogError::DevelopPasteChanged)
+        ));
+        let version = cat.active_develop_version(first).unwrap();
+        assert_eq!(version.develop, before);
+        assert_eq!(cat.develop_history(version.id).unwrap(), history);
+    }
 }
 
 #[test]

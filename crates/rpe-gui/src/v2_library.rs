@@ -11,7 +11,7 @@ pub(crate) mod shoots;
 use history::record_collection;
 pub(crate) use history::{
     change_photos, clear_redo, gallery_action, gallery_actions, mark_photos, newest_editor_action,
-    record_edits, record_rename, stamp_edit, travel_editor_action, Edit,
+    record_edits, record_prepared_edits, record_rename, stamp_edit, travel_editor_action, Edit,
 };
 #[path = "v2_library_filter.rs"]
 pub(crate) mod filter;

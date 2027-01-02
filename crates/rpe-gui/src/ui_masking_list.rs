@@ -154,6 +154,7 @@ impl RpeApp {
                     edit.overlay = None;
                 }
             }
+            Some(MaskAction::Duplicate(i)) => self.duplicate_mask(i),
             Some(MaskAction::Add) => self.start_geometry_mask(empty_brush_geometry()),
             Some(MaskAction::AddGeometry(g)) => self.start_geometry_mask(g),
             Some(MaskAction::Delete) => self.delete_active_mask(),
@@ -177,12 +178,16 @@ impl RpeApp {
         for i in 0..count {
             ui.horizontal(|ui| {
                 let kind = mask_kind_label(&self.develop.working().masks[i]);
-                if ui
-                    .selectable_label(active == Some(i), format!("{} · {kind}", i + 1))
-                    .clicked()
-                {
+                let row = ui.selectable_label(active == Some(i), format!("{} · {kind}", i + 1));
+                if row.clicked() {
                     *mask_action = Some(MaskAction::Select(i));
                 }
+                row.context_menu(|ui| {
+                    if ui.button("Duplicate mask").clicked() {
+                        *mask_action = Some(MaskAction::Duplicate(i));
+                        ui.close();
+                    }
+                });
                 // Reorder controls: ▲ moves a mask earlier (painted under), ▼
                 // later (painted on top). Disabled at the ends.
                 if ui
