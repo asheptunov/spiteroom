@@ -17,47 +17,10 @@ const CONFIG_ENV: &str = "RPE_KEYBINDINGS";
 const CONFIG_DIR_ENV: &str = "RPE_CONFIG_DIR";
 const CONFIG_FILE: &str = "keybindings.txt";
 const BACKUP_EXT: &str = "bak";
-/// Schema number written into every saved config, and the highest one this
-/// build understands. **Bump it whenever a default binding is added on a key
-/// that was previously free**, and list the new ids in [`BINDINGS_SINCE`].
-///
-/// A file's schema tells load which defaults the user has actually seen, so a
-/// default shipped after they saved can yield to their own binding instead of
-/// invalidating the whole file (#420).
-const CONFIG_SCHEMA: u32 = 6;
+#[path = "keymap_schema.rs"]
+mod schema;
+use schema::{BINDINGS_SINCE, CONFIG_SCHEMA, SCHEMA_KEY};
 
-/// Key binding ids that were given a *default key* after a given schema,
-/// newest first. A file at schema `n` has never shown the user any id listed
-/// under a schema `> n`, so those defaults can yield to what it already binds.
-///
-/// Only ids added after schema 1 appear here; everything else predates the
-/// marker and counts as seen by every file. Ids that ship unbound never
-/// contend for a key, so they do not belong here — `develop.label-purple` and
-/// `develop.label-none` arrived with these but have no default.
-const BINDINGS_SINCE: &[(u32, &[&str])] = &[
-    (6, &["app.back", "app.forward"]),
-    (5, &["develop.finish-mask"]),
-    (4, &["app.copy-edits", "app.paste-edits"]),
-    (
-        3,
-        &[
-            "app.interface-larger",
-            "app.interface-larger-alt",
-            "app.interface-smaller",
-        ],
-    ),
-    (
-        2,
-        &[
-            "develop.label-red",
-            "develop.label-yellow",
-            "develop.label-green",
-            "develop.label-blue",
-        ],
-    ),
-];
-
-const SCHEMA_KEY: &str = "schema";
 const CROP_TOGGLE_ZOOM_ID: &str = "crop.toggle-zoom";
 const CROP_PAN_DRAG_ID: &str = "crop.pan-drag";
 
@@ -92,6 +55,8 @@ pub enum Action {
     EnterCropMode,
     ToggleMaskMode,
     FinishMask,
+    BrushSmaller,
+    BrushLarger,
     NavigatePrevious,
     NavigateNext,
     Back,
@@ -150,6 +115,8 @@ impl Action {
             Action::EnterCropMode => "Enter crop mode".into(),
             Action::ToggleMaskMode => "Toggle masking".into(),
             Action::FinishMask => "Finish masking".into(),
+            Action::BrushSmaller => "Smaller mask brush".into(),
+            Action::BrushLarger => "Larger mask brush".into(),
             Action::NavigatePrevious => "Previous photo".into(),
             Action::NavigateNext => "Next photo".into(),
             Action::Back => "Go back".into(),
@@ -213,6 +180,8 @@ impl Action {
             }
             Action::EnterCropMode
             | Action::FinishMask
+            | Action::BrushSmaller
+            | Action::BrushLarger
             | Action::ToggleMaskMode
             | Action::NavigatePrevious
             | Action::NavigateNext
@@ -241,6 +210,8 @@ impl fmt::Display for Action {
             Action::CropFlipRatio => f.write_str("crop-flip-ratio"),
             Action::EnterCropMode => f.write_str("enter-crop"),
             Action::FinishMask => f.write_str("finish-mask"),
+            Action::BrushSmaller => f.write_str("brush-smaller"),
+            Action::BrushLarger => f.write_str("brush-larger"),
             Action::ToggleMaskMode => f.write_str("toggle-mask"),
             Action::NavigatePrevious => f.write_str("previous-photo"),
             Action::NavigateNext => f.write_str("next-photo"),
@@ -293,6 +264,8 @@ impl FromStr for Action {
             "crop-flip-ratio" => return Ok(Action::CropFlipRatio),
             "enter-crop" => return Ok(Action::EnterCropMode),
             "finish-mask" => return Ok(Action::FinishMask),
+            "brush-smaller" => return Ok(Action::BrushSmaller),
+            "brush-larger" => return Ok(Action::BrushLarger),
             "toggle-mask" => return Ok(Action::ToggleMaskMode),
             "previous-photo" => return Ok(Action::NavigatePrevious),
             "next-photo" => return Ok(Action::NavigateNext),
@@ -837,6 +810,18 @@ const DEFAULT_KEY_BINDINGS: &[KeyBindingDef] = &[
         context: InputContext::Develop,
         action: Action::ToggleMaskMode,
         default: Some(Chord::key(Key::M)),
+    },
+    KeyBindingDef {
+        id: "develop.brush-smaller",
+        context: InputContext::Develop,
+        action: Action::BrushSmaller,
+        default: Some(Chord::key(Key::OpenBracket)),
+    },
+    KeyBindingDef {
+        id: "develop.brush-larger",
+        context: InputContext::Develop,
+        action: Action::BrushLarger,
+        default: Some(Chord::key(Key::CloseBracket)),
     },
     KeyBindingDef {
         id: "develop.previous-photo",

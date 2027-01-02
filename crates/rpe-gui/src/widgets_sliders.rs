@@ -223,10 +223,8 @@ fn slider_with_clamping(
     // Bipolar sliders (those that can go negative, e.g. ±100 adjustments) show an
     // explicit '+' on positives; unipolar ones (e.g. Temp in Kelvin) don't.
     let signed = lo < 0.0;
-    // Wide unipolar ranges (only Temp today) get a log mapping, like
-    // Lightroom's temperature control — linear would cram 2000–8000K, where
-    // photos actually live, into the first sliver of travel.
-    let logarithmic = label == "Temp (K)" && lo > 0.0;
+    // Temperature and brush size need more travel at the low end.
+    let logarithmic = matches!(label, "Temp (K)" | "Size") && lo > 0.0;
     // Per-slider key for the drag anchor we stash across frames.
     let anchor_id = ui.id().with(label);
     // Measure pointer travel in points, even after the cursor leaves the rail.
