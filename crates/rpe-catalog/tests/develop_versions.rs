@@ -674,3 +674,44 @@ fn broken_active_mapping_surfaces_a_diagnosable_error_not_asset_not_found() {
     assert_eq!(cat.develop_versions(asset_id).unwrap().len(), 2);
     let _ = primary_id;
 }
+
+#[test]
+fn version_from_history_leaves_source_and_active_state_untouched_on_invalid_owner() {
+    let catalog = Catalog::open_in_memory().unwrap();
+    let asset = insert(&catalog, "derive");
+    let other = insert(&catalog, "other");
+    let primary = catalog.primary_version(asset).unwrap();
+    let origin = catalog.develop_history(primary.id).unwrap()[0].id;
+    let edited = DevelopSettings {
+        exposure: 1.0,
+        ..Default::default()
+    };
+    catalog
+        .commit_develop(primary.id, &edited, DevelopAction::Auto)
+        .unwrap();
+    assert!(rpe_catalog::create_version_from_history(&catalog, other, primary.id, origin).is_err());
+    assert_eq!(catalog.develop_versions(other).unwrap().len(), 1);
+    let alternate =
+        rpe_catalog::create_version_from_history(&catalog, asset, primary.id, origin).unwrap();
+    assert_eq!(alternate.develop, primary.develop);
+    assert_eq!(
+        catalog.active_develop_version(asset).unwrap().id,
+        alternate.id
+    );
+    assert_eq!(catalog.primary_version(asset).unwrap().develop, edited);
+    assert_eq!(catalog.develop_history(primary.id).unwrap().len(), 2);
+    let metadata = rpe_catalog::version_names(&catalog, asset).unwrap();
+    assert_eq!(
+        metadata
+            .iter()
+            .map(|version| version.id)
+            .collect::<Vec<_>>(),
+        [primary.id, alternate.id]
+    );
+    assert_eq!(
+        rpe_catalog::version_reference(&catalog, asset, primary.id)
+            .unwrap()
+            .1,
+        edited
+    );
+}

@@ -631,3 +631,94 @@ fn photo_summary_query_combines_catalog_filter_criteria() {
     assert!(catalog.query_photo_summaries(&spec).unwrap().is_empty());
     assert_eq!(catalog.visible_photo_count().unwrap(), 5);
 }
+
+#[test]
+fn lightweight_library_locations_match_desktop_folder_tree_and_visibility() {
+    let catalog = seeded_catalog();
+    let assets = catalog.all_assets().unwrap();
+    let first = assets[0].id;
+    catalog.hide_assets(&[first]).unwrap();
+    let locations = catalog.library_locations().unwrap();
+    assert_eq!(locations.len(), assets.len());
+    for asset in &assets {
+        let row = locations.iter().find(|row| row.id == asset.id).unwrap();
+        assert_eq!(row.path, asset.path);
+        assert_eq!(row.import_id, asset.import_id);
+        assert_eq!(row.hidden, asset.id == first);
+        assert_eq!(row.missing, asset.missing);
+    }
+    assert_eq!(
+        rpe_catalog::library_folder_tree(&locations, false),
+        rpe_catalog::folder_tree(&catalog.all_assets().unwrap())
+    );
+    assert_eq!(
+        rpe_catalog::library_folder_tree(&locations, true),
+        rpe_catalog::folder_tree(&catalog.hidden_assets().unwrap())
+    );
+}
+
+#[test]
+fn batch_tag_changes_are_atomic_and_reuse_existing_tag_spelling() {
+    let catalog = seeded_catalog();
+    let ids: Vec<_> = catalog.all_assets().unwrap().iter().map(|a| a.id).collect();
+    rpe_catalog::batch::tags(&catalog, &ids, "Portrait", true).unwrap();
+    for id in &ids {
+        assert!(catalog
+            .tags_for(*id)
+            .unwrap()
+            .contains(&"portrait".to_owned()));
+    }
+    assert_eq!(
+        catalog
+            .list_tags()
+            .unwrap()
+            .iter()
+            .filter(|(tag, _)| tag.eq_ignore_ascii_case("Portrait"))
+            .count(),
+        1
+    );
+    rpe_catalog::batch::tags(&catalog, &ids, "PORTRAIT", false).unwrap();
+    assert!(ids.iter().all(|id| !catalog
+        .tags_for(*id)
+        .unwrap()
+        .contains(&"portrait".to_owned())));
+    assert!(rpe_catalog::batch::tags(&catalog, &[ids[0], i64::MAX], "Atomic", true).is_err());
+    assert!(!catalog
+        .tags_for(ids[0])
+        .unwrap()
+        .contains(&"Atomic".to_owned()));
+    assert!(!catalog
+        .list_tags()
+        .unwrap()
+        .iter()
+        .any(|(tag, _)| tag == "Atomic"));
+}
+
+#[cfg(unix)]
+#[test]
+fn foreign_windows_paths_use_existing_unknown_folder_semantics() {
+    let catalog = seeded_catalog();
+    let id = catalog.all_assets().unwrap()[0].id;
+    let foreign = std::path::Path::new(r"D:\Travel\RAW\photo.dng");
+    catalog.relink_path(id, foreign).unwrap();
+    let locations = catalog.library_locations().unwrap();
+    let row = locations.iter().find(|row| row.id == id).unwrap();
+    assert_eq!(row.path, foreign);
+    assert!(FolderFilter::Unknown.matches_path(&row.path));
+    assert!(rpe_catalog::library_folder_tree(&locations, false)
+        .iter()
+        .any(|node| node.path.is_none()));
+}
+
+#[test]
+fn batch_tags_preserve_case_distinct_legacy_names() {
+    let catalog = seeded_catalog();
+    let id = catalog.all_assets().unwrap()[0].id;
+    catalog.add_tag(id, "Travel").unwrap();
+    catalog.add_tag(id, "travel").unwrap();
+    assert!(rpe_catalog::batch::tags(&catalog, &[id], "TRAVEL", false).is_err());
+    rpe_catalog::batch::tags(&catalog, &[id], "travel", false).unwrap();
+    let tags = catalog.tags_for(id).unwrap();
+    assert!(tags.contains(&"Travel".into()));
+    assert!(!tags.contains(&"travel".into()));
+}

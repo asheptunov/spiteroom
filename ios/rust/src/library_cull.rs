@@ -4,7 +4,7 @@ use rpe_catalog::{AssetId, Catalog, ColorLabel, Flag};
 
 use super::selection::Selection;
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Cull {
     Rating(u8),
     Flag(Flag),
@@ -60,13 +60,17 @@ pub fn apply(
     change: Cull,
 ) -> rpe_catalog::Result<()> {
     for &id in selection.ids() {
-        match change {
-            Cull::Rating(rating) => catalog.set_rating(id, rating)?,
-            Cull::Flag(flag) => catalog.set_flag(id, flag)?,
-            Cull::Label(label) => catalog.set_label(id, label)?,
-        }
+        apply_one(catalog, id, change)?;
     }
     Ok(())
+}
+
+pub fn apply_one(catalog: &Catalog, id: AssetId, change: Cull) -> rpe_catalog::Result<()> {
+    match change {
+        Cull::Rating(rating) => catalog.set_rating(id, rating),
+        Cull::Flag(flag) => catalog.set_flag(id, flag),
+        Cull::Label(label) => catalog.set_label(id, label),
+    }
 }
 
 pub fn label_name(label: ColorLabel) -> &'static str {

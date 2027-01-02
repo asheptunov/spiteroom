@@ -5,7 +5,6 @@ use egui::{vec2, Color32, ColorImage, Id, TextureHandle, TextureOptions, Ui};
 #[cfg(test)]
 const WIDTH: usize = 354;
 const HEIGHT: usize = 42;
-const SAMPLES: usize = 128;
 
 #[derive(Clone, Copy)]
 struct Views {
@@ -223,26 +222,10 @@ struct Wave {
 // Quantize texture sizes and cap sample count during live resizing.
 // Reuse the resulting single texture until the next proxy or refinement.
 fn sample(width: usize, height: usize, rgba: &[u8], cols: usize, lines: usize) -> ColorImage {
-    let mut counts = vec![0u16; cols * lines];
-    let rows = height.min((lines * 2).clamp(SAMPLES, 512));
-    if width > 0 && height > 0 && width <= rgba.len() / 4 / height {
-        for row in 0..rows {
-            let y = (2 * row + 1) * height / (2 * rows);
-            for x in 0..cols {
-                let col = (2 * x + 1) * width / (2 * cols);
-                let offset = 4 * (y * width + col);
-                let px = &rgba[offset..offset + 3];
-                // Display-referred Rec.709, matching RenderedImage's histogram.
-                let luma = 0.2126 * px[0] as f32 + 0.7152 * px[1] as f32 + 0.0722 * px[2] as f32;
-                let bin = (lines - 1) - (luma * (lines - 1) as f32 / 255.).round() as usize;
-                counts[bin * cols + x] += 1;
-            }
-        }
-    }
+    let strengths = rpe_core::render::luma_waveform(width, height, rgba, cols, lines);
     let mut image = ColorImage::filled([cols, lines], Color32::TRANSPARENT);
-    for (i, n) in counts.into_iter().enumerate() {
-        if n > 0 {
-            let strength = (n as f32 * 12. / rows as f32).sqrt().min(1.);
+    for (i, strength) in strengths.into_iter().enumerate() {
+        if strength > 0.0 {
             image.pixels[i] = Color32::from_rgb(
                 (45. + 158. * strength) as u8,
                 (85. + 170. * strength) as u8,
@@ -271,6 +254,14 @@ mod tests {
             sample(1, 500, &[255; 2000], WIDTH, HEIGHT).pixels[0].g(),
             255
         );
+    }
+
+    #[test]
+    fn invalid_waveform_buffer_preserves_only_grid_lines() {
+        let image = sample(2, 2, &[255; 4], WIDTH, HEIGHT);
+        assert_eq!(image.pixels[0], Color32::TRANSPARENT);
+        assert!(image.pixels[(HEIGHT / 2) * WIDTH].a() > 0);
+        assert_eq!(image.pixels[(HEIGHT - 1) * WIDTH], Color32::TRANSPARENT);
     }
 
     #[test]
