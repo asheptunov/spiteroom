@@ -90,6 +90,7 @@ impl EmptyApp {
             worker.shutdown();
             self.retiring = Some(worker);
         }
+        self.browse.invalidate();
         self.refresh_assets();
     }
 }
