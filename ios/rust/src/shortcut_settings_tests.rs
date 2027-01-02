@@ -195,6 +195,9 @@ fn capture_and_apply_are_reachable_with_pointer_and_keyboard() {
     frame(&mut settings, vec![]);
     click(&mut settings, "app.undo");
     assert!(settings.draft.as_ref().unwrap().capture.is_some());
+    click(&mut settings, "shortcut-secondary-app.undo");
+    assert!(settings.draft.as_ref().unwrap().capture.is_none());
+    click(&mut settings, "app.undo");
     frame(&mut settings, vec![press(Key::E, Modifiers::COMMAND)]);
     assert!(settings.draft.as_ref().unwrap().capture.is_none());
     click(&mut settings, "shortcut-apply");

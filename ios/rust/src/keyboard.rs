@@ -81,9 +81,40 @@ impl Bindings {
     pub fn load(path: &Path) -> Result<Self, String> {
         match std::fs::read_to_string(path) {
             Ok(text) => {
-                let rows: Vec<(String, String)> =
+                let mut rows: Vec<(String, String)> =
                     serde_json::from_str(&text).map_err(|error| error.to_string())?;
-                Self::from_rows(&rows)
+                let saved: std::collections::HashSet<_> =
+                    rows.iter().map(|(id, _)| id.clone()).collect();
+                if saved.len() != rows.len() {
+                    return Err("Duplicate saved shortcut.".into());
+                }
+                // iPad can gain a desktop command after these preferences were
+                // saved. A newly exposed default yields to the user's assignment.
+                let missing: Vec<_> = Self::default()
+                    .rows()
+                    .into_iter()
+                    .filter(|row| !saved.contains(row.id))
+                    .collect();
+                let start = rows.len();
+                rows.extend(missing.iter().map(|row| {
+                    let binding = if row.id == "crop.cancel" {
+                        "Escape"
+                    } else {
+                        ""
+                    };
+                    (row.id.to_owned(), binding.into())
+                }));
+                let mut map = Self::from_rows(&rows)?;
+                for (index, row) in missing.into_iter().enumerate() {
+                    let Some(binding) = row.binding else { continue };
+                    let slot = start + index;
+                    let previous = std::mem::replace(&mut rows[slot].1, binding);
+                    match Self::from_rows(&rows) {
+                        Ok(next) => map = next,
+                        Err(_) => rows[slot].1 = previous,
+                    }
+                }
+                Ok(map)
             }
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Self::default()),
             Err(error) => Err(error.to_string()),

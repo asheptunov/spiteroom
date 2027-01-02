@@ -93,7 +93,8 @@ impl Shortcuts {
             .iter()
             .any(|event| matches!(event, Event::PointerButton { pressed: true, .. }))
         {
-            draft.capture = None;
+            // Let the pressed control handle the pointer, including Cancel
+            // beside the active capture, without changing its hit target.
             return;
         }
         let mut stroke = None;
@@ -213,6 +214,9 @@ impl Shortcuts {
                                     row.binding = None;
                                     draft.capture = None;
                                     draft.error = None;
+                                } else if response == RowAction::CancelCapture {
+                                    draft.capture = None;
+                                    draft.error = None;
                                 }
                             }
                         }
@@ -308,6 +312,7 @@ enum RowAction {
     None,
     Change,
     Clear,
+    CancelCapture,
 }
 
 fn shortcut_row(ui: &mut Ui, row: &KeybindingEntry, capturing: bool) -> RowAction {
@@ -318,7 +323,7 @@ fn shortcut_row(ui: &mut Ui, row: &KeybindingEntry, capturing: bool) -> RowActio
         } else {
             row.label.clone()
         };
-        let label_width = (ui.available_width() - 165.).max(46.);
+        let label_width = (ui.available_width() - 180.).max(36.);
         ui.allocate_ui_with_layout(
             egui::vec2(label_width, 44.),
             egui::Layout::left_to_right(egui::Align::Center),
@@ -330,22 +335,31 @@ fn shortcut_row(ui: &mut Ui, row: &KeybindingEntry, capturing: bool) -> RowActio
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             let binding = row.binding.as_deref().unwrap_or("None");
             if editable(row) {
-                let clear = ui.add_enabled(
-                    row.binding.is_some(),
-                    egui::Button::new("Clear").min_size(egui::vec2(44., 44.)),
+                let secondary_label = if capturing { "Cancel" } else { "Clear" };
+                let secondary = ui.add_enabled(
+                    capturing || row.binding.is_some(),
+                    egui::Button::new(secondary_label).min_size(egui::vec2(56., 44.)),
                 );
-                clear.widget_info(|| {
+                let accessible = if capturing {
+                    "Cancel shortcut capture".into()
+                } else {
+                    format!("Clear {}", row.label)
+                };
+                secondary.widget_info(|| {
                     egui::WidgetInfo::labeled(
                         egui::WidgetType::Button,
-                        clear.enabled(),
-                        format!("Clear {}", row.label),
+                        secondary.enabled(),
+                        accessible.clone(),
                     )
                 });
-                if clear
-                    .on_hover_text(format!("Clear {}", row.label))
-                    .clicked()
-                {
-                    action = RowAction::Clear;
+                #[cfg(test)]
+                remember_control(ui, &format!("shortcut-secondary-{}", row.id), &secondary);
+                if secondary.on_hover_text(accessible).clicked() {
+                    action = if capturing {
+                        RowAction::CancelCapture
+                    } else {
+                        RowAction::Clear
+                    };
                 }
                 let text = if capturing {
                     "Press keys"

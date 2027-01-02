@@ -797,3 +797,22 @@ fn finish_mask_defaults_to_enter_without_overriding_old_keymaps() {
     let km = Keymap::from_config(&custom).expect("preserve existing Enter binding");
     assert_eq!(press(&km), [Action::Rate(3)]);
 }
+
+#[test]
+fn frontend_keyboard_entries_keep_the_shared_bindings_and_exclude_gestures() {
+    let map = Keymap::from_config("develop.flag-pick = Q\n").unwrap();
+    let supported = map.keyboard_entries(|context, action| {
+        context == InputContext::Develop && matches!(action, Action::Flag(_))
+    });
+    assert_eq!(supported.len(), 3);
+    let pick = supported
+        .iter()
+        .find(|row| row.id == "develop.flag-pick")
+        .unwrap();
+    assert_eq!(pick.binding.as_deref(), Some("Q"));
+    assert_eq!(pick.default_binding, "P");
+    assert_eq!(
+        map.entries().len(),
+        DEFAULT_KEY_BINDINGS.len() + DEFAULT_GESTURE_BINDINGS.len()
+    );
+}

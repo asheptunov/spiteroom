@@ -95,3 +95,29 @@ fn rebind_uses_context_and_consumes_key_text_once_and_retains_widget_events() {
         None
     );
 }
+
+#[test]
+fn newly_supported_defaults_yield_to_saved_bindings() {
+    let temporary = tempfile::tempdir().unwrap();
+    let path = temporary.path().join("keyboard-shortcuts.json");
+    std::fs::write(&path, r#"[["develop.rate-1","P"]]"#).unwrap();
+    let map = Bindings::load(&path).unwrap();
+    assert_eq!(
+        map.action(InputContext::Develop, Key::P, Modifiers::NONE),
+        Some(Action::Rate(1))
+    );
+    assert_eq!(
+        map.action(InputContext::Develop, Key::Num1, Modifiers::NONE),
+        None
+    );
+    let pick = map
+        .rows()
+        .into_iter()
+        .find(|row| row.id == "develop.flag-pick")
+        .unwrap();
+    assert!(pick.binding.is_none());
+    assert_eq!(
+        map.action(InputContext::Develop, Key::ArrowRight, Modifiers::NONE),
+        Some(Action::NavigateNext)
+    );
+}

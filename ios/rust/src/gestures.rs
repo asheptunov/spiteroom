@@ -220,6 +220,7 @@ mod tests {
         let mut raw = egui::RawInput::default();
         spiteroom_key_command(5, 1); // Shift-Tab
         spiteroom_key_command(9, 8); // Command-Equals
+        spiteroom_key_command(100 + u32::from(b'e'), 8); // Command-E
         append_key_events(&mut raw);
         let keys = raw
             .events
@@ -252,6 +253,22 @@ mod tests {
                 ),
                 (
                     egui::Key::Equals,
+                    false,
+                    egui::Modifiers {
+                        command: true,
+                        ..egui::Modifiers::MAC_CMD
+                    }
+                ),
+                (
+                    egui::Key::E,
+                    true,
+                    egui::Modifiers {
+                        command: true,
+                        ..egui::Modifiers::MAC_CMD
+                    }
+                ),
+                (
+                    egui::Key::E,
                     false,
                     egui::Modifiers {
                         command: true,
