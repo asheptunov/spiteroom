@@ -16,7 +16,7 @@ use tempfile::TempDir;
 
 #[path = "export_handoff.rs"]
 mod handoff;
-use handoff::{Destination, Outcome};
+use handoff::{Destination, Handoff, Outcome};
 
 #[derive(Default)]
 pub(super) struct BatchExport {
@@ -50,6 +50,7 @@ struct Progress {
 
 struct Report {
     folder: TempDir,
+    handoff: Handoff,
     paths: Vec<PathBuf>,
     errors: Vec<(String, String)>,
     cancelled: bool,
@@ -118,6 +119,7 @@ fn run(
         .map_err(|e| e.to_string())?;
     let mut report = Report {
         folder,
+        handoff: Handoff::default(),
         paths: Vec::new(),
         errors: Vec::new(),
         cancelled: false,
@@ -208,11 +210,11 @@ impl BatchExport {
                 fn spiteroom_take_export_destination_result() -> std::ffi::c_int;
             }
             let status = unsafe { spiteroom_take_export_destination_result() };
-            let Some(Ok(report)) = &self.result else {
+            let Some(Ok(report)) = &mut self.result else {
                 self.choosing_destination = false;
                 return;
             };
-            let Some(outcome) = handoff::finish(report.folder.path(), status) else {
+            let Some(outcome) = report.handoff.finish(&mut report.folder, status) else {
                 return;
             };
             match outcome {
@@ -415,7 +417,7 @@ impl BatchExport {
                 ui.add_sized([88.0, 44.0], button).clicked()
             });
             if let Some(destination) = destination {
-                let Ok(report) = self.result.as_ref().unwrap() else {
+                let Ok(report) = self.result.as_mut().unwrap() else {
                     return;
                 };
                 match present_destination(report, destination) {
@@ -453,7 +455,7 @@ fn cancel_button(ui: &mut egui::Ui) -> bool {
     .clicked()
 }
 
-fn present_destination(report: &Report, destination: Destination) -> Result<(), String> {
+fn present_destination(report: &mut Report, destination: Destination) -> Result<(), String> {
     extern "C" {
         fn spiteroom_publish_exports(
             paths: *const *const c_char,
@@ -461,8 +463,8 @@ fn present_destination(report: &Report, destination: Destination) -> Result<(), 
             share: bool,
         ) -> bool;
     }
-    handoff::present(
-        report.folder.path(),
+    report.handoff.present(
+        &mut report.folder,
         &report.paths,
         destination,
         |paths, share| unsafe { spiteroom_publish_exports(paths.as_ptr(), paths.len(), share) },

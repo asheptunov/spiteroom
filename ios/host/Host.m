@@ -261,6 +261,7 @@ static void attachWindow(void) {
         spiteroom_drop_enabled(false);
         spiteroom_drop_cancel();
         cancelFilesPicker();
+        spiteroom_interrupt_batch_destination();
         connectedScene = nil;
     }
     self.window = nil;
@@ -471,6 +472,7 @@ bool spiteroom_show_export(const char *path) {
 
 bool spiteroom_publish_exports(const char *const *paths, size_t count, bool share) {
     if (spiteroom_export_sharing() || activePicker != nil || spiteroom_drop_loading() ||
-        connectedScene == nil || connectedScene.activationState != UISceneActivationStateForegroundActive) return false;
+        connectedScene == nil || winitWindow.windowScene != connectedScene ||
+        connectedScene.activationState != UISceneActivationStateForegroundActive) return false;
     return spiteroom_present_batch_destination(winitWindow.rootViewController, paths, count, share);
 }
