@@ -150,7 +150,10 @@ fn local_noise_resolves_range_early_only_for_cropped_previews() {
         &raw,
         &settings,
         &pipeline,
-        Some(&dark),
+        Some(MaskPixels {
+            disp: &dark,
+            references: None,
+        }),
         None,
     )
     .unwrap();
@@ -165,7 +168,10 @@ fn local_noise_resolves_range_early_only_for_cropped_previews() {
             &raw,
             &settings,
             &pipeline,
-            Some(p),
+            Some(MaskPixels {
+                disp: p,
+                references: None,
+            }),
             None,
         )
         .unwrap()
@@ -178,7 +184,10 @@ fn local_noise_resolves_range_early_only_for_cropped_previews() {
         &raw,
         &settings,
         &pipeline,
-        Some(&pixels),
+        Some(MaskPixels {
+            disp: &pixels,
+            references: None
+        }),
         Some(&cancel)
     )
     .is_none());

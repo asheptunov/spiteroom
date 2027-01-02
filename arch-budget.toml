@@ -179,11 +179,6 @@ issue = 398
 note = "1031 lines / 600"
 
 [[debt]]
-id = "file-total-lines:crates/rpe-core/src/mask.rs"
-issue = 398
-note = "675 lines / 600"
-
-[[debt]]
 id = "file-total-lines:crates/rpe-core/src/render.rs"
 issue = 396
 note = "2655 lines / 600"

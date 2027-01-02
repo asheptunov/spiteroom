@@ -126,7 +126,7 @@ fn a_selected_local_pass_transfers_its_raster_without_a_copy() {
         .working_image(&raw, &RenderParams::full(), None)
         .unwrap();
     let pipeline = DisplayPipeline::new(&raw, &settings, &cpu).unwrap();
-    let passes = Prepared::new(&head, &raw, &settings, &pipeline, Some(2), None).unwrap();
+    let passes = Prepared::new(&head, &raw, &settings, &pipeline, Some(2), None, None).unwrap();
     assert_eq!(passes.locals.len(), 2);
     let ptr = passes.locals[1].coverage.as_ptr();
     let values = passes.into_coverage().unwrap();

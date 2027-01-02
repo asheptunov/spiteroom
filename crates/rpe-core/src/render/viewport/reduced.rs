@@ -6,7 +6,7 @@ use super::*;
 ///
 /// Uses the same complete sensor blocks and spatial support as a whole-photo
 /// render at this scale. The scaled frame omits trailing partial blocks.
-/// Supports uncropped previews without AI denoise or Auto Mask. Use the native
+/// Supports uncropped previews without AI denoise. Use the native
 /// viewport path for a scale of one. Cancellation returns `Ok(None)`.
 pub fn render_reduced(
     renderer: &CpuRenderer,
@@ -14,6 +14,26 @@ pub fn render_reduced(
     settings: &DevelopSettings,
     window: Window,
     scale: usize,
+    cancel: Option<&AtomicBool>,
+) -> Result<Option<RenderedImage>> {
+    render_with_cache(
+        renderer,
+        raw,
+        settings,
+        window,
+        scale,
+        &ReferenceCache::default(),
+        cancel,
+    )
+}
+
+pub(super) fn render_with_cache(
+    renderer: &CpuRenderer,
+    raw: &DecodedRaw,
+    settings: &DevelopSettings,
+    window: Window,
+    scale: usize,
+    cache: &ReferenceCache,
     cancel: Option<&AtomicBool>,
 ) -> Result<Option<RenderedImage>> {
     if is_cancelled(cancel) {
@@ -26,13 +46,19 @@ pub fn render_reduced(
         return Ok(None);
     };
     let pipeline = DisplayPipeline::new(raw, settings, renderer)?;
-    let Some(image) = develop_display(
+    let Some(references) =
+        cache.resolve(renderer, &head, raw, settings, &pipeline, None, cancel)?
+    else {
+        return Ok(None);
+    };
+    let Some(image) = develop_display_with_references(
         &head,
         raw,
         settings,
         &pipeline,
         false,
         output::Target::single(None),
+        Some(&references),
         cancel,
     )?
     else {
