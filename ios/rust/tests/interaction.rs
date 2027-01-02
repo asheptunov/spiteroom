@@ -4,8 +4,12 @@
 
 #[path = "../src/app.rs"]
 mod app;
+#[path = "../src/file_registry.rs"]
+mod file_registry;
 #[path = "../src/gestures.rs"]
 mod gestures;
+#[path = "../src/lifecycle.rs"]
+mod lifecycle;
 #[path = "../src/render.rs"]
 mod render;
 

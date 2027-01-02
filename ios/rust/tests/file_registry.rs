@@ -1,0 +1,82 @@
+#[path = "../src/file_registry.rs"]
+mod file_registry;
+
+use file_registry::{Grant, PhotoSource, Registry};
+
+fn source(name: &str, bookmark: &[u8], hash: &str) -> PhotoSource {
+    PhotoSource {
+        grant: std::sync::Arc::new(Grant {
+            name: name.into(),
+            bookmark: bookmark.to_vec(),
+            folder: false,
+        }),
+        relative: Default::default(),
+        hash: hash.into(),
+    }
+}
+
+#[test]
+fn rebind_same_hash_after_relaunch() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("FilesLibrary.json");
+    let original = source("original.arw", b"initial grant", "hash1");
+    let other = source("second.arw", b"other grant", "hash2");
+    let registry = Registry::load(&path).unwrap();
+    registry
+        .prepare(&path, vec![original, other.clone()])
+        .unwrap();
+    Registry::commit(&path).unwrap();
+
+    let registry = Registry::load(&path).unwrap();
+    let renamed = source("renamed.arw", b"new grant", "hash1");
+    registry.prepare(&path, vec![renamed.clone()]).unwrap();
+    Registry::commit(&path).unwrap();
+
+    let registry = Registry::load(&path).unwrap();
+    let photos = (0..registry.len())
+        .map(|index| registry.photo(index))
+        .collect::<Vec<_>>();
+    assert_eq!(photos.len(), 2);
+    assert_eq!(photos[0].name(), "renamed.arw");
+    assert!(photos[0] == renamed);
+    assert!(photos[1] == other);
+}
+
+#[test]
+fn shared_folder_grant_serializes_once_and_interrupted_import_does_not_replace_library() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("FilesLibrary.json");
+    let grant = std::sync::Arc::new(Grant {
+        name: "folder".into(),
+        bookmark: b"shared grant".to_vec(),
+        folder: true,
+    });
+    let original = PhotoSource {
+        grant: grant.clone(),
+        relative: "one.arw".into(),
+        hash: "hash1".into(),
+    };
+    let second = PhotoSource {
+        grant,
+        relative: "two.arw".into(),
+        hash: "hash2".into(),
+    };
+    let registry = Registry::load(&path).unwrap();
+    registry.prepare(&path, vec![original, second]).unwrap();
+    Registry::commit(&path).unwrap();
+
+    let content: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    assert_eq!(content["sources"].as_array().unwrap().len(), 1);
+    let registry = Registry::load(&path).unwrap();
+    let lifecycle = spiteroom_ios_bridge::Lifecycle::default();
+    lifecycle.set_attached(true);
+    lifecycle.set_active(true);
+    let request = lifecycle.request().unwrap();
+    registry
+        .prepare(&path, vec![source("three.arw", b"new grant", "hash3")])
+        .unwrap();
+    lifecycle.cancel();
+    assert!(!request.complete((), |_| Registry::commit(&path).unwrap()));
+    assert_eq!(Registry::load(&path).unwrap().len(), 2);
+}

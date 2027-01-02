@@ -29,6 +29,8 @@ pub struct PreviewApp {
     worker: Option<RenderWorker>,
     request: Option<spiteroom_ios_bridge::Request>,
     path: PathBuf,
+    source: Option<crate::file_registry::PhotoSource>,
+    go_back: bool,
     photo: Photo,
     filename: String,
     edits: Edits,
@@ -58,6 +60,10 @@ impl PreviewApp {
             ));
         }
 
+        Self::from_path(path)
+    }
+
+    fn from_path(path: PathBuf) -> Self {
         let filename = path.file_name().map_or_else(
             || "Photo".into(),
             |name| name.to_string_lossy().into_owned(),
@@ -66,6 +72,8 @@ impl PreviewApp {
             worker: None,
             request: None,
             path,
+            source: None,
+            go_back: false,
             photo: Photo::default(),
             filename,
             edits: Edits::default(),
@@ -76,6 +84,14 @@ impl PreviewApp {
             active_control: None,
             benchmark: Benchmark::from_arguments(),
         }
+    }
+
+    fn from_source(source: crate::file_registry::PhotoSource) -> Self {
+        let mut app = Self::from_path(PathBuf::new());
+        app.filename = source.name().to_owned();
+        app.source = Some(source);
+        app.benchmark = None;
+        app
     }
 
     fn submit(&mut self, exact: bool) {
@@ -194,11 +210,15 @@ impl eframe::App for PreviewApp {
             let Some(request) = crate::lifecycle::request() else {
                 return;
             };
-            self.worker = Some(RenderWorker::spawn_scoped(
-                self.path.clone(),
-                ctx.clone(),
-                request.clone(),
-            ));
+            let worker =
+                || RenderWorker::spawn_scoped(self.path.clone(), ctx.clone(), request.clone());
+            #[cfg(target_os = "ios")]
+            let worker = self.source.as_ref().map_or_else(worker, |source| {
+                RenderWorker::spawn_file(source.clone(), ctx.clone(), request.clone())
+            });
+            #[cfg(not(target_os = "ios"))]
+            let worker = worker();
+            self.worker = Some(worker);
             self.request = Some(request);
             if self.edits.exposure != 0.0 || self.edits.contrast != 0.0 {
                 self.submit(true);
@@ -258,8 +278,10 @@ impl eframe::App for PreviewApp {
                     self.photo.source,
                     self.photo.viewport.zoom,
                     scale,
+                    self.source.is_some(),
                 ) {
                     match action {
+                        HeaderAction::Back => self.go_back = true,
                         HeaderAction::Fit => self.photo.select_zoom(Zoom::Fit),
                         HeaderAction::Actual => self.photo.select_zoom(Zoom::Actual),
                         HeaderAction::ToggleAdjustments => {
@@ -287,41 +309,8 @@ fn memory_label(mib: Option<f64>) -> String {
     mib.map_or_else(|| "unavailable".to_owned(), |mib| format!("{mib:.1} MiB"))
 }
 
-/// The packaging smoke screen also proves a Rust engine call with no photo resource.
-pub struct EmptyApp {
-    engine_version: String,
-}
-
-impl EmptyApp {
-    pub fn new(context: &eframe::CreationContext<'_>) -> Self {
-        tablet::style(&context.egui_ctx);
-        let mut settings = rpe_core::DevelopSettings::default();
-        settings.upgrade_process();
-        Self {
-            engine_version: format!("{:?}", settings.process_version),
-        }
-    }
-}
-
-impl eframe::App for EmptyApp {
-    fn ui(&mut self, ui: &mut egui::Ui, _: &mut eframe::Frame) {
-        egui::Frame::central_panel(ui.style())
-            .inner_margin(0)
-            .show(ui, |ui| {
-                let content = ui.ctx().content_rect();
-                ui.set_min_size(content.size());
-                let status_rect = egui::Rect::from_center_size(
-                    content.center(),
-                    egui::vec2(content.width(), 100.0),
-                );
-                let mut status = ui.new_child(
-                    egui::UiBuilder::new()
-                        .id_salt("startup-status")
-                        .max_rect(status_rect)
-                        .layout(egui::Layout::top_down(egui::Align::Center)),
-                );
-                status.heading("Spiteroom");
-                status.label(format!("{} engine ready", self.engine_version));
-            });
-    }
-}
+#[cfg(target_os = "ios")]
+#[path = "library.rs"]
+mod library;
+#[cfg(target_os = "ios")]
+pub use library::EmptyApp;
