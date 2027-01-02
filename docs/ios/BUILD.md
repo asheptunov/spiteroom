@@ -257,6 +257,10 @@ files or duplicate original files remained. A separate synthetic original
 staged in the published-file location without any registry row or source grant
 was automatically recovered into the registry and catalog on relaunch. Actual
 card removal and disk-full behavior still require physical iPad testing.
+A hash-verified three-frame Canon CR3 fixture also confirmed that recovering
+a pending import after one frame was catalogued adds the other two frames
+and preserves the first frame’s hidden state and rating. The desktop roll
+import and extraction suite passed against the same fixture.
 
 ## Develop recipe parity
 

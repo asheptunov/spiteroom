@@ -1,4 +1,6 @@
 #![allow(dead_code)]
+#[path = "../src/card_copy.rs"]
+mod card_copy;
 #[path = "../src/catalog_session.rs"]
 mod catalog_session;
 #[path = "../src/library_cull.rs"]

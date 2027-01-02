@@ -634,3 +634,66 @@ fn published_original_recovers_without_card_before_registry_or_catalog_commit() 
     assert!(assets(&catalog).unwrap().is_empty());
     assert!(!card_copy::pending_import(app.path(), &hash));
 }
+
+#[test]
+fn pending_roll_recovers_missing_frames_without_restoring_hidden_frame() {
+    let Some(mut fixtures) = rpe_core::test_support::fixtures_or_skip(&["canon_r6ii_roll.CR3"])
+    else {
+        return;
+    };
+    let source = fixtures.remove(0);
+    let frame_count = rpe_core::frame_count(&source).unwrap();
+    assert!(frame_count > 1);
+    let app = tempfile::tempdir().unwrap();
+    let registry_path = app.path().join("FilesLibrary.json");
+    let hash = rpe_catalog::import::hash_file(&source).unwrap();
+    let relative = card_copy::copy_to_library(app.path(), &source, &hash, || false).unwrap();
+    let registry = Registry::default()
+        .prepare(
+            &registry_path,
+            vec![PhotoSource::managed(relative.clone(), hash.clone())],
+        )
+        .unwrap();
+    Registry::commit(&registry_path).unwrap();
+    let catalog = catalog_session::open_local(&registry_path).unwrap();
+    let file =
+        rpe_catalog::organization::locations::ResolvedFile::new(app.path().join(relative), ());
+    let report = rpe_catalog::import::import_referenced_file(
+        &catalog,
+        &file,
+        &hash,
+        catalog.begin_import(None).unwrap(),
+        rpe_catalog::RollPolicy::First,
+        &std::sync::atomic::AtomicBool::new(false),
+    )
+    .unwrap();
+    assert_eq!(report.imported.len(), 1);
+    let first = report.imported[0];
+    catalog.set_rating(first, 4).unwrap();
+    catalog.hide_assets(&[first]).unwrap();
+    assert!(card_copy::pending_import(app.path(), &hash));
+    assert!(reconcile(
+        &catalog,
+        &registry,
+        &FakeProvider::default(),
+        &request(),
+        &HashSet::new()
+    )
+    .unwrap()
+    .is_empty());
+    assert_eq!(assets(&catalog).unwrap().len(), frame_count - 1);
+    let hidden = catalog.get(first).unwrap().unwrap();
+    assert!(hidden.hidden);
+    assert_eq!(hidden.cull.rating, 4);
+    assert!(!card_copy::pending_import(app.path(), &hash));
+    assert!(reconcile(
+        &catalog,
+        &registry,
+        &FakeProvider::default(),
+        &request(),
+        &HashSet::new()
+    )
+    .unwrap()
+    .is_empty());
+    assert_eq!(assets(&catalog).unwrap().len(), frame_count - 1);
+}
