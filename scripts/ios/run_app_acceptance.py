@@ -23,26 +23,48 @@ COAST = "Synthetic Coast.dng"
 HILLS = "Synthetic Hills.dng"
 
 
-def rating_change(name):
+def editor_change(name):
     return (f"editor-before-{name}", f"editor-after-{name}", name)
 
 
 def metadata_change(name):
-    return (*rating_change(name), f"filter-{name}", f"unfiltered-{name}")
+    return (*editor_change(name), f"filter-{name}", f"unfiltered-{name}")
 
 
 PHASES = {
     "META-01": {
-        "testRatings": (("initial-grid", *(item for star in range(1, 6) for item in rating_change(f"grid-{star}"))), (5, 0, "none")),
-        "testReopenAndClear": (("reopened-grid", *rating_change("cleared-grid"), "reopened-cleared-grid", "reopened-cleared-editor"), (0, 0, "none")),
+        "testRatings": (
+            ("initial-grid", *(item for star in range(1, 6) for item in editor_change(f"grid-{star}"))),
+            (5, 0, "none"),
+        ),
+        "testReopenAndClear": (
+            ("reopened-grid", *editor_change("cleared-grid"), "reopened-cleared-grid", "reopened-cleared-editor"),
+            (0, 0, "none"),
+        ),
     },
     "META-02": {
-        "testFlags": (("initial-flag-grid", *metadata_change("picked-grid"), *metadata_change("rejected-grid")), (0, -1, "none")),
-        "testReopenFlags": (("reopened-rejected-grid", *metadata_change("cleared-flag-grid"), "reopened-cleared-flag-grid", "reopened-cleared-flag-editor"), (0, 0, "none")),
+        "testFlags": (
+            ("initial-flag-grid", *metadata_change("picked-grid"), *metadata_change("rejected-grid")),
+            (0, -1, "none"),
+        ),
+        "testReopenFlags": (
+            ("reopened-rejected-grid", *metadata_change("cleared-flag-grid"),
+             "reopened-cleared-flag-grid", "reopened-cleared-flag-editor"),
+            (0, 0, "none"),
+        ),
     },
     "META-03": {
-        "testLabels": ((*rating_change("label-rating-grid"), *(item for label in ("red", "yellow", "green", "blue", "purple") for item in metadata_change(f"grid-{label}"))), (4, 0, "purple")),
-        "testReopenLabels": (("reopened-purple-grid", *metadata_change("cleared-label-grid"), "reopened-cleared-label-grid", "reopened-cleared-label-editor"), (4, 0, "none")),
+        "testLabels": (
+            (*editor_change("label-rating-grid"),
+             *(item for label in ("red", "yellow", "green", "blue", "purple")
+               for item in metadata_change(f"grid-{label}"))),
+            (4, 0, "purple"),
+        ),
+        "testReopenLabels": (
+            ("reopened-purple-grid", *metadata_change("cleared-label-grid"),
+             "reopened-cleared-label-grid", "reopened-cleared-label-editor"),
+            (4, 0, "none"),
+        ),
     },
 }
 

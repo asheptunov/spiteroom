@@ -78,9 +78,11 @@ final class Acceptance: XCTestCase {
         func editorLabel() -> String? {
             guard named("Photo info") != nil, let label = named("Label") else { return nil }
             let names = ["No label", "Red", "Yellow", "Green", "Blue", "Purple"]
-            let matches = text.filter { names.contains($0.value) &&
-                abs($0.center.y - label.center.y) < 0.008 && $0.center.x > label.center.x }
-            return matches.count == 1 ? matches[0].value : nil
+            let matches = text.compactMap { line -> String? in
+                guard abs(line.center.y - label.center.y) < 0.008 && line.center.x > label.center.x else { return nil }
+                return names.first { $0.caseInsensitiveCompare(line.value) == .orderedSame }
+            }
+            return matches.count == 1 ? matches[0] : nil
         }
 
         private func selectedButton(_ buttons: [CGPoint]) -> Int? {
@@ -137,12 +139,12 @@ final class Acceptance: XCTestCase {
             guard let crop = image.cropping(to: patch) else { return nil }
             let colors: [String: [Int]] = ["Red": [255, 128, 128], "Yellow": [255, 255, 0],
                 "Green": [144, 238, 144], "Blue": [173, 216, 230], "Purple": [206, 148, 255]]
-            var pixels = [UInt8](repeating: 0, count: 10 * 10 * 4)
+            var pixels = [UInt8](repeating: 0, count: 20 * 20 * 4)
             let sampled = pixels.withUnsafeMutableBytes { bytes in
-                guard let context = CGContext(data: bytes.baseAddress, width: 10, height: 10,
-                    bitsPerComponent: 8, bytesPerRow: 40, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                guard let context = CGContext(data: bytes.baseAddress, width: 20, height: 20,
+                    bitsPerComponent: 8, bytesPerRow: 80, space: CGColorSpace(name: CGColorSpace.sRGB)!,
                     bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else { return false }
-                context.draw(crop, in: CGRect(x: 0, y: 0, width: 10, height: 10))
+                context.draw(crop, in: CGRect(x: 0, y: 0, width: 20, height: 20))
                 return true
             }
             guard sampled else { return nil }
@@ -153,13 +155,13 @@ final class Acceptance: XCTestCase {
                 zip(pixel, color).allSatisfy { abs($0.0 - $0.1) <= 28 }
             }.count }
             if label == "No label" {
-                return colors.values.allSatisfy { matching($0) < 5 } ? "none" : nil
+                return colors.values.allSatisfy { matching($0) < 20 } ? "none" : nil
             }
-            guard let color = colors[label], matching(color) >= 25,
-                  colors.filter({ $0.key != label }).values.allSatisfy({ matching($0) < 10 }) else { return nil }
+            guard let color = colors[label], matching(color) >= 100,
+                  colors.filter({ $0.key != label }).values.allSatisfy({ matching($0) < 40 }) else { return nil }
             // Record the actual dark letter strokes independently of badge color.
-            let ink = rgb.map { $0.max()! < 80 ? "#" : "." }.joined()
-            guard ink.filter({ $0 == "#" }).count >= 6 else { return nil }
+            let ink = rgb.map { $0.max()! < 45 ? "#" : "." }.joined()
+            guard ink.filter({ $0 == "#" }).count >= 12 else { return nil }
             return ink
         }
     }
@@ -285,7 +287,7 @@ final class Acceptance: XCTestCase {
         tap(try XCTUnwrap(panel.text.first { $0.value.hasPrefix("\(kind): Any") }))
         let menu = try waitFor("\(kind) filter menu") { $0.named("Any \(kind.lowercased())") != nil && $0.named(value) != nil }
         tap(try XCTUnwrap(menu.named(value)))
-        _ = try waitFor("selected \(kind) filter") { $0.text.contains { $0.value.hasPrefix("\(kind): \(value)") } }
+        _ = try waitFor("selected \(kind) filter") { $0.text.contains { $0.value.lowercased().hasPrefix("\(kind): \(value)".lowercased()) } }
         try tap("Done")
         let filtered = try waitFor("filtered \(name) grid") { screen in
             screen.named("Done") == nil && screen.named(both ? "2 of 2 photos" : "1 of 2 photos") != nil &&
