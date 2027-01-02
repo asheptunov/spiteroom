@@ -1,4 +1,4 @@
-use eframe::egui::{self, vec2, Rect, Sense, Ui, UiBuilder};
+use eframe::egui::{vec2, Rect, Sense, Ui, UiBuilder};
 use rpe_core::{
     develop::{
         offers_v2_switch, set_spatial_dehaze, supports_smooth_vibrance, uses_fixed_recovery,
@@ -149,6 +149,7 @@ pub(super) fn processing(ui: &mut Ui, edit: &mut DevelopSettings, lens: Lens) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use eframe::egui;
 
     #[test]
     fn legacy_processing_switches_are_undoable() {
