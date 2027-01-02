@@ -120,8 +120,9 @@ pub(super) fn controls(
                         .inner
                         .clicked()
                     {
-                        edit.undo(history, false);
-                        command = Command::Render;
+                        if edit.undo(history, false) {
+                            command = Command::Render;
+                        }
                     }
                     if ui
                         .add_enabled_ui(history.can_redo(), |ui| {
@@ -130,8 +131,9 @@ pub(super) fn controls(
                         .inner
                         .clicked()
                     {
-                        edit.undo(history, true);
-                        command = Command::Render;
+                        if edit.undo(history, true) {
+                            command = Command::Render;
+                        }
                     }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if ui

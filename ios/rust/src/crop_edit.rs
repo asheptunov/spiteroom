@@ -132,9 +132,11 @@ impl CropEdit {
         }
     }
 
-    pub fn undo(&mut self, history: &mut EditHistory, redo: bool) {
+    /// Return whether undo/redo changed the rendered full-frame recipe.
+    pub fn undo(&mut self, history: &mut EditHistory, redo: bool) -> bool {
         self.cancel_drag(history);
         self.finish_angle(history);
+        let before = Self::preview(history.working());
         if redo {
             history.redo();
         } else {
@@ -143,6 +145,7 @@ impl CropEdit {
         // Ratio is an editing constraint rather than persisted geometry. Release
         // it after recalling a crop that may have different proportions.
         self.ratio = None;
+        before != Self::preview(history.working())
     }
 
     pub fn pointer(&mut self, history: &mut EditHistory, image: Rect, event: ToolPointer) {
@@ -239,6 +242,12 @@ impl CropEdit {
                 Self::set(history, crop::fit_angle(drag.base, angle, aspect));
             }
             Gesture::Ruler { end, .. } => *end = position,
+        }
+    }
+
+    pub fn finish_drag(&mut self, history: &mut EditHistory) {
+        if self.drag.take().is_some() {
+            history.commit_as(DevelopAction::Crop);
         }
     }
 

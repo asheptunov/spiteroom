@@ -29,7 +29,11 @@ impl PreviewApp {
         let Some(mut crop) = self.crop_edit.take() else {
             return;
         };
-        crop.cancel_drag(&mut self.edits);
+        if cancel {
+            crop.cancel_drag(&mut self.edits);
+        } else {
+            crop.finish_drag(&mut self.edits);
+        }
         crop.finish_angle(&mut self.edits);
         if cancel {
             crop.cancel(&mut self.edits);
@@ -62,8 +66,7 @@ impl PreviewApp {
                     if command == KeyCommand::Flip {
                         let aspect = self.photo.source.map_or(1.0, |[w, h]| w as f32 / h as f32);
                         edit.flip_ratio(&mut self.edits, aspect);
-                    } else {
-                        edit.undo(&mut self.edits, command == KeyCommand::Redo);
+                    } else if edit.undo(&mut self.edits, command == KeyCommand::Redo) {
                         self.submit(true);
                     }
                 }
