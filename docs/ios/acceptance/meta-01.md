@@ -23,6 +23,8 @@ retains the full XCTest logs and screenshots for a reproduction run. It
 successfully shut down and deleted its dedicated simulator. The repository
 also passed `scripts/ci-local.sh gate arch fmt --base origin/main`.
 
+Independent review confirmed that the executed scenarios satisfy the full
+META-01 criterion. The parity inventory records this capability as Matched.
 The test scope covers hardware-independent rating behavior using taps
 synthesized by XCTest. Other inventory rows remain subject to their own
 acceptance criteria.
