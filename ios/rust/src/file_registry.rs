@@ -39,6 +39,8 @@ struct Entry {
 pub struct Registry {
     sources: Vec<Arc<Grant>>,
     photos: Vec<Entry>,
+    #[serde(default)]
+    alternatives: Vec<Entry>,
 }
 
 impl Registry {
@@ -50,6 +52,7 @@ impl Registry {
                 if registry
                     .photos
                     .iter()
+                    .chain(&registry.alternatives)
                     .any(|entry| entry.source >= registry.sources.len())
                 {
                     return Err("Invalid source in photo library".into());
@@ -62,28 +65,42 @@ impl Registry {
     }
 
     pub fn prepare(&self, path: &Path, photos: Vec<PhotoSource>) -> Result<Self, String> {
-        let mut updated: BTreeMap<_, _> = self
-            .photos
-            .iter()
-            .map(|entry| (entry.hash.clone(), self.source(entry)))
-            .collect();
+        let mut updated: BTreeMap<String, Vec<PhotoSource>> = BTreeMap::new();
+        // Keep older grants as fallbacks when a source is renamed or a second
+        // drive holds identical bytes. The newest verified selection is tried first.
+        for entry in self.alternatives.iter().rev().chain(&self.photos) {
+            let photo = self.source(entry);
+            updated
+                .entry(photo.hash.clone())
+                .or_default()
+                .insert(0, photo);
+        }
         for photo in photos {
-            updated.insert(photo.hash.clone(), photo);
+            let bindings = updated.entry(photo.hash.clone()).or_default();
+            bindings.retain(|existing| existing != &photo);
+            bindings.insert(0, photo);
         }
         let mut registry = Self::default();
         let mut source_indices = HashMap::new();
-        for (_, photo) in updated {
-            let source = *source_indices
-                .entry(photo.grant.clone())
-                .or_insert_with(|| {
-                    registry.sources.push(photo.grant);
-                    registry.sources.len() - 1
-                });
-            registry.photos.push(Entry {
-                hash: photo.hash,
-                source,
-                relative: photo.relative,
-            });
+        for (_, bindings) in updated {
+            for (index, photo) in bindings.into_iter().enumerate() {
+                let source = *source_indices
+                    .entry(photo.grant.clone())
+                    .or_insert_with(|| {
+                        registry.sources.push(photo.grant);
+                        registry.sources.len() - 1
+                    });
+                let entry = Entry {
+                    hash: photo.hash,
+                    source,
+                    relative: photo.relative,
+                };
+                if index == 0 {
+                    registry.photos.push(entry);
+                } else {
+                    registry.alternatives.push(entry);
+                }
+            }
         }
         let bytes = serde_json::to_vec(&registry).map_err(|error| error.to_string())?;
         std::fs::write(path.with_extension("tmp"), bytes).map_err(|error| error.to_string())?;
@@ -100,6 +117,15 @@ impl Registry {
             grant: self.sources[entry.source].clone(),
             relative: entry.relative.clone(),
         }
+    }
+
+    pub fn candidates(&self, hash: &str) -> Vec<PhotoSource> {
+        self.photos
+            .iter()
+            .chain(&self.alternatives)
+            .filter(|entry| entry.hash == hash)
+            .map(|entry| self.source(entry))
+            .collect()
     }
 
     pub fn len(&self) -> usize {

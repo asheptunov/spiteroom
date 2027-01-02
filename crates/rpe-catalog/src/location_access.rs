@@ -277,6 +277,17 @@ fn priority(kind: UnavailableKind) -> u8 {
     }
 }
 
+/// Resolve a catalogued location against its recorded content identity.
+/// A caller that already holds a catalog snapshot can use this without
+/// reopening SQLite for every background preview or thumbnail.
+pub fn resolve_verified(
+    resolver: &dyn LocationResolver,
+    location: &Location,
+    expected_hash: &str,
+) -> Access {
+    first_readable(resolver.access(location).into_iter(), Some(expected_hash))
+}
+
 impl Catalog {
     /// Open an original for reading. With a host resolver, re-resolution and
     /// content verification happen each time and never rewrite photo identity.
@@ -295,9 +306,10 @@ impl Catalog {
             // Preserve the desktop reader's existing path and read behavior.
             return Ok(ResolvedFile::new(path.into(), ()));
         };
-        Ok(first_readable(
-            resolver.access(&location(self, id)?).into_iter(),
-            Some(&hash),
+        Ok(resolve_verified(
+            resolver.as_ref(),
+            &location(self, id)?,
+            &hash,
         )?)
     }
 }
