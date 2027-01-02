@@ -110,6 +110,7 @@ impl TabletLayout {
 
     pub fn navigation(&self, ui: &mut Ui, navigation: Navigation) -> Option<Direction> {
         let row = self.navigation?;
+        glass(ui.painter(), row, 22);
         let half = (row.width() - 8.0) * 0.5;
         let previous = Rect::from_min_size(row.min, vec2(half, CONTROL));
         let next = Rect::from_min_size(pos2(row.right() - half, row.top()), vec2(half, CONTROL));
@@ -553,3 +554,7 @@ fn glass(painter: &Painter, rect: Rect, radius: u8) {
         StrokeKind::Inside,
     );
 }
+
+#[cfg(test)]
+#[path = "tablet_navigation_tests.rs"]
+mod navigation_tests;

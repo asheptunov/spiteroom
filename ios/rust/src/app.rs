@@ -47,6 +47,8 @@ pub struct PreviewApp {
     navigation: Option<Navigation>,
     keyboard_command: Option<DevelopCommand>,
     canvas_id: Option<egui::Id>,
+    canvas_surface: Option<(egui::Rect, egui::LayerId)>,
+    trackpad: Vec<crate::gestures::TrackpadGesture>,
     photo: Photo,
     filename: String,
     edits: EditHistory,
@@ -117,6 +119,8 @@ impl PreviewApp {
             navigation: None,
             keyboard_command: None,
             canvas_id: None,
+            canvas_surface: None,
+            trackpad: Vec::new(),
             photo: Photo::default(),
             filename,
             edits: EditHistory::default(),
@@ -270,6 +274,7 @@ impl PreviewApp {
 impl eframe::App for PreviewApp {
     fn raw_input_hook(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput) {
         self.keyboard_command = develop_navigation::keyboard(ctx, self.canvas_id, raw);
+        self.trackpad = crate::gestures::route_trackpad(ctx, raw, self.canvas_surface);
     }
 
     fn logic(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
@@ -384,8 +389,16 @@ impl eframe::App for PreviewApp {
             .show(ui, |ui| {
                 let content = ui.ctx().content_rect();
                 ui.set_min_size(content.size());
-                let layout = TabletLayout::new(content, self.panel != PanelMode::Closed, self.navigation.is_some());
+                let layout = TabletLayout::new(
+                    content,
+                    self.panel != PanelMode::Closed,
+                    self.navigation
+                        .is_some_and(|navigation| navigation.previous || navigation.next),
+                );
+
                 self.canvas_id = Some(ui.id().with("photo"));
+                self.canvas_surface = Some((layout.canvas, ui.layer_id()));
+                let trackpad = std::mem::take(&mut self.trackpad);
                 self.photo.navigation = None;
                 self.advance_benchmark(ui.ctx(), layout.canvas);
                 let settled_edit = self.settled_edit();
@@ -397,8 +410,15 @@ impl eframe::App for PreviewApp {
                     None
                 };
                 if let Some(detail) = self.worker.as_ref().and_then(|worker| {
-                    self.photo
-                        .show(ui, layout.canvas, worker, settled_edit, overlay)
+                    self.photo.show(
+                        ui,
+                        layout.canvas,
+                        worker,
+                        settled_edit,
+                        overlay,
+                        trackpad,
+                        false,
+                    )
                 }) {
                     if let Some(benchmark) = &mut self.benchmark {
                         benchmark.record_view(detail.coverage, ui.ctx());

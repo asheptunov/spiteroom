@@ -1,12 +1,12 @@
 use eframe::egui::{self, Color32, Rect, TextureHandle, Vec2};
 
 use crate::{
-    gestures,
+    gestures::TrackpadGesture,
     render::{Detail, Preview, RenderWorker},
 };
 
 use super::{
-    canvas_input::{CanvasInput, Direction},
+    canvas_input::{CanvasInput, Direction, ToolPointer},
     photo_texture::upload,
     photo_tiles::{target_scale, Coverage, Tiles},
     viewport::{Geometry, Viewport, Zoom},
@@ -85,6 +85,15 @@ impl Photo {
         Some(Geometry::new(area, self.source?, ctx.pixels_per_point()))
     }
 
+    pub fn image_rect(&mut self, area: Rect, ctx: &egui::Context) -> Option<Rect> {
+        let geometry = self.geometry(area, ctx)?;
+        Some(self.viewport.image_rect(geometry))
+    }
+
+    pub fn take_tool_events(&mut self) -> Vec<ToolPointer> {
+        self.input.take_tool_events()
+    }
+
     pub fn show(
         &mut self,
         ui: &mut egui::Ui,
@@ -92,19 +101,25 @@ impl Photo {
         worker: &RenderWorker,
         settled_edit: Option<u64>,
         overlay: Option<&TextureHandle>,
+        trackpad: Vec<TrackpadGesture>,
+        tool_active: bool,
     ) -> Option<ViewDetail> {
         self.navigation = None;
         let ctx = ui.ctx();
-        let trackpad = gestures::drain(ctx);
         if !area.is_positive() {
             return None;
         }
         let source = self.source?;
         let geometry = self.geometry(area, ctx)?;
         let response = ui.interact(area, ui.id().with("photo"), egui::Sense::click_and_drag());
-        self.navigation =
-            self.input
-                .navigate(&response, area, geometry, &mut self.viewport, trackpad);
+        self.navigation = self.input.navigate(
+            &response,
+            area,
+            geometry,
+            &mut self.viewport,
+            trackpad,
+            tool_active,
+        );
         let image = self.viewport.image_rect(geometry);
         let texture = self.fit.as_ref()?;
         let painter = ui.painter().with_clip_rect(area);

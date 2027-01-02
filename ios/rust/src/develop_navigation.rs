@@ -18,23 +18,49 @@ impl Navigation {
     }
 }
 
-pub(super) fn adjacent<Id: Eq + Copy>(
+/// Stable neighbors in the visible sequence. A missing current identity has
+/// no neighbors, and the ends never wrap around.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) struct Neighbors<Id> {
+    previous: Option<Id>,
+    next: Option<Id>,
+}
+
+impl<Id: Copy> Neighbors<Id> {
+    pub fn get(&self, direction: Direction) -> Option<Id> {
+        match direction {
+            Direction::Previous => self.previous,
+            Direction::Next => self.next,
+        }
+    }
+
+    pub fn availability(&self) -> Navigation {
+        Navigation {
+            previous: self.previous.is_some(),
+            next: self.next.is_some(),
+        }
+    }
+}
+
+pub(super) fn neighbors<Id: Eq + Copy>(
     ids: impl IntoIterator<Item = Id>,
     current: Id,
-    direction: Direction,
-) -> Option<Id> {
+) -> Neighbors<Id> {
     let mut previous = None;
     let mut ids = ids.into_iter();
     while let Some(id) = ids.next() {
         if id == current {
-            return match direction {
-                Direction::Previous => previous,
-                Direction::Next => ids.next(),
+            return Neighbors {
+                previous,
+                next: ids.next(),
             };
         }
         previous = Some(id);
     }
-    None
+    Neighbors {
+        previous: None,
+        next: None,
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -96,13 +122,13 @@ mod tests {
     #[test]
     fn current_visible_ids_define_adjacent_steps_and_stop_at_ends() {
         let ids = [7, 2, 5];
-        assert_eq!(adjacent(ids, 7, Direction::Previous), None);
-        assert_eq!(adjacent(ids, 7, Direction::Next), Some(2));
-        assert_eq!(adjacent(ids, 2, Direction::Previous), Some(7));
-        assert_eq!(adjacent(ids, 2, Direction::Next), Some(5));
-        assert_eq!(adjacent(ids, 5, Direction::Next), None);
-        assert_eq!(adjacent(ids, 8, Direction::Previous), None);
-        assert_eq!(adjacent([], 8, Direction::Next), None);
+        assert_eq!(neighbors(ids, 7).get(Direction::Previous), None);
+        assert_eq!(neighbors(ids, 7).get(Direction::Next), Some(2));
+        assert_eq!(neighbors(ids, 2).get(Direction::Previous), Some(7));
+        assert_eq!(neighbors(ids, 2).get(Direction::Next), Some(5));
+        assert_eq!(neighbors(ids, 5).get(Direction::Next), None);
+        assert_eq!(neighbors(ids, 8).get(Direction::Previous), None);
+        assert_eq!(neighbors([], 8).get(Direction::Next), None);
     }
 
     #[test]

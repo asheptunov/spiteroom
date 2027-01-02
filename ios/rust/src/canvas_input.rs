@@ -17,7 +17,26 @@ enum Route {
     Swipe,
     Pan,
     Transform,
+    Tool,
     Ignore,
+}
+
+/// One pointer owns an editing gesture. A second direct touch cancels the
+/// tool's pending gesture before handing the contacts to viewport transforms.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum ToolPointer {
+    Start { position: Pos2, force: Option<f32> },
+    Move { position: Pos2, force: Option<f32> },
+    End { position: Pos2, force: Option<f32> },
+    Cancel,
+}
+
+#[derive(Clone, Copy)]
+struct TouchSample {
+    id: (TouchDeviceId, TouchId),
+    phase: TouchPhase,
+    position: Pos2,
+    force: Option<f32>,
 }
 
 struct Contact {
@@ -32,6 +51,9 @@ pub(super) struct CanvasInput {
     start: Pos2,
     travel: Vec2,
     velocity: Vec2,
+    tool_active: bool,
+    mouse_tool: bool,
+    tool_events: Vec<ToolPointer>,
 }
 
 impl CanvasInput {
@@ -42,55 +64,126 @@ impl CanvasInput {
         geometry: Geometry,
         viewport: &mut Viewport,
         trackpad: Vec<TrackpadGesture>,
+        tool_active: bool,
     ) -> Option<Direction> {
+        if self.tool_active != tool_active {
+            self.cancel_motion();
+            self.tool_active = tool_active;
+        }
         for gesture in trackpad {
             match gesture {
                 TrackpadGesture::Pan { anchor, delta } if area.contains(anchor) => {
-                    self.velocity = Vec2::ZERO;
+                    self.cancel_motion();
                     viewport.translate(geometry, delta);
                 }
                 TrackpadGesture::Pinch { anchor, scale } if area.contains(anchor) => {
-                    self.velocity = Vec2::ZERO;
+                    self.cancel_motion();
                     viewport.magnify(geometry, anchor, Vec2::ZERO, scale);
                 }
                 _ => {}
             }
         }
-        let mut touch_frame = !self.contacts.is_empty();
+        let (touches, pointer_events, velocity, focused) = response.ctx.input(|input| {
+            let touches = input
+                .events
+                .iter()
+                .filter_map(|event| {
+                    if let egui::Event::Touch {
+                        device_id,
+                        id,
+                        phase,
+                        pos,
+                        force,
+                    } = *event
+                    {
+                        Some(TouchSample {
+                            id: (device_id, id),
+                            phase,
+                            position: pos,
+                            force,
+                        })
+                    } else {
+                        None
+                    }
+                })
+                .collect::<Vec<_>>();
+            let pointer_events = if tool_active {
+                input
+                    .events
+                    .iter()
+                    .filter(|event| {
+                        matches!(
+                            event,
+                            egui::Event::PointerButton { .. }
+                                | egui::Event::PointerMoved(_)
+                                | egui::Event::PointerGone
+                        )
+                    })
+                    .cloned()
+                    .collect::<Vec<_>>()
+            } else {
+                Vec::new()
+            };
+            (
+                touches,
+                pointer_events,
+                input.pointer.velocity(),
+                input.focused,
+            )
+        });
+        if !focused {
+            self.cancel_motion();
+            self.contacts.clear();
+            self.route = None;
+            return None;
+        }
+        let touch_frame = !self.contacts.is_empty() || !touches.is_empty();
         let mut may_double_tap = true;
         let mut direction = None;
-        response.ctx.input(|input| {
-            for event in &input.events {
-                if let egui::Event::Touch {
-                    device_id,
-                    id,
-                    phase,
-                    pos,
-                    ..
-                } = *event
-                {
-                    touch_frame = true;
-                    let route = self.route;
-                    if let Some(swipe) =
-                        self.touch((device_id, id), phase, pos, area, geometry, viewport)
-                    {
-                        direction = Some(swipe);
-                    }
-                    if route == Some(Route::Pan) && phase == TouchPhase::End {
-                        self.velocity = input.pointer.velocity();
-                    }
-                    if phase == TouchPhase::Cancel {
-                        self.velocity = Vec2::ZERO;
-                    }
-                    if matches!(route, Some(Route::Transform | Route::Ignore))
-                        || matches!(self.route, Some(Route::Transform | Route::Ignore))
-                    {
-                        may_double_tap = false;
-                    }
-                }
+        if touch_frame && self.mouse_tool {
+            self.mouse_tool = false;
+            self.tool_events.push(ToolPointer::Cancel);
+        }
+        for sample in touches {
+            let TouchSample {
+                phase,
+                position: pos,
+                ..
+            } = sample;
+            let route = self.route;
+            // A help dialog can overlap the canvas. The layer under the
+            // first contact owns the sequence even if the finger crosses
+            // into the picture later.
+            let touch_area = if response
+                .ctx
+                .layer_id_at(pos)
+                .is_none_or(|layer| layer == response.layer_id)
+            {
+                area
+            } else {
+                Rect::NOTHING
+            };
+            if let Some(swipe) = self.touch(sample, touch_area, geometry, viewport) {
+                direction = Some(swipe);
             }
-        });
-        if response.double_clicked() && may_double_tap && self.contacts.is_empty() {
+            if route == Some(Route::Pan) && phase == TouchPhase::End {
+                self.velocity = velocity;
+            }
+            if phase == TouchPhase::Cancel {
+                self.velocity = Vec2::ZERO;
+            }
+            if matches!(route, Some(Route::Transform | Route::Ignore))
+                || matches!(self.route, Some(Route::Transform | Route::Ignore))
+            {
+                may_double_tap = false;
+            }
+        }
+        if tool_active && !touch_frame {
+            for event in pointer_events {
+                self.mouse_event(event, response, area);
+            }
+        }
+        if !tool_active && response.double_clicked() && may_double_tap && self.contacts.is_empty() {
             self.velocity = Vec2::ZERO;
             if viewport.zoom == Zoom::Fit {
                 let anchor = response.interact_pointer_pos().unwrap_or(area.center());
@@ -98,7 +191,7 @@ impl CanvasInput {
             } else {
                 viewport.select(Zoom::Fit);
             }
-        } else if !touch_frame && response.dragged() && viewport.zoom != Zoom::Fit {
+        } else if !tool_active && !touch_frame && response.dragged() && viewport.zoom != Zoom::Fit {
             self.velocity = Vec2::ZERO;
             viewport.translate(geometry, response.drag_delta());
         } else if !touch_frame && !response.dragged() {
@@ -109,13 +202,17 @@ impl CanvasInput {
 
     fn touch(
         &mut self,
-        id: (TouchDeviceId, TouchId),
-        phase: TouchPhase,
-        position: Pos2,
+        sample: TouchSample,
         area: Rect,
         geometry: Geometry,
         viewport: &mut Viewport,
     ) -> Option<Direction> {
+        let TouchSample {
+            id,
+            phase,
+            position,
+            force,
+        } = sample;
         if phase == TouchPhase::Start {
             self.velocity = Vec2::ZERO;
             if self.contacts.is_empty() {
@@ -123,12 +220,21 @@ impl CanvasInput {
                 self.travel = Vec2::ZERO;
                 self.route = Some(if !area.contains(position) {
                     Route::Ignore
+                } else if self.tool_active {
+                    Route::Tool
                 } else if viewport.zoom == Zoom::Fit {
                     Route::Swipe
                 } else {
                     Route::Pan
                 });
+                if self.route == Some(Route::Tool) {
+                    self.tool_events
+                        .push(ToolPointer::Start { position, force });
+                }
             } else if self.contacts.len() == 1 && self.route != Some(Route::Ignore) {
+                if self.route == Some(Route::Tool) {
+                    self.tool_events.push(ToolPointer::Cancel);
+                }
                 self.route = Some(if area.contains(position) {
                     Route::Transform
                 } else {
@@ -146,6 +252,12 @@ impl CanvasInput {
             match self.route {
                 Some(Route::Swipe) => self.travel = position - self.start,
                 Some(Route::Pan) => viewport.translate(geometry, movement),
+                Some(Route::Tool) if phase == TouchPhase::Move => {
+                    self.tool_events.push(ToolPointer::Move { position, force })
+                }
+                Some(Route::Tool) if phase == TouchPhase::End => {
+                    self.tool_events.push(ToolPointer::End { position, force })
+                }
                 Some(Route::Transform) if self.contacts.len() == 2 => {
                     let before = self.contacts[index].position;
                     let other = self.contacts[1 - index].position;
@@ -160,6 +272,9 @@ impl CanvasInput {
                 }
                 _ => {}
             }
+        }
+        if phase == TouchPhase::Cancel && self.route == Some(Route::Tool) {
+            self.tool_events.push(ToolPointer::Cancel);
         }
         self.contacts[index].position = position;
         match phase {
@@ -184,8 +299,61 @@ impl CanvasInput {
         }
     }
 
+    fn mouse_event(&mut self, event: egui::Event, response: &egui::Response, area: Rect) {
+        match event {
+            egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed: true,
+                ..
+            } if area.contains(pos)
+                && response
+                    .ctx
+                    .layer_id_at(pos)
+                    .is_none_or(|layer| layer == response.layer_id) =>
+            {
+                self.mouse_tool = true;
+                self.tool_events.push(ToolPointer::Start {
+                    position: pos,
+                    force: None,
+                });
+            }
+            egui::Event::PointerMoved(pos) if self.mouse_tool => {
+                self.tool_events.push(ToolPointer::Move {
+                    position: pos,
+                    force: None,
+                });
+            }
+            egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed: false,
+                ..
+            } if self.mouse_tool => {
+                self.mouse_tool = false;
+                self.tool_events.push(ToolPointer::End {
+                    position: pos,
+                    force: None,
+                });
+            }
+            egui::Event::PointerGone if self.mouse_tool => {
+                self.mouse_tool = false;
+                self.tool_events.push(ToolPointer::Cancel);
+            }
+            _ => {}
+        }
+    }
+
+    pub fn take_tool_events(&mut self) -> Vec<ToolPointer> {
+        std::mem::take(&mut self.tool_events)
+    }
+
     pub fn cancel_motion(&mut self) {
         self.velocity = Vec2::ZERO;
+        if self.mouse_tool || self.route == Some(Route::Tool) {
+            self.tool_events.push(ToolPointer::Cancel);
+        }
+        self.mouse_tool = false;
         if !self.contacts.is_empty() {
             self.route = Some(Route::Ignore);
         }

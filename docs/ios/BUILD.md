@@ -283,3 +283,43 @@ one decode at a time. The tests exercise the iPad grid and renderer but do
 not measure physical-device scroll frame rate. Hardware Magic Keyboard,
 trackpad scrolling, large-catalog Instruments verification and persistent
 thumbnail storage remain separate parity checks.
+
+## Verify Develop gestures and keyboard input (#369)
+
+Use a catalog with at least three RAW photos, ideally including a multi-frame
+file. Open the middle photo from the gallery.
+
+1. At Fit, swipe left and right on the picture. Each horizontal swipe steps
+   one photo in gallery order on release. A vertical drag or small movement
+   should leave the current photo open. Previous and Next provide the same
+   operation and are disabled at the respective end; arrow keys on the
+   Develop canvas use the same ordered identities.
+2. Double-tap the photo to switch between 1:1 and Fit. At a zoomed scale,
+   drag with a finger and Pencil to each edge; release a quickly moving
+   contact to check momentum. Pinch at different points and check that the
+   image follows the moving centroid. Lift one finger and move the other;
+   the remaining contact must neither pan nor switch photos.
+3. In portrait and both landscape orientations, use Magic Keyboard
+   two-finger scroll with the pointer over the photo and verify pan
+   directions. Pinch on the trackpad. Move the pointer over the adjustment
+   list or gallery and scroll; those surfaces receive the scroll instead.
+4. With the canvas focused, try Left/Right, Space (Fit/1:1) and Command Plus
+   and Minus. Use Tab and Shift+Tab to reach controls, and Space or Enter
+   to activate them. Enter an exact adjustment value and use arrow keys
+   within that field. Check Escape dismisses adjustment help. Verify the
+   native Files picker independently.
+5. Change exposure, step to an adjacent photo, return, and exercise Undo.
+   Rapidly step through several photos; the photo name, preview and edits
+   must all correspond. Select Photos and check gallery scroll and selection.
+6. When crop and brush controls are enabled, a single finger or Pencil
+   belongs to the editing tool. Adding another touch cancels the pending
+   tool gesture and starts a viewport transform. Lift both touches before
+   starting another edit. Trackpad navigation remains available in tool
+   modes. This router does not implement the crop or brush controls.
+
+Run `cargo test --manifest-path ios/rust/Cargo.toml --test interaction` on the
+host to exercise input arbitration, physical key events at the egui input
+boundary, touch/mouse duplication, momentum, and touch-sized navigation
+controls. The native bridge and device target compile independently. Physical
+iPad Pencil and Magic Keyboard acceptance remains open until a recorded
+hardware run. No additional parity gaps are excluded by this change.

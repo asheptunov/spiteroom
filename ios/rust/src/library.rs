@@ -22,11 +22,13 @@ use rpe_catalog::{AssetId, Catalog, PhotoSummary};
 mod cull;
 #[path = "gallery_grid.rs"]
 mod grid;
+#[path = "library_navigation.rs"]
+mod navigation;
 #[path = "gallery_selection.rs"]
 mod selection;
 use spiteroom_ios_bridge::Request;
 
-use super::{edit_history::EditHistory, tablet, PreviewApp};
+use super::{develop_navigation, tablet, PreviewApp};
 use crate::files::{self, Grant};
 
 struct Import {
@@ -174,33 +176,6 @@ impl EmptyApp {
             }
         }
     }
-
-    fn open_photo(&mut self, id: AssetId) {
-        let Some(catalog) = self.catalog.as_ref().map(Rc::clone) else {
-            return;
-        };
-        let asset = match catalog.get(id) {
-            Ok(Some(asset)) => asset,
-            Ok(None) => {
-                self.error = Some("Photo is unavailable.".into());
-                return;
-            }
-            Err(error) => {
-                self.error = Some(error.to_string());
-                return;
-            }
-        };
-        let photo = CatalogPhoto::new(&catalog, PhotoSummary::from(&asset), &self.registry);
-        let result = photo.and_then(|photo| {
-            let edits =
-                EditHistory::from_catalog(catalog, &asset).map_err(|error| error.to_string())?;
-            Ok(PreviewApp::from_source(photo, edits))
-        });
-        match result {
-            Ok(preview) => self.preview = Some(preview),
-            Err(error) => self.error = Some(error),
-        }
-    }
 }
 
 fn run_import(
@@ -243,6 +218,8 @@ impl eframe::App for EmptyApp {
         crate::gestures::append_key_events(raw);
         if let Some(preview) = &mut self.preview {
             preview.raw_input_hook(ctx, raw);
+        } else {
+            crate::gestures::route_trackpad(ctx, raw, None);
         }
     }
 
@@ -268,23 +245,30 @@ impl eframe::App for EmptyApp {
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
-        if let Some(preview) = &mut self.preview {
+        if self.preview.is_some() {
+            let neighbors = self
+                .preview
+                .as_ref()
+                .and_then(|preview| preview.source.as_ref())
+                .map(|source| {
+                    develop_navigation::neighbors(
+                        self.assets.iter().map(|asset| asset.id),
+                        source.asset.id,
+                    )
+                });
+            let preview = self.preview.as_mut().unwrap();
+            preview.navigation = neighbors.as_ref().map(|neighbors| neighbors.availability());
             preview.ui(ui, frame);
             if preview.go_back {
-                if let Some(mut preview) = self.preview.take() {
-                    preview.edits.commit();
-                    if let Some(source) = &preview.source {
-                        self.thumbs.invalidate(source.asset.id);
-                    }
-                    if let Some(error) = preview.edits.error() {
-                        self.error = Some(error.into());
-                    }
-                    if let Some(worker) = preview.worker.take() {
-                        worker.shutdown();
-                        self.retiring = Some(worker);
-                    }
-                    self.refresh_assets();
-                }
+                preview.go_back = false;
+                self.close_photo();
+            } else if let Some(id) = preview
+                .photo
+                .navigation
+                .take()
+                .and_then(|direction| neighbors.and_then(|neighbors| neighbors.get(direction)))
+            {
+                self.open_photo(id);
             }
             return;
         }

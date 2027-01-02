@@ -42,6 +42,45 @@ pub(crate) fn drain(ctx: &Context) -> Vec<TrackpadGesture> {
     pending
 }
 
+/// Drain every native gesture every frame, including Gallery and the loading
+/// view. UIKit's indirect scroll recognizer bypasses winit's mouse-wheel path.
+/// Canvas input uses the anchored transform; all other scrolling goes through
+/// egui's normal ScrollArea handling at the gesture's original pointer.
+pub(crate) fn route_trackpad(
+    ctx: &Context,
+    raw: &mut egui::RawInput,
+    canvas: Option<(egui::Rect, egui::LayerId)>,
+) -> Vec<TrackpadGesture> {
+    let mut photo = Vec::new();
+    let direct_touch = ctx.input(|input| input.pointer.any_down())
+        || raw
+            .events
+            .iter()
+            .any(|event| matches!(event, egui::Event::Touch { .. }));
+    for gesture in drain(ctx) {
+        let anchor = match gesture {
+            TrackpadGesture::Pan { anchor, .. } | TrackpadGesture::Pinch { anchor, .. } => anchor,
+        };
+        let over_canvas = canvas.is_some_and(|(area, layer)| {
+            area.contains(anchor) && ctx.layer_id_at(anchor).is_none_or(|top| top == layer)
+        });
+        if over_canvas {
+            photo.push(gesture);
+        } else if let TrackpadGesture::Pan { delta, .. } = gesture {
+            if !direct_touch {
+                raw.events.push(egui::Event::PointerMoved(anchor));
+                raw.events.push(egui::Event::MouseWheel {
+                    unit: egui::MouseWheelUnit::Point,
+                    delta,
+                    phase: egui::TouchPhase::Move,
+                    modifiers: egui::Modifiers::NONE,
+                });
+            }
+        }
+    }
+    photo
+}
+
 fn enqueue(gesture: TrackpadGesture) {
     let repaint = INPUT.with_borrow_mut(|input| {
         let repaint = if input.pending.is_empty() {
@@ -215,6 +254,29 @@ mod tests {
         );
         raw.events.clear();
         append_key_events(&mut raw);
+        assert!(raw.events.is_empty());
+    }
+
+    #[test]
+    fn every_trackpad_pan_has_one_destination_and_gallery_never_leaks_into_develop() {
+        let ctx = Context::default();
+        let canvas = egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(300.0, 300.0));
+        let surface = Some((canvas, egui::LayerId::background()));
+        let mut raw = egui::RawInput::default();
+        spiteroom_trackpad_pan(50.0, 50.0, 0.0, 20.0);
+        spiteroom_trackpad_pan(400.0, 50.0, 0.0, 20.0);
+        let gestures = route_trackpad(&ctx, &mut raw, surface);
+        assert_eq!(gestures.len(), 1);
+        assert!(matches!(raw.events.as_slice(), [
+            egui::Event::PointerMoved(anchor),
+            egui::Event::MouseWheel { delta, .. }
+        ] if *anchor == egui::pos2(400.0, 50.0) && *delta == egui::vec2(0.0, -20.0)));
+        raw.events.clear();
+        spiteroom_trackpad_pan(50.0, 50.0, 0.0, 20.0);
+        assert!(route_trackpad(&ctx, &mut raw, None).is_empty());
+        assert_eq!(raw.events.len(), 2);
+        raw.events.clear();
+        assert!(route_trackpad(&ctx, &mut raw, surface).is_empty());
         assert!(raw.events.is_empty());
     }
 }
