@@ -150,7 +150,11 @@ def validate_registry(
         if row["Status"] not in {"Recorded", "Pending"} or any(not v for v in row.values()):
             errors.append(f"{identifier}: invalid status or empty decision field")
         for source in items(row["Basis"]):
-            if not re.fullmatch(r"#\d+", source) and not (root / source).is_file():
+            issue = re.fullmatch(
+                r"#\d+|https://github\.com/asheptunov/spiteroom/issues/\d+#issuecomment-\d+",
+                source,
+            )
+            if not issue and not (root / source).is_file():
                 errors.append(f"{identifier}: missing basis {source}")
 
     ids = set()
