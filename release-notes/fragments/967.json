@@ -1,0 +1,1 @@
+{"schema_version":1,"id":"967","section":"Fixed","area":"Develop","surface":"app","platforms":["all"],"summary":"Undo or redo a multi-photo paste in Develop as one history step across its eligible destination photos."}

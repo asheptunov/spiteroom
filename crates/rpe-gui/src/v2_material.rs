@@ -36,7 +36,7 @@ pub(crate) fn appearance(ui: &mut Ui) {
                 (ThemePreference::System, "Match system"),
             ],
         ) {
-            ctx.set_theme(next);
+            crate::settings::appearance::set_theme(&ctx, next);
             ctx.data_mut(|d| d.insert_temp(Id::new("scheme preference"), next));
         }
     };

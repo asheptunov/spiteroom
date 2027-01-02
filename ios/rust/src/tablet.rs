@@ -8,7 +8,7 @@ pub(super) use rpe_core::develop::controls::Adjustment as Knob;
 use rpe_core::{develop::controls::Adjustment, WhiteBalance};
 
 #[path = "tablet_controls.rs"]
-mod controls;
+pub(super) mod controls;
 use controls::{adjustment, glass_button};
 
 const MATTE: Color32 = Color32::from_gray(22);
@@ -47,13 +47,15 @@ pub(super) enum HeaderAction {
     Fit,
     Actual,
     ToggleAdjustments,
+    ToggleMasking,
 }
 
 impl TabletLayout {
     pub fn new(content: Rect, adjustments_open: bool) -> Self {
         let inset = if content.width() < 520.0 { 12.0 } else { 20.0 };
         let content = content.shrink2(vec2(inset, 10.0));
-        let header = Rect::from_min_size(content.min, vec2(content.width(), 54.0));
+        let header_height = if content.width() < 460.0 { 100.0 } else { 54.0 };
+        let header = Rect::from_min_size(content.min, vec2(content.width(), header_height));
         let mut canvas = Rect::from_min_max(
             pos2(content.left(), header.bottom() + 12.0),
             content.right_bottom(),
@@ -99,13 +101,25 @@ impl TabletLayout {
         zoom: Zoom,
         scale: Option<f32>,
         can_go_back: bool,
+        masking: bool,
     ) -> Option<HeaderAction> {
         let bar = self.header;
-        let compact = bar.width() < 460.0;
+        let compact = bar.width() < 560.0;
+        let stacked = bar.height() > 54.0;
+        let controls_y = if stacked {
+            bar.bottom() - CONTROL
+        } else {
+            bar.center().y - CONTROL * 0.5
+        };
         let lens_size = if compact { CONTROL } else { 101.0 };
+        let mask_size = if compact { CONTROL } else { 90.0 };
+        let mask_lens = Rect::from_min_size(
+            pos2(bar.right() - mask_size, controls_y),
+            vec2(mask_size, CONTROL),
+        );
         let zoom_size = if compact { 100.0 } else { 120.0 };
         let lens = Rect::from_min_size(
-            pos2(bar.right() - lens_size, bar.center().y - CONTROL * 0.5),
+            pos2(mask_lens.left() - 8.0 - lens_size, controls_y),
             vec2(lens_size, CONTROL),
         );
         let selector = Rect::from_min_size(
@@ -113,16 +127,26 @@ impl TabletLayout {
             vec2(zoom_size, CONTROL),
         );
         let back_width = if can_go_back { 86.0 } else { 0.0 };
-        let title = Rect::from_min_max(
-            bar.min + vec2(2.0 + back_width, 6.0),
-            pos2(selector.left() - 8.0, bar.bottom()),
-        );
+        let title = if stacked {
+            Rect::from_min_max(
+                bar.min + vec2(2.0 + back_width, 2.0),
+                pos2(bar.right(), controls_y),
+            )
+        } else {
+            Rect::from_min_max(
+                bar.min + vec2(2.0 + back_width, 6.0),
+                pos2(selector.left() - 8.0, bar.bottom()),
+            )
+        };
         title_block(ui, title, filename, size, scale, compact);
 
         glass(ui.painter(), selector, 22);
         let mut action = None;
         if can_go_back {
-            let back = Rect::from_min_size(pos2(bar.left(), selector.top()), vec2(78.0, CONTROL));
+            let back = Rect::from_min_size(
+                pos2(bar.left(), if stacked { bar.top() } else { selector.top() }),
+                vec2(78.0, CONTROL),
+            );
             if glass_button(ui, back, "‹ Photos", "Back to photos", false, false) {
                 action = Some(HeaderAction::Back);
             }
@@ -158,10 +182,21 @@ impl TabletLayout {
                 lens,
                 if compact { "" } else { "Adjust" },
                 "Adjust",
-                self.panel.is_some(),
+                self.panel.is_some() && !masking,
                 true,
             ) {
                 action = Some(HeaderAction::ToggleAdjustments);
+            }
+            glass(ui.painter(), mask_lens, 22);
+            if glass_button(
+                ui,
+                mask_lens,
+                if compact { "◉" } else { "Masking" },
+                "Masking",
+                self.panel.is_some() && masking,
+                false,
+            ) {
+                action = Some(HeaderAction::ToggleMasking);
             }
         });
         action
@@ -169,6 +204,24 @@ impl TabletLayout {
 }
 
 impl LightPanel {
+    pub fn show_masking(
+        &self,
+        ui: &mut Ui,
+        state: &mut super::masking::Masking,
+        history: &mut EditHistory,
+        worker: Option<&crate::render::RenderWorker>,
+    ) -> bool {
+        glass(ui.painter(), self.rect, 22);
+        let content = self.rect.shrink2(vec2(13.0, 7.0));
+        let mut panel = ui.new_child(
+            UiBuilder::new()
+                .id_salt("masking-controls")
+                .max_rect(content),
+        );
+        panel.set_clip_rect(content);
+        state.show(&mut panel, history, worker, self.side_by_side)
+    }
+
     pub fn show(
         &self,
         ui: &mut Ui,

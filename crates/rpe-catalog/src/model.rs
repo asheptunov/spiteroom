@@ -540,11 +540,15 @@ impl Asset {
     /// Name to show in lists: the filename, disambiguated with the frame index
     /// for non-first frames of a roll (filename alone is no longer unique).
     pub fn display_name(&self) -> String {
-        if self.frame_index == 0 {
-            self.filename.clone()
-        } else {
-            format!("{}#{}", self.filename, self.frame_index)
-        }
+        display_name(&self.filename, self.frame_index)
+    }
+}
+
+pub(crate) fn display_name(filename: &str, frame: u32) -> String {
+    if frame == 0 {
+        filename.to_owned()
+    } else {
+        format!("{filename}#{frame}")
     }
 }
 

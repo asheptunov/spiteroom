@@ -1,0 +1,288 @@
+//! Photo-local selection and editing state. Recipes and undo use the same
+//! history as all other Develop adjustments.
+use eframe::egui;
+use rpe_core::develop::{Mask, MaskGeometry, RasterSource};
+use rpe_core::DevelopSettings;
+use spiteroom_ios_bridge::subject::{SelectionError, Target};
+
+use super::edit_history::EditHistory;
+use crate::render::{RenderWorker, SelectionResult};
+
+#[path = "masking_controls.rs"]
+mod controls;
+
+#[derive(Default)]
+pub(super) struct Masking {
+    selected: Option<usize>,
+    pending: Option<(u64, Target)>,
+    error: Option<String>,
+    overlay: bool,
+    texture: Option<egui::TextureHandle>,
+    dragging: bool,
+    fine: bool,
+}
+
+impl Masking {
+    pub fn cancel(&mut self, worker: Option<&RenderWorker>) {
+        if self.pending.take().is_some() {
+            if let Some(worker) = worker {
+                worker.cancel_selection();
+            }
+        }
+        self.error = None;
+    }
+
+    fn start(&mut self, worker: &RenderWorker, history: &mut EditHistory, target: Target) {
+        if !history.commit() {
+            return;
+        }
+        self.error = None;
+        self.pending = Some((
+            worker.request_selection(history.working().clone(), target),
+            target,
+        ));
+    }
+
+    pub fn accept(&mut self, result: SelectionResult, history: &mut EditHistory) -> bool {
+        if self.pending.is_none_or(|(id, _)| result.id != id) {
+            return false;
+        }
+        self.pending = None;
+        match result.component {
+            Ok(component) => {
+                let mask = Mask {
+                    name: None,
+                    components: vec![component],
+                    adjustments: Default::default(),
+                    invert: false,
+                    opacity: 1.0,
+                };
+                let index = history.working().masks.len();
+                history.working_mut().masks.push(mask);
+                if !history.commit() {
+                    return false;
+                }
+                self.selected = Some(index);
+                self.overlay = true;
+                self.texture = None;
+                true
+            }
+            Err(SelectionError::Cancelled) => false,
+            Err(error) => {
+                self.error = Some(error.to_string());
+                false
+            }
+        }
+    }
+
+    pub fn dragging(&self) -> bool {
+        self.dragging
+    }
+
+    pub fn finish(&mut self, history: &mut EditHistory) -> bool {
+        self.texture = None;
+        if std::mem::take(&mut self.dragging) {
+            history.commit();
+            true
+        } else {
+            false
+        }
+    }
+
+    pub fn texture(
+        &mut self,
+        ctx: &egui::Context,
+        edit: &DevelopSettings,
+        source: [usize; 2],
+    ) -> Option<&egui::TextureHandle> {
+        let mask = edit.masks.get(self.selected?)?;
+        if !self.overlay || !coverage_available(mask) {
+            return None;
+        }
+        if self.texture.is_none() {
+            let crop = edit.crop.unwrap_or_default();
+            let scale = (768.0 / source[0].max(source[1]) as f32).min(1.0);
+            let width = (source[0] as f32 * scale).round().max(1.0) as usize;
+            let height = (source[1] as f32 * scale).round().max(1.0) as usize;
+            let oriented = (
+                (source[0] as f32 / crop.width.max(1e-6)).round() as usize,
+                (source[1] as f32 / crop.height.max(1e-6)).round() as usize,
+            );
+            let coverage = rpe_core::coverage_for_edit(mask, width, height, oriented, edit);
+            let pixels = coverage
+                .into_iter()
+                .map(|value| {
+                    egui::Color32::from_rgba_unmultiplied(
+                        255,
+                        0,
+                        0,
+                        (127.5 * mask.opacity * value).clamp(0.0, 255.0) as u8,
+                    )
+                })
+                .collect();
+            self.texture = Some(ctx.load_texture(
+                "Mask coverage",
+                egui::ColorImage::new([width, height], pixels),
+                egui::TextureOptions::LINEAR,
+            ));
+        }
+        self.texture.as_ref()
+    }
+}
+
+fn coverage_available(mask: &Mask) -> bool {
+    // Range gates and Auto Mask brush strokes need pre-local image pixels.
+    mask.components.iter().all(|component| component.range.is_none() && !matches!(&component.geometry, MaskGeometry::Brush { strokes } if strokes.iter().any(|stroke| stroke.auto_mask)))
+}
+
+fn mask_label(mask: &Mask) -> String {
+    if let Some(name) = &mask.name {
+        return name.clone();
+    }
+    let Some(first) = mask.components.first() else {
+        return "Empty mask".into();
+    };
+    let name = match &first.geometry {
+        MaskGeometry::Raster { source, .. } => source.unwrap_or(RasterSource::Subject).label(),
+        MaskGeometry::Brush { .. } => "Brush",
+        MaskGeometry::Linear { .. } => "Linear gradient",
+        MaskGeometry::Radial { .. } => "Radial gradient",
+        MaskGeometry::Rect { .. } => "Rectangle",
+    };
+    if mask.components.len() == 1 {
+        name.into()
+    } else {
+        format!("{name} +{}", mask.components.len() - 1)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rpe_core::MaskComponent;
+
+    fn component() -> MaskComponent {
+        MaskComponent::new(MaskGeometry::raster_from_coverage_with_source(
+            2,
+            1,
+            &[1.0, 0.0],
+            Some(RasterSource::Subject),
+        ))
+    }
+
+    #[test]
+    fn selection_is_undoable_and_stale_results_do_not_change_the_recipe() {
+        let mut history = EditHistory::default();
+        let mut state = Masking {
+            pending: Some((2, Target::Subject)),
+            ..Default::default()
+        };
+        assert!(!state.accept(
+            SelectionResult {
+                id: 1,
+                component: Ok(component())
+            },
+            &mut history
+        ));
+        assert!(history.working().masks.is_empty());
+        assert!(state.accept(
+            SelectionResult {
+                id: 2,
+                component: Ok(component())
+            },
+            &mut history
+        ));
+        assert_eq!(state.selected, Some(0));
+        assert!(state.overlay);
+        assert_eq!(history.working().masks[0].components, vec![component()]);
+        // Add and adjustment are separate history entries.
+        history.working_mut().masks[0].adjustments.exposure = 1.25;
+        history.commit();
+        assert!(history.undo());
+        assert!(history.working().masks[0].adjustments.is_identity());
+        assert!(history.undo());
+        assert!(history.working().masks.is_empty());
+        assert!(history.redo());
+        assert_eq!(history.working().masks[0].components, vec![component()]);
+        state.pending = Some((3, Target::Background));
+        state.cancel(None);
+        assert!(!state.accept(
+            SelectionResult {
+                id: 3,
+                component: Ok(component())
+            },
+            &mut history
+        ));
+        assert_eq!(history.working().masks.len(), 1);
+    }
+
+    #[test]
+    fn accepted_subject_survives_catalog_reopen_and_undo() {
+        use std::rc::Rc;
+        let directory = tempfile::tempdir().unwrap();
+        let original = directory.path().join("fixture.dng");
+        std::fs::write(
+            &original,
+            rpe_core::test_support::mosaic_dng(32, 16, &vec![8000; 512]),
+        )
+        .unwrap();
+        let path = directory.path().join("catalog.rpedb");
+        let catalog = Rc::new(rpe_catalog::Catalog::open(&path).unwrap());
+        let report = rpe_catalog::import::import_files(
+            &catalog,
+            &[original],
+            rpe_catalog::RollPolicy::First,
+        )
+        .unwrap();
+        let id = report.imported[0];
+        let asset = catalog.get(id).unwrap().unwrap();
+        let mut history = EditHistory::from_catalog(catalog.clone(), &asset).unwrap();
+        let mut state = Masking {
+            pending: Some((1, Target::Subject)),
+            ..Default::default()
+        };
+        let mut component = component();
+        component.anchor = Some(asset.develop.crop.unwrap_or_default());
+        assert!(state.accept(
+            SelectionResult {
+                id: 1,
+                component: Ok(component.clone())
+            },
+            &mut history
+        ));
+        history.working_mut().masks[0].adjustments.exposure = 1.25;
+        assert!(history.commit());
+        drop(history);
+        drop(catalog);
+        let catalog = Rc::new(rpe_catalog::Catalog::open(path).unwrap());
+        let asset = catalog.get(id).unwrap().unwrap();
+        assert_eq!(asset.develop.masks[0].components, vec![component]);
+        assert_eq!(asset.develop.masks[0].adjustments.exposure, 1.25);
+        let mut history = EditHistory::from_catalog(catalog, &asset).unwrap();
+        assert!(history.undo());
+        assert!(history.working().masks[0].adjustments.is_identity());
+        assert!(history.undo());
+        assert!(history.working().masks.is_empty());
+        assert!(history.redo());
+        assert_eq!(history.working().masks.len(), 1);
+    }
+
+    #[test]
+    fn empty_selection_reports_error_and_does_not_add_history() {
+        let mut history = EditHistory::default();
+        let mut state = Masking {
+            pending: Some((1, Target::Subject)),
+            ..Default::default()
+        };
+        assert!(!state.accept(
+            SelectionResult {
+                id: 1,
+                component: Err(SelectionError::NoSubject)
+            },
+            &mut history
+        ));
+        assert_eq!(state.error.as_deref(), Some("No subject detected"));
+        assert!(state.pending.is_none());
+        assert!(!history.can_undo());
+    }
+}

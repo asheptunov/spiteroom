@@ -79,6 +79,7 @@ impl Photo {
         area: Rect,
         worker: &RenderWorker,
         settled_edit: Option<u64>,
+        overlay: Option<&TextureHandle>,
     ) -> Option<ViewDetail> {
         let ctx = ui.ctx();
         let trackpad = gestures::drain(ctx);
@@ -112,6 +113,9 @@ impl Photo {
                 None
             }
         };
+        if let Some(texture) = overlay {
+            painter.image(texture.id(), image, UV, Color32::WHITE);
+        }
         let state = match coverage {
             Some(coverage) if coverage.complete() => DetailState::Ready(coverage.scale),
             Some(coverage) if coverage.ready + coverage.failed == coverage.total => {

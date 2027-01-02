@@ -3,11 +3,15 @@
 #[cfg(target_os = "ios")]
 mod app;
 #[cfg(target_os = "ios")]
+mod catalog_session;
+#[cfg(target_os = "ios")]
 mod diagnostics;
 #[cfg(target_os = "ios")]
 mod file_registry;
 #[cfg(target_os = "ios")]
 mod files;
+#[cfg(target_os = "ios")]
+mod gallery_thumbs;
 #[cfg(target_os = "ios")]
 mod gestures;
 #[cfg(target_os = "ios")]

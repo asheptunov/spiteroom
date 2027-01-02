@@ -41,108 +41,143 @@ fn linear_rotation(
     Some((offset, result))
 }
 
+fn linear_handle(a: egui::Pos2, b: egui::Pos2, grab: egui::Pos2) -> Option<MaskHandle> {
+    [
+        (MaskHandle::LinearStart, a, 18.),
+        (MaskHandle::LinearEnd, b, 18.),
+        (MaskHandle::LinearMove, a.lerp(b, 0.5), 12.),
+    ]
+    .into_iter()
+    .map(|(handle, center, radius)| (handle, center.distance(grab), radius))
+    .filter(|&(_, distance, radius)| distance <= radius)
+    .min_by(|a, b| a.1.total_cmp(&b.1))
+    .map(|(handle, _, _)| handle)
+    .or_else(|| linear_rotation(a, b, grab, None).map(|_| MaskHandle::LinearRotate))
+}
+
 pub(super) fn gesture(
     app: &mut RpeApp,
     ui: &egui::Ui,
     resp: &egui::Response,
     img: egui::Rect,
-) -> bool {
-    let Some((mi, ci)) = app.active_mask_component() else {
-        return false;
-    };
-    let Some(edit) = app.mask_edit() else {
-        return false;
-    };
+) -> Option<MaskHandle> {
+    let (mi, ci) = app.active_mask_component()?;
+    let edit = app.mask_edit()?;
     let down = resp.is_pointer_button_down_on() && ui.input(|i| i.pointer.primary_down());
-    let Some(pos) = resp
+    let pos = resp
         .interact_pointer_pos()
         .filter(|_| down)
-        .or_else(|| resp.hover_pos())
-    else {
-        return false;
-    };
+        .or_else(|| resp.hover_pos())?;
     if edit.body_drag.is_some() {
-        return false;
+        return None;
     }
     let geo = &app.develop.working().masks[mi].components[ci].geometry;
-    let is_radial = matches!(geo, MaskGeometry::Radial { .. });
     let screen = |p| {
         let [x, y] = app.to_display_uv(p, img.size());
         img.lerp_inside(egui::vec2(x, y))
     };
-    let grab = if is_radial && down && edit.handle_drag.is_none() {
+    let grab = if down {
         ui.input(|i| i.pointer.press_origin()).unwrap_or(pos)
     } else {
         pos
     };
-    let uv = app.to_anchor_uv(img_uv(img, pos), img.size());
-    let handle = edit.handle_drag.or_else(|| {
-        mask_handles(geo)
-            .into_iter()
-            .map(|(h, p)| (h, screen(p).distance(grab)))
-            .filter(|(_, d)| *d <= 12.)
-            .min_by(|a, b| a.1.total_cmp(&b.1))
-            .map(|(h, _)| h)
-    });
-    if is_radial {
-        return radial::gesture(app, ui, img, pos, grab, down, handle);
+    if matches!(geo, MaskGeometry::Radial { .. }) {
+        let handle = edit.handle_drag.or_else(|| {
+            mask_handles(geo)
+                .into_iter()
+                .map(|(h, p)| {
+                    let point = if h == MaskHandle::RadialRotate {
+                        edit.review.radial_tip((mi, ci), geo).unwrap_or(p)
+                    } else {
+                        p
+                    };
+                    (h, screen(point).distance(grab))
+                })
+                .filter(|(_, d)| *d <= 12.)
+                .min_by(|a, b| a.1.total_cmp(&b.1))
+                .map(|(h, _)| h)
+        });
+        return radial::gesture(app, ui, img, pos, grab, down, handle)
+            .then_some(MaskHandle::RadialRotate);
     }
     if !crate::v2::enabled(ui.ctx()) {
-        return false;
+        return None;
     }
-    let mut offset = None;
-    let mut rotated = None;
-    let selected = match (geo, handle) {
-        (
-            MaskGeometry::Linear { .. },
-            Some(h @ (MaskHandle::LinearStart | MaskHandle::LinearEnd)),
-        ) => {
-            ui.ctx().set_cursor_icon(if down {
-                egui::CursorIcon::Grabbing
-            } else {
-                egui::CursorIcon::Grab
-            });
-            h
-        }
-        (MaskGeometry::Linear { start, end }, None | Some(MaskHandle::LinearRotate)) => {
-            let a = screen(*start);
-            let b = screen(*end);
-            let center = a.lerp(b, 0.5);
-            let Some((bias, half)) = linear_rotation(a, b, pos, edit.review.rotation) else {
-                return false;
-            };
-            ui.ctx().set_cursor_icon(egui::CursorIcon::None);
-            crop_rotate::paint_rotate_cursor(ui.painter(), center, pos);
-            let anchor = |p| app.to_anchor_uv(img_uv(img, p), img.size());
-            rotated = Some((anchor(center + half), anchor(center - half)));
-            offset = Some(bias);
-            MaskHandle::LinearRotate
-        }
-        _ => return false,
+    let MaskGeometry::Linear { start, end } = *geo else {
+        return None;
     };
-    if !down {
-        return true;
-    }
-    if let Some(edit) = app.mask_edit_mut() {
-        edit.handle_drag = Some(selected);
-        edit.review.rotation = offset;
-    }
-    let geometry = &mut app.develop.working_mut().masks[mi].components[ci].geometry;
-    match geometry {
-        MaskGeometry::Linear { start, end } => {
-            if let Some((a, b)) = rotated {
-                *start = a;
-                *end = b;
-            } else if selected == MaskHandle::LinearStart {
-                symmetric(start, end, uv)
-            } else {
-                symmetric(end, start, uv)
+    let (a, b) = (screen(start), screen(end));
+    let center = a.lerp(b, 0.5);
+    let selected = edit.handle_drag.or_else(|| linear_handle(a, b, grab))?;
+    let anchor = |p| app.to_anchor_uv(img_uv(img, p), img.size());
+    let mut next = (start, end);
+    let moved = edit.handle_drag.is_some() || pos != grab;
+    let mut rotation = None;
+    let mut grab_offset = None;
+    if selected == MaskHandle::LinearRotate {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::None);
+        crop_rotate::paint_rotate_cursor(ui.painter(), center, pos);
+        if down {
+            let bias = edit
+                .review
+                .rotation
+                .or_else(|| linear_rotation(a, b, grab, None).map(|(bias, _)| bias));
+            if let Some((bias, half)) = linear_rotation(a, b, pos, bias) {
+                rotation = Some(bias);
+                if moved {
+                    next = (anchor(center + half), anchor(center - half));
+                }
             }
         }
-        _ => return false,
+    } else {
+        ui.ctx().set_cursor_icon(if down {
+            egui::CursorIcon::Grabbing
+        } else {
+            egui::CursorIcon::Grab
+        });
+        if down {
+            let origin = match selected {
+                MaskHandle::LinearStart => a,
+                MaskHandle::LinearEnd => b,
+                _ => center,
+            };
+            let offset = edit.review.linear_grab_offset.unwrap_or(origin - grab);
+            let uv = anchor(pos + offset);
+            grab_offset = Some(offset);
+            if selected == MaskHandle::LinearMove {
+                if let Some(edit) = app.mask_edit_mut() {
+                    edit.handle_drag = Some(selected);
+                    edit.review.linear_grab_offset = grab_offset;
+                }
+                if moved {
+                    app.drag_mask_handle(selected, uv);
+                }
+                return Some(selected);
+            }
+            if moved {
+                if selected == MaskHandle::LinearStart {
+                    symmetric(&mut next.0, &mut next.1, uv);
+                } else {
+                    symmetric(&mut next.1, &mut next.0, uv);
+                }
+            }
+        }
     }
-    app.finish_mask_geometry_edit();
-    true
+    if down {
+        if let Some(edit) = app.mask_edit_mut() {
+            edit.handle_drag = Some(selected);
+            edit.review.rotation = rotation;
+            edit.review.linear_grab_offset = grab_offset;
+        }
+        if next != (start, end) {
+            app.develop.working_mut().masks[mi].components[ci].geometry = MaskGeometry::Linear {
+                start: next.0,
+                end: next.1,
+            };
+            app.finish_mask_geometry_edit();
+        }
+    }
+    Some(selected)
 }
 
 #[cfg(test)]

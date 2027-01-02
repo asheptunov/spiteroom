@@ -297,6 +297,16 @@ const char *spiteroom_library_path(void) {
     if (path == nil) {
         NSURL *folder = [NSFileManager.defaultManager URLForDirectory:NSApplicationSupportDirectory
             inDomain:NSUserDomainMask appropriateForURL:nil create:YES error:NULL];
+#if DEBUG
+        if ([NSProcessInfo.processInfo.arguments containsObject:@"--catalog-fixture"]) {
+            folder = [folder URLByAppendingPathComponent:@"DebugCatalog" isDirectory:YES];
+            NSError *error = nil;
+            if (![NSFileManager.defaultManager createDirectoryAtURL:folder withIntermediateDirectories:YES attributes:nil error:&error]) {
+                NSLog(@"[spiteroom-ios] isolated fixture catalog storage failed: %@", error);
+                return NULL;
+            }
+        }
+#endif
         path = [folder URLByAppendingPathComponent:@"FilesLibrary.json"].path;
     }
     return path.fileSystemRepresentation;

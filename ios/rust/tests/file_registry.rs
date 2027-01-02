@@ -80,3 +80,24 @@ fn shared_folder_grant_serializes_once_and_interrupted_import_does_not_replace_l
     assert!(!request.complete((), |_| Registry::commit(&path).unwrap()));
     assert_eq!(Registry::load(&path).unwrap().len(), 2);
 }
+
+#[test]
+fn rebind_keeps_previous_verified_grant_as_fallback() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("FilesLibrary.json");
+    let original = source("original.arw", b"initial grant", "hash1");
+    let other = source("second.arw", b"second grant", "hash1");
+    let registry = Registry::load(&path).unwrap();
+    registry
+        .prepare(&path, vec![original.clone(), other.clone()])
+        .unwrap();
+    Registry::commit(&path).unwrap();
+    let registry = Registry::load(&path).unwrap();
+    let bindings = registry.candidates("hash1");
+    assert!(bindings == vec![other.clone(), original.clone()]);
+    registry.prepare(&path, vec![other.clone()]).unwrap();
+    Registry::commit(&path).unwrap();
+    let registry = Registry::load(&path).unwrap();
+    assert_eq!(registry.len(), 1);
+    assert!(registry.candidates("hash1") == vec![other, original]);
+}

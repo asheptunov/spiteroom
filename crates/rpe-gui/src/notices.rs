@@ -2,11 +2,34 @@
 //!
 //! A problem stays until it is dismissed or something newer replaces it.
 
+use std::path::PathBuf;
+
 use egui::{accesskit::Live, Align2, Context, Id, LayerId, Order};
 
 use crate::{logging, v2, RpeApp};
 
 const AREA: &str = "status message";
+pub(crate) const DEVELOP_SAVED: &str = "Develop edit saved.";
+
+pub(crate) fn develop_saved(ui: &mut egui::Ui, status: &str) {
+    if status == DEVELOP_SAVED {
+        let (rect, response) = ui.allocate_exact_size(egui::vec2(16., 16.), egui::Sense::hover());
+        let center = rect.center();
+        let stroke = egui::Stroke::new(1.5, ui.visuals().weak_text_color());
+        ui.painter().add(egui::Shape::line(
+            vec![
+                center + egui::vec2(-4., 0.),
+                center + egui::vec2(-1., 3.),
+                center + egui::vec2(5., -3.),
+            ],
+            stroke,
+        ));
+        let response = response.on_hover_text(DEVELOP_SAVED);
+        response.widget_info(|| {
+            egui::WidgetInfo::labeled(egui::WidgetType::Label, true, DEVELOP_SAVED)
+        });
+    }
+}
 
 #[derive(Default)]
 pub struct Notices {
@@ -17,8 +40,60 @@ pub struct Notices {
 
 struct Card {
     problem: bool,
+    reveal: Option<Reveal>,
     /// When it goes away by itself.
     until: f64,
+}
+
+enum Reveal {
+    File(PathBuf),
+    Folder(PathBuf),
+}
+
+impl Reveal {
+    fn for_exports(files: &[PathBuf]) -> Option<Self> {
+        let first = files.first()?;
+        if files.len() == 1 {
+            return first.is_file().then(|| Self::File(first.clone()));
+        }
+        let folder = first.parent()?;
+        (folder.is_dir() && files.iter().all(|file| file.parent() == Some(folder)))
+            .then(|| Self::Folder(folder.to_owned()))
+    }
+
+    fn open(&self) -> Result<(), String> {
+        match self {
+            Self::File(path) => crate::platform::reveal_path(path),
+            Self::Folder(folder) if folder.is_dir() => {
+                open::that(folder).map_err(|e| format!("Could not open the export folder. {e}"))
+            }
+            Self::Folder(_) => Err("Could not find the export folder.".into()),
+        }
+    }
+}
+
+fn reveal_label() -> &'static str {
+    if cfg!(target_os = "macos") {
+        "Show in Finder"
+    } else if cfg!(windows) {
+        "Show in File Explorer"
+    } else {
+        "Show in File Browser"
+    }
+}
+
+pub(crate) fn export_finished(
+    app: &mut RpeApp,
+    ctx: &Context,
+    outcome: &crate::export::ExportOutcome,
+) {
+    app.status = outcome.summary();
+    // Two exports of the same size are separate completions.
+    app.overlays.notices.last = Some(String::new());
+    track(app, ctx);
+    if let Some(card) = &mut app.overlays.notices.card {
+        card.reveal = Reveal::for_exports(&outcome.exported);
+    }
 }
 
 /// Most messages are text by the time they get here, so go by the wording that
@@ -62,10 +137,11 @@ pub(crate) fn track(app: &mut RpeApp, ctx: &Context) -> bool {
         );
     }
     // The number of photos at startup is no news.
-    if problem || !first {
+    if problem || (!first && app.status != DEVELOP_SAVED) {
         let reading = app.status.chars().count() as f64 / 15.;
         notices.card = Some(Card {
             problem,
+            reveal: None,
             until: ctx.input(|i| i.time) + reading.max(6.),
         });
     }
@@ -106,6 +182,7 @@ pub(crate) fn show(app: &mut RpeApp, ctx: &Context) {
     };
     let window = ctx.content_rect();
     let mut dismissed = false;
+    let mut reveal = false;
     let area = egui::Area::new(Id::new(AREA))
         .anchor(Align2::RIGHT_TOP, corner)
         .order(Order::Foreground)
@@ -129,8 +206,18 @@ pub(crate) fn show(app: &mut RpeApp, ctx: &Context) {
                                 });
                         });
                     });
+                    if card.reveal.is_some() {
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            reveal = crate::mouse_click::button(ui, reveal_label());
+                        });
+                    }
                 });
         });
+    if reveal {
+        if let Some(Err(error)) = card.reveal.as_ref().map(Reveal::open) {
+            app.status = error;
+        }
+    }
     if dismissed {
         app.overlays.notices.card = None;
         // The same problem again is news again.

@@ -90,8 +90,9 @@ fn button_width(ui: &Ui, label: &str) -> f32 {
 }
 
 /// Drop-zone box with centered action buttons and drag-and-drop hint.
-fn drop_box(images: &mut Images, max_count: usize, ui: &mut Ui) {
+fn drop_box(images: &mut Images, max_count: usize, ui: &mut Ui) -> Rect {
     let room = images.room() > 0;
+    let dragging = room && images.enlarged.is_none() && crate::file_drop::image_hover(ui.ctx());
     let rounding = v2::rounding(ui.ctx(), 12);
     let fill = if v2::enabled(ui.ctx()) {
         ui.visuals()
@@ -109,6 +110,9 @@ fn drop_box(images: &mut Images, max_count: usize, ui: &mut Ui) {
         .inner_margin(egui::Margin::symmetric(12, 14))
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
+            if dragging {
+                ui.set_invisible();
+            }
             ui.vertical_centered(|ui| {
                 let take_label = "Take screenshot";
                 let choose_label = "Choose images…";
@@ -164,9 +168,22 @@ fn drop_box(images: &mut Images, max_count: usize, ui: &mut Ui) {
                 }
             });
         });
-    if focused {
-        crate::file_drop::paint_focus(ui, box_resp.response.rect, rounding);
+    let rect = box_resp.response.rect;
+    if dragging {
+        let visible = rect.intersect(ui.clip_rect());
+        if visible.is_positive() {
+            crate::file_drop::paint_overlay(
+                ui.ctx(),
+                egui::Id::new("feedback image drop"),
+                visible,
+                12,
+                "Drop images to attach",
+            );
+        }
+    } else if focused {
+        crate::file_drop::paint_focus(ui, rect, rounding);
     }
+    rect
 }
 
 fn previews(images: &mut Images, ui: &mut Ui) {
@@ -286,7 +303,7 @@ pub(super) fn enlarged(images: &mut Images, ctx: &Context) {
 }
 
 /// Accept OS file drops onto the feedback window while editing images.
-pub(super) fn drop_files(images: &mut Images, ctx: &Context, rect: Rect) {
+pub(super) fn drop_files(images: &mut Images, ctx: &Context) {
     if images.limits.is_none() {
         return;
     }
@@ -294,15 +311,6 @@ pub(super) fn drop_files(images: &mut Images, ctx: &Context, rect: Rect) {
         return;
     }
     let drop = crate::file_drop::read(ctx);
-    if images.room() > 0 && crate::file_drop::image_hover(ctx) {
-        crate::file_drop::paint_overlay(
-            ctx,
-            egui::Id::new("feedback image drop"),
-            rect,
-            12,
-            "Drop images to attach",
-        );
-    }
     if !drop.paths.is_empty() {
         images.add_files(drop.paths, ctx);
     }
@@ -336,4 +344,52 @@ pub(super) fn arrival(sent: usize, total: usize) -> String {
     } else {
         format!("All {total} images were received.")
     }
+}
+
+#[test]
+fn drag_affordance_replaces_controls_inside_the_images_box() {
+    use egui_kittest::{
+        kittest::{NodeT, Queryable},
+        Harness,
+    };
+    let mut images = Images::default();
+    images.limits = Some(rpe_intake::ImageLimits::BUILT_IN);
+    let mut h = Harness::new_ui_state(
+        |ui, (images, rect)| {
+            ui.label("Report description");
+            ui.add_space(90.);
+            *rect = drop_box(images, 4, ui);
+        },
+        (images, Rect::NOTHING),
+    );
+    let before = h.state().1;
+    h.get_by_label("Choose images…");
+    h.input_mut().hovered_files.push(egui::HoveredFile {
+        path: Some("attachment.png".into()),
+        ..Default::default()
+    });
+    h.step();
+    assert_eq!(
+        h.state().1,
+        before,
+        "active drag keeps the same target bounds"
+    );
+    assert!(h
+        .get_by_label("Choose images…")
+        .accesskit_node()
+        .is_disabled());
+    assert!(!h.output().shapes.iter().any(|clipped| {
+        matches!(&clipped.shape, egui::Shape::Text(shape) if shape.galley.text() == "Choose images…")
+    }));
+    h.get_by_label("Report description");
+    assert!(
+        h.output().shapes.iter().any(|clipped| {
+            matches!(&clipped.shape, egui::Shape::Rect(shape)
+            if shape.rect == before && shape.fill == egui::Color32::from_black_alpha(86))
+        }),
+        "overlay should cover exactly the Images box"
+    );
+    h.input_mut().hovered_files.clear();
+    h.step();
+    h.get_by_label("Choose images…");
 }

@@ -555,3 +555,17 @@ fn import_filter_matches_in_memory() {
     check(&cat, &untracked_spec);
     assert_eq!(untracked_spec.apply(cat.all_assets().unwrap()).len(), 1);
 }
+
+#[test]
+fn photo_summaries_match_visible_assets_in_default_order() {
+    let catalog = seeded_catalog();
+    let assets = catalog.all_assets().unwrap();
+    catalog.hide_assets(&[assets[0].id]).unwrap();
+    let expected: Vec<_> = catalog
+        .all_assets()
+        .unwrap()
+        .iter()
+        .map(rpe_catalog::PhotoSummary::from)
+        .collect();
+    assert_eq!(catalog.photo_summaries().unwrap(), expected);
+}

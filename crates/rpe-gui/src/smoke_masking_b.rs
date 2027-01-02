@@ -543,3 +543,20 @@ fn one_click_gradient_entry_is_a_noop_while_cropping() {
         "no mask created mid-crop"
     );
 }
+
+#[test]
+fn brush_size_shortcuts_resize_without_adding_a_mask() {
+    for preview in [false, true] {
+        let (mut app, _) = app_in_develop();
+        app.start_geometry_mask(crate::mask_geometry::empty_brush_geometry());
+        let mut h = crate::a11y_harness::launch(app, preview);
+        let initial = h.state().mask_edit().unwrap().brush.size;
+        h.key_press(egui::Key::CloseBracket);
+        crate::a11y_harness::settle(&mut h);
+        assert!(h.state().mask_edit().unwrap().brush.size > initial);
+        h.key_press(egui::Key::OpenBracket);
+        crate::a11y_harness::settle(&mut h);
+        assert!((h.state().mask_edit().unwrap().brush.size - initial).abs() < 1e-6);
+        assert!(h.state().develop.working().masks.is_empty());
+    }
+}
