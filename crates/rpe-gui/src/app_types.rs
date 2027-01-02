@@ -131,6 +131,7 @@ pub(crate) struct RpeApp {
     pub(crate) export_flow: ExportFlow,
     /// In-flight AI Select Subject job (model fetch + inference off-thread).
     pub(crate) subject: subject_select::SubjectSelector,
+    pub(crate) ai_paste: crate::transfer::ai::PasteJob,
     /// The last Select Subject failure, shown in the masking panel until the
     /// next attempt starts.
     pub(crate) subject_error: Option<String>,

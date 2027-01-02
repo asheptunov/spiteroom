@@ -1911,3 +1911,7 @@ fn from_serde(field: &str, e: serde_json::Error) -> rusqlite::Error {
         )),
     )
 }
+
+#[path = "store_develop_batch.rs"]
+mod develop_batch;
+pub use develop_batch::DevelopPasteTarget;

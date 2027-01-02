@@ -5,7 +5,7 @@
 //! One job runs at a time, with progress and a single result drained by poll.
 //!
 //! The worker renders its own final-frame RGB (decode + [`rpe_core::CpuRenderer`] at a
-//! ~[`INFER_MAX_DIM`] downsample, the same self-contained pattern as
+//! downsample capped at 1024 pixels, the same self-contained pattern as
 //! `export::run_export`) rather than borrowing the preview texture: the
 //! preview may be a coarse proxy mid-drag, and inference wants a deterministic
 //! input. The model's square coverage output spans the full `[0,1]²` final
@@ -15,17 +15,11 @@
 
 use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver, TryRecvError};
+use std::sync::{Arc, Mutex};
 use std::thread;
 
 use egui::Context;
-use rpe_core::{
-    raw::decode_editable, CombineOp, Crop, DevelopSettings, MaskGeometry, RasterSource,
-    RenderParams, Renderer,
-};
-
-/// Long-side cap for the inference render. The model itself works at
-/// `SUBJECT_MODEL.side` (1024), so decoding/rendering much finer is wasted.
-const INFER_MAX_DIM: usize = 1024;
+use rpe_core::{CombineOp, Crop, DevelopSettings, MaskGeometry, RasterSource};
 
 /// What the finished subject selection should become, and for which photo.
 /// Both are captured at click time and validated when the result lands: the
@@ -186,14 +180,26 @@ pub(crate) enum SubjectMsg {
     Failed(String),
 }
 
+#[path = "subject_selection_cache.rs"]
+mod cache;
+pub(crate) use cache::SelectionCache;
+#[path = "subject_selection_job.rs"]
+mod job;
+pub(crate) use job::run_subject_job;
+
 /// Drives one in-flight Select Subject job off the UI thread.
 #[derive(Default)]
 pub struct SubjectSelector {
     in_flight: Option<(Receiver<SubjectMsg>, SubjectTarget)>,
     phase: Option<SubjectPhase>,
+    cache: Arc<Mutex<SelectionCache>>,
 }
 
 impl SubjectSelector {
+    pub(crate) fn shared_cache(&self) -> Arc<Mutex<SelectionCache>> {
+        Arc::clone(&self.cache)
+    }
+
     pub fn is_busy(&self) -> bool {
         self.in_flight.is_some()
     }
@@ -228,13 +234,21 @@ impl SubjectSelector {
         let (tx, rx) = mpsc::channel();
         let ctx2 = ctx.clone();
         let ai = target.ai;
+        let cache = Arc::clone(&self.cache);
         let catalog = catalog.map(std::path::Path::to_owned);
         thread::spawn(move || {
             let send = |msg: SubjectMsg| {
                 let _ = tx.send(msg);
                 ctx2.request_repaint();
             };
-            match run_subject_job((&path, frame), catalog.as_deref(), &settings, ai, &send) {
+            match run_subject_job(
+                (&path, frame),
+                catalog.as_deref(),
+                &settings,
+                ai,
+                &cache,
+                &send,
+            ) {
                 Ok(geometry) => send(SubjectMsg::Done(geometry.with_frame(frame))),
                 Err(e) => send(SubjectMsg::Failed(e)),
             }
@@ -274,117 +288,6 @@ impl SubjectSelector {
     }
 }
 
-#[cfg(not(test))]
-use rpe_ai::fetch::selection_models_dir as models_dir;
-
-#[cfg(test)]
-fn models_dir() -> PathBuf {
-    crate::app_paths::data_dir().join("models")
-}
-
-/// The whole job, run on the worker thread. Fetches the model on first use
-/// (pinned SHA-256, atomic finalize — see `rpe_ai::fetch`), renders the final
-/// frame, segments, and bakes the coverage into a raster geometry.
-fn run_subject_job(
-    (path, frame): (&std::path::Path, u32),
-    catalog: Option<&std::path::Path>,
-    settings: &DevelopSettings,
-    ai: AiTarget,
-    send: &impl Fn(SubjectMsg),
-) -> Result<MaskGeometry, String> {
-    use rpe_ai::{SemanticBackend, SubjectBackend};
-
-    let dir = models_dir();
-    // Each target picks its own model; the fetch/load/render/segment shape is
-    // identical either way.
-    let spec = match ai {
-        AiTarget::Subject | AiTarget::Background => rpe_ai::SUBJECT_MODEL,
-        AiTarget::Semantic(_) => rpe_ai::SEMANTIC_MODEL,
-    };
-    if !rpe_ai::fetch::is_fetched(&spec, &dir) {
-        send(SubjectMsg::Phase(SubjectPhase::Fetching {
-            downloaded: 0,
-            total: spec.bytes,
-        }));
-        // Report at ~1% granularity: every 64 KiB chunk would be thousands of
-        // repaints for a 176 MB model.
-        let mut last_pct = u64::MAX;
-        rpe_ai::fetch::fetch_model(
-            &ureq::Agent::new_with_defaults(),
-            &spec,
-            &dir,
-            |p: rpe_ai::fetch::Progress| {
-                let pct = (p.downloaded * 100).checked_div(p.total).unwrap_or(0);
-                if pct != last_pct {
-                    last_pct = pct;
-                    send(SubjectMsg::Phase(SubjectPhase::Fetching {
-                        downloaded: p.downloaded,
-                        total: p.total,
-                    }));
-                }
-            },
-        )
-        .map_err(|e| e.to_string())?;
-    }
-
-    send(SubjectMsg::Phase(SubjectPhase::Loading));
-    let model_path = rpe_ai::fetch::model_path(&spec, &dir);
-    // Load eagerly per job, as Select Subject already does: session build is the
-    // expensive part, but a mask is a one-shot user action, not a hot path.
-    let mut loaded = match ai {
-        AiTarget::Subject | AiTarget::Background => LoadedModel::Subject(Box::new(
-            rpe_ai::SubjectModel::load(&model_path, spec.side).map_err(|e| e.to_string())?,
-        )),
-        AiTarget::Semantic(_) => LoadedModel::Semantic(Box::new(
-            rpe_ai::SemanticModel::load(&model_path, spec.side, spec.mean, spec.std)
-                .map_err(|e| e.to_string())?,
-        )),
-    };
-
-    send(SubjectMsg::Phase(SubjectPhase::Rendering));
-    let decoded = decode_editable(path, frame as usize).map_err(|e| e.to_string())?;
-    let params = RenderParams::for_max_dim(&decoded, INFER_MAX_DIM);
-    let out = rpe_catalog::dcp::renderer_for(catalog, &decoded, path, settings)
-        .map_err(|e| e.to_string())?
-        .render(&decoded, settings, &params)
-        .map_err(|e| e.to_string())?;
-    let img = &out.image;
-    // RGBA → tightly-packed RGB for the model.
-    let mut rgb = Vec::with_capacity(img.width * img.height * 3);
-    for px in img.rgba.chunks_exact(4) {
-        rgb.extend_from_slice(&px[..3]);
-    }
-
-    send(SubjectMsg::Phase(SubjectPhase::Segmenting));
-    let cov = match (&mut loaded, ai) {
-        (LoadedModel::Subject(m), _) => m.segment(&rgb, img.width, img.height),
-        (LoadedModel::Semantic(m), AiTarget::Semantic(t)) => {
-            m.segment_classes(&rgb, img.width, img.height, t.classes())
-        }
-        // Unreachable: `loaded` is chosen from `ai` a few lines above.
-        (LoadedModel::Semantic(_), other) => {
-            return Err(format!("{} does not use the semantic model", other.label()))
-        }
-    }
-    .map_err(|e| e.to_string())?;
-
-    let (w, h) = (cov.width as u32, cov.height as u32);
-    let source = Some(ai.raster_source());
-    Ok(if matches!(ai, AiTarget::Background) {
-        // Select Background: the complement of the subject.
-        MaskGeometry::raster_from_coverage_inverted_with_source(w, h, &cov.data, source)
-    } else {
-        MaskGeometry::raster_from_coverage_with_source(w, h, &cov.data, source)
-    })
-}
-
-/// The concrete model a job loaded, so the segment step can dispatch without
-/// boxing behind a shared trait the two backends don't have.
-enum LoadedModel {
-    Subject(Box<rpe_ai::SubjectModel>),
-    Semantic(Box<rpe_ai::SemanticModel>),
-}
-
 /// A [`SubjectSelector`] with a hand-driven worker end, so tests control
 /// exactly when phases/outcomes arrive without a thread, model, or network.
 #[cfg(test)]
@@ -393,6 +296,7 @@ pub(crate) fn hand_driven(target: SubjectTarget) -> (SubjectSelector, mpsc::Send
     let selector = SubjectSelector {
         in_flight: Some((rx, target)),
         phase: None,
+        ..Default::default()
     };
     (selector, tx)
 }
@@ -413,7 +317,10 @@ mod tests {
             std::env::var_os("HOME"),
         );
         assert_eq!(rpe_ai::fetch::selection_models_dir(), data.join("models"));
-        assert_eq!(models_dir(), crate::app_paths::data_dir().join("models"));
+        assert_eq!(
+            job::models_dir(),
+            crate::app_paths::data_dir().join("models")
+        );
     }
 
     #[test]

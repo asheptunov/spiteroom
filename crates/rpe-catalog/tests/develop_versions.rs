@@ -674,3 +674,34 @@ fn broken_active_mapping_surfaces_a_diagnosable_error_not_asset_not_found() {
     assert_eq!(cat.develop_versions(asset_id).unwrap().len(), 2);
     let _ = primary_id;
 }
+
+#[test]
+fn prepared_paste_rejects_relinked_or_reselected_destination_atomically() {
+    let cat = Catalog::open_in_memory().unwrap();
+    let first = insert(&cat, "prepared-paste-first");
+    let second = insert(&cat, "prepared-paste-second");
+    let version = cat.active_develop_version(first).unwrap();
+    let before = version.develop;
+    let history = cat.develop_history(version.id).unwrap();
+    let proposed = DevelopSettings {
+        exposure: 0.8,
+        ..before.clone()
+    };
+    for relink in [true, false] {
+        let a = cat.develop_paste_target(first).unwrap();
+        let b = cat.develop_paste_target(second).unwrap();
+        if relink {
+            cat.relink_path(second, std::path::Path::new("/photos/moved.arw"))
+                .unwrap();
+        } else {
+            cat.create_develop_version(second).unwrap();
+        }
+        assert!(matches!(
+            cat.commit_prepared_develop_paste(&[(a, proposed.clone()), (b, proposed.clone())]),
+            Err(CatalogError::DevelopPasteChanged)
+        ));
+        let version = cat.active_develop_version(first).unwrap();
+        assert_eq!(version.develop, before);
+        assert_eq!(cat.develop_history(version.id).unwrap(), history);
+    }
+}

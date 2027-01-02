@@ -42,6 +42,9 @@ pub enum CatalogError {
     )]
     NoActiveDevelopVersion(i64),
 
+    #[error("photo or edit version changed while preparing the paste")]
+    DevelopPasteChanged,
+
     #[error("Develop History entry not found: {0}")]
     DevelopHistoryNotFound(i64),
 
