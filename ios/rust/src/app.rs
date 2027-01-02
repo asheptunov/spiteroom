@@ -9,6 +9,8 @@ use crate::{
 
 #[path = "bench.rs"]
 mod bench;
+#[path = "bench_subject.rs"]
+mod bench_subject;
 #[path = "photo.rs"]
 mod photo;
 #[path = "photo_texture.rs"]
@@ -40,6 +42,7 @@ pub struct PreviewApp {
     adjustments_open: bool,
     active_control: Option<Knob>,
     benchmark: Option<Benchmark>,
+    subject_benchmark: Option<bench_subject::SubjectBenchmark>,
 }
 
 #[derive(Clone, Copy)]
@@ -83,6 +86,7 @@ impl PreviewApp {
             adjustments_open: true,
             active_control: None,
             benchmark: Benchmark::from_arguments(),
+            subject_benchmark: bench_subject::SubjectBenchmark::new(),
         }
     }
 
@@ -193,6 +197,7 @@ impl eframe::App for PreviewApp {
             self.shown = None;
             self.latest_id = 0;
             self.error = None;
+            self.subject_benchmark = None;
             // The old decode may still be inside an uninterruptible library call.
             // Retain its handle until it exits, without waiting on the UI thread.
             if self
@@ -231,6 +236,13 @@ impl eframe::App for PreviewApp {
                     log(&format!("[ios-prototype] render failed: {error}"));
                     self.error = Some(error);
                     self.benchmark = None;
+                }
+            }
+        }
+        if let Some(benchmark) = &mut self.subject_benchmark {
+            if let Some(worker) = &self.worker {
+                if self.shown.is_some() {
+                    benchmark.step(worker);
                 }
             }
         }
