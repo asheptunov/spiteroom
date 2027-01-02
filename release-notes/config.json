@@ -27,6 +27,7 @@
   "platforms": [
     "all",
     "windows",
-    "macos"
+    "macos",
+    "ios"
   ]
 }

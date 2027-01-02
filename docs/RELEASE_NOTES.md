@@ -84,12 +84,19 @@ follow-ups, or promises about a later release.
 
 Default to platform-neutral product language. Say `Trash/Recycle Bin`, `system
 file browser`, or `app data` when the behavior exists on both supported
-platforms. Name Finder, Quick Look, Explorer, Gatekeeper, or another native
-surface only when the note is explicitly scoped to that platform.
+desktop platforms. For a change that also applies to iPad, use wording shared
+by all affected platforms. Name Finder, Quick Look, Explorer, Gatekeeper, the
+Files app, or another native surface only when the note is explicitly scoped
+to that platform. Use `ios` for iPadOS in the fragment metadata. Scope desktop-
+only behavior to `windows` and/or `macos` when it differs from iPadOS. The
+canonical areas apply to both app interfaces, including iPad Photos (Library).
+In the published summary, identify an iPad-only behavior explicitly as iPad
+or iPadOS so the shared changelog is clear to desktop readers.
 
 A platform-specific note is valid when the product behavior is genuinely
 platform-specific, such as an installer warning. The fragment's `platforms`
-field must agree with the prose.
+field must agree with the prose. Internal TestFlight enabling work remains
+outside release notes until the capability is actually available to testers.
 
 ## Semantic review
 
