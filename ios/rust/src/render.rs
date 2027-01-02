@@ -46,6 +46,7 @@ pub struct Preview {
     pub oriented_size: (usize, usize),
     pub orientation: Option<rpe_core::Orientation>,
     pub interactive: bool,
+    pub supports_reduced_detail: bool,
     pub rgba: Vec<u8>,
     pub timing: Timing,
 }
@@ -694,6 +695,7 @@ fn render_fit(
         ),
         orientation: settings.orientation,
         interactive: request.interactive,
+        supports_reduced_detail: viewport::supports_reduced(settings),
         rgba: image.rgba,
         timing: Timing {
             cold_ms: (request.id == 0).then_some(elapsed_ms),

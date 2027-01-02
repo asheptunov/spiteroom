@@ -36,11 +36,13 @@ pub(super) struct Photo {
     input: CanvasInput,
     pub navigation: Option<Direction>,
     pub crop_preview: bool,
+    supports_reduced_detail: bool,
 }
 
 impl Photo {
     pub fn set_fit(&mut self, ctx: &egui::Context, preview: &Preview) {
         self.source = Some([preview.full_width, preview.full_height]);
+        self.supports_reduced_detail = preview.supports_reduced_detail;
         self.fit = Some(upload(
             ctx,
             self.fit.take(),
@@ -149,7 +151,8 @@ impl Photo {
             texture.size()[0],
             geometry.scale(self.viewport.zoom),
             visible,
-        );
+        )
+        .filter(|&scale| scale == 1 || self.supports_reduced_detail);
         let coverage = match (scale, settled_edit) {
             (Some(scale), Some(edit)) => {
                 let coverage = self.tiles.update(worker, edit, visible, source, scale);

@@ -41,19 +41,25 @@ pub fn render_reduced(
     Ok(plan.finish(image, window, cancel))
 }
 
+/// Whether region previews can render this recipe on the reduced sensor grid.
+pub fn supports_reduced(settings: &DevelopSettings) -> bool {
+    supports(settings)
+        && settings
+            .crop
+            .as_ref()
+            .is_none_or(|crop| crop.is_full_frame())
+}
+
 fn plan(
     raw: &DecodedRaw,
     settings: &DevelopSettings,
     window: Window,
     scale: usize,
 ) -> Option<Plan> {
-    if scale < 2 || !supports(settings) {
+    if scale < 2 || !supports_reduced(settings) {
         return None;
     }
     let mut frame = Frame::new(raw, settings);
-    if frame.crop.is_some() {
-        return None;
-    }
     frame.width /= scale;
     frame.height /= scale;
     let bounds = frame.bounds(window)?;
@@ -69,4 +75,15 @@ fn plan(
         params,
         trim,
     })
+}
+
+#[test]
+fn reduced_eligibility_distinguishes_crop_from_full_frame() {
+    let mut settings = DevelopSettings::default();
+    assert!(supports_reduced(&settings));
+    settings.crop = Some(crate::Crop::default());
+    assert!(supports_reduced(&settings));
+    settings.crop.as_mut().unwrap().width = 0.5;
+    assert!(!supports_reduced(&settings));
+    assert!(supports(&settings));
 }
