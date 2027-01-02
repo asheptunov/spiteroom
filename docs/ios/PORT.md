@@ -136,8 +136,7 @@ can publish. The bundled preview worker forwards cooperative cancellation to
 the renderer and checks its generation before presenting results. An already
 running decode may finish at its next safe boundary. On returning to the
 foreground the preview worker can resume with the current edit settings. This
-phase supports one active scene. Files picking and persisting grants are
-owned by #366.
+phase supports one active scene. The #366 Files picker stores device-local bookmarks and SHA-256 photo identities in Application Support. Shared catalog integration remains open.
 
 Run the independent desktop bridge suite with:
 

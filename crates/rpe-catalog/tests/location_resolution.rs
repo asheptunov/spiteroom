@@ -222,3 +222,19 @@ fn desktop_provider_distinguishes_wrong_drive_and_missing_file() {
         base.join("a.dng")
     );
 }
+
+#[test]
+fn original_hash_stops_between_chunks_and_matches_normal_import_hash() {
+    use rpe_catalog::import::{hash_file, hash_file_until};
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("original.raw");
+    fs::write(&path, vec![42; 3 * 1024 * 1024]).unwrap();
+    assert_eq!(
+        hash_file(&path).unwrap(),
+        hash_file_until(&path, || false).unwrap()
+    );
+    let reads = AtomicUsize::new(0);
+    let error = hash_file_until(&path, || reads.fetch_add(1, Ordering::Relaxed) == 1).unwrap_err();
+    assert_eq!(error.kind(), std::io::ErrorKind::Interrupted);
+    assert_eq!(reads.load(Ordering::Relaxed), 2);
+}

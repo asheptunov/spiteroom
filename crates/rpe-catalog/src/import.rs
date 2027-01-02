@@ -639,11 +639,19 @@ fn probe_candidates(
 /// Streaming SHA-256 of a file's bytes (for duplicate detection across
 /// renames/moves). Shared with [`crate::rescan`], which uses the same hash to
 /// re-point moved originals.
-pub(crate) fn hash_file(path: &Path) -> std::io::Result<String> {
+pub fn hash_file(path: &Path) -> std::io::Result<String> {
+    hash_file_until(path, || false)
+}
+
+/// Hash an original, checking for cancellation between bounded reads.
+pub fn hash_file_until(path: &Path, cancelled: impl Fn() -> bool) -> std::io::Result<String> {
     let mut file = std::fs::File::open(path)?;
     let mut hasher = Sha256::new();
     let mut buf = vec![0u8; 1 << 20]; // 1 MiB
     loop {
+        if cancelled() {
+            return Err(std::io::ErrorKind::Interrupted.into());
+        }
         let n = file.read(&mut buf)?;
         if n == 0 {
             break;
