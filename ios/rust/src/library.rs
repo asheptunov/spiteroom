@@ -351,7 +351,7 @@ impl EmptyApp {
                         {
                             opened = Some(asset.id);
                         }
-                        let controls = |ui: &mut egui::Ui| {
+                        let mut controls = |ui: &mut egui::Ui| {
                             if let Some(catalog) = self.catalog.as_ref() {
                                 match cull::show(ui, catalog, asset) {
                                     Ok(updated) => changed |= updated,

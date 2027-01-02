@@ -33,7 +33,9 @@ impl Masking {
     }
 
     fn start(&mut self, worker: &RenderWorker, history: &mut EditHistory, target: Target) {
-        history.commit();
+        if !history.commit() {
+            return;
+        }
         self.error = None;
         self.pending = Some((
             worker.request_selection(history.working().clone(), target),
@@ -55,9 +57,12 @@ impl Masking {
                     invert: false,
                     opacity: 1.0,
                 };
-                self.selected = Some(history.working().masks.len());
+                let index = history.working().masks.len();
                 history.working_mut().masks.push(mask);
-                history.commit();
+                if !history.commit() {
+                    return false;
+                }
+                self.selected = Some(index);
                 self.overlay = true;
                 self.texture = None;
                 true
@@ -208,6 +213,57 @@ mod tests {
             },
             &mut history
         ));
+        assert_eq!(history.working().masks.len(), 1);
+    }
+
+    #[test]
+    fn accepted_subject_survives_catalog_reopen_and_undo() {
+        use std::rc::Rc;
+        let directory = tempfile::tempdir().unwrap();
+        let original = directory.path().join("fixture.dng");
+        std::fs::write(
+            &original,
+            rpe_core::test_support::mosaic_dng(32, 16, &vec![8000; 512]),
+        )
+        .unwrap();
+        let path = directory.path().join("catalog.rpedb");
+        let catalog = Rc::new(rpe_catalog::Catalog::open(&path).unwrap());
+        let report = rpe_catalog::import::import_files(
+            &catalog,
+            &[original],
+            rpe_catalog::RollPolicy::First,
+        )
+        .unwrap();
+        let id = report.imported[0];
+        let asset = catalog.get(id).unwrap().unwrap();
+        let mut history = EditHistory::from_catalog(catalog.clone(), &asset).unwrap();
+        let mut state = Masking {
+            pending: Some((1, Target::Subject)),
+            ..Default::default()
+        };
+        let mut component = component();
+        component.anchor = Some(asset.develop.crop.unwrap_or_default());
+        assert!(state.accept(
+            SelectionResult {
+                id: 1,
+                component: Ok(component.clone())
+            },
+            &mut history
+        ));
+        history.working_mut().masks[0].adjustments.exposure = 1.25;
+        assert!(history.commit());
+        drop(history);
+        drop(catalog);
+        let catalog = Rc::new(rpe_catalog::Catalog::open(path).unwrap());
+        let asset = catalog.get(id).unwrap().unwrap();
+        assert_eq!(asset.develop.masks[0].components, vec![component]);
+        assert_eq!(asset.develop.masks[0].adjustments.exposure, 1.25);
+        let mut history = EditHistory::from_catalog(catalog, &asset).unwrap();
+        assert!(history.undo());
+        assert!(history.working().masks[0].adjustments.is_identity());
+        assert!(history.undo());
+        assert!(history.working().masks.is_empty());
+        assert!(history.redo());
         assert_eq!(history.working().masks.len(), 1);
     }
 

@@ -184,10 +184,17 @@ picker. After choosing 3 stars, Pick, Green, Exposure +1.25 and Contrast
 culling and edits. Undo restored Contrast 0 and retained Exposure +1.25.
 Terminating a second time preserved the undo cursor and Redo restored
 Contrast −45. Read-only SQLite inspection confirmed format 9 and V2.1, with
-separate Import, Exposure, Contrast, Undo and Redo history entries. Host
+separate Import, Exposure, Contrast, Undo and Redo history entries. The
+installed desktop 0.6.1 MCP reader opened a copy of the actual simulator
+catalog and returned the same Exposure, Contrast, rating, Pick flag and
+photo identity. Host
 integration tests verify source rename/rebind, fallback grants, stale and
 changed originals, legacy migration, and the same catalog raster mask
-rendered by the desktop engine. Physical external drives, card ingest and
+rendered by the desktop engine. A separate test accepts a Subject result
+through the Masking application state, commits its local adjustment, reopens
+the catalog and tests Undo and Redo. The integrated simulator Masking view
+loaded the saved recipe, but native Vision reported a selection failure on
+that simulator. Physical external drives, card ingest and
 iCloud eviction remain outstanding.
 
 ## Develop recipe parity

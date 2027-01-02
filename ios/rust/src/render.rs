@@ -523,6 +523,7 @@ fn run_worker(
                         &raw,
                         &spiteroom_ios_bridge::subject::Vision,
                         &request,
+                        frame as u32,
                     ),
                     Err(_) => SelectionResult {
                         id: request.id,
