@@ -283,3 +283,19 @@ one decode at a time. The tests exercise the iPad grid and renderer but do
 not measure physical-device scroll frame rate. Hardware Magic Keyboard,
 trackpad scrolling, large-catalog Instruments verification and persistent
 thumbnail storage remain separate parity checks.
+
+### Develop Detail controls
+
+The iPad Detail lens uses the shared sharpening and manual noise-reduction
+parameter definitions, including fractional Radius, V2-only noise tuning,
+and the same noise processing revisions as desktop. Legacy processing
+options appear when the existing edit permits them. Recover fine detail
+also checks the RAW sensor layout.
+
+An iPadOS 27.3 simulator run (iPad A16) opened the verified 50 MP Sony RAW
+in landscape, with the Detail lens showing Amount 40, Radius 1.0,
+Detail 25 and Masking 0 on a side panel. Manual noise reduction was visible
+below Sharpening. The core regression test verifies parameter ranges,
+fractional values, noise revision updates and JSON round-trip. Gesture
+acceptance, edge-mask preview, rendered reference comparisons for the new
+controls and physical-device checks remain open.

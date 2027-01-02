@@ -213,7 +213,7 @@ impl RpeApp {
                         ui,
                         "Color",
                         &mut w.color_nr,
-                        0.0..=100.0,
+                        Adjustment::ColorNoise.range(),
                         if w.ai_denoise.separate_chroma() {
                             0.
                         } else {
@@ -237,7 +237,7 @@ impl RpeApp {
                         ui,
                         "Luminance",
                         &mut w.luma_nr,
-                        0.0..=100.0,
+                        Adjustment::LuminanceNoise.range(),
                         d.luma_nr,
                         fine,
                     );
@@ -265,7 +265,7 @@ impl RpeApp {
                 ui,
                 "Amount",
                 &mut w.sharpen.amount,
-                0.0..=150.0,
+                Adjustment::SharpenAmount.range(),
                 d.sharpen.amount,
                 fine,
             );
@@ -273,7 +273,7 @@ impl RpeApp {
                 ui,
                 "Radius",
                 &mut w.sharpen.radius,
-                0.5..=3.0,
+                Adjustment::SharpenRadius.range(),
                 d.sharpen.radius,
                 fine,
             );
@@ -281,7 +281,7 @@ impl RpeApp {
                 ui,
                 "Detail",
                 &mut w.sharpen.detail,
-                0.0..=100.0,
+                Adjustment::SharpenDetail.range(),
                 d.sharpen.detail,
                 fine,
             );
@@ -289,7 +289,7 @@ impl RpeApp {
                 ui,
                 "Masking",
                 &mut w.sharpen.masking,
-                0.0..=100.0,
+                Adjustment::SharpenMasking.range(),
                 d.sharpen.masking,
                 fine,
             );
