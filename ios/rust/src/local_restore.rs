@@ -7,6 +7,7 @@ const INTENT: &str = "CatalogRestore";
 const PREPARING: &str = "CatalogRestorePreparing";
 const COMPLETE: &str = "CatalogRestoreCompleted";
 const TRANSACTION: &str = "transaction.json";
+const MAX_TRANSACTION_BYTES: usize = 16 * 1024 * 1024;
 const STORES: [(&str, &str); 2] = [("dcp-profiles", ".dcp"), ("xmp-looks", ".xmp")];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -83,10 +84,11 @@ fn restore_with(
         registry_hash: backup.registry_hash,
         resources,
     };
-    write_new(
-        &staged.join(TRANSACTION),
-        &serde_json::to_vec(&transaction)?,
-    )?;
+    let record = serde_json::to_vec(&transaction)?;
+    if record.len() > MAX_TRANSACTION_BYTES {
+        return Err(invalid("The catalog restore record is too large."));
+    }
+    write_new(&staged.join(TRANSACTION), &record)?;
     sync_directory(&staged)?;
     checkpoint(Boundary::Prepared)?;
     drop(catalog);
@@ -120,7 +122,7 @@ fn resume_with(path: &Path, checkpoint: impl Fn(Boundary) -> Result<()>) -> Resu
     }
     let record = intent.join(TRANSACTION);
     require_file(&record)?;
-    if fs::metadata(&record)?.len() > 16 * 1024 * 1024 {
+    if fs::metadata(&record)?.len() > MAX_TRANSACTION_BYTES as u64 {
         return Err(invalid("The catalog restore record is too large."));
     }
     let txn: Transaction = serde_json::from_reader(File::open(record)?)?;
