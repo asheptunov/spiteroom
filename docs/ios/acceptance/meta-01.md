@@ -3,7 +3,7 @@
 The parity inventory defines the acceptance criterion as “Set one through five
 stars and clear. Verify grid, editor and reopened catalog agree.”
 
-A clean source checkout at revision `1fda18872b1951b5668cbd28dec0f9e602393507`
+A clean source checkout at revision `2e5118a6cd1f5824a0bbb5694b209b029cd63ac8`
 passed both XCTest scenarios on January 2, 2027 (UTC). The isolated iPad (A16)
 simulator ran iPadOS 27.3 with the Debug application built from that checkout.
 The application used two generated 320×240 DNGs, Synthetic Coast and Synthetic
@@ -23,8 +23,11 @@ retains the full XCTest logs and screenshots for a reproduction run. It
 successfully shut down and deleted its dedicated simulator. The repository
 also passed `scripts/ci-local.sh gate arch fmt --base origin/main`.
 
-Independent review confirmed that the executed scenarios satisfy the full
-META-01 criterion at the tested revision.
+Independent review confirmed that the original run at
+`1fda18872b1951b5668cbd28dec0f9e602393507` satisfies the full META-01
+criterion. The same scenarios passed again at the revision above after
+integration of catalog-only removal and original copy to Files. The parity
+inventory records this capability as Matched.
 The test scope covers hardware-independent rating behavior using taps
 synthesized by XCTest. Other inventory rows remain subject to their own
 acceptance criteria.
