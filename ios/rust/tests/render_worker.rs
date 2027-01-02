@@ -16,7 +16,7 @@ fn log(message: &str) {
 #[test]
 #[ignore = "requires samples/DSC00121.ARW from scripts/fetch-sample.sh"]
 fn settles_edits_and_renders_exact_native_tiles() {
-    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../samples/DSC00121.ARW");
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../samples/DSC00121.ARW");
     let worker = RenderWorker::spawn(path.clone(), eframe::egui::Context::default());
     let cold = fit(&worker);
     assert_eq!(cold.id, 0);

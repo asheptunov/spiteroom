@@ -242,3 +242,42 @@ impl eframe::App for PreviewApp {
 fn memory_label(mib: Option<f64>) -> String {
     mib.map_or_else(|| "unavailable".to_owned(), |mib| format!("{mib:.1} MiB"))
 }
+
+/// The packaging smoke screen also proves a Rust engine call with no photo resource.
+pub struct EmptyApp {
+    engine_version: String,
+}
+
+impl EmptyApp {
+    pub fn new(context: &eframe::CreationContext<'_>) -> Self {
+        tablet::style(&context.egui_ctx);
+        let mut settings = rpe_core::DevelopSettings::default();
+        settings.upgrade_process();
+        Self {
+            engine_version: format!("{:?}", settings.process_version),
+        }
+    }
+}
+
+impl eframe::App for EmptyApp {
+    fn ui(&mut self, ui: &mut egui::Ui, _: &mut eframe::Frame) {
+        egui::Frame::central_panel(ui.style())
+            .inner_margin(0)
+            .show(ui, |ui| {
+                let content = ui.ctx().content_rect();
+                ui.set_min_size(content.size());
+                let status_rect = egui::Rect::from_center_size(
+                    content.center(),
+                    egui::vec2(content.width(), 100.0),
+                );
+                let mut status = ui.new_child(
+                    egui::UiBuilder::new()
+                        .id_salt("startup-status")
+                        .max_rect(status_rect)
+                        .layout(egui::Layout::top_down(egui::Align::Center)),
+                );
+                status.heading("Spiteroom");
+                status.label(format!("{} engine ready", self.engine_version));
+            });
+    }
+}
