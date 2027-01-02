@@ -66,8 +66,10 @@ pub(crate) fn row(ui: &mut egui::Ui, app: &mut RpeApp, path: &Path, kind: &str, 
     let old = read(&app.settings_flow.settings, path, kind);
     let mut index = old;
     ui.horizontal(|ui| {
-        ui.label(title)
+        let label = ui
+            .label(title)
             .on_hover_text("Runs when you open this catalog and the interval has elapsed.");
+        crate::ui_settings_overlay::jump_target(title, label);
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             crate::v2::dropdown(kind)
                 .selected_text(CHOICES[index].1)

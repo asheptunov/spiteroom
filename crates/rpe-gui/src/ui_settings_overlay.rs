@@ -9,11 +9,12 @@ pub(crate) use surface::page_with_action;
 mod gallery_tests;
 #[path = "ui_settings_scroll.rs"]
 mod scrolling;
+#[path = "ui_settings_search.rs"]
+mod search;
+pub(crate) use search::jump_target;
 
 use super::*;
-
 use crate::ui_update_notice;
-
 impl RpeApp {
     pub(crate) fn settings_overlay_ui(&mut self, ctx: &egui::Context) {
         let Some(mut overlay) = self.overlays.settings.take() else {
@@ -39,6 +40,12 @@ impl RpeApp {
 
         let body = |ui: &mut egui::Ui| {
             let old = overlay.tab;
+            search::show(
+                ui,
+                &mut overlay,
+                gallery,
+                self.session.catalog.path().is_some(),
+            );
 
             let mut detail = if gallery {
                 full::sections(ui, &mut overlay.tab)
@@ -121,7 +128,7 @@ impl RpeApp {
                             update_state.last_check.as_deref(),
                             matches!(last_check, Some(UpdateCheckOutcome::UpToDate)),
                         );
-                        v2::toggle(
+                        search::toggle(
                             ui,
                             &mut overlay.auto_check_updates,
                             "Automatically check for updates",
@@ -179,11 +186,16 @@ impl RpeApp {
                         ui.add_space(18.);
                         full::heading(ui, "Diagnostics");
                         ui.horizontal(|ui| {
-                            ui.label("Diagnostic bundle");
+                            search::label(ui, "Diagnostic bundle");
                             diagnostics = full::action(ui, true, "Export Diagnostic Bundle…");
                         });
                         let mut show_debug = debug_overlay;
-                        if v2::toggle(ui, &mut show_debug, "Show debug overlay").changed() {
+                        if crate::ui_settings_overlay::jump_target(
+                            "Show debug overlay",
+                            v2::toggle(ui, &mut show_debug, "Show debug overlay"),
+                        )
+                        .changed()
+                        {
                             toggle_debug = Some(show_debug);
                         }
                         full::crash_reports(
@@ -213,8 +225,9 @@ impl RpeApp {
                 }
                 ui.allocate_space(egui::vec2(ui.available_width(), height));
             } else {
-                ui.scope(draw);
+                full::classic_detail(ui, section, keyboard, draw);
             }
+            search::clear_target(ctx);
             if let Some(error) = &overlay.error {
                 ui.colored_label(egui::Color32::LIGHT_RED, error);
             } else if let Some(message) = &overlay.message {

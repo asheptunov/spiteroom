@@ -241,6 +241,7 @@ impl ManageTagsOverlay {
 
 #[derive(Clone)]
 pub struct SettingsOverlay {
+    pub(crate) search: String,
     pub(crate) tab: SettingsTab,
     pub(crate) performance: Option<crate::graphics::Edit>,
     pub(crate) rows: Vec<KeybindingEdit>,
@@ -297,6 +298,7 @@ impl SettingsOverlay {
     pub(crate) fn from_state(keymap: &Keymap, settings: &Settings) -> Self {
         Self {
             tab: SettingsTab::default(),
+            search: String::new(),
             performance: None,
             rows: keymap
                 .entries()

@@ -47,13 +47,23 @@ pub(crate) fn lens_settings(ui: &mut Ui, clipping: impl FnOnce(&mut Ui)) {
     let mut o = options(ui.ctx());
     crate::ui_settings_overlay::heading(ui, "Accessibility");
     super::material::motion_setting(ui);
-    super::toggle(ui, &mut o.colorblind, "Colorblind mode")
-        .on_hover_text("Adds distinguishing marks to color labels.");
-    super::toggle(ui, &mut o.action_feedback, "Show recent actions").on_hover_text(
+    crate::ui_settings_overlay::jump_target(
+        "Colorblind mode",
+        super::toggle(ui, &mut o.colorblind, "Colorblind mode"),
+    )
+    .on_hover_text("Adds distinguishing marks to color labels.");
+    crate::ui_settings_overlay::jump_target(
+        "Show recent actions",
+        super::toggle(ui, &mut o.action_feedback, "Show recent actions"),
+    )
+    .on_hover_text(
         "Briefly show edits, navigation and keyboard shortcuts. Useful when recording the screen.",
     );
     ui.horizontal(|ui| {
-        ui.label("Mask coverage color");
+        crate::ui_settings_overlay::jump_target(
+            "Mask coverage color",
+            ui.label("Mask coverage color"),
+        );
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             super::dropdown("coverage color")
                 .selected_text(color(o.overlay_color).0)
@@ -67,8 +77,14 @@ pub(crate) fn lens_settings(ui: &mut Ui, clipping: impl FnOnce(&mut Ui)) {
     clipping(ui);
     ui.add_space(8.);
     crate::ui_settings_overlay::heading(ui, "Lenses");
-    super::toggle(ui, &mut o.hover_open, "Open panels on hover");
-    super::toggle(ui, &mut o.auto_pin, "Pin panels on click");
+    crate::ui_settings_overlay::jump_target(
+        "Open panels on hover",
+        super::toggle(ui, &mut o.hover_open, "Open panels on hover"),
+    );
+    crate::ui_settings_overlay::jump_target(
+        "Pin panels on click",
+        super::toggle(ui, &mut o.auto_pin, "Pin panels on click"),
+    );
     super::material::collapse_setting(ui);
     for (name, value, range, suffix) in [
         ("Button size", &mut o.size, 38..=54, " pt"),
@@ -78,7 +94,7 @@ pub(crate) fn lens_settings(ui: &mut Ui, clipping: impl FnOnce(&mut Ui)) {
         ("Magnetic growth", &mut o.growth, 0..=35, "%"),
     ] {
         ui.horizontal(|ui| {
-            ui.label(name);
+            crate::ui_settings_overlay::jump_target(name, ui.label(name));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 ui.add(egui::Slider::new(value, range).suffix(suffix))
             });

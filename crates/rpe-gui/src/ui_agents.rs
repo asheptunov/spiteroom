@@ -42,7 +42,11 @@ fn previews(ui: &mut egui::Ui, catalog: &Path, allowed: bool) -> Result<(), Stri
     let mut previews = agent_sharing::read(catalog).previews;
     let changed = ui
         .add_enabled_ui(allowed, |ui| {
-            v2::toggle(ui, &mut previews, PREVIEWS).changed()
+            crate::ui_settings_overlay::jump_target(
+                "Let your AI agent see photo previews",
+                v2::toggle(ui, &mut previews, PREVIEWS),
+            )
+            .changed()
         })
         .inner;
     v2::note(ui,

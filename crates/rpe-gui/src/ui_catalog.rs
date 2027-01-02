@@ -229,7 +229,7 @@ fn location(ui: &mut egui::Ui, path: &Path) {
 }
 fn right(ui: &mut egui::Ui, label: &str) -> bool {
     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-        ui.button(label).clicked()
+        crate::ui_settings_overlay::jump_target(label, ui.button(label)).clicked()
     })
     .inner
 }

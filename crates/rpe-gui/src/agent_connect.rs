@@ -219,6 +219,17 @@ impl Connections {
 
 /// A row for each agent. Returns whether the user connected one, which also
 /// lets it work here.
+pub(crate) fn available(ctx: &Context) -> bool {
+    ctx.data(|d| d.get_temp::<Shared>(key()))
+        .and_then(|shared| {
+            shared
+                .lock()
+                .ok()
+                .map(|state| state.places.server.is_some())
+        })
+        .unwrap_or(false)
+}
+
 pub(super) fn rows(ui: &mut Ui) -> bool {
     let shared = ui.data(|d| d.get_temp::<Shared>(key()));
     let Some(mut now) = shared.as_ref().and_then(|s| s.lock().ok()) else {

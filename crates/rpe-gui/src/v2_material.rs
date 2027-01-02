@@ -41,11 +41,11 @@ pub(crate) fn appearance(ui: &mut Ui) {
         }
     };
     if width < 410. {
-        ui.label("Appearance");
+        crate::ui_settings_overlay::jump_target("Appearance", ui.label("Appearance"));
         select(ui);
     } else {
         ui.horizontal(|ui| {
-            ui.label("Appearance");
+            crate::ui_settings_overlay::jump_target("Appearance", ui.label("Appearance"));
             ui.add_space((ui.available_width() - 296.).max(0.));
             select(ui);
         });
@@ -56,7 +56,12 @@ pub(crate) fn appearance(ui: &mut Ui) {
 pub(super) fn motion_setting(ui: &mut Ui) {
     let ctx = ui.ctx().clone();
     let mut low = !motion(&ctx);
-    if super::toggle(ui, &mut low, "Reduce motion").changed() {
+    if crate::ui_settings_overlay::jump_target(
+        "Reduce motion",
+        super::toggle(ui, &mut low, "Reduce motion"),
+    )
+    .changed()
+    {
         ctx.data_mut(|d| d.insert_temp(Id::new("low motion"), low));
         for t in [Theme::Dark, Theme::Light] {
             ctx.style_mut_of(t, |s| s.animation_time = if low { 0. } else { 0.21 });

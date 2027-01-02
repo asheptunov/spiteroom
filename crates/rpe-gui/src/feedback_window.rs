@@ -40,7 +40,7 @@ pub(crate) fn settings_row(flow: &mut FeedbackFlow, ui: &mut Ui) {
     ui.horizontal(|ui| {
         ui.label("Problems and suggestions");
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if menu_button(ui).clicked() {
+            if crate::ui_settings_overlay::jump_target("Send Feedback", menu_button(ui)).clicked() {
                 flow.open();
             }
         });

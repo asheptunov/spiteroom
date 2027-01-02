@@ -4,7 +4,7 @@ use super::*;
 /// The agent and its state on the left, and what you can do on the right.
 pub(super) fn row(ui: &mut Ui, agent: Agent, state: State, value: impl FnOnce(&mut Ui)) {
     ui.horizontal(|ui| {
-        ui.label(agent.name());
+        crate::ui_settings_overlay::jump_target("Connect an agent", ui.label(agent.name()));
         match state {
             State::On => connected(ui),
             State::Missing => drop(ui.weak("Not installed")),
