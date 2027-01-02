@@ -96,6 +96,9 @@ impl RpeApp {
                         comp_action = Some(action);
                     }
                 }
+                if ui.button("Duplicate component as mask").clicked() {
+                    comp_action = Some(ComponentAction::Duplicate);
+                }
                 if !gallery && ncomp > 1 && ui.button("Remove component").clicked() {
                     comp_action = Some(ComponentAction::Delete);
                 }
@@ -138,6 +141,7 @@ impl RpeApp {
                     }
                 }
                 Some(ComponentAction::Add(g, op)) => self.add_component(g, op),
+                Some(ComponentAction::Duplicate) => self.duplicate_mask_component(idx, ci),
                 Some(ComponentAction::Delete) => self.delete_active_component(),
                 None => {}
             }
