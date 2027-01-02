@@ -17,9 +17,16 @@ enum Confirmation {
     Remove(Vec<AssetId>),
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ChangeStatus {
+    Unchanged,
+    Changed,
+    Unresolved,
+}
+
 struct Completion {
     message: String,
-    changed: bool,
+    status: ChangeStatus,
 }
 
 impl Completion {
@@ -31,7 +38,7 @@ impl Completion {
         match local_backup::resume_after_failure(path, error) {
             Ok(true) => Self {
                 message: "Catalog change completed after an interruption.".into(),
-                changed: true,
+                status: ChangeStatus::Changed,
             },
             Ok(false) => Self {
                 message: if removing {
@@ -39,11 +46,11 @@ impl Completion {
                 } else {
                     error.to_string()
                 },
-                changed: false,
+                status: ChangeStatus::Unchanged,
             },
             Err(recovery) => Self {
                 message: format!("{error}. Could not complete the catalog change: {recovery}"),
-                changed: true,
+                status: ChangeStatus::Unresolved,
             },
         }
     }

@@ -235,6 +235,22 @@ fn removal_error_before_publication_keeps_gallery_context_for_retry() {
     let path = root.path().join("FilesLibrary.json");
     let error = std::io::Error::from_raw_os_error(libc::ENOSPC);
     let result = Completion::replacement_failed(&path, &error, true);
-    assert!(!result.changed);
+    assert_eq!(result.status, ChangeStatus::Unchanged);
     assert!(result.message.contains("Could not remove photos"));
+}
+
+#[test]
+fn failed_replacement_recovery_leaves_gallery_closed() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("FilesLibrary.json");
+    let record = root.path().join("CatalogRestoreFinalizing");
+    std::fs::create_dir(&record).unwrap();
+    std::fs::write(record.join("transaction.json"), b"damaged recovery record").unwrap();
+    let error = std::io::Error::from_raw_os_error(libc::ENOSPC);
+    let result = Completion::replacement_failed(&path, &error, true);
+    assert_eq!(result.status, ChangeStatus::Unresolved);
+    assert!(result
+        .message
+        .contains("Could not complete the catalog change"));
+    assert!(record.join("transaction.json").exists());
 }

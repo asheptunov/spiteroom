@@ -702,32 +702,91 @@ fn removal_refuses_storage_full_before_publishing_and_preserves_originals() {
 
 #[test]
 fn removal_retries_completion_marker_sync_after_both_stores_are_installed() {
-    for worker_retry in [true, false] {
+    for boundary in [
+        Boundary::CompletionRenamed,
+        Boundary::AcknowledgementRenamed,
+    ] {
+        for worker_retry in [true, false] {
+            let temp = tempfile::tempdir().unwrap();
+            let path = temp.path().join("FilesLibrary.json");
+            let catalog = catalog_session::open_local(&path).unwrap();
+            let (id, hash, relative) = add(&catalog, &path, "photo.dng", b"synthetic photo");
+            let error = remove_with(catalog, &path, &[id], |point| {
+                if point == boundary {
+                    Err(io::Error::from_raw_os_error(libc::ENOSPC).into())
+                } else {
+                    Ok(())
+                }
+            })
+            .unwrap_err();
+            assert!(!temp.path().join(INTENT).exists());
+            assert_eq!(
+                temp.path().join(FINALIZING).is_dir(),
+                boundary == Boundary::CompletionRenamed
+            );
+            assert_eq!(
+                temp.path().join(COMPLETE).is_dir(),
+                boundary == Boundary::AcknowledgementRenamed
+            );
+            if worker_retry {
+                assert!(resume_after_failure(&path, error.as_ref()).unwrap());
+            } else {
+                assert_eq!(
+                    resume_restore(&path).unwrap(),
+                    boundary == Boundary::CompletionRenamed
+                );
+            }
+            assert!(!temp.path().join(FINALIZING).exists());
+            assert!(!temp.path().join(COMPLETE).exists());
+            assert!(!resume_restore(&path).unwrap());
+            let catalog = catalog_session::open_local(&path).unwrap();
+            assert!(catalog.get(id).unwrap().is_none());
+            assert!(Registry::load(&path).unwrap().candidates(&hash).is_empty());
+            assert_eq!(hash_file(&temp.path().join(relative)).unwrap(), hash);
+        }
+    }
+}
+
+#[test]
+fn finalizing_checksum_failure_blocks_worker_and_startup_and_preserves_recovery() {
+    for corrupt_database in [false, true] {
         let temp = tempfile::tempdir().unwrap();
         let path = temp.path().join("FilesLibrary.json");
         let catalog = catalog_session::open_local(&path).unwrap();
         let (id, hash, relative) = add(&catalog, &path, "photo.dng", b"synthetic photo");
         let error = remove_with(catalog, &path, &[id], |point| {
             if point == Boundary::CompletionRenamed {
-                Err(io::Error::from_raw_os_error(libc::ENOSPC).into())
+                Err(invalid("simulated interruption"))
             } else {
                 Ok(())
             }
         })
         .unwrap_err();
-        assert!(!temp.path().join(INTENT).exists());
-        assert!(temp.path().join(COMPLETE).is_dir());
-        if worker_retry {
-            assert!(resume_after_failure(&path, error.as_ref()).unwrap());
+        let damaged = if corrupt_database {
+            catalog_session::catalog_path(&path)
         } else {
-            resume_restore(&path).unwrap();
-        }
+            path.clone()
+        };
+        let verified_bytes = fs::read(&damaged).unwrap();
+        fs::write(&damaged, b"synthetic corruption").unwrap();
+        assert!(resume_after_failure(&path, error.as_ref()).is_err());
+        assert!(resume_restore(&path).is_err());
+        assert!(temp.path().join(FINALIZING).join(TRANSACTION).is_file());
         assert!(!temp.path().join(COMPLETE).exists());
+        assert_eq!(fs::read(&damaged).unwrap(), b"synthetic corruption");
+        let backup = list(&path).unwrap().pop().unwrap();
+        verify_backup(&temp.path().join(BACKUPS).join(&backup.name), &backup).unwrap();
+        assert_eq!(hash_file(&temp.path().join(&relative)).unwrap(), hash);
+        // Repair this disposable test store using its exact prepared bytes.
+        fs::write(&damaged, verified_bytes).unwrap();
+        assert!(resume_restore(&path).unwrap());
+        assert!(!temp.path().join(FINALIZING).exists());
         assert!(!resume_restore(&path).unwrap());
-        let catalog = catalog_session::open_local(&path).unwrap();
-        assert!(catalog.get(id).unwrap().is_none());
-        assert!(Registry::load(&path).unwrap().candidates(&hash).is_empty());
-        assert_eq!(hash_file(&temp.path().join(relative)).unwrap(), hash);
+        assert!(catalog_session::open_local(&path)
+            .unwrap()
+            .get(id)
+            .unwrap()
+            .is_none());
     }
 }
 
@@ -762,4 +821,43 @@ fn removal_refuses_pending_published_copy_before_any_catalog_change() {
         pending_hash
     );
     assert!(card_copy::pending_import(temp.path(), &pending_hash));
+}
+
+#[test]
+fn acknowledged_cleanup_remnant_accepts_later_catalog_edits() {
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("FilesLibrary.json");
+    let catalog = catalog_session::open_local(&path).unwrap();
+    let (first, _, _) = add(&catalog, &path, "gone.dng", b"removed photo");
+    let (remaining, _, _) = add(&catalog, &path, "remaining.dng", b"remaining photo");
+    let error = remove_with(catalog, &path, &[first], |point| {
+        if point == Boundary::AcknowledgementRenamed {
+            Err(invalid("simulated interruption"))
+        } else {
+            Ok(())
+        }
+    })
+    .unwrap_err();
+    let completed = temp.path().join(COMPLETE);
+    let record = fs::read(completed.join(TRANSACTION)).unwrap();
+    assert!(resume_after_failure(&path, error.as_ref()).unwrap());
+    let catalog = catalog_session::open_local(&path).unwrap();
+    catalog.set_rating(remaining, 5).unwrap();
+    drop(catalog);
+    // Simulate a cleanup remnant from an acknowledged transaction. A subsequent
+    // app session can legitimately have changed the catalog since acknowledgement.
+    fs::create_dir(&completed).unwrap();
+    fs::write(completed.join(TRANSACTION), record).unwrap();
+    assert!(!resume_restore(&path).unwrap());
+    assert!(!completed.exists());
+    assert_eq!(
+        catalog_session::open_local(&path)
+            .unwrap()
+            .get(remaining)
+            .unwrap()
+            .unwrap()
+            .cull
+            .rating,
+        5
+    );
 }

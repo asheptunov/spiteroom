@@ -35,14 +35,24 @@ impl EmptyApp {
                 Err(mpsc::TryRecvError::Empty) => return,
                 Err(_) => Completion {
                     message: "Catalog task interrupted. Reopen the library to retry.".into(),
-                    changed: true,
+                    status: ChangeStatus::Unresolved,
                 },
             };
             let replacing = worker.replacing;
             self.backups.flight = None;
             self.backups.message = Some(result.message);
-            if replacing {
-                self.reload_after_replacement(result.changed);
+            if replacing && result.status == ChangeStatus::Unresolved {
+                // An unverified replacement must not be reopened or retried
+                // through the ordinary Gallery path. Keep the recovery files.
+                self.registry_path = None;
+                self.assets.clear();
+                self.unresolved_legacy.clear();
+                self.selection.done();
+                self.paste_history.clear();
+                self.thumbs.reset();
+                self.inspection_thumbs.reset();
+            } else if replacing {
+                self.reload_after_replacement(result.status == ChangeStatus::Changed);
             } else if let Some(path) = &self.registry_path {
                 self.backups.refresh(path);
             }
@@ -130,14 +140,18 @@ impl EmptyApp {
             let result = match result {
                 Ok(message) => Completion {
                     message,
-                    changed: replacing,
+                    status: if replacing {
+                        ChangeStatus::Changed
+                    } else {
+                        ChangeStatus::Unchanged
+                    },
                 },
                 Err(error) if replacing => {
                     Completion::replacement_failed(&path, error.as_ref(), removing)
                 }
                 Err(error) => Completion {
                     message: error.to_string(),
-                    changed: false,
+                    status: ChangeStatus::Unchanged,
                 },
             };
             let _ = sender.send(result);

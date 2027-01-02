@@ -12,6 +12,9 @@ use removal::remove_with;
 
 const INTENT: &str = "CatalogRestore";
 const PREPARING: &str = "CatalogRestorePreparing";
+// The finalizing marker still requires checksum verification on every launch.
+// COMPLETE is only an acknowledged transaction awaiting disposable cleanup.
+const FINALIZING: &str = "CatalogRestoreFinalizing";
 const COMPLETE: &str = "CatalogRestoreCompleted";
 const TRANSACTION: &str = "transaction.json";
 const MAX_TRANSACTION_BYTES: usize = 16 * 1024 * 1024;
@@ -27,6 +30,7 @@ enum Boundary {
     RegistryRenamed,
     RegistrySynced,
     CompletionRenamed,
+    AcknowledgementRenamed,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -66,10 +70,10 @@ fn replace_with(
     checkpoint: impl Fn(Boundary) -> Result<()>,
 ) -> Result<Backup> {
     let directory = root(path)?;
-    match fs::symlink_metadata(directory.join(INTENT)) {
-        Err(error) if error.kind() == io::ErrorKind::NotFound => (),
-        Err(error) => return Err(error.into()),
-        Ok(_) => return Err(invalid("A catalog change is already pending.")),
+    if transaction_directory(&directory.join(INTENT))?
+        || transaction_directory(&directory.join(FINALIZING))?
+    {
+        return Err(invalid("A catalog change is already pending."));
     }
     let (selected, removal_backup) = match replacement {
         Replacement::Restore(name) => (name.to_owned(), None),
@@ -138,23 +142,29 @@ fn replace_with(
     sync_directory(directory)
         .and_then(|()| resume_with(path, checkpoint).map(|_| ()))
         .map_err(|error| {
-            Box::new(PublishedChange(error)) as Box<dyn std::error::Error + Send + Sync>
+            Box::new(PublishedChange {
+                cause: error,
+                rollback: rollback.name.clone(),
+            }) as Box<dyn std::error::Error + Send + Sync>
         })?;
     Ok(rollback)
 }
 
 #[derive(Debug)]
-struct PublishedChange(Box<dyn std::error::Error + Send + Sync>);
+struct PublishedChange {
+    cause: Box<dyn std::error::Error + Send + Sync>,
+    rollback: String,
+}
 
 impl std::fmt::Display for PublishedChange {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        self.0.fmt(f)
+        self.cause.fmt(f)
     }
 }
 
 impl std::error::Error for PublishedChange {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        Some(self.0.as_ref())
+        Some(self.cause.as_ref())
     }
 }
 
@@ -164,7 +174,10 @@ pub fn resume_after_failure(
     path: &Path,
     error: &(dyn std::error::Error + 'static),
 ) -> Result<bool> {
-    resume_internal(path, error.is::<PublishedChange>(), |_| Ok(()))
+    let expected = error
+        .downcast_ref::<PublishedChange>()
+        .map(|error| error.rollback.as_str());
+    resume_internal(path, expected, |_| Ok(()))
 }
 
 /// Must run before loading either store at startup or after a worker returns.
@@ -174,12 +187,12 @@ pub fn resume_restore(path: &Path) -> Result<bool> {
 }
 
 fn resume_with(path: &Path, checkpoint: impl Fn(Boundary) -> Result<()>) -> Result<bool> {
-    resume_internal(path, false, checkpoint)
+    resume_internal(path, None, checkpoint)
 }
 
 fn resume_internal(
     path: &Path,
-    published: bool,
+    expected: Option<&str>,
     checkpoint: impl Fn(Boundary) -> Result<()>,
 ) -> Result<bool> {
     let directory = root(path)?;
@@ -188,14 +201,16 @@ fn resume_internal(
     // delete an original, completed backup, or unrelated file during cleanup.
     let _ = remove_transient(&directory.join(PREPARING));
     let _ = remove_transient(&directory.join(BACKUP_PREPARING));
-    match fs::symlink_metadata(&intent) {
-        Err(error) if error.kind() == io::ErrorKind::NotFound => {
-            return finish_retired(path, directory, published);
-        }
-        Err(error) => return Err(error.into()),
-        Ok(_) => require_directory(&intent)?,
+    if !transaction_directory(&intent)? {
+        return finish_retired(path, directory, expected, &checkpoint);
+    }
+    if transaction_directory(&directory.join(FINALIZING))? {
+        return Err(invalid(
+            "Multiple unfinished catalog changes require recovery.",
+        ));
     }
     let txn = read_transaction(&intent)?;
+    verify_transaction_owner(&txn, expected)?;
     let rollback = directory.join(BACKUPS).join(&txn.rollback);
     let previous = read_record(&rollback)?;
     verify_backup(&rollback, &previous)?;
@@ -230,15 +245,11 @@ fn resume_internal(
     verify(&target, &txn.database_hash)?;
     verify(path, &txn.registry_hash)?;
     sync_directory(directory)?;
-    // Retire the whole intent atomically. No additional full catalog copy or
-    // allocation is required after publishing the intent.
-    let completed = directory.join(COMPLETE);
-    remove_transient(&completed)?;
-    fs::rename(intent, &completed)?;
+    // Retire the installation intent, retaining its verification record until
+    // finalization itself is durable. No extra catalog copy is required.
+    fs::rename(intent, directory.join(FINALIZING))?;
     checkpoint(Boundary::CompletionRenamed)?;
-    sync_directory(directory)?;
-    let _ = remove_transient(&completed);
-    Ok(true)
+    finish_retired(path, directory, Some(&txn.rollback), &checkpoint)
 }
 
 fn read_transaction(directory: &Path) -> Result<Transaction> {
@@ -256,23 +267,69 @@ fn read_transaction(directory: &Path) -> Result<Transaction> {
     Ok(txn)
 }
 
-fn finish_retired(path: &Path, directory: &Path, published: bool) -> Result<bool> {
+fn transaction_directory(path: &Path) -> Result<bool> {
+    match fs::symlink_metadata(path) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(error.into()),
+        Ok(_) => {
+            require_directory(path)?;
+            Ok(true)
+        }
+    }
+}
+
+fn verify_transaction_owner(txn: &Transaction, expected: Option<&str>) -> Result<()> {
+    if expected.is_some_and(|name| name != txn.rollback) {
+        return Err(invalid(
+            "The recovery record belongs to another catalog change.",
+        ));
+    }
+    Ok(())
+}
+
+fn finish_retired(
+    path: &Path,
+    directory: &Path,
+    expected: Option<&str>,
+    checkpoint: &impl Fn(Boundary) -> Result<()>,
+) -> Result<bool> {
+    let finalizing = directory.join(FINALIZING);
     let completed = directory.join(COMPLETE);
-    match fs::symlink_metadata(&completed) {
-        Err(error) if error.kind() == io::ErrorKind::NotFound && !published => return Ok(false),
-        Err(error) => return Err(error.into()),
-        Ok(_) => require_directory(&completed)?,
-    }
-    // A crash or sync error after retiring the marker may have left the
-    // rename undurable. Persist it before opening either catalog store.
-    if published {
-        let txn = read_transaction(&completed)?;
-        verify(&catalog_session::catalog_path(path), &txn.database_hash)?;
+    if transaction_directory(&finalizing)? {
+        // Verify on both worker recovery and startup. If either store is
+        // damaged, keep the record and rollback backup for recovery, and do
+        // not allow the caller to reopen or further modify the live stores.
+        let txn = read_transaction(&finalizing)?;
+        verify_transaction_owner(&txn, expected)?;
+        let database = catalog_session::catalog_path(path);
+        reject_sidecars(&database)?;
+        verify(&database, &txn.database_hash)?;
         verify(path, &txn.registry_hash)?;
+        sync_directory(directory)?;
+        remove_transient(&completed)?;
+        fs::rename(&finalizing, &completed)?;
+        checkpoint(Boundary::AcknowledgementRenamed)?;
+        sync_directory(directory)?;
+        let _ = remove_transient(&completed);
+        return Ok(true);
     }
-    sync_directory(directory)?;
-    let _ = remove_transient(&completed);
-    Ok(published)
+    if transaction_directory(&completed)? {
+        // Acknowledgement can outlive cleanup or its final directory sync.
+        // A previous successful operation may have since received new edits.
+        // Persist the acknowledged rename before opening either store again.
+        if expected.is_some() {
+            verify_transaction_owner(&read_transaction(&completed)?, expected)?;
+        }
+        sync_directory(directory)?;
+        let _ = remove_transient(&completed);
+        return Ok(expected.is_some());
+    }
+    if expected.is_some() {
+        return Err(invalid(
+            "The published catalog change's recovery record is missing.",
+        ));
+    }
+    Ok(false)
 }
 
 fn verify_backup(directory: &Path, backup: &Backup) -> Result<()> {

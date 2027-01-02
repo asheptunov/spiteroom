@@ -952,8 +952,10 @@ Synthetic host tests exercise multiple selected IDs, a duplicate selection ID,
 hidden sibling frames, alternative offline grants, removal of the final frame,
 restore of edits, History, snapshots, ratings, tags, albums and grants, and
 reimport of identical original bytes. Interruption tests cover unpublished
-staging, every durable database/registry installation boundary, and retirement of
-the completed intent before its final directory sync. Tests cover storage-full
+staging, every durable database/registry installation boundary, and both marker
+renames during finalization. A corrupt finalized-but-unacknowledged store blocks
+reopening during worker recovery and startup, preserving the transaction and
+rollback backup. Tests cover storage-full
 failure, unresolved grants, pending published imports and pending edit recovery.
 Offscreen Gallery controls exercise the confirmation's full consent text, Cancel,
 Escape and captured selection at 300 and 820 points in dark and light appearances,
