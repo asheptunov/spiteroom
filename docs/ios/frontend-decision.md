@@ -253,9 +253,19 @@ All 20 intermediate and 15 native tiles completed. At least 12 tiles remained
 ready across all eight pan steps. The run isolated fit-stage improvement;
 physical footprint varies with allocator and GPU behavior. The scripted run
 before native guide eviction peaked at 733.8 MiB through return to Fit.
-The 512 MiB whole-app goal remains open in #977. Its next optimization target
-is the full-ROI native guide/target and Metal retention, followed by warm
-library, asset-switching, background-pressure and repeated-pan measurements.
+The 512 MiB whole-app goal remains open in #977. The progressive native
+cache now computes Color Levels in overlapping bands of 128 guide rows,
+retaining the same target and pan cache behavior. The desktop native cache
+retains its existing implementation. On the 50 MP Sony fixture,
+the optimized Mac allocation benchmark for a 512-pixel native window at the
+far edge measured 196.3 MiB above retained RAW before and 130.2 MiB after.
+Native camera-head preparation peaked at 118.6 MiB above RAW in both runs.
+Head preparation plus the tile render took 402 and 534 ms, respectively.
+The two rendered tiles were byte-identical. The fixture guard caps native
+working allocations at 160 MiB above RAW. The result excludes retained fit
+heads, textures, and the GPU working set. Physical-device memory, warm
+library, asset-switching, background-pressure and repeated-pan measurements
+are still required.
 
 ## Integration findings
 

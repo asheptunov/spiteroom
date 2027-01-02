@@ -340,8 +340,7 @@ pub(super) fn reset(app: &mut RpeApp, side: Option<Side>, local: Option<usize>) 
             next.luma_contrast = defaults.luma_contrast;
         }
         Some(Side::Crop) => {
-            next.crop = None;
-            next.orientation = None;
+            rpe_core::orientation_edit::reset_geometry(&mut next);
         }
         Some(Side::Masks) => next.masks.clear(),
         None | Some(Side::Versions) => next = defaults,

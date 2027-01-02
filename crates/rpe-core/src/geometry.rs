@@ -159,6 +159,16 @@ pub fn apply_orientation_scalar(
     height: usize,
     orientation: Orientation,
 ) -> (Vec<f32>, usize, usize) {
+    apply_orientation_plane(values, width, height, orientation)
+}
+
+/// Exact D4 transform of a single-channel pixel plane, including stored u8 masks.
+pub(crate) fn apply_orientation_plane<T: Copy + Default>(
+    values: &[T],
+    width: usize,
+    height: usize,
+    orientation: Orientation,
+) -> (Vec<T>, usize, usize) {
     debug_assert_eq!(values.len(), width * height);
     let (transpose, flip_x, flip_y) = orientation.decompose();
     let (out_w, out_h) = if transpose {
@@ -167,7 +177,7 @@ pub fn apply_orientation_scalar(
         (width, height)
     };
 
-    let mut out = vec![0.0; out_w * out_h];
+    let mut out = vec![T::default(); out_w * out_h];
     for sy in 0..height {
         for sx in 0..width {
             let (mut tx, mut ty) = if transpose { (sy, sx) } else { (sx, sy) };
@@ -181,6 +191,14 @@ pub fn apply_orientation_scalar(
         }
     }
     (out, out_w, out_h)
+}
+
+/// Exact final pixel dimensions of an already-oriented image and its crop.
+pub fn crop_output_size(width: usize, height: usize, crop: Option<&Crop>) -> (usize, usize) {
+    crop.filter(|crop| !crop.is_full_frame())
+        .map_or((width, height), |crop| {
+            CropSampler::new(width, height, crop).size
+        })
 }
 
 /// Shared output-pixel mapping. Evaluate at global pixel centers even

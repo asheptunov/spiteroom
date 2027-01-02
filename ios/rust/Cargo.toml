@@ -18,9 +18,8 @@ rpe-core = { path = "../../crates/rpe-core" }
 rpe-catalog = { path = "../../crates/rpe-catalog" }
 serde = { version = "1", features = ["derive", "rc"] }
 serde_json = "1"
+image = { version = "0.25", default-features = false, features = ["jpeg"] }
+tempfile = "3"
 
 [profile.release]
 strip = "debuginfo"
-
-[dev-dependencies]
-tempfile = "3"
