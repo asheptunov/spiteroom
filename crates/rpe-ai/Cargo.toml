@@ -24,7 +24,7 @@ ort = { workspace = true, features = ["coreml"] }
 
 [target.'cfg(windows)'.dependencies]
 ort = { workspace = true, features = ["directml"] }
-libloading = "0.8"
+libloading = "0.9"
 ort-sys = { version = "2.0.0-rc.13", default-features = false, features = ["api-24"] }
 zip = { version = "9.0.5", default-features = false, features = ["deflate"] }
 
