@@ -2,6 +2,9 @@
 use eframe::egui;
 use rpe_catalog::{collections, AssetId, Catalog, FolderFilter, ImportFilter, Result};
 
+#[path = "gallery_tag_manager.rs"]
+mod tags;
+
 use super::{
     scopes::{Scope, ScopeIndex},
     selection::Selection,
@@ -17,6 +20,7 @@ pub(super) struct Organization {
     undo_visibility: Option<(Vec<AssetId>, bool)>,
     action_error: Option<String>,
     focus_action: bool,
+    tag_manager: tags::TagManager,
 }
 
 #[derive(Default)]
@@ -35,6 +39,10 @@ enum Action {
 }
 
 impl Organization {
+    pub fn modal_open(&self) -> bool {
+        self.picker_open || self.action.is_some() || self.tag_manager.is_open()
+    }
+
     pub fn reload(&mut self, catalog: &Catalog) -> Result<()> {
         self.index = ScopeIndex::load(catalog)?;
         if matches!(self.scope, Scope::Album(id) if !self.index.albums.groups.contains_key(&id)) {
@@ -69,6 +77,9 @@ impl Organization {
                 self.action_error = None;
                 self.focus_action = true;
                 self.action = Some(Action::Create(String::new()));
+            }
+            if ui.button("Manage tags").clicked() {
+                self.tag_manager.open(catalog);
             }
             if let Scope::Album(id) = self.scope {
                 if self.index.is_album(id) && ui.button("Rename album").clicked() {
@@ -108,6 +119,7 @@ impl Organization {
         if let Some(action) = self.action.take() {
             changed |= self.show_action(ui.ctx(), catalog, &ids, action)?;
         }
+        changed |= self.tag_manager.show(ui.ctx(), catalog);
         if changed {
             self.reload(catalog)?;
         }

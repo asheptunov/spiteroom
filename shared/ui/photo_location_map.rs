@@ -1,14 +1,14 @@
 //! A bundled map with a pin. It never uses the network: online tiles would
 //! tell a tile server where each photo was taken (#690).
-use egui::{pos2, vec2, Color32, Pos2, Rect, Sense, Shape, Stroke, TextureHandle, Ui};
+use super::egui::{self, pos2, vec2, Color32, Pos2, Rect, Sense, Shape, Stroke, TextureHandle, Ui};
 use rpe_core::metadata::GpsCoord;
 
 /// Drawn by `assets/map/generate.py` from Natural Earth (public domain).
-const WORLD: &[u8] = include_bytes!("../../../assets/map/world.png");
+const WORLD: &[u8] = include_bytes!("../../assets/map/world.png");
 /// How much of the world shows, in degrees. Enough to recognize the region.
 const SPAN: [f32; 2] = [90., 45.];
 
-pub(super) fn show(ui: &mut Ui, at: GpsCoord, label: &str) {
+pub(super) fn show(ui: &mut Ui, at: GpsCoord, label: &str, light: bool) {
     let width = ui.available_width().min(440.);
     let (rect, r) = ui.allocate_exact_size(vec2(width, width * SPAN[1] / SPAN[0]), Sense::hover());
     r.widget_info(|| {
@@ -17,7 +17,6 @@ pub(super) fn show(ui: &mut Ui, at: GpsCoord, label: &str) {
     if !ui.is_rect_visible(rect) {
         return;
     }
-    let light = crate::v2::light(ui.ctx());
     let (sea, land, ink) = if light {
         (
             Color32::from_rgb(196, 212, 224),
@@ -38,6 +37,12 @@ pub(super) fn show(ui: &mut Ui, at: GpsCoord, label: &str) {
     p.add(egui::epaint::RectShape::filled(rect, 10, land).with_texture(texture.id(), uv));
     let tip = rect.lerp_inside(pin.to_vec2());
     p.add(marker(tip, Color32::from_rgb(235, 87, 80), ink));
+}
+
+/// Browser destination, used only by the explicit external navigation action.
+pub(super) fn openstreetmap_url(at: GpsCoord) -> String {
+    let (lat, lon) = (at.latitude, at.longitude);
+    format!("https://www.openstreetmap.org/?mlat={lat:.5}&mlon={lon:.5}#map=13/{lat:.5}/{lon:.5}")
 }
 
 /// The part of the map to show, centered on the photo, and where in it the

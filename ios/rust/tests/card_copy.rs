@@ -1,7 +1,10 @@
 #[path = "../src/card_copy.rs"]
 mod card_copy;
 
-use card_copy::{copy_to_library, managed_path, recover_published, ORIGINALS};
+use card_copy::{
+    copy_bytes_to_library as copy_to_library, managed_path, recover_bytes as recover_published,
+    ORIGINALS,
+};
 use rpe_catalog::{file_ops::PendingFile, import::hash_file};
 use std::{cell::Cell, fs};
 
@@ -43,7 +46,7 @@ fn cancellation_removes_staging_and_retry_recovers_crash_partial() {
     })
     .is_err());
     let directory = root.path().join(ORIGINALS).join(&hash);
-    assert_eq!(fs::read_dir(&directory).unwrap().count(), 1);
+    assert_eq!(fs::read_dir(&directory).unwrap().count(), 0);
     let partial = PendingFile::create(&directory).unwrap();
     fs::write(partial.path(), b"incomplete").unwrap();
     std::mem::forget(partial);

@@ -23,8 +23,11 @@ const char *spiteroom_library_path(void);
 void spiteroom_key_command(uint32_t code, uint32_t modifiers);
 // UIKit owns the isolated export directory on success, until activity completion.
 bool spiteroom_share_export(const char *path);
-bool spiteroom_save_exports(const char *const *paths, size_t count);
-int spiteroom_take_export_picker_result(void);
+// The native result sheet owns the isolated JPEG directory on success. A
+// promised drag file can outlive the sheet until export recovery expires it.
+bool spiteroom_show_export(const char *path);
+bool spiteroom_publish_exports(const char *const *paths, size_t count, bool share);
+int spiteroom_take_export_destination_result(void);
 bool spiteroom_export_sharing(void);
 bool spiteroom_reduce_motion(void);
 const char *spiteroom_build_version(void);

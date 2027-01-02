@@ -50,16 +50,42 @@ pub fn copy_to_library(
     hash: &str,
     cancelled: impl Fn() -> bool,
 ) -> Result<PathBuf, CopyError> {
+    copy_checked(root, source, hash, &cancelled, |staged| {
+        validate_raw(staged, source, &cancelled)
+    })
+}
+
+// Hash and storage tests exercise the publication primitive with arbitrary
+// bytes. Every production copy must pass the RAW preflight above.
+#[cfg(test)]
+pub fn copy_bytes_to_library(
+    root: &Path,
+    source: &Path,
+    hash: &str,
+    cancelled: impl Fn() -> bool,
+) -> Result<PathBuf, CopyError> {
+    copy_checked(root, source, hash, &cancelled, |_| Ok(()))
+}
+
+fn copy_checked(
+    root: &Path,
+    source: &Path,
+    hash: &str,
+    cancelled: &impl Fn() -> bool,
+    validate: impl Fn(&Path) -> Result<(), CopyError>,
+) -> Result<PathBuf, CopyError> {
     let name = source.file_name().ok_or("The source has no filename.")?;
     if !valid_hash(hash) {
         return Err("Invalid original identity.".into());
     }
-    check_cancelled(&cancelled)?;
+    check_cancelled(cancelled)?;
     let directory = root.join(ORIGINALS).join(hash);
     create_private_directory(&root.join(ORIGINALS))?;
     create_private_directory(&directory)?;
-    mark_pending(&directory)?;
-    if let Some(existing) = find_verified(&directory, hash, &cancelled, |_| false)? {
+    if let Some(existing) = find_verified(&directory, hash, cancelled, |_| false)? {
+        validate(&directory.join(&existing))?;
+        check_cancelled(cancelled)?;
+        mark_pending(&directory)?;
         sync_directory(&directory)?;
         return Ok(PathBuf::from(ORIGINALS).join(hash).join(existing));
     }
@@ -75,30 +101,76 @@ pub fn copy_to_library(
         .copy_from(
             Cancellable {
                 reader: source_file,
-                cancelled: &cancelled,
+                cancelled,
             },
             modified,
         )
         .map_err(publish_error)?;
-    check_cancelled(&cancelled)?;
+    check_cancelled(cancelled)?;
     if FileIdentity::read(source).map_err(|error| error.to_string())? != identity {
         return Err("The original changed during copying. Try again.".into());
     }
+    // The private staging file holds the exact bytes verified against the
+    // source hash. Reject undecodable files before creating a recoverable
+    // import marker or publishing any permanent original.
+    if let Err(error) = validate(pending.path()) {
+        drop(pending);
+        // A failed preflight owns only this unpublished file. Remove its
+        // empty hash directory if no older recoverable data is present.
+        let _ = fs::remove_dir(&directory);
+        return Err(error);
+    }
+    check_cancelled(cancelled)?;
+    mark_pending(&directory)?;
     // Publication verifies the staged bytes on disk and uses an exclusive
     // rename on APFS. Keep verified files even if the catalog hasn't committed
     // yet, so interruption between the two operations is recoverable.
     let path = match pending
-        .publish_until(name, OnCollision::ReuseIdentical, &cancelled)
+        .publish_until(name, OnCollision::ReuseIdentical, cancelled)
         .map_err(publish_error)?
     {
         Publication::Created(file) => file.keep().0,
         Publication::Existing(path) => path,
     };
     sync_directory(&directory)?;
-    check_cancelled(&cancelled)?;
+    check_cancelled(cancelled)?;
     Ok(PathBuf::from(ORIGINALS)
         .join(hash)
         .join(path.file_name().unwrap()))
+}
+
+/// Use the importer's metadata-only RAW probe. For rolls, an intact frame
+/// makes the container importable even if sibling frames need attention.
+/// The private pending filename has no photo extension, so the original
+/// filename is supplied separately. No rendered pixel buffer is allocated.
+fn validate_raw(
+    bytes: &Path,
+    original: &Path,
+    cancelled: &impl Fn() -> bool,
+) -> Result<(), CopyError> {
+    check_cancelled(cancelled)?;
+    let mut header = [0u8; 2];
+    File::open(bytes)
+        .and_then(|mut file| file.read_exact(&mut header))
+        .map_err(storage_error)?;
+    // Ordinary JPEGs cannot be made RAW by naming them .ARW. Rawler also
+    // recognizes the legacy Minolta MRW/JFIF container, so allow that suffix
+    // to proceed to the same decoder probe as every genuine RAW format.
+    let mrw = original
+        .extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("mrw"));
+    if header == [0xff, 0xd8] && !mrw {
+        return Err("This file contains JPEG image data. Choose a RAW original.".into());
+    }
+    let count =
+        rpe_core::frame_count(bytes).map_err(|_| "Could not read a RAW frame from this file.")?;
+    for frame in 0..count {
+        check_cancelled(cancelled)?;
+        if rpe_core::probe_frame(bytes, frame).is_ok() {
+            return check_cancelled(cancelled);
+        }
+    }
+    Err("Could not read a RAW frame from this file.".into())
 }
 
 /// Resolve a persisted local original under the current sandbox. Reject
@@ -171,6 +243,26 @@ pub fn recover_published(
     registered: impl Fn(&str, &Path) -> bool,
     cancelled: impl Fn() -> bool,
 ) -> Result<Vec<(String, PathBuf)>, CopyError> {
+    recover_checked(root, registered, &cancelled, |original| {
+        validate_raw(original, original, &cancelled).is_ok()
+    })
+}
+
+#[cfg(test)]
+pub fn recover_bytes(
+    root: &Path,
+    registered: impl Fn(&str, &Path) -> bool,
+    cancelled: impl Fn() -> bool,
+) -> Result<Vec<(String, PathBuf)>, CopyError> {
+    recover_checked(root, registered, &cancelled, |_| true)
+}
+
+fn recover_checked(
+    root: &Path,
+    registered: impl Fn(&str, &Path) -> bool,
+    cancelled: &impl Fn() -> bool,
+    valid: impl Fn(&Path) -> bool,
+) -> Result<Vec<(String, PathBuf)>, CopyError> {
     let originals = root.join(ORIGINALS);
     match fs::symlink_metadata(&originals) {
         Ok(metadata) if metadata.is_dir() => {}
@@ -180,7 +272,7 @@ pub fn recover_published(
     }
     let mut recovered = Vec::new();
     for directory in fs::read_dir(&originals).map_err(storage_error)? {
-        check_cancelled(&cancelled)?;
+        check_cancelled(cancelled)?;
         let directory = directory.map_err(storage_error)?;
         let name = directory.file_name();
         let Some(hash) = name.to_str().filter(|name| valid_hash(name)) else {
@@ -190,10 +282,14 @@ pub fn recover_published(
             continue;
         }
         let relative = PathBuf::from(ORIGINALS).join(hash);
-        let found = find_verified(&directory.path(), hash, &cancelled, |name| {
+        let found = find_verified(&directory.path(), hash, cancelled, |name| {
             registered(hash, &relative.join(name))
         })?;
         if let Some(file) = found {
+            if !valid(&directory.path().join(&file)) {
+                check_cancelled(cancelled)?;
+                continue;
+            }
             mark_pending(&directory.path())?;
             sync_directory(root)?;
             sync_directory(&originals)?;
