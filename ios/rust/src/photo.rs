@@ -35,6 +35,7 @@ pub(super) struct Photo {
     tiles: Tiles,
     input: CanvasInput,
     pub navigation: Option<Direction>,
+    pub crop_preview: bool,
 }
 
 impl Photo {
@@ -94,6 +95,17 @@ impl Photo {
         self.input.take_tool_events()
     }
 
+    pub fn paint_crop(&self, ui: &egui::Ui, area: Rect, image: Rect, crop: rpe_core::Crop) {
+        if let Some(texture) = &self.fit {
+            super::crop_ui::paint_image(
+                &ui.painter().with_clip_rect(area),
+                texture.id(),
+                image,
+                crop,
+            );
+        }
+    }
+
     pub fn show(
         &mut self,
         ui: &mut egui::Ui,
@@ -123,6 +135,12 @@ impl Photo {
         let image = self.viewport.image_rect(geometry);
         let texture = self.fit.as_ref()?;
         let painter = ui.painter().with_clip_rect(area);
+        if self.crop_preview {
+            // Crop paints after consuming this frame's tool events, so the
+            // texture and guides always reflect the same geometry.
+            self.tiles.pause(worker);
+            return None;
+        }
         painter.image(texture.id(), image, UV, Color32::WHITE);
 
         let visible = geometry.visible_window(image);

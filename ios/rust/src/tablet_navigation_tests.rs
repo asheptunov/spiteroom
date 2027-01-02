@@ -72,3 +72,77 @@ fn navigation_controls_enable_only_existing_adjacent_photos() {
         );
     }
 }
+
+#[test]
+fn crop_modal_actions_are_reachable_in_side_panel_and_bottom_sheet() {
+    use super::super::{crop_edit::CropEdit, crop_ui::Command, edit_history::EditHistory};
+    for size in [vec2(1194., 834.), vec2(834., 1194.), vec2(360., 600.)] {
+        let ctx = egui::Context::default();
+        style(&ctx);
+        let content = Rect::from_min_size(pos2(0., 0.), size);
+        let layout = TabletLayout::new(content, true, false);
+        let panel = layout.panel.unwrap();
+        assert!(!panel.rect.intersects(layout.canvas));
+        let mut history = EditHistory::default();
+        let mut edit = CropEdit::new(&mut history);
+        let mut frame = |events| {
+            let mut command = Command::Continue;
+            let _ = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(content),
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    command = panel.show_crop(ui, &mut edit, &mut history, 4. / 3., true);
+                },
+            );
+            command
+        };
+        frame(vec![]);
+        let apply = panel.rect.right_top() + vec2(-44., 29.);
+        frame(vec![
+            egui::Event::PointerMoved(apply),
+            egui::Event::PointerButton {
+                pos: apply,
+                button: egui::PointerButton::Primary,
+                pressed: true,
+                modifiers: egui::Modifiers::NONE,
+            },
+        ]);
+        assert!(
+            matches!(
+                frame(vec![egui::Event::PointerButton {
+                    pos: apply,
+                    button: egui::PointerButton::Primary,
+                    pressed: false,
+                    modifiers: egui::Modifiers::NONE
+                }]),
+                Command::Apply
+            ),
+            "Apply at {size:?}"
+        );
+        let cancel = apply - vec2(74., 0.);
+        frame(vec![
+            egui::Event::PointerMoved(cancel),
+            egui::Event::PointerButton {
+                pos: cancel,
+                button: egui::PointerButton::Primary,
+                pressed: true,
+                modifiers: egui::Modifiers::NONE,
+            },
+        ]);
+        assert!(
+            matches!(
+                frame(vec![egui::Event::PointerButton {
+                    pos: cancel,
+                    button: egui::PointerButton::Primary,
+                    pressed: false,
+                    modifiers: egui::Modifiers::NONE
+                }]),
+                Command::Cancel
+            ),
+            "Cancel at {size:?}"
+        );
+    }
+}
