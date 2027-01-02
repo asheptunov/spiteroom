@@ -65,6 +65,7 @@ mod params;
 pub use params::RenderParams;
 mod display_histogram;
 use blur::gaussian_blur;
+pub use display_histogram::luma_waveform;
 mod color_adjust;
 pub mod demosaic;
 mod float_sharpen;
@@ -388,24 +389,6 @@ pub struct RgbHistogram {
     pub g: Vec<u32>,
     pub b: Vec<u32>,
     pub luma: Vec<u32>,
-}
-
-impl RgbHistogram {
-    /// Largest count across the R/G/B channels — the scale for channel curves.
-    pub fn rgb_peak(&self) -> u32 {
-        self.r
-            .iter()
-            .chain(&self.g)
-            .chain(&self.b)
-            .copied()
-            .max()
-            .unwrap_or(0)
-    }
-
-    /// Largest luma-channel count.
-    pub fn luma_peak(&self) -> u32 {
-        self.luma.iter().copied().max().unwrap_or(0)
-    }
 }
 
 /// Output of a render: the developed image (carrying its own dimensions), the

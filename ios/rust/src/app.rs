@@ -33,6 +33,8 @@ mod photo;
 mod photo_texture;
 #[path = "photo_tiles.rs"]
 mod photo_tiles;
+#[path = "scopes.rs"]
+mod scopes;
 #[path = "tablet.rs"]
 mod tablet;
 #[path = "viewport.rs"]
@@ -70,6 +72,7 @@ pub struct PreviewApp {
     canvas_surface: Option<(egui::Rect, egui::LayerId)>,
     trackpad: Vec<crate::gestures::TrackpadGesture>,
     photo: Photo,
+    scopes: scopes::Scopes,
     filename: String,
     edits: EditHistory,
     lens: Lens,
@@ -154,6 +157,7 @@ impl PreviewApp {
             canvas_surface: None,
             trackpad: Vec::new(),
             photo: Photo::default(),
+            scopes: Default::default(),
             filename,
             edits: EditHistory::default(),
             lens: Lens::default(),
@@ -237,7 +241,7 @@ impl PreviewApp {
             .map(|shown| shown.id)
     }
 
-    fn accept(&mut self, ctx: &egui::Context, preview: Preview) {
+    fn accept(&mut self, ctx: &egui::Context, mut preview: Preview) {
         if self.require_latest && preview.id != self.latest_id {
             return;
         }
@@ -251,6 +255,10 @@ impl PreviewApp {
         self.as_shot = preview.as_shot;
         self.fine_detail_supported = preview.fine_detail_supported;
         self.photo.set_fit(ctx, &preview);
+        self.scopes.accept(
+            [preview.width, preview.height],
+            std::mem::take(&mut preview.rgba),
+        );
         self.shown = Some(Shown {
             id: preview.id,
             interactive: preview.interactive,
@@ -360,6 +368,7 @@ impl eframe::App for PreviewApp {
             self.photo = Photo::default();
             self.photo.viewport = viewport;
             self.shown = None;
+            self.scopes.clear();
             self.latest_id = 0;
             self.require_latest = false;
             self.error = None;
@@ -463,7 +472,7 @@ impl eframe::App for PreviewApp {
                 }
                 let content = ui.ctx().content_rect();
                 ui.set_min_size(content.size());
-                let layout = TabletLayout::new(
+                let mut layout = TabletLayout::new(
                     content,
                     self.panel != PanelMode::Closed,
                     self.crop_edit.is_none()
@@ -473,9 +482,24 @@ impl eframe::App for PreviewApp {
                 );
 
                 self.canvas_id = Some(ui.id().with("photo"));
-                self.canvas_surface = Some((layout.canvas, ui.layer_id()));
                 let trackpad = std::mem::take(&mut self.trackpad);
                 self.photo.navigation = None;
+                let scopes_enabled = self.crop_edit.is_none()
+                    && self.panel != PanelMode::Masking
+                    && self.photo.source.is_some();
+                if scopes_enabled && self.scopes.needs_more_canvas(layout.canvas) {
+                    if self.active_control.take().is_some() {
+                        self.edits.commit();
+                        self.submit(true);
+                    }
+                    layout = self.scopes.fit_layout(content, layout);
+                }
+                let dock = scopes_enabled.then(|| {
+                    let (canvas, dock) = self.scopes.layout(layout.canvas);
+                    layout.canvas = canvas;
+                    dock
+                });
+                self.canvas_surface = Some((layout.canvas, ui.layer_id()));
                 self.advance_benchmark(ui.ctx(), layout.canvas);
                 let settled_edit = if self.modal_open() {
                     None
@@ -509,13 +533,14 @@ impl eframe::App for PreviewApp {
                 let cropping = self.crop_edit.is_some();
                 let crop_ready = cropping && settled_edit.is_some() && self.error.is_none();
                 self.photo.crop_preview = crop_ready;
+                let clipping = self.scopes.overlay(ui.ctx(), scopes_enabled);
                 if let Some(detail) = self.worker.as_ref().and_then(|worker| {
                     self.photo.show(
                         ui,
                         layout.canvas,
                         worker,
                         if cropping { None } else { settled_edit },
-                        overlay,
+                        overlay.or(clipping),
                         trackpad,
                         cropping || brushing,
                     )
@@ -542,6 +567,9 @@ impl eframe::App for PreviewApp {
                         layout.canvas,
                         self.edits.error().or(self.error.as_deref()),
                     );
+                }
+                if let Some(dock) = dock {
+                    self.scopes.show(ui, dock);
                 }
                 let scale = self.photo.scale(layout.canvas, ui.ctx());
                 if let Some(action) = layout.header(
@@ -576,6 +604,13 @@ impl eframe::App for PreviewApp {
                         }
                         HeaderAction::Fit => self.photo.select_zoom(Zoom::Fit),
                         HeaderAction::Actual => self.photo.select_zoom(Zoom::Actual),
+                        HeaderAction::ToggleAdjustments
+                            if self.panel == PanelMode::Adjust
+                                && layout.panel.is_none()
+                                && self.scopes.open =>
+                        {
+                            self.scopes.open = false;
+                        }
                         HeaderAction::ToggleAdjustments => self.toggle_panel(PanelMode::Adjust),
                         HeaderAction::ToggleMasking => {
                             if !cropping {

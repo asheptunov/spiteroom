@@ -115,6 +115,10 @@ impl TabletLayout {
         }
     }
 
+    pub fn has_navigation(&self) -> bool {
+        self.navigation.is_some()
+    }
+
     pub fn navigation(&self, ui: &mut Ui, navigation: Navigation) -> Option<Direction> {
         let row = self.navigation?;
         glass(ui.painter(), row, 22);
@@ -616,6 +620,20 @@ fn glass(painter: &Painter, rect: Rect, radius: u8) {
     );
 }
 
+pub(super) fn paint_glass(painter: &Painter, rect: Rect) {
+    glass(painter, rect, 22);
+}
+
+pub(super) fn dock_button(
+    ui: &Ui,
+    rect: Rect,
+    label: &str,
+    accessible: &str,
+    selected: bool,
+) -> bool {
+    glass(ui.painter(), rect, 22);
+    glass_button(ui, rect, label, accessible, selected, false)
+}
 #[cfg(test)]
 #[path = "tablet_navigation_tests.rs"]
 mod navigation_tests;
