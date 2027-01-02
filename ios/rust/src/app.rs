@@ -391,7 +391,11 @@ impl eframe::App for PreviewApp {
                 ui.set_min_size(content.size());
                 let layout = TabletLayout::new(content, self.panel != PanelMode::Closed);
                 self.advance_benchmark(ui.ctx(), layout.canvas);
-                let settled_edit = if self.export.is_some() { None } else { self.settled_edit() };
+                let settled_edit = if self.export.is_some() {
+                    None
+                } else {
+                    self.settled_edit()
+                };
                 let overlay = if self.panel == PanelMode::Masking && !self.before {
                     self.photo.source.and_then(|source| {
                         self.masking.texture(ui.ctx(), self.edits.working(), source)
@@ -430,6 +434,7 @@ impl eframe::App for PreviewApp {
                     scale,
                     self.can_go_back,
                     self.panel == PanelMode::Masking,
+                    !self.before && self.settled_edit().is_some(),
                 ) {
                     match action {
                         HeaderAction::Back => self.go_back = true,

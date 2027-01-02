@@ -163,3 +163,36 @@ fn fifty_megapixel_export_matches_desktop() {
     assert_eq!(std::fs::read(output.path()).unwrap(), expected);
     crate::render::log_footprint("50mp_after_desktop");
 }
+
+#[test]
+fn startup_reclaims_unpublished_jobs_and_keeps_recent_share_handoffs() {
+    let root = tempfile::tempdir().unwrap();
+    let unpublished = root.path().join("job-abandoned");
+    let shared = root.path().join("job-sharing");
+    let unrelated = root.path().join("other");
+    for path in [&unpublished, &shared, &unrelated] {
+        std::fs::create_dir(path).unwrap();
+    }
+    File::create(shared.join("shared")).unwrap();
+    recover_in(root.path()).unwrap();
+    assert!(!unpublished.exists());
+    assert!(shared.exists());
+    assert!(unrelated.exists());
+}
+
+#[test]
+fn truncated_rgb_spool_records_the_read_error() {
+    let file = tempfile::tempfile().unwrap();
+    let view = SpoolView::new(file, 8, 8, &|_| {});
+    let target = tempfile::tempfile().unwrap();
+    let cancel = AtomicBool::default();
+    let mut writer = CancelWriter {
+        writer: BufWriter::new(target),
+        cancel: &cancel,
+        failed: &view.failed,
+    };
+    let result = JpegEncoder::new_with_quality(&mut writer, 100).encode_image(&view);
+    assert!(result.is_err());
+    let error = view.error.borrow_mut().take().unwrap();
+    assert!(error.contains("failed to fill whole buffer"), "{error}");
+}

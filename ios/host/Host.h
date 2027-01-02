@@ -20,3 +20,4 @@ const char *spiteroom_library_path(void);
 // UIKit owns the isolated export directory on success, until activity completion.
 bool spiteroom_share_export(const char *path);
 bool spiteroom_export_sharing(void);
+const char *spiteroom_export_error(void);

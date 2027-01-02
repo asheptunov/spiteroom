@@ -103,6 +103,7 @@ impl TabletLayout {
         scale: Option<f32>,
         can_go_back: bool,
         masking: bool,
+        can_export: bool,
     ) -> Option<HeaderAction> {
         let bar = self.header;
         let compact = bar.width() < 560.0;
@@ -123,7 +124,7 @@ impl TabletLayout {
             pos2(mask_lens.left() - 8.0 - lens_size, controls_y),
             vec2(lens_size, CONTROL),
         );
-        let export_width = if compact { 52.0 } else { 78.0 };
+        let export_width = if compact { 64.0 } else { 78.0 };
         let export = Rect::from_min_size(
             pos2(lens.left() - 8.0 - export_width, lens.top()),
             vec2(export_width, CONTROL),
@@ -182,11 +183,20 @@ impl TabletLayout {
                 action = Some(HeaderAction::Actual);
             }
         });
-        ui.add_enabled_ui(size.is_some(), |ui| {
+        ui.add_enabled_ui(can_export, |ui| {
             glass(ui.painter(), export, 22);
-            if glass_button(ui, export, "Share", "Export and share JPEG", false, false) {
+            if glass_button(
+                ui,
+                export,
+                "Export",
+                "Export edited photo as JPEG",
+                false,
+                false,
+            ) {
                 action = Some(HeaderAction::Export);
             }
+        });
+        ui.add_enabled_ui(size.is_some(), |ui| {
             if glass_button(
                 ui,
                 lens,

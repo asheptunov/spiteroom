@@ -25,6 +25,8 @@ pub use selection::SelectionResult;
 use spiteroom_ios_bridge::subject::Target;
 #[path = "render_export.rs"]
 mod export;
+#[cfg(target_os = "ios")]
+pub(crate) use export::recover_exports;
 use export::ExportJob;
 pub use export::{ExportTask, Output as ExportOutput};
 
@@ -556,22 +558,23 @@ fn run_worker(
                 drop(head);
                 drop(fit);
                 log_footprint("export_start");
-                let result = rpe_catalog::dcp::renderer_for(catalog.as_deref(), &raw, &path, &job.settings)
-                    .map_err(|e| e.to_string())
-                    .and_then(|renderer| {
-                        export::render(
-                            &renderer,
-                            &raw,
-                            &job.settings,
-                            &job.name,
-                            job.quality,
-                            &job.cancel,
-                            |value| {
-                                *job.progress.lock().unwrap() = value;
-                                repaint.request_repaint();
-                            },
-                        )
-                    });
+                let result =
+                    rpe_catalog::dcp::renderer_for(catalog.as_deref(), &raw, &path, &job.settings)
+                        .map_err(|e| e.to_string())
+                        .and_then(|renderer| {
+                            export::render(
+                                &renderer,
+                                &raw,
+                                &job.settings,
+                                &job.name,
+                                job.quality,
+                                &job.cancel,
+                                |value| {
+                                    *job.progress.lock().unwrap() = value;
+                                    repaint.request_repaint();
+                                },
+                            )
+                        });
                 log_footprint("export_finish");
                 let mut queue = mailbox.queue.lock().unwrap();
                 if queue

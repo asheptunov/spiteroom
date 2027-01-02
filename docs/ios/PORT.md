@@ -159,8 +159,8 @@ activation, and the Rust worker generated a fresh preview after resuming.
 
 ## Full-size JPEG export (#370)
 
-In Develop, choose Share, set JPEG quality (1–100, default 100), then
-choose Share again. The worker captures the working edit recipe, including
+In Develop, choose Export, set JPEG quality (1–100, default 100), then
+choose Continue. Return from Before to the edited photo before exporting. The worker captures the working edit recipe, including
 saved raster mask coverage, and renders 512-pixel native windows at the
 photo's full output size. It drops the preview working buffers before export,
 retains one native camera guide, and spools RGB in bands to an anonymous
@@ -168,6 +168,9 @@ file in the app's temporary directory. The same JPEG encoder used on desktop
 reads eight RGB rows at a time. The output is a named JPEG in its own
 randomly named temporary directory. UIKit receives only its local file URL and
 owns cleanup after the chosen activity completes or the share sheet is dismissed.
+At startup the app removes abandoned render jobs in its dedicated temporary
+export directory. Previously shared files get a 24-hour grace period for
+an activity extension that may outlive an interrupted app process.
 The program opens RAW sources read-only. Cancellation or background interruption
 stops the render and removes unpublished output.
 

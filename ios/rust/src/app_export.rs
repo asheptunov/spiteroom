@@ -6,6 +6,9 @@ use crate::render::{ExportOutput, ExportTask};
 
 impl PreviewApp {
     fn start_export(&mut self) {
+        if self.before || self.settled_edit().is_none() {
+            return;
+        }
         if let Some(worker) = &self.worker {
             self.edits.commit();
             self.photo.clear_detail(worker);
@@ -19,6 +22,9 @@ impl PreviewApp {
     }
 
     pub(super) fn poll_export(&mut self) {
+        if let Some(error) = take_share_error() {
+            self.export_error = Some(error);
+        }
         let Some(result) = self.export.as_ref().and_then(ExportTask::poll) else {
             return;
         };
@@ -65,14 +71,20 @@ impl PreviewApp {
                 ui.add_space(12.0);
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if ui
-                        .add_sized([88.0, 44.0], egui::Button::new("Share"))
+                        .add_sized([88.0, 44.0], egui::Button::new("Continue"))
                         .clicked()
                     {
                         self.export_options = false;
                         self.start_export();
                     }
                     if ui
-                        .add_sized([88.0, 44.0], egui::Button::new("Cancel"))
+                        .add_sized(
+                            [88.0, 44.0],
+                            egui::Button::new("Cancel").stroke(egui::Stroke::new(
+                                1.0,
+                                egui::Color32::from_rgb(180, 76, 76),
+                            )),
+                        )
                         .clicked()
                     {
                         self.export_options = false;
@@ -102,7 +114,13 @@ impl PreviewApp {
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     ui.add_enabled_ui(!task.cancelled(), |ui| {
                         if ui
-                            .add_sized([88.0, 44.0], egui::Button::new("Cancel"))
+                            .add_sized(
+                                [88.0, 44.0],
+                                egui::Button::new("Cancel").stroke(egui::Stroke::new(
+                                    1.0,
+                                    egui::Color32::from_rgb(180, 76, 76),
+                                )),
+                            )
                             .clicked()
                             || ctx.input(|input| input.key_pressed(egui::Key::Escape))
                         {
@@ -147,6 +165,7 @@ fn share_export(output: ExportOutput) -> Result<(), String> {
         fn spiteroom_share_export(path: *const std::ffi::c_char) -> bool;
     }
     let path = CString::new(output.path().as_os_str().as_bytes()).map_err(|e| e.to_string())?;
+    output.mark_handoff()?;
     if unsafe { spiteroom_share_export(path.as_ptr()) } {
         output.handoff();
         Ok(())
@@ -158,4 +177,22 @@ fn share_export(output: ExportOutput) -> Result<(), String> {
 #[cfg(not(target_os = "ios"))]
 fn share_export(_: ExportOutput) -> Result<(), String> {
     Ok(())
+}
+
+#[cfg(target_os = "ios")]
+fn take_share_error() -> Option<String> {
+    use std::ffi::{c_char, CStr};
+    extern "C" {
+        fn spiteroom_export_error() -> *const c_char;
+    }
+    let pointer = unsafe { spiteroom_export_error() };
+    (!pointer.is_null()).then(|| {
+        unsafe { CStr::from_ptr(pointer) }
+            .to_string_lossy()
+            .into_owned()
+    })
+}
+#[cfg(not(target_os = "ios"))]
+fn take_share_error() -> Option<String> {
+    None
 }

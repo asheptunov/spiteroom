@@ -314,6 +314,14 @@ const char *spiteroom_library_path(void) {
 
 static bool sharingExport;
 static CFAbsoluteTime shareDismissedAt;
+static NSString *shareError;
+static NSString *returnedShareError;
+const char *spiteroom_export_error(void) {
+    if (sharingExport || CFAbsoluteTimeGetCurrent() - shareDismissedAt < 0.25) return NULL;
+    returnedShareError = shareError;
+    shareError = nil;
+    return returnedShareError.UTF8String;
+}
 
 bool spiteroom_export_sharing(void) {
     return sharingExport || CFAbsoluteTimeGetCurrent() - shareDismissedAt < 0.25;
@@ -336,9 +344,7 @@ bool spiteroom_share_export(const char *path) {
         sharingExport = false;
         shareDismissedAt = CFAbsoluteTimeGetCurrent();
         if (error != nil) {
-            UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"Could not share photo" message:error.localizedDescription preferredStyle:UIAlertControllerStyleAlert];
-            [alert addAction:[UIAlertAction actionWithTitle:@"Close" style:UIAlertActionStyleDefault handler:nil]];
-            [presenter presentViewController:alert animated:YES completion:nil];
+            shareError = error.localizedDescription;
         }
     };
     sharingExport = true;

@@ -17,6 +17,41 @@ use rpe_core::{
 };
 use tempfile::TempDir;
 
+fn export_root() -> PathBuf {
+    std::env::temp_dir().join("spiteroom-private-exports")
+}
+
+/// Called once at iPad startup. Keep recently handed-off files available
+/// to an activity extension that may have outlived the app process.
+#[cfg_attr(not(target_os = "ios"), allow(dead_code))]
+pub(crate) fn recover_exports() {
+    let _ = recover_in(&export_root());
+}
+
+fn recover_in(root: &Path) -> io::Result<()> {
+    if !root.exists() {
+        return Ok(());
+    }
+    for entry in std::fs::read_dir(root)? {
+        let entry = entry?;
+        if !entry.file_type()?.is_dir() || !entry.file_name().to_string_lossy().starts_with("job-")
+        {
+            continue;
+        }
+        let marker = entry.path().join("shared");
+        let recent = marker
+            .metadata()
+            .and_then(|m| m.modified())
+            .ok()
+            .and_then(|t| t.elapsed().ok())
+            .is_some_and(|age| age < std::time::Duration::from_secs(86400));
+        if !recent {
+            std::fs::remove_dir_all(entry.path())?;
+        }
+    }
+    Ok(())
+}
+
 pub(super) struct ExportJob {
     pub(super) settings: DevelopSettings,
     pub(super) name: String,
@@ -72,6 +107,12 @@ impl Output {
 
     /// UIKit owns the directory until the activity controller completes.
     #[cfg(target_os = "ios")]
+    pub fn mark_handoff(&self) -> Result<(), String> {
+        File::create(self.folder.path().join("shared")).map_err(io_error)?;
+        Ok(())
+    }
+
+    #[cfg(target_os = "ios")]
     pub fn handoff(self) {
         let _ = self.folder.keep();
     }
@@ -110,9 +151,11 @@ pub fn render(
     if width == 0 || height == 0 || width > u16::MAX as usize || height > u16::MAX as usize {
         return Err("Photo dimensions exceed JPEG limits.".into());
     }
+    let root = export_root();
+    std::fs::create_dir_all(&root).map_err(io_error)?;
     let folder = tempfile::Builder::new()
-        .prefix("spiteroom-export-")
-        .tempdir()
+        .prefix("job-")
+        .tempdir_in(root)
         .map_err(io_error)?;
     let filename = Path::new(name)
         .file_stem()
@@ -137,15 +180,15 @@ pub fn render(
         cancel,
         failed: &view.failed,
     };
-    JpegEncoder::new_with_quality(&mut writer, quality.clamp(1, 100))
-        .encode_image(&view)
-        .map_err(|error| error.to_string())?;
-    writer.flush().map_err(io_error)?;
-    drop(writer);
-    check(cancel)?;
-    if let Some(error) = view.error.into_inner() {
+    let encoded =
+        JpegEncoder::new_with_quality(&mut writer, quality.clamp(1, 100)).encode_image(&view);
+    if let Some(error) = view.error.borrow_mut().take() {
         return Err(error);
     }
+    check(cancel)?;
+    encoded.map_err(|error| error.to_string())?;
+    writer.flush().map_err(io_error)?;
+    drop(writer);
     progress(1.0);
     Ok(Output { folder, path })
 }
@@ -235,7 +278,8 @@ impl GenericImageView for SpoolView<'_> {
                 .and_then(|_| file.read_exact(&mut bytes[..n]));
             if let Err(error) = result {
                 self.failed.store(true, Ordering::Relaxed);
-                *self.error.borrow_mut() = Some(io_error(error));
+                *self.error.borrow_mut() =
+                    Some(format!("Could not read temporary export pixels. {error}"));
             }
             *cached = start;
             (self.progress)(0.9 + 0.1 * start as f32 / self.height as f32);
