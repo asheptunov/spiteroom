@@ -402,14 +402,6 @@ bool spiteroom_share_export(const char *path) {
     return true;
 }
 
-uint32_t spiteroom_interface_size(void) {
-    return (uint32_t)[NSUserDefaults.standardUserDefaults integerForKey:@"interfaceSize"];
-}
-
-void spiteroom_set_interface_size(uint32_t value) {
-    [NSUserDefaults.standardUserDefaults setInteger:value forKey:@"interfaceSize"];
-}
-
 bool spiteroom_reduce_motion(void) {
     return UIAccessibilityIsReduceMotionEnabled();
 }

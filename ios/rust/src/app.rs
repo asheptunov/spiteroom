@@ -665,5 +665,8 @@ mod app_settings;
 #[cfg(target_os = "ios")]
 #[path = "library.rs"]
 mod library;
+#[cfg(any(target_os = "ios", test))]
+#[path = "settings_preferences.rs"]
+mod settings_preferences;
 #[cfg(target_os = "ios")]
 pub use library::EmptyApp;

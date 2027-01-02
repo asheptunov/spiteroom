@@ -2,8 +2,6 @@ use eframe::egui;
 use std::ffi::{c_char, CStr, CString};
 
 extern "C" {
-    fn spiteroom_interface_size() -> u32;
-    fn spiteroom_set_interface_size(value: u32);
     fn spiteroom_reduce_motion() -> bool;
     fn spiteroom_build_version() -> *const c_char;
     fn spiteroom_share_diagnostics(report: *const c_char) -> bool;
@@ -14,11 +12,15 @@ pub(super) struct Settings {
     size: u32,
     version: String,
     share_failed: bool,
+    animation_time: f32,
+    preferences: Option<std::path::PathBuf>,
 }
 
 impl Settings {
-    pub fn new(ctx: &egui::Context) -> Self {
-        let size = unsafe { spiteroom_interface_size() }.min(2);
+    pub fn new(ctx: &egui::Context, preferences: Option<std::path::PathBuf>) -> Self {
+        let size = preferences
+            .as_deref()
+            .map_or(0, super::settings_preferences::load);
         let pointer = unsafe { spiteroom_build_version() };
         let version = if pointer.is_null() {
             "Unavailable".to_owned()
@@ -32,6 +34,8 @@ impl Settings {
             size,
             version,
             share_failed: false,
+            animation_time: ctx.global_style().animation_time,
+            preferences,
         };
         settings.apply(ctx);
         settings
@@ -39,8 +43,17 @@ impl Settings {
 
     pub fn apply(&self, ctx: &egui::Context) {
         ctx.set_zoom_factor([1.0, 1.1, 1.2][self.size as usize]);
-        if unsafe { spiteroom_reduce_motion() } {
-            ctx.global_style_mut(|style| style.animation_time = 0.0);
+        self.apply_motion(ctx);
+    }
+
+    pub fn apply_motion(&self, ctx: &egui::Context) {
+        let animation = if unsafe { spiteroom_reduce_motion() } {
+            0.0
+        } else {
+            self.animation_time
+        };
+        if ctx.global_style().animation_time != animation {
+            ctx.global_style_mut(|style| style.animation_time = animation);
         }
     }
 
@@ -76,7 +89,9 @@ impl Settings {
                                 .show_ui(ui, |ui| {
                                     for (index, label) in ["Default", "Large", "Extra large"].iter().enumerate() {
                                         if ui.selectable_value(&mut self.size, index as u32, *label).changed() {
-                                            unsafe { spiteroom_set_interface_size(self.size) };
+                                            if let Some(path) = &self.preferences {
+                                                let _ = super::settings_preferences::save(path, self.size);
+                                            }
                                             self.apply(ctx);
                                         }
                                     }

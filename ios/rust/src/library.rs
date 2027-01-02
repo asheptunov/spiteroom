@@ -96,6 +96,10 @@ impl EmptyApp {
             preview
         });
         let total_assets = assets.len();
+        let settings = super::app_settings::Settings::new(
+            &context.egui_ctx,
+            path.as_ref().map(|p| p.with_file_name("interface-size")),
+        );
         Self {
             catalog,
             assets,
@@ -110,7 +114,7 @@ impl EmptyApp {
             selection: selection::Selection::default(),
             browse: filters::Browse::default(),
             total_assets,
-            settings: super::app_settings::Settings::new(&context.egui_ctx),
+            settings,
         }
     }
 
@@ -171,6 +175,7 @@ impl eframe::App for EmptyApp {
     }
 
     fn logic(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
+        self.settings.apply_motion(ctx);
         if let Some(selection) = files::take_selection() {
             self.error = selection.error.clone();
             self.imports.select(selection);
@@ -265,7 +270,7 @@ impl eframe::App for EmptyApp {
 impl EmptyApp {
     fn gallery_header(&mut self, ui: &mut egui::Ui, ready: bool) {
         let mut change = None;
-        let compact = ui.available_width() < 520.0;
+        let compact = ui.available_width() < 660.0;
         ui.horizontal(|ui| {
             ui.heading("Photos");
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -275,31 +280,35 @@ impl EmptyApp {
                 {
                     self.settings.open = true;
                 }
-                if self.selection.active() {
-                    if ui
-                        .add_sized([92.0, 44.0], egui::Button::new("Done"))
+                ui.add_enabled_ui(ready, |ui| {
+                    if self.selection.active() {
+                        if ui
+                            .add_sized([92.0, 44.0], egui::Button::new("Done"))
+                            .clicked()
+                        {
+                            self.selection.done();
+                        }
+                        if !compact {
+                            change = cull::controls(ui, self.selection.len());
+                        }
+                        ui.label(format!("{} selected", self.selection.len()));
+                    } else if ui
+                        .add_enabled(
+                            ready,
+                            egui::Button::new("Select").min_size(egui::vec2(92.0, 44.0)),
+                        )
                         .clicked()
                     {
-                        self.selection.done();
+                        self.selection.enter();
                     }
-                    if !compact {
-                        change = cull::controls(ui, self.selection.len());
-                    }
-                    ui.label(format!("{} selected", self.selection.len()));
-                } else if ui
-                    .add_enabled(
-                        ready,
-                        egui::Button::new("Select").min_size(egui::vec2(92.0, 44.0)),
-                    )
-                    .clicked()
-                {
-                    self.selection.enter();
-                }
+                });
             });
         });
         if compact && self.selection.active() {
-            ui.horizontal_wrapped(|ui| {
-                change = cull::controls(ui, self.selection.len());
+            ui.add_enabled_ui(ready, |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    change = cull::controls(ui, self.selection.len());
+                });
             });
         }
         if let (Some(change), Some(catalog)) = (change, self.catalog.as_ref()) {
