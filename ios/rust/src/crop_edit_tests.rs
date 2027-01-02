@@ -128,3 +128,43 @@ fn locked_ratio_and_flip_use_source_pixel_aspect() {
     assert!((portrait.width / portrait.height * (4. / 3.) - (3. / 4.)).abs() < 1e-5);
     assert!(crop::fits_rotated(&portrait, 4. / 3.));
 }
+
+#[test]
+fn applied_crop_and_cancel_revert_survive_catalog_reopen() {
+    use std::rc::Rc;
+    let directory = tempfile::tempdir().unwrap();
+    let original = directory.path().join("crop.dng");
+    std::fs::write(
+        &original,
+        rpe_core::test_support::mosaic_dng(32, 16, &vec![8000; 512]),
+    )
+    .unwrap();
+    let path = directory.path().join("catalog.rpedb");
+    let catalog = Rc::new(rpe_catalog::Catalog::open(&path).unwrap());
+    let id =
+        rpe_catalog::import::import_files(&catalog, &[original], rpe_catalog::RollPolicy::First)
+            .unwrap()
+            .imported[0];
+    let asset = catalog.get(id).unwrap().unwrap();
+    let mut history = EditHistory::from_catalog(catalog.clone(), &asset).unwrap();
+    let mut edit = CropEdit::new(&mut history);
+    edit.pointer(&mut history, frame(), start(frame().right_bottom()));
+    edit.pointer(&mut history, frame(), end(pos2(310., 260.)));
+    edit.orient(&mut history, Orientation::Rotate90);
+    edit.finish_drag(&mut history);
+    let applied = history.working().clone();
+    let mut next = CropEdit::new(&mut history);
+    next.reset(&mut history);
+    next.cancel(&mut history);
+    assert_eq!(history.working(), &applied);
+    drop(history);
+    drop(catalog);
+    let catalog = Rc::new(rpe_catalog::Catalog::open(path).unwrap());
+    let asset = catalog.get(id).unwrap().unwrap();
+    assert_eq!(asset.develop, applied);
+    let mut history = EditHistory::from_catalog(catalog, &asset).unwrap();
+    assert!(history.undo());
+    assert_eq!(history.working().crop, None);
+    assert!(history.redo());
+    assert_eq!(history.working(), &applied);
+}
