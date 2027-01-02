@@ -11,7 +11,9 @@ Vision is available starting on iPadOS 17 and needs no model download.
 
 The selection job runs off the UI thread, shares the decoded raw with the
 render worker and supports superseding a request, cancellation and lifecycle
-interruption. A selection with no foreground yields a recoverable error.
+interruption. It uses the bounded preview renderer from #978, with a separate
+1024×1024 maximum working grid, and releases the native-window guide before
+allocating selection scratch. A selection with no foreground yields a recoverable error.
 Existing saved masks use the shared render engine. The masking UI and catalog
 editing integration remain to be exercised under #368.
 
@@ -37,7 +39,7 @@ and persisted through the shared DevelopSettings JSON codec.
 | Background | 1208.2 ms | 18.1 ms | 598,984 | 6,335 |
 
 The app's process-lifetime physical footprint peaked at 745.1 MiB across
-this run. A second foreground request was interrupted, Vision acknowledged
+this run, above the provisional 512 MiB whole-app target tracked by #977. A second foreground request was interrupted, Vision acknowledged
 cancellation, and the native adapter returned the cancelled result.
 
 The Debug harness wrote each coverage grid to the app's temporary directory.
