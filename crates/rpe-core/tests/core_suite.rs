@@ -48,6 +48,7 @@ fn all_integration_test_files_are_wired() {
         // Standalone [[test]] entries in Cargo.toml:
         "dcp_transform.rs",
         "demosaic.rs",
+        "develop_recipe_parity.rs",
         "micro_samples.rs",
         "parity_samples.rs",
         "preview_memory.rs",

@@ -92,10 +92,7 @@ pub unsafe extern "C" fn spiteroom_main(raw_path: *const std::ffi::c_char) {
                     unsafe { spiteroom_attach_view(handle.ui_view.as_ptr()) };
                 }
             }
-            let app: Box<dyn eframe::App> = match path {
-                Some(path) => Box::new(app::PreviewApp::new(path, context)),
-                None => Box::new(app::EmptyApp::new(context)),
-            };
+            let app: Box<dyn eframe::App> = Box::new(app::EmptyApp::new(path, context));
             Ok(app)
         }),
     ) {

@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{color::WorkingSpace, metadata::Orientation};
 
+pub mod controls;
 mod v2_minor;
 mod v2_options;
 pub use v2_minor::{uses_v2_0, V2Minor};
