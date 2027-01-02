@@ -215,6 +215,7 @@ fn backup_date(backup: &Backup) -> String {
 impl EmptyApp {
     pub(super) fn backup_ready(&self) -> bool {
         self.gallery_ready()
+            && !self.proof_session.work_pending()
             && !self.info.is_open()
             && !self.organization.modal_open()
             && !self.paste_pending
@@ -243,6 +244,7 @@ impl EmptyApp {
         self.thumbs.update(ctx, None, &[], |_| None);
         self.inspection_thumbs.update(ctx, None, &[], |_| None);
         if !self.recovery_ready()
+            || self.proof_session.work_pending()
             || !self.thumbs.idle()
             || !self.inspection_thumbs.idle()
             || self.retiring.is_some()

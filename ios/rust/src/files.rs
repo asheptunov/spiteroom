@@ -24,11 +24,18 @@ pub struct Selection {
     pub error: Option<String>,
 }
 
+#[derive(Clone, Copy)]
+enum Picker {
+    Photos,
+    Profile,
+}
+
 thread_local! {
-    static PICKING: Cell<bool> = const { Cell::new(false) };
+    static PICKING: Cell<Option<Picker>> = const { Cell::new(None) };
     static PENDING: RefCell<Selection> = RefCell::new(Selection::default());
     static DROPPED: RefCell<StagedFiles> = RefCell::new(StagedFiles::default());
     static FINISHED: RefCell<Option<Selection>> = const { RefCell::new(None) };
+    static PROFILE_FINISHED: RefCell<Option<Selection>> = const { RefCell::new(None) };
 }
 
 extern "C" {
@@ -37,13 +44,14 @@ extern "C" {
     fn spiteroom_drop_loading() -> bool;
     fn spiteroom_drop_cancelling() -> bool;
     fn spiteroom_drop_cancel();
+    fn spiteroom_pick_profile() -> bool;
 }
 
 pub fn pick(folders: bool, mode: Mode) {
     if busy() {
         return;
     }
-    PICKING.set(true);
+    PICKING.set(Some(Picker::Photos));
     PENDING.with_borrow_mut(|pending| pending.mode = mode);
     unsafe {
         spiteroom_drop_enabled(false);
@@ -56,7 +64,7 @@ pub fn set_drop_enabled(enabled: bool) {
 }
 
 pub fn busy() -> bool {
-    PICKING.get() || FINISHED.with_borrow(Option::is_some) || drop_loading()
+    PICKING.get().is_some() || FINISHED.with_borrow(Option::is_some) || drop_loading()
 }
 
 pub fn drop_loading() -> bool {
@@ -113,6 +121,27 @@ unsafe extern "C" fn spiteroom_drop_finished(error: *const c_char) {
     });
 }
 
+pub fn pick_profile() -> bool {
+    if busy() {
+        return false;
+    }
+    PICKING.set(Some(Picker::Profile));
+    PROFILE_FINISHED.with_borrow_mut(|slot| *slot = None);
+    if unsafe {
+        spiteroom_drop_enabled(false);
+        spiteroom_pick_profile()
+    } {
+        true
+    } else {
+        PICKING.set(None);
+        false
+    }
+}
+
+pub fn take_profile_selection() -> Option<Selection> {
+    PROFILE_FINISHED.with_borrow_mut(Option::take)
+}
+
 pub fn take_selection() -> Option<Selection> {
     FINISHED.with_borrow_mut(Option::take)
 }
@@ -124,7 +153,7 @@ unsafe extern "C" fn spiteroom_picker_record(
     length: usize,
     folder: bool,
 ) {
-    if !PICKING.get() {
+    if PICKING.get().is_none() {
         return;
     }
     let name = unsafe { CStr::from_ptr(name) }
@@ -143,9 +172,9 @@ unsafe extern "C" fn spiteroom_picker_record(
 
 #[no_mangle]
 unsafe extern "C" fn spiteroom_picker_finished(error: *const c_char) {
-    if !PICKING.replace(false) {
+    let Some(picker) = PICKING.replace(None) else {
         return;
-    }
+    };
     let mut selection = PENDING.with_borrow_mut(std::mem::take);
     if !error.is_null() {
         selection.error = Some(
@@ -154,7 +183,10 @@ unsafe extern "C" fn spiteroom_picker_finished(error: *const c_char) {
                 .into_owned(),
         );
     }
-    FINISHED.with_borrow_mut(|finished| *finished = Some(selection));
+    match picker {
+        Picker::Profile => PROFILE_FINISHED.with_borrow_mut(|finished| *finished = Some(selection)),
+        Picker::Photos => FINISHED.with_borrow_mut(|finished| *finished = Some(selection)),
+    }
 }
 
 #[cfg(target_os = "ios")]

@@ -175,6 +175,7 @@ pub(super) fn render(
     settings: &DevelopSettings,
     full_size: (usize, usize),
     request: &Request,
+    proof: Option<&rpe_icc::Transform>,
 ) -> Result<Option<RenderedImage>, String> {
     if request.cancelled() {
         return Ok(None);
@@ -187,10 +188,14 @@ pub(super) fn render(
         .scaled_window(full_size)
         .ok_or("Detail tile is outside the photo or exceeds the preview budget")?;
     let cancel = Some(request.cancel.as_ref());
+    let convert = proof.map(super::proof_converter);
+    let output = convert
+        .as_ref()
+        .map(|convert| convert as &rpe_core::render::OutputTransform<'_>);
     let scale = request.key.scale;
     if scale > 1 {
         return cache
-            .render_reduced(renderer, raw, settings, window, scale, cancel)
+            .render_reduced_with_output(renderer, raw, settings, (window, scale), output, cancel)
             .map_err(|error| error.to_string());
     }
     let params = viewport::params(raw, settings, window).ok_or("Could not plan native detail")?;
@@ -201,7 +206,7 @@ pub(super) fn render(
             Err("Could not prepare native detail".into())
         };
     };
-    viewport::render_checked(renderer, head, raw, settings, window, cancel)
+    viewport::render_checked_with_output(renderer, head, raw, settings, window, output, cancel)
         .map_err(|error| error.to_string())
 }
 

@@ -535,3 +535,116 @@ fn auto_mask_edge_and_erase_render_with_bounded_fit_coverage() {
     assert!(restore.supports_native_detail && restore.supports_reduced_detail);
     assert_eq!(restore.rgba, base.rgba);
 }
+
+#[path = "support/proof.rs"]
+mod proof;
+
+#[test]
+fn soft_proof_uses_screen_only_fit_tiles_masks_and_exports() {
+    use rpe_core::develop::{Mask, MaskGeometry};
+    use rpe_icc::{Intent, Profile, Transform};
+    let directory = tempfile::tempdir().unwrap();
+    let path = proof::write_photo(directory.path());
+    let worker = RenderWorker::spawn(path.clone(), eframe::egui::Context::default());
+    let base = fit(&worker);
+    let mut settings = edit(0., 0.);
+    let profile = Profile::from_bytes(&proof::narrow_profile()).unwrap();
+    let transform = Transform::proof(&profile, None, Intent::RelativeColorimetric).unwrap();
+    let convert = |src: &[f32], dst: &mut [f32]| {
+        transform
+            .apply(src, dst)
+            .map_err(|e| rpe_core::CoreError::OutputColor(e.to_string()))
+    };
+    let raw = decode_editable(&path, 0).unwrap();
+    let renderer = rpe_catalog::dcp::renderer_for(None, &raw, &path, &settings).unwrap();
+    let export = || {
+        let job = worker.start_export(settings.clone(), "proof.dng".into(), 87);
+        let output = poll(|| job.poll()).unwrap();
+        std::fs::read(output.path()).unwrap()
+    };
+    let ordinary_export = export();
+    let id = worker.submit_fit_with_proof(settings.clone(), false, None, Some(transform.clone()));
+    let simulated = fit(&worker);
+    assert_eq!(simulated.id, id);
+    assert_eq!(simulated.rgba, base.rgba);
+    let transformed = simulated.screen_rgba.as_ref().unwrap();
+    assert_ne!(transformed, &base.rgba);
+    assert_eq!(
+        transformed,
+        &renderer
+            .render_with_output(&raw, &settings, &RenderParams::full(), None, Some(&convert))
+            .unwrap()
+            .image
+            .rgba
+    );
+    let keys = [
+        DetailKey {
+            window: (32, 16, 64, 48),
+            scale: 1,
+        },
+        DetailKey {
+            window: (64, 32, 128, 96),
+            scale: 2,
+        },
+    ];
+    worker.request_tiles(id, &keys);
+    for key in keys {
+        let tile = poll(|| worker.try_recv_detail());
+        assert_eq!((tile.edit_id, tile.key), (id, key));
+        let full = renderer
+            .render_with_output(
+                &raw,
+                &settings,
+                &RenderParams {
+                    downsample: key.scale,
+                    region: None,
+                },
+                None,
+                Some(&convert),
+            )
+            .unwrap()
+            .image;
+        let (x, y, w, h) = key.window;
+        let (x, y, w, h) = (x / key.scale, y / key.scale, w / key.scale, h / key.scale);
+        let expected: Vec<_> = (y..y + h)
+            .flat_map(|row| {
+                let first = (row * full.width + x) * 4;
+                full.rgba[first..first + w * 4].iter().copied()
+            })
+            .collect();
+        assert_eq!(tile.rgba, expected);
+    }
+    assert_eq!(export(), ordinary_export);
+    settings.masks.push(Mask::from_geometry(MaskGeometry::Rect {
+        min: [0., 0.],
+        max: [0.5, 1.],
+        feather: 0.1,
+    }));
+    let mask_id =
+        worker.submit_fit_with_proof(settings.clone(), false, Some(0), Some(transform.clone()));
+    let mask_proof = fit(&worker);
+    assert_eq!(mask_proof.id, mask_id);
+    let id = worker.submit_fit(settings.clone(), false, Some(0));
+    let normal = fit(&worker);
+    assert_eq!(normal.id, id);
+    assert_eq!(normal.rgba, mask_proof.rgba);
+    assert_eq!(
+        normal.mask_coverage.as_ref().unwrap().1.coverage,
+        mask_proof.mask_coverage.as_ref().unwrap().1.coverage
+    );
+    assert!(normal.screen_rgba.is_none());
+    assert_ne!(mask_proof.screen_rgba.as_ref().unwrap(), &normal.rgba);
+    // A newer change cancels pending proof tiles and restores the sRGB image.
+    let stale = worker.submit_fit_with_proof(settings.clone(), true, None, Some(transform));
+    worker.request_tiles(stale, &keys);
+    let clear = worker.submit_fit(settings, false, None);
+    let restored = loop {
+        let frame = fit(&worker);
+        if frame.id == clear {
+            break frame;
+        }
+    };
+    assert!(restored.screen_rgba.is_none());
+    assert!(worker.try_recv_detail().is_none());
+    assert_eq!(restored.rgba, normal.rgba);
+}

@@ -2514,6 +2514,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "rpe-icc"
+version = "0.6.1"
+dependencies = [
+ "moxcms",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "rsqlite-vfs"
 version = "0.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2802,6 +2810,7 @@ dependencies = [
  "moxcms",
  "rpe-catalog",
  "rpe-core",
+ "rpe-icc",
  "rusqlite",
  "serde",
  "serde_json",

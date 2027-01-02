@@ -124,3 +124,22 @@ fn attachment_and_memory_pressure_cancel_bound_work() {
     assert!(fresh.cancelled());
     assert!(lifecycle.request().is_none());
 }
+
+#[test]
+fn individual_request_flag_cancels_only_that_operation() {
+    let lifecycle = Lifecycle::default();
+    lifecycle.set_attached(true);
+    lifecycle.set_active(true);
+    let ordinary = lifecycle.request().unwrap();
+    let flag = Arc::new(AtomicBool::new(false));
+    let scoped = ordinary.clone().with_cancellation_flag(flag.clone());
+    flag.store(true, Ordering::Relaxed);
+    assert!(scoped.cancelled());
+    assert!(!scoped.complete((), |_| panic!("late completion")));
+    assert!(!ordinary.cancelled());
+    let fresh_flag = Arc::new(AtomicBool::new(false));
+    let fresh = ordinary.with_cancellation_flag(fresh_flag.clone());
+    lifecycle.cancel();
+    assert!(fresh_flag.load(Ordering::Relaxed));
+    assert!(fresh.cancelled());
+}

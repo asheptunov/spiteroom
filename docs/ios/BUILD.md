@@ -910,8 +910,10 @@ reconnection before backup or restore, since they represent imports that have
 not committed. A roll with permanently unreadable frames can remain pending
 when retry cannot finish the import. Explicit durable partial-import resolution
 is tracked in [#1027](https://github.com/asheptunov/spiteroom/issues/1027).
-Pending Develop recovery must also finish before a backup or restore starts. Offscreen interaction exercises Create, Restore and Cancel at
-300- and 820-point widths, including disabled actions. The iPad simulator-target app
+Pending Develop recovery and output profile preparation must also finish
+before a backup or restore starts. Offscreen interaction exercises Create,
+Restore and Cancel at 300- and 820-point widths, including disabled actions.
+The iPad simulator-target app
 type-check passed. A temporary Debug startup probe on a dedicated iPad Air
 11-inch (M4) simulator running iPadOS 27.3 displayed the backup list and restore
 confirmation with two empty, synthetic catalog backups. The probe was removed
@@ -923,3 +925,57 @@ safety backup. Rescue of a catalog that cannot open or pass integrity checks
 requires a separate recovery design. Physical iPad termination, storage-full,
 permissions, touch, keyboard and relaunch acceptance remains outstanding.
 This feature uses the existing local catalog only, within shared formats 8/9.
+
+### RGB output soft proof (DEV-22)
+
+In Develop, open **Tools → Soft proof** and choose an RGB ICC or ICM profile
+from Files. The selected profile, Relative or Perceptual intent and proof
+switch apply to the Develop session and follow the photo navigation. The
+preview uses the shared ICC transform on unquantized sRGB rows in Fit,
+reduced and native detail. Before comparison uses the same proof. Clipping,
+scopes and mask coverage use the ordinary sRGB pixels. JPEG export uses its
+own sRGB profile; custom output export is tracked by EXP-04.
+
+An isolated iPad (A16) simulator on iPadOS 27.3
+(`BDF6F774-2CDE-464C-9B4D-52F85C620B12`) ran the proof engine test with a
+locally generated 256 × 192 DNG and a deliberately narrow RGB profile. The
+bounded fit pair and native and reduced tiles matched the shared full-render
+pixel references exactly. All proof engine fixtures are generated during the
+run. The host also checked touch-sized proof controls at 240, 300 and 600
+points, keyboard activation, profile load errors, explicit alternate intent,
+independent picker callbacks, stale render rejection, edit history, mask
+coverage and byte-identical JPEG exports with proof enabled or disabled.
+At code revision `b25df2f9`, the four iPad host suites passed 137 tests
+(eight sample-dependent checks ignored). The Debug application built and
+launched to the empty Photos view on the isolated simulator. Physical iPad
+Files picking, display accuracy, touch, accessibility and sustained proof
+performance still require acceptance.
+
+Profile preparation cancellation also passed a synthetic native host probe
+and Rust request tests. A waiting provider can be canceled independently of
+Develop or another scene request. Late callbacks cannot expose a canceled
+profile, and the scope stays open for an accessor already using it until
+that accessor completes.
+
+After integrating pending-edit recovery, code revision `975aa1cd` passed
+193 host tests across the combined iPad interaction, catalog, render and
+picker suites, with eight sample-dependent tests ignored. Proof selection
+requires a saved edit and published recovery state before presenting Files.
+The new tests cover failed saves, durable checkpoint cleanup, an interrupted
+worker and switching away from a draft mask. The iPad target type-check also
+passed.
+
+```sh
+xcrun clang -fobjc-arc -framework Foundation -Wall -Wextra -Werror \
+  ios/bridge/tests/read_scope_cancel.m -o /tmp/spiteroom-read-scope-cancel
+/tmp/spiteroom-read-scope-cancel
+cargo test --locked --manifest-path ios/bridge/Cargo.toml --release --test lifecycle
+cargo test --locked --manifest-path ios/rust/Cargo.toml --release \
+  --test interaction --test render_worker --test proof_engine --test files_selection
+export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer
+app=$(scripts/ios/simulator-app.sh proof)
+xcrun simctl install "$sim" "$app"
+xcrun simctl launch "$sim" com.spiteroom.simulator-tests.proof
+result=$(xcrun simctl get_app_container "$sim" com.spiteroom.simulator-tests.proof data)/Documents
+cat "$result/engine-tests.log"
+```

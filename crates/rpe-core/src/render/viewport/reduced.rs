@@ -20,8 +20,8 @@ pub fn render_reduced(
         renderer,
         raw,
         settings,
-        window,
-        scale,
+        (window, scale),
+        None,
         &ReferenceCache::default(),
         cancel,
     )
@@ -31,8 +31,8 @@ pub(super) fn render_with_cache(
     renderer: &CpuRenderer,
     raw: &DecodedRaw,
     settings: &DevelopSettings,
-    window: Window,
-    scale: usize,
+    (window, scale): (Window, usize),
+    output: Option<&OutputTransform<'_>>,
     cache: &ReferenceCache,
     cancel: Option<&AtomicBool>,
 ) -> Result<Option<RenderedImage>> {
@@ -57,7 +57,7 @@ pub(super) fn render_with_cache(
         settings,
         &pipeline,
         false,
-        output::Target::single(None),
+        output::Target::single(output),
         Some(&references),
         cancel,
     )?

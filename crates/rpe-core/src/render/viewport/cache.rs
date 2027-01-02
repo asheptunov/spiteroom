@@ -90,6 +90,19 @@ impl NativeHeadCache {
         scale: usize,
         cancel: Option<&AtomicBool>,
     ) -> crate::Result<Option<super::RenderedImage>> {
+        self.render_reduced_with_output(renderer, raw, settings, (window, scale), None, cancel)
+    }
+
+    /// Apply the display transform before quantizing each reduced tile.
+    pub fn render_reduced_with_output(
+        &mut self,
+        renderer: &CpuRenderer,
+        raw: &Arc<DecodedRaw>,
+        settings: &DevelopSettings,
+        (window, scale): (super::Window, usize),
+        output: Option<&super::OutputTransform<'_>>,
+        cancel: Option<&AtomicBool>,
+    ) -> crate::Result<Option<super::RenderedImage>> {
         let source = Arc::downgrade(raw);
         if !self.source.ptr_eq(&source) {
             *self = Self {
@@ -102,8 +115,8 @@ impl NativeHeadCache {
             renderer,
             raw,
             settings,
-            window,
-            scale,
+            (window, scale),
+            output,
             &self.references,
             cancel,
         )

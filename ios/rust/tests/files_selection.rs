@@ -14,6 +14,7 @@ use std::{cell::Cell, ffi::c_char};
 
 thread_local! {
     static PICK_COUNT: Cell<usize> = const { Cell::new(0) };
+    static PROFILE_COUNT: Cell<usize> = const { Cell::new(0) };
     static DROP_ENABLED: Cell<bool> = const { Cell::new(false) };
     static DROP_LOADING: Cell<bool> = const { Cell::new(false) };
 }
@@ -21,6 +22,12 @@ thread_local! {
 #[no_mangle]
 extern "C" fn spiteroom_pick_files(_: bool) {
     PICK_COUNT.set(PICK_COUNT.get() + 1);
+}
+
+#[no_mangle]
+extern "C" fn spiteroom_pick_profile() -> bool {
+    PROFILE_COUNT.set(PROFILE_COUNT.get() + 1);
+    true
 }
 
 #[no_mangle]
@@ -81,4 +88,33 @@ fn picker_and_drop_hold_admission_until_the_result_is_consumed() {
     );
     files::set_drop_enabled(true);
     assert!(DROP_ENABLED.get());
+}
+
+#[test]
+fn profile_selection_is_independent_of_gallery_import_and_drop() {
+    files::set_drop_enabled(true);
+    assert!(DROP_ENABLED.get());
+    assert!(files::pick_profile());
+    assert!(!DROP_ENABLED.get());
+    assert!(files::busy());
+    files::pick(false, files::Mode::Copy);
+    assert_eq!(PICK_COUNT.get(), 0);
+    assert!(!files::pick_profile());
+    assert_eq!(PROFILE_COUNT.get(), 1);
+    unsafe {
+        spiteroom_picker_record(c"proof.icc".as_ptr(), [1u8, 2].as_ptr(), 2, false);
+        spiteroom_picker_finished(std::ptr::null());
+        spiteroom_picker_finished(std::ptr::null());
+    }
+    assert!(files::take_selection().is_none());
+    let selected = files::take_profile_selection().unwrap();
+    assert_eq!(selected.grants[0].name, "proof.icc");
+    assert!(!files::busy());
+    files::pick(false, files::Mode::Copy);
+    unsafe {
+        spiteroom_picker_record(c"fixture.dng".as_ptr(), [3u8, 4].as_ptr(), 2, false);
+        spiteroom_picker_finished(std::ptr::null());
+    }
+    assert!(files::take_profile_selection().is_none());
+    assert!(files::take_selection().is_some());
 }

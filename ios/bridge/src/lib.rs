@@ -19,6 +19,7 @@ struct State {
 pub struct Request {
     lifecycle: Lifecycle,
     generation: u64,
+    cancellation: Option<Arc<AtomicBool>>,
 }
 
 impl State {
@@ -62,15 +63,31 @@ impl Lifecycle {
         (state.attached && state.foreground).then(|| Request {
             lifecycle: self.clone(),
             generation: state.generation,
+            cancellation: None,
         })
     }
 }
 
 impl Request {
+    /// A single operation can be canceled without invalidating other requests
+    /// in this scene. Provider acquisition checks this flag through cancelled().
+    /// The same flag is also set if the scene interrupts the operation.
+    pub fn with_cancellation_flag(mut self, flag: Arc<AtomicBool>) -> Self {
+        self.bind_cancellation(&flag);
+        self.cancellation = Some(flag);
+        self
+    }
+
+    fn locally_cancelled(&self) -> bool {
+        self.cancellation
+            .as_ref()
+            .is_some_and(|flag| flag.load(Ordering::Relaxed))
+    }
+
     /// Connect a renderer's existing cooperative flag to native interruption.
     pub fn bind_cancellation(&self, flag: &Arc<AtomicBool>) {
         let mut state = self.lifecycle.0.lock().unwrap();
-        if state.generation != self.generation {
+        if state.generation != self.generation || self.locally_cancelled() {
             flag.store(true, Ordering::Relaxed);
         } else {
             state.flags.retain(|flag| flag.strong_count() != 0);
@@ -80,14 +97,21 @@ impl Request {
 
     pub fn cancelled(&self) -> bool {
         let state = self.lifecycle.0.lock().unwrap();
-        !state.attached || !state.foreground || state.generation != self.generation
+        !state.attached
+            || !state.foreground
+            || state.generation != self.generation
+            || self.locally_cancelled()
     }
 
     /// Apply a completed result only while its generation is current. The
     /// callback must be nonblocking and must not call back into Lifecycle.
     pub fn complete<T>(&self, value: T, apply: impl FnOnce(T)) -> bool {
         let state = self.lifecycle.0.lock().unwrap();
-        if !state.attached || !state.foreground || state.generation != self.generation {
+        if !state.attached
+            || !state.foreground
+            || state.generation != self.generation
+            || self.locally_cancelled()
+        {
             return false;
         }
         apply(value);

@@ -24,6 +24,11 @@ case "$suite" in
         test_name=develop_recipe_parity
         app_name=SpiteroomDevelopParityTests
         ;;
+    proof)
+        package=spiteroom-ios
+        test_name=proof_engine
+        app_name=SpiteroomProofTests
+        ;;
     portable)
         package=spiteroom-ios-bridge
         test_name=portable_host
@@ -33,7 +38,7 @@ case "$suite" in
         app_name=SpiteroomPortableScopeProbe
         ;;
     *)
-        printf 'Usage: %s {catalog|parity|develop|portable|portable-native}\n' "$0" >&2
+        printf 'Usage: %s {catalog|parity|develop|proof|portable|portable-native}\n' "$0" >&2
         exit 2
         ;;
 esac
@@ -49,8 +54,8 @@ grep -Fxq "$target" <<<"$installed" || blocked "Install the Rust target with: ru
 output=$(mktemp -d "${TMPDIR:-/tmp}/spiteroom-ios-$suite.XXXXXX")
 app="$output/$app_name.app"
 mkdir -p "$app/samples"
-# Portable-host tests generate every fixture in their temporary sandbox.
-if [[ "$suite" != portable && "$suite" != portable-native ]]; then
+# Portable-host and proof tests generate every fixture in their temporary sandbox.
+if [[ "$suite" != portable && "$suite" != portable-native && "$suite" != proof ]]; then
     # Select the relevant entries from the existing fixture checksum manifest.
     if [[ "$suite" == catalog ]]; then
         pattern='^(DSC00121\.ARW|DSC08132\.ARW|canon_r6\.CR3|canon_r6ii_roll\.CR3)$'
@@ -91,6 +96,10 @@ elif [[ "$suite" == portable ]]; then
     cargo rustc --locked --manifest-path ios/bridge/Cargo.toml --test "$test_name" --target "$target" -- \
         -C "link-arg=$output/log.o" -C "link-arg=$output/Scope.o" -C "link-arg=$output/CatalogScope.o" \
         -C link-arg=-framework -C link-arg=Foundation -C link-arg=-framework -C link-arg=UIKit \
+        -C "link-arg=-Wl,-map,$output/link.map"
+elif [[ "$suite" == proof ]]; then
+    cargo rustc --locked --release --manifest-path ios/rust/Cargo.toml --test "$test_name" --target "$target" -- \
+        -C "link-arg=$output/log.o" -C link-arg=-framework -C link-arg=Foundation \
         -C "link-arg=-Wl,-map,$output/link.map"
 else
     cargo rustc --locked --release -p "$package" --test "$test_name" --target "$target" -- \

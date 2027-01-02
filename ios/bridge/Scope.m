@@ -11,6 +11,10 @@
 // Published under @synchronized(self), together with starting coordination.
 @property(nonatomic, strong) NSFileCoordinator *coordinator;
 @property(nonatomic) BOOL cancelled;
+// Security access has one owner. Before the accessor begins, cancellation
+// can release it directly; after it begins, that accessor owns cleanup.
+@property(nonatomic, strong) NSURL *scopeRoot;
+@property(nonatomic) BOOL accessorStarted;
 @end
 @implementation SpiteroomScope
 - (void)dealloc {
@@ -50,13 +54,45 @@ static void fail(SpiteroomScope *lease, int32_t error) {
 
 static void cancelAcquisition(SpiteroomScope *lease) {
     NSFileCoordinator *coordinator;
+    NSURL *root = nil;
     @synchronized (lease) {
         lease.cancelled = YES;
         coordinator = lease.coordinator;
+        lease.coordinator = nil;
+        if (!lease.accessorStarted) {
+            root = lease.scopeRoot;
+            lease.scopeRoot = nil;
+        }
     }
-    [coordinator cancel];
-    // A callback that races with cancellation cannot wait indefinitely.
+    // Wake any accessor which already started, and release an unused scope
+    // without waiting for a stalled provider to deliver its callback.
     dispatch_semaphore_signal(lease.released);
+    [root stopAccessingSecurityScopedResource];
+    if (coordinator != nil) {
+        dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+            [coordinator cancel];
+        });
+    }
+}
+
+static BOOL startAccessor(SpiteroomScope *lease) {
+    @synchronized (lease) {
+        if (lease.cancelled) return NO;
+        lease.accessorStarted = YES;
+        return YES;
+    }
+}
+
+static void finishAccessor(SpiteroomScope *lease) {
+    NSURL *scope;
+    // Transfer the scope once and break the coordinator's reference to the
+    // callback and lease, even when the provider delivers a late result.
+    @synchronized (lease) {
+        scope = lease.scopeRoot;
+        lease.scopeRoot = nil;
+        lease.coordinator = nil;
+    }
+    [scope stopAccessingSecurityScopedResource];
 }
 
 static void exposePath(SpiteroomScope *lease, NSURL *root, NSURL *url, NSString *suffix) {
@@ -113,19 +149,18 @@ static void beginAccess(SpiteroomScope *lease, NSData *data, NSString *suffix) {
             fail(lease, ScopeCancelled);
             return;
         }
+        lease.scopeRoot = root;
         lease.coordinator = [[NSFileCoordinator alloc] initWithFilePresenter:nil];
         [lease.coordinator coordinateAccessWithIntents:@[intent] queue:queue byAccessor:^(NSError *error) {
             @autoreleasepool {
-                if (error != nil) {
+                if (!startAccessor(lease)) {
+                    fail(lease, ScopeCancelled);
+                } else if (error != nil) {
                     fail(lease, classifyError(error));
                 } else {
                     exposePath(lease, root, intent.URL, suffix);
                 }
-                [root stopAccessingSecurityScopedResource];
-                // Break the coordinator's reference to the callback and lease.
-                @synchronized (lease) {
-                    lease.coordinator = nil;
-                }
+                finishAccessor(lease);
             }
         }];
     }

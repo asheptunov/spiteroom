@@ -58,6 +58,7 @@ pub struct EmptyApp {
     preview: Option<PreviewApp>,
     scope_options: super::scopes::Options,
     info: super::photo_info::InfoDialog,
+    proof_session: super::proof::Proof,
     retiring: Option<RenderWorker>,
     thumbs: Thumbnails<CatalogPhoto>,
     selection: selection::Selection<AssetId>,
@@ -148,6 +149,7 @@ impl EmptyApp {
             preview,
             scope_options: Default::default(),
             info: Default::default(),
+            proof_session: Default::default(),
             retiring: None,
             thumbs: Thumbnails::new(Arc::new(gallery_thumbs::decode)),
             selection: selection::Selection::default(),
@@ -240,6 +242,9 @@ impl eframe::App for EmptyApp {
             self.imports.select(selection);
         }
         self.finish_import();
+        if self.preview.is_none() && self.proof_session.work_pending() {
+            self.proof_session.poll(ctx);
+        }
         self.poll_backups(ctx);
         let in_gallery = self.preview.is_none() && self.inspection.is_none();
         self.batch_export.poll(

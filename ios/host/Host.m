@@ -349,25 +349,36 @@ static void cancelFilesPicker(void) {
     [activePicker finish:NULL];
 }
 
-void spiteroom_pick_files(bool folders) {
-    if (activePicker != nil) return;
+static bool pickFiles(bool folders, bool profile) {
+    if (activePicker != nil) return false;
     UIViewController *presenter = winitWindow.rootViewController;
     if (spiteroom_drop_loading() || spiteroom_export_sharing() || presenter == nil ||
         presenter.presentedViewController != nil ||
         connectedScene == nil || connectedScene.activationState != UISceneActivationStateForegroundActive) {
-        spiteroom_picker_finished("Files is unavailable. Try again.");
-        return;
+        return false;
     }
     spiteroom_drop_enabled(false);
     activePicker = [SpiteroomFilesPicker new];
     activePicker.folders = folders;
     NSArray<UTType *> *types = folders ? @[UTTypeFolder] : @[UTTypeImage];
+    if (profile) {
+        // Files providers may classify an ICM profile as generic data.
+        // Validate the complete RGB ICC payload in the shared Rust parser.
+        types = @[UTTypeData];
+    }
     UIDocumentPickerViewController *picker = [[UIDocumentPickerViewController alloc] initForOpeningContentTypes:types asCopy:NO];
-    picker.allowsMultipleSelection = YES;
+    picker.allowsMultipleSelection = !profile;
     picker.delegate = activePicker;
     picker.presentationController.delegate = activePicker;
     [presenter presentViewController:picker animated:YES completion:nil];
+    return true;
 }
+
+void spiteroom_pick_files(bool folders) {
+    if (activePicker != nil) return;
+    if (!pickFiles(folders, false)) spiteroom_picker_finished("Files is unavailable. Try again.");
+}
+bool spiteroom_pick_profile(void) { return pickFiles(false, true); }
 
 const char *spiteroom_library_path(void) {
     static NSString *path;
