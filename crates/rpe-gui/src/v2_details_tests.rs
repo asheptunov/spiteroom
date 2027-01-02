@@ -1,4 +1,5 @@
 use super::*;
+use rpe_core::metadata::{ImageMetadata, Orientation};
 use crate::smoke_helpers::fake_asset;
 use crate::v2_glass::Side;
 use egui_kittest::{kittest::Queryable, Harness};
@@ -106,15 +107,16 @@ fn values_read_the_way_cameras_show_them() {
         (2.5, "2.5 s"),
         (30., "30 s"),
     ] {
-        assert_eq!(shutter(seconds), text);
+        let m = ImageMetadata { shutter_speed: Some(seconds), ..full() };
+        assert_eq!(value(&m, "Shutter").unwrap(), text);
     }
     let nikon = ImageMetadata {
         make: "NIKON CORPORATION".into(),
         model: "NIKON D850".into(),
         ..full()
     };
-    assert_eq!(camera(&nikon).unwrap(), "NIKON D850");
-    assert_eq!(camera(&fake_asset().metadata).unwrap(), "Sony ILCE-1M2");
+    assert_eq!(value(&nikon, "Camera").unwrap(), "NIKON D850");
+    assert_eq!(value(&fake_asset().metadata, "Camera").unwrap(), "Sony ILCE-1M2");
 }
 
 #[test]
