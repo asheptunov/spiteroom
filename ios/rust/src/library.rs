@@ -1,4 +1,4 @@
-use crate::file_registry::Registry;
+use crate::{file_registry::Registry, render::RenderWorker};
 use std::{
     ffi::{c_char, CStr},
     path::PathBuf,
@@ -11,7 +11,7 @@ use std::{
 use eframe::egui;
 use spiteroom_ios_bridge::Request;
 
-use super::{tablet, PreviewApp};
+use super::{edit_history::EditSessions, tablet, PreviewApp};
 use crate::files::{self, Grant};
 
 struct Import {
@@ -26,10 +26,12 @@ pub struct EmptyApp {
     importing: Option<Import>,
     error: Option<String>,
     preview: Option<PreviewApp>,
+    edits: EditSessions,
+    retiring: Option<RenderWorker>,
 }
 
 impl EmptyApp {
-    pub fn new(context: &eframe::CreationContext<'_>) -> Self {
+    pub fn new(sample: Option<PathBuf>, context: &eframe::CreationContext<'_>) -> Self {
         tablet::style(&context.egui_ctx);
         extern "C" {
             fn spiteroom_library_path() -> *const c_char;
@@ -47,13 +49,20 @@ impl EmptyApp {
             .ok_or_else(|| "Photo library storage is unavailable.".to_owned())
             .and_then(|path| Registry::load(path));
         let error = result.as_ref().err().cloned();
+        let preview = sample.map(|path| {
+            let mut preview = PreviewApp::new(path, context);
+            preview.can_go_back = true;
+            preview
+        });
         Self {
             registry: Arc::new(result.unwrap_or_default()),
             registry_path: if error.is_none() { path } else { None },
             pending: Vec::new(),
             importing: None,
             error,
-            preview: None,
+            preview,
+            edits: EditSessions::default(),
+            retiring: None,
         }
     }
 
@@ -123,8 +132,13 @@ impl eframe::App for EmptyApp {
         if self.importing.is_none() {
             self.start_import(ctx);
         }
-        if let Some(preview) = &mut self.preview {
-            preview.logic(ctx, frame);
+        if self.retiring.as_ref().is_some_and(RenderWorker::finished) {
+            self.retiring = None;
+        }
+        if self.retiring.is_none() {
+            if let Some(preview) = &mut self.preview {
+                preview.logic(ctx, frame);
+            }
         }
         ctx.request_repaint_after(std::time::Duration::from_millis(100));
     }
@@ -133,7 +147,16 @@ impl eframe::App for EmptyApp {
         if let Some(preview) = &mut self.preview {
             preview.ui(ui, frame);
             if preview.go_back {
-                self.preview = None;
+                if let Some(mut preview) = self.preview.take() {
+                    if let Some(worker) = preview.worker.take() {
+                        worker.shutdown();
+                        self.retiring = Some(worker);
+                    }
+                    if let Some(source) = preview.source.take() {
+                        self.edits
+                            .close(source.hash, std::mem::take(&mut preview.edits));
+                    }
+                }
             }
             return;
         }
@@ -191,7 +214,8 @@ impl eframe::App for EmptyApp {
                                 .add_sized([ui.available_width(), 44.0], egui::Button::new(label))
                                 .clicked()
                             {
-                                self.preview = Some(PreviewApp::from_source(photo));
+                                let edits = self.edits.open(&photo.hash);
+                                self.preview = Some(PreviewApp::from_source(photo, edits));
                             }
                         }
                     },

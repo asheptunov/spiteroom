@@ -19,8 +19,13 @@ case "$suite" in
         test_name=parity_samples
         app_name=SpiteroomParityTests
         ;;
+    develop)
+        package=rpe-core
+        test_name=develop_recipe_parity
+        app_name=SpiteroomDevelopParityTests
+        ;;
     *)
-        printf 'Usage: %s {catalog|parity}\n' "$0" >&2
+        printf 'Usage: %s {catalog|parity|develop}\n' "$0" >&2
         exit 2
         ;;
 esac
@@ -39,6 +44,8 @@ mkdir -p "$app/samples"
 # Select the relevant entries from the existing fixture checksum manifest.
 if [[ "$suite" == catalog ]]; then
     pattern='^(DSC00121\.ARW|DSC08132\.ARW|canon_r6\.CR3|canon_r6ii_roll\.CR3)$'
+elif [[ "$suite" == develop ]]; then
+    pattern='^DSC00121\.ARW$'
 else
     pattern='^DSC00121(\.ARW$|-lightroom-defaults-rendered\.jpg$|-lr-)'
 fi

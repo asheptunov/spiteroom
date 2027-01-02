@@ -222,7 +222,9 @@ pub(super) fn folders(ui: &mut Ui, ov: &mut ImportOverlay, a: &mut Actions, cata
         "Destination",
         true,
         |ui| {
-            save = organization::save_button(ui, enabled);
+            if rpe_catalog::organization::available(catalog).unwrap_or(false) {
+                save = organization::save_button(ui, enabled);
+            }
         },
         |ui| {
             if organization::show(ui, ov, catalog) {

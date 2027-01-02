@@ -1,0 +1,1 @@
+{"schema_version":1,"id":"984","section":"Fixed","area":"Compatibility","surface":"app","platforms":["all"],"summary":"Import photos into existing V2 catalogs without upgrading their format, preserving compatibility with earlier app versions."}

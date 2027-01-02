@@ -392,7 +392,6 @@ impl Catalog {
 
         crate::schema::index_links(&self.conn)?;
         crate::compatibility::attach(&self.conn, version)?;
-        crate::organization::upgrade_trial(self, version)?;
         report.renames = crate::rename::recover(self);
         report.scheduled_backup = interval.and_then(|age| self.maybe_scheduled_backup(age));
         Ok(report)
@@ -1011,6 +1010,7 @@ impl Catalog {
         if !settings.upgrade_process() {
             return Ok(None);
         }
+        settings.v2_minor = crate::compatibility::upgrade_minor(self)?;
         crate::compatibility::require_process(&tx, self.path(), &settings)?;
         let entry = append_history_and_commit(
             &tx,

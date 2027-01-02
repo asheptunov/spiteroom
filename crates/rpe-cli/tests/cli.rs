@@ -233,6 +233,8 @@ fn develop_v2_requires_consent_and_round_trips_detail_settings() {
         .success();
     let mut expected = DevelopSettings::default();
     expected.upgrade_process();
+    assert_eq!(settings().v2_minor, expected.v2_minor);
+    assert_eq!(rpe_catalog::peek(&db).unwrap().schema_version, 10);
     assert!(expected.set_fixed_recovery(false));
     assert!(settings().uses_local_tone());
     assert_eq!(
