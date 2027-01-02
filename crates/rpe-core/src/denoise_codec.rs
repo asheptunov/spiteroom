@@ -31,6 +31,48 @@ pub fn write(out: &mut impl Write, plate: &AiPlate) -> io::Result<()> {
     Ok(())
 }
 
+fn compressed_length(reader: &mut impl Read, len: usize) -> io::Result<usize> {
+    let mut word = [0; 4];
+    reader.read_exact(&mut word)?;
+    let compressed = u32::from_le_bytes(word) as usize;
+    if compressed == 0 || compressed > len * 6 + 65536 {
+        return Err(invalid());
+    }
+    Ok(compressed)
+}
+
+fn decode_strip(
+    reader: &mut impl Read,
+    len: usize,
+    mut pixel: impl FnMut(usize, [u16; 3]),
+) -> io::Result<()> {
+    let n = len * 3;
+    let compressed = compressed_length(reader, len)?;
+    let mut data = vec![0; compressed];
+    reader.read_exact(&mut data)?;
+    let mut bytes = vec![0; n * 2];
+    let mut decoder = ZlibDecoder::new(data.as_slice());
+    decoder.read_exact(&mut bytes)?;
+    if decoder.read(&mut [0])? != 0 || decoder.total_in() != compressed as u64 {
+        return Err(invalid());
+    }
+    let mut last = [0u16; 3];
+    for p in 0..len {
+        for (c, v) in last.iter_mut().enumerate() {
+            let i = p * 3 + c;
+            let code = u16::from_le_bytes([bytes[i], bytes[n + i]]);
+            let d = (code >> 1) ^ 0u16.wrapping_sub(code & 1);
+            *v = v.wrapping_add(d);
+        }
+        pixel(p, last);
+    }
+    Ok(())
+}
+
+#[path = "denoise_codec_index.rs"]
+mod index;
+pub use index::StripIndex;
+
 /// Decode independently compressed strips with fixed scratch, including format validation.
 fn visit(
     reader: &mut impl Read,
@@ -51,37 +93,22 @@ fn visit(
             ));
         }
         let len = (count - offset).min(PIXELS);
-        let n = len * 3;
-        let mut word = [0u8; 4];
-        reader.read_exact(&mut word)?;
-        let compressed = u32::from_le_bytes(word) as usize;
-        if compressed > n * 2 + 65536 {
-            return Err(invalid());
-        }
-        let mut data = vec![0; compressed];
-        reader.read_exact(&mut data)?;
-        let mut bytes = vec![0; n * 2];
-        let mut decoder = ZlibDecoder::new(data.as_slice());
-        decoder.read_exact(&mut bytes)?;
-        if decoder.read(&mut [0])? != 0 || decoder.total_in() != compressed as u64 {
-            return Err(invalid());
-        }
-        let mut last = [0u16; 3];
-        for p in 0..len {
-            for (c, v) in last.iter_mut().enumerate() {
-                let i = p * 3 + c;
-                let code = u16::from_le_bytes([bytes[i], bytes[n + i]]);
-                let d = (code >> 1) ^ 0u16.wrapping_sub(code & 1);
-                *v = v.wrapping_add(d);
-            }
-            pixel(offset + p, last);
-        }
+        decode_strip(reader, len, |p, value| pixel(offset + p, value))?;
         offset += len;
     }
     if reader.read(&mut [0])? != 0 {
         return Err(invalid());
     }
     Ok(())
+}
+
+/// Validate every strip without retaining decoded pixels.
+pub fn validate(
+    reader: &mut impl Read,
+    size: (usize, usize),
+    cancel: Option<&AtomicBool>,
+) -> io::Result<()> {
+    visit(reader, size, cancel, |_, _| {})
 }
 
 pub fn read(reader: &mut impl Read, size: (usize, usize)) -> io::Result<AiPlate> {

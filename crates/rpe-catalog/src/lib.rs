@@ -16,6 +16,7 @@ mod copy_out;
 pub mod dcp;
 pub mod deletion;
 pub mod denoise_attachment;
+pub mod denoise_cache;
 pub mod denoise_refs;
 pub mod error;
 pub mod external;

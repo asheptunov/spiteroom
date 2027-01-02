@@ -141,6 +141,9 @@ pub fn render(
     cancel: &AtomicBool,
     progress: impl Fn(f32),
 ) -> Result<Output, String> {
+    if settings.ai_denoise.requested() {
+        return Err("Export AI-denoised photos on desktop.".into());
+    }
     if !viewport::supports(settings) {
         return Err(
             "Some edits require whole-photo rendering. Export this photo on desktop.".into(),

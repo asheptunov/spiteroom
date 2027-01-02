@@ -207,4 +207,34 @@ mod tests {
             .render(&renderer, &head, &raw, &settings, None)
             .is_err());
     }
+    #[test]
+    fn requested_ai_requires_a_matching_plate_and_disables_unplated_reduction() {
+        let renderer = CpuRenderer::default();
+        let raw = synth_raw(143, 97, 4095, [1.9, 1., 1.2, 1.], None, |x, y| {
+            ((x + y * 11) % 2048) as u16
+        });
+        let mut settings = DevelopSettings::default();
+        settings.upgrade_process();
+        settings.ai_denoise.enabled = true;
+        settings.ai_denoise.amount = 100.;
+        let mut preview = BoundedPreview::new(100, 2000).unwrap();
+        let mut head = preview.prepare(&renderer, &raw, &settings, None).unwrap();
+        assert!(preview
+            .render(&renderer, &head, &raw, &settings, None)
+            .is_err());
+        assert!(!head.set_ai_plate(&renderer, AiPlate::new(1, 1, vec![[100; 3]]).unwrap()));
+        let (w, h) = head.dimensions();
+        assert!(head.set_ai_plate(
+            &renderer,
+            AiPlate::new(w, h, vec![[100; 3]; w * h]).unwrap()
+        ));
+        let result = preview
+            .render(&renderer, &head, &raw, &settings, None)
+            .unwrap()
+            .unwrap();
+        assert!(!result.rgba.is_empty());
+        assert!(preview
+            .reduced(&renderer, &head, &raw, &settings, None)
+            .is_none());
+    }
 }

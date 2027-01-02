@@ -2,7 +2,7 @@
 //! A source hash and exact reconstruction identify the lossless camera RGB result.
 use rpe_core::{denoise_codec, AiPlate, DevelopSettings, ProcessVersion};
 use std::{
-    io::{self, Read, Write},
+    io::{self, Read, Seek, Write},
     path::{Path, PathBuf},
     sync::atomic::AtomicBool,
 };
@@ -52,7 +52,7 @@ pub fn path(catalog: &Path, identity: Identity<'_>) -> Option<PathBuf> {
     )))
 }
 
-fn header(identity: Identity<'_>, (w, h): (usize, usize)) -> io::Result<Vec<u8>> {
+pub(crate) fn header(identity: Identity<'_>, (w, h): (usize, usize)) -> io::Result<Vec<u8>> {
     if !identity.valid()
         || w.checked_mul(h)
             .is_none_or(|n| !(1..=128_000_000).contains(&n))
@@ -85,6 +85,26 @@ pub fn read(
     max_pixels: usize,
     cancel: Option<&AtomicBool>,
 ) -> io::Result<AiPlate> {
+    verify_header(reader, identity, dimensions)?;
+    denoise_codec::read_reduced(reader, dimensions, downsample, max_pixels, cancel)
+}
+
+/// Validate portable identity and build a bounded seek index for native windows.
+/// Callers keep the same file handle while using the returned index.
+pub fn open_index(
+    reader: &mut (impl Read + Seek),
+    identity: Identity<'_>,
+    dimensions: (usize, usize),
+) -> io::Result<denoise_codec::StripIndex> {
+    verify_header(reader, identity, dimensions)?;
+    denoise_codec::StripIndex::open(reader, dimensions)
+}
+
+fn verify_header(
+    reader: &mut impl Read,
+    identity: Identity<'_>,
+    dimensions: (usize, usize),
+) -> io::Result<()> {
     let expected = header(identity, dimensions)?;
     let mut stored = vec![0; expected.len()];
     reader.read_exact(&mut stored)?;
@@ -94,7 +114,7 @@ pub fn read(
             "Denoise attachment does not match original",
         ));
     }
-    denoise_codec::read_reduced(reader, dimensions, downsample, max_pixels, cancel)
+    Ok(())
 }
 
 #[test]
