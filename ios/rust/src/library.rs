@@ -9,10 +9,7 @@ use std::{
     ffi::{c_char, CStr},
     path::PathBuf,
     rc::Rc,
-    sync::{
-        mpsc::{self, Receiver},
-        Arc,
-    },
+    sync::Arc,
 };
 
 use eframe::egui;
@@ -24,18 +21,16 @@ mod cull;
 mod filters;
 #[path = "gallery_grid.rs"]
 mod grid;
+#[path = "library_import.rs"]
+mod library_import;
 #[path = "library_navigation.rs"]
 mod navigation;
 #[path = "gallery_selection.rs"]
 mod selection;
-use spiteroom_ios_bridge::Request;
+use library_import::Imports;
 
 use super::{develop_navigation, tablet, PreviewApp};
-use crate::files::{self, Grant};
-
-struct Import {
-    result: Receiver<Result<Vec<String>, String>>,
-}
+use crate::files::{self, Mode};
 
 pub struct EmptyApp {
     catalog: Option<Rc<Catalog>>,
@@ -43,9 +38,7 @@ pub struct EmptyApp {
     unresolved_legacy: Vec<PhotoSource>,
     registry: Arc<Registry>,
     registry_path: Option<PathBuf>,
-    pending: Vec<Grant>,
-    needs_reconcile: bool,
-    importing: Option<Import>,
+    imports: Imports,
     error: Option<String>,
     preview: Option<PreviewApp>,
     retiring: Option<RenderWorker>,
@@ -91,7 +84,11 @@ impl EmptyApp {
                 Some(error),
             ),
         };
-        let needs_reconcile = !unresolved_legacy.is_empty();
+        let needs_reconcile = !unresolved_legacy.is_empty()
+            || path
+                .as_ref()
+                .and_then(|path| path.parent())
+                .is_some_and(|root| root.join(crate::card_copy::ORIGINALS).exists());
         let preview = sample.map(|path| {
             let mut preview = PreviewApp::new(path, context);
             preview.can_go_back = true;
@@ -104,9 +101,7 @@ impl EmptyApp {
             unresolved_legacy,
             registry: Arc::new(registry),
             registry_path: if error.is_none() { path } else { None },
-            pending: Vec::new(),
-            needs_reconcile,
-            importing: None,
+            imports: Imports::new(needs_reconcile),
             error,
             preview,
             retiring: None,
@@ -117,46 +112,11 @@ impl EmptyApp {
         }
     }
 
-    fn start_import(&mut self, ctx: &egui::Context) {
-        let (Some(path), Some(request)) = (self.registry_path.clone(), crate::lifecycle::request())
-        else {
-            return;
-        };
-        if self.pending.is_empty() && !self.needs_reconcile {
-            return;
-        }
-        self.needs_reconcile = false;
-        let grants = std::mem::take(&mut self.pending);
-        let registry = Arc::clone(&self.registry);
-        let (sender, result) = mpsc::channel();
-        let repaint = ctx.clone();
-        std::thread::spawn(move || {
-            let result = run_import(&path, &registry, grants, &request);
-            let _ = sender.send(result);
-            repaint.request_repaint();
-        });
-        self.importing = Some(Import { result });
-    }
-
     fn finish_import(&mut self) {
-        let Some(import) = &self.importing else {
+        let Some(result) = self.imports.finish() else {
             return;
         };
-        let result = match import.result.try_recv() {
-            Ok(result) => result,
-            Err(mpsc::TryRecvError::Empty) => return,
-            Err(mpsc::TryRecvError::Disconnected) => Err("Import interrupted".into()),
-        };
-        self.importing = None;
-        self.error = match result {
-            Ok(failures) if failures.is_empty() => None,
-            Ok(failures) => Some(format!(
-                "{} photo sources need attention. {}",
-                failures.len(),
-                failures[0]
-            )),
-            Err(error) => Some(error),
-        };
+        self.error = result.error;
         // Even a cancelled import may have committed earlier complete files.
         // Reload both stores, without rolling back their durable state.
         if let Some(path) = &self.registry_path {
@@ -198,41 +158,6 @@ impl EmptyApp {
     }
 }
 
-fn run_import(
-    path: &std::path::Path,
-    registry: &Registry,
-    grants: Vec<Grant>,
-    request: &Request,
-) -> Result<Vec<String>, String> {
-    let mut photos = Vec::new();
-    for grant in grants {
-        photos.extend(files::enumerate(grant, request)?);
-    }
-    let selected: HashSet<_> = photos.iter().map(|photo| photo.hash.clone()).collect();
-    let updated;
-    let registry = if photos.is_empty() {
-        registry
-    } else {
-        updated = registry.prepare(path, photos)?;
-        let mut result = Ok(());
-        if !request.complete((), |_| result = Registry::commit(path)) {
-            let _ = std::fs::remove_file(path.with_extension("tmp"));
-            return Err("Import interrupted. Open the photos again.".into());
-        }
-        result?;
-        &updated
-    };
-    let catalog = rpe_catalog::v2_choice::connect(&catalog_session::catalog_path(path))
-        .map_err(|error| error.to_string())?;
-    catalog_session::reconcile(
-        &catalog,
-        registry,
-        &spiteroom_ios_bridge::native::NativeProvider,
-        request,
-        &selected,
-    )
-}
-
 impl eframe::App for EmptyApp {
     fn raw_input_hook(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput) {
         crate::gestures::append_key_events(raw);
@@ -245,12 +170,17 @@ impl eframe::App for EmptyApp {
 
     fn logic(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
         if let Some(selection) = files::take_selection() {
-            self.pending.extend(selection.grants);
-            self.error = selection.error;
+            self.error = selection.error.clone();
+            self.imports.select(selection);
         }
         self.finish_import();
-        if self.importing.is_none() && self.preview.is_none() {
-            self.start_import(ctx);
+        if self.preview.is_none() {
+            if let (Some(path), Some(request)) =
+                (self.registry_path.clone(), crate::lifecycle::request())
+            {
+                self.imports
+                    .start(path, Arc::clone(&self.registry), request, ctx);
+            }
         }
         if self.retiring.as_ref().is_some_and(RenderWorker::finished) {
             self.retiring = None;
@@ -300,39 +230,9 @@ impl eframe::App for EmptyApp {
             .inner_margin(24)
             .show(ui, |ui| {
                 ui.set_min_size(ui.available_size());
-                let ready = self.registry_path.is_some() && self.importing.is_none();
+                let ready = self.registry_path.is_some() && self.imports.ready();
                 ui.add_enabled_ui(ready, |ui| self.gallery_header(ui));
-                ui.add_enabled_ui(ready, |ui| {
-                    ui.horizontal(|ui| {
-                        let width = ((ui.available_width() - ui.spacing().item_spacing.x) * 0.5)
-                            .clamp(44.0, 140.0);
-                        if ui
-                            .add_sized([width, 44.0], egui::Button::new("Open folder"))
-                            .clicked()
-                        {
-                            files::pick(true);
-                        }
-                        if ui
-                            .add_sized([width, 44.0], egui::Button::new("Open photos"))
-                            .clicked()
-                        {
-                            files::pick(false);
-                        }
-                    });
-                });
-                ui.label("Open photos from Files without copying originals.");
-                if self.importing.is_some() || !self.pending.is_empty() {
-                    ui.horizontal(|ui| {
-                        ui.spinner();
-                        ui.label("Importing photos…");
-                        let cancel = egui::Button::new("Cancel")
-                            .stroke(egui::Stroke::new(1.0, egui::Color32::LIGHT_RED));
-                        if ui.add_sized([82.0, 44.0], cancel).clicked() {
-                            self.pending.clear();
-                            crate::lifecycle::lifecycle().cancel();
-                        }
-                    });
-                }
+                self.imports.show(ui, ready);
                 if let Some(error) = &self.error {
                     ui.label(error);
                 }
@@ -409,12 +309,20 @@ impl EmptyApp {
                             if ui
                                 .add_enabled(
                                     ready,
-                                    egui::Button::new(format!("Reconnect {}", source.name()))
-                                        .min_size(egui::vec2(ui.available_width(), 44.0)),
+                                    egui::Button::new(if source.grant.managed {
+                                        format!("Retry importing {}", source.name())
+                                    } else {
+                                        format!("Reconnect {}", source.name())
+                                    })
+                                    .min_size(egui::vec2(ui.available_width(), 44.0)),
                                 )
                                 .clicked()
                             {
-                                files::pick(source.grant.folder);
+                                if source.grant.managed {
+                                    self.imports.retry_reconciliation();
+                                } else {
+                                    files::pick(source.grant.folder, Mode::Open);
+                                }
                             }
                         }
                     });
