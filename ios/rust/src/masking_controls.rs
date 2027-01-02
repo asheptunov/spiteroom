@@ -84,7 +84,7 @@ impl Masking {
                 }
             }
         });
-        self.shape_creation(ui);
+        self.shape_creation(ui, history.working());
         if let Some((_, target)) = self.pending {
             ui.horizontal(|ui| {
                 ui.spinner();

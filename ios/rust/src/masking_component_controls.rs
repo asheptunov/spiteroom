@@ -70,7 +70,7 @@ impl Masking {
         }
     }
 
-    pub(super) fn shape_creation(&mut self, ui: &mut Ui) {
+    pub(super) fn shape_creation(&mut self, ui: &mut Ui, edit: &DevelopSettings) {
         ui.add_enabled_ui(self.pending.is_none(), |ui| {
             ui.horizontal(|ui| {
                 let width = (ui.available_width() - 2. * ui.spacing().item_spacing.x) / 3.;
@@ -98,11 +98,25 @@ impl Masking {
                     }
                 }
             });
-            if matches!(
-                self.shape_target,
-                Some(ShapeTarget::New(_) | ShapeTarget::Add(..))
-            ) {
-                ui.label("Drag to place the mask.");
+            let pending = match (self.shape_target, self.brush_target) {
+                (Some(ShapeTarget::New(kind)), _) => Some(format!(
+                    "New {}",
+                    ShapeKind::ALL.iter().find(|(k, _)| *k == kind).unwrap().1
+                )),
+                (Some(ShapeTarget::Add(_, kind, op)), _) => Some(format!(
+                    "{} {}",
+                    OPS.iter().find(|(o, _)| *o == op).unwrap().1,
+                    ShapeKind::ALL.iter().find(|(k, _)| *k == kind).unwrap().1
+                )),
+                (_, Some(BrushTarget::Add(_, op))) => Some(format!(
+                    "{} brush",
+                    OPS.iter().find(|(o, _)| *o == op).unwrap().1
+                )),
+                _ => None,
+            };
+            if let Some(label) = pending {
+                ui.label(label);
+                ui.label("Drag on the photo.");
                 if ui
                     .add_sized(
                         [ui.available_width(), TOUCH],
@@ -112,7 +126,12 @@ impl Masking {
                     .clicked()
                 {
                     self.cancel_shape();
+                    self.cancel_brush();
                     self.shape_target = None;
+                    self.brush_target = None;
+                    if let Some(index) = self.selected {
+                        self.select_component(edit, index, self.selected_component);
+                    }
                     self.invalidate_texture();
                 }
             }
@@ -160,7 +179,7 @@ impl Masking {
         if ui
             .add_sized(
                 [ui.available_width(), TOUCH],
-                Button::selectable(invert, "Invert mask"),
+                Button::new("Invert mask").selected(invert),
             )
             .clicked()
         {
@@ -197,7 +216,10 @@ impl Masking {
             for (op, label) in OPS {
                 ui.scope(|ui| {
                     ui.spacing_mut().interact_size = egui::vec2(44., TOUCH);
-                    ui.menu_button(label, |ui| {
+                    egui::containers::menu::MenuButton::from_button(
+                        Button::new(label).min_size(egui::vec2(44., TOUCH)),
+                    )
+                    .ui(ui, |ui| {
                         if ui.add_sized([160., TOUCH], Button::new("Brush")).clicked() {
                             self.cancel_brush();
                             self.cancel_shape();
@@ -249,7 +271,7 @@ impl Masking {
         if ui
             .add_sized(
                 [ui.available_width(), TOUCH],
-                Button::selectable(inverted, "Invert component"),
+                Button::new("Invert component").selected(inverted),
             )
             .clicked()
         {
@@ -316,6 +338,7 @@ impl Masking {
             let previous = feather;
             ui.horizontal(|ui| {
                 ui.label(format!("Feather {:.0}%", feather * 100.));
+                ui.add_space((ui.available_width() - 88. - ui.spacing().item_spacing.x).max(0.));
                 if ui.add_sized([44., TOUCH], Button::new("−")).clicked() {
                     feather = (feather - 0.05).max(0.);
                 }

@@ -33,9 +33,20 @@ pub(super) fn outline(
                 painter.add(egui::Shape::line(points, stroke));
             }
         }
-        MaskGeometry::Rect { min, max, .. } => {
-            let points = [min, [max[0], min[1]], max, [min[0], max[1]], min].map(&map);
-            painter.add(egui::Shape::line(points.to_vec(), stroke));
+        MaskGeometry::Rect { min, max, feather } => {
+            for inset in [0., feather * 0.5] {
+                if inset == 0. && feather == 0. {
+                    let points = [min, [max[0], min[1]], max, [min[0], max[1]], min].map(&map);
+                    painter.add(egui::Shape::line(points.to_vec(), stroke));
+                    break;
+                }
+                let dx = (max[0] - min[0]) * inset;
+                let dy = (max[1] - min[1]) * inset;
+                let a = [min[0] + dx, min[1] + dy];
+                let b = [max[0] - dx, max[1] - dy];
+                let points = [a, [b[0], a[1]], b, [a[0], b[1]], a].map(&map);
+                painter.add(egui::Shape::line(points.to_vec(), stroke));
+            }
         }
         MaskGeometry::Linear { start, end } => {
             // The shared engine defines the ramp normal in normalized frame space.

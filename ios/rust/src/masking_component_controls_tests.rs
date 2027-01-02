@@ -18,7 +18,7 @@ fn panel(
         },
         |ui| {
             CentralPanel::default().show_inside(ui, |ui| {
-                state.shape_creation(ui);
+                state.shape_creation(ui, history.working());
                 state.component_controls(ui, history, 0);
             });
         },

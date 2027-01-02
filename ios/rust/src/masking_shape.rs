@@ -112,7 +112,10 @@ impl ShapeDraft {
         oriented: (usize, usize),
         start: Pos2,
     ) -> Option<Self> {
-        if !image.is_positive() || !start.is_finite() {
+        if !image.is_positive()
+            || !start.is_finite()
+            || (!matches!(target, ShapeTarget::Existing(..)) && !image.contains(start))
+        {
             return None;
         }
         let view = edit.crop.unwrap_or_default();
