@@ -174,7 +174,18 @@ impl Shortcuts {
             });
             ui.label("Select a shortcut, then press the new keys.");
             ui.weak("Rating, flag and label shortcuts also work in Photos.");
-            let height = (ui.available_height() - 164.).max(100.);
+            let mut footer_height = if ui.available_width() < 250. {
+                116.
+            } else {
+                70.
+            };
+            if draft.error.is_some() {
+                footer_height += 54.;
+            }
+            if draft.confirm.is_some() {
+                footer_height += 32.;
+            }
+            let height = (ui.available_height() - footer_height).max(100.);
             egui::ScrollArea::vertical()
                 .max_height(height)
                 .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysVisible)
@@ -308,7 +319,14 @@ fn shortcut_row(ui: &mut Ui, row: &KeybindingEntry, capturing: bool) -> RowActio
             row.label.clone()
         };
         let label_width = (ui.available_width() - 165.).max(46.);
-        ui.add_sized([label_width, 44.], egui::Label::new(label).wrap());
+        ui.allocate_ui_with_layout(
+            egui::vec2(label_width, 44.),
+            egui::Layout::left_to_right(egui::Align::Center),
+            |ui| {
+                ui.set_min_width(label_width);
+                ui.add(egui::Label::new(label).wrap());
+            },
+        );
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             let binding = row.binding.as_deref().unwrap_or("None");
             if editable(row) {
