@@ -110,6 +110,24 @@ impl Scopes {
             && !(canvas.width() >= 430.0 && canvas.height() >= 138.0)
     }
 
+    // Give the scope controls enough vertical room on the shortest windows.
+    // Swipe and keyboard photo navigation remain available when its row is hidden.
+    pub(super) fn fit_layout(
+        &self,
+        content: Rect,
+        layout: super::tablet::TabletLayout,
+    ) -> super::tablet::TabletLayout {
+        if !self.needs_more_canvas(layout.canvas) {
+            return layout;
+        }
+        let layout = super::tablet::TabletLayout::new(content, false, layout.has_navigation());
+        if self.needs_more_canvas(layout.canvas) {
+            super::tablet::TabletLayout::new(content, false, false)
+        } else {
+            layout
+        }
+    }
+
     /// Reserve room for the scope dock only while it is visible. The closed
     /// control floats at the upper right within the photo canvas.
     pub fn layout(&self, canvas: Rect) -> (Rect, Rect) {

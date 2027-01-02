@@ -148,7 +148,7 @@ fn dock_preserves_photo_space_in_portrait_landscape_and_split_view() {
         vec2(1024., 440.),
     ] {
         let content = Rect::from_min_size(pos2(0., 0.), size);
-        let layout = tablet::TabletLayout::new(content, true);
+        let layout = tablet::TabletLayout::new(content, true, true);
         let (photo, dock) = scopes.layout(layout.canvas);
         assert!(layout.canvas.contains_rect(photo), "{size:?}");
         assert!(layout.canvas.contains_rect(dock), "{size:?}");
@@ -189,9 +189,9 @@ fn short_windows_make_room_for_scope_controls_before_allocating_the_dock() {
     };
     for size in [vec2(500., 440.), vec2(320., 360.)] {
         let content = Rect::from_min_size(pos2(0., 0.), size);
-        let mut layout = tablet::TabletLayout::new(content, true);
+        let mut layout = tablet::TabletLayout::new(content, true, true);
         assert!(scopes.needs_more_canvas(layout.canvas));
-        layout = tablet::TabletLayout::new(content, false);
+        layout = scopes.fit_layout(content, layout);
         let (photo, dock) = scopes.layout(layout.canvas);
         assert!(layout.canvas.contains_rect(dock));
         assert!(dock.height() >= 138.0 && dock.width() >= 250.0);
@@ -207,7 +207,7 @@ fn smallest_window_uses_an_overlaid_inspectable_scope_panel() {
         ..Default::default()
     };
     let content = Rect::from_min_size(pos2(0., 0.), vec2(320., 300.));
-    let layout = tablet::TabletLayout::new(content, false);
+    let layout = scopes.fit_layout(content, tablet::TabletLayout::new(content, false, true));
     let (photo, dock) = scopes.layout(layout.canvas);
     assert_eq!(photo, layout.canvas);
     assert_eq!(dock, layout.canvas);

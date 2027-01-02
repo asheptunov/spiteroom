@@ -131,7 +131,7 @@ pub(crate) type Report<'a> = &'a mut dyn FnMut(usize, usize);
 /// 4 MB at a time, so that a large catalog reports often enough.
 const REPORT_EVERY: i32 = 1024;
 
-fn copy_all(backup: &Backup<'_, '_>, report: Option<Report<'_>>) -> Result<()> {
+pub(crate) fn copy_all(backup: &Backup<'_, '_>, report: Option<Report<'_>>) -> Result<()> {
     let wait = Duration::from_millis(50);
     // Copy everything in one step. Pausing between small steps held up the
     // launch of a large catalog for a minute (#576), and gains nothing: in

@@ -62,6 +62,25 @@ impl Provider for FixtureProvider {
 }
 
 #[test]
+#[cfg(not(feature = "managed-catalog-test"))]
+fn managed_catalog_creation_respects_shared_release_guard() {
+    let temp = tempfile::tempdir().unwrap();
+    let catalog = Catalog::open(temp.path().join("catalog.rpedb")).unwrap();
+    let error = Organization {
+        managed: true,
+        group: false,
+        root: temp.path().to_owned(),
+    }
+    .save(&catalog)
+    .unwrap_err();
+    assert!(matches!(
+        error,
+        rpe_catalog::CatalogError::SchemaNotReleased(11)
+    ));
+}
+
+#[test]
+#[ignore = "requires --features managed-catalog-test: experimental schema 11"]
 fn scoped_import_query_edit_render_and_desktop_reopen() {
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path().canonicalize().unwrap();

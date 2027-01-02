@@ -9,12 +9,23 @@ use crate::{
 
 #[path = "app_export.rs"]
 mod export;
-use export::sharing_export;
 
+#[path = "app_crop.rs"]
+mod app_crop;
 #[path = "bench.rs"]
 mod bench;
 #[path = "bench_subject.rs"]
 mod bench_subject;
+#[path = "canvas_input.rs"]
+mod canvas_input;
+#[path = "crop_edit.rs"]
+mod crop_edit;
+#[path = "crop_ui.rs"]
+mod crop_ui;
+use crop_edit::CropEdit;
+#[path = "develop_navigation.rs"]
+mod develop_navigation;
+use develop_navigation::{Command as DevelopCommand, Navigation};
 #[path = "photo.rs"]
 mod photo;
 #[path = "photo_texture.rs"]
@@ -49,6 +60,12 @@ pub struct PreviewApp {
     source: Option<crate::catalog_session::CatalogPhoto>,
     go_back: bool,
     can_go_back: bool,
+    navigation: Option<Navigation>,
+    keyboard_command: Vec<DevelopCommand>,
+    navigation_steps: Vec<develop_navigation::Direction>,
+    canvas_id: Option<egui::Id>,
+    canvas_surface: Option<(egui::Rect, egui::LayerId)>,
+    trackpad: Vec<crate::gestures::TrackpadGesture>,
     photo: Photo,
     scopes: scopes::Scopes,
     filename: String,
@@ -57,12 +74,14 @@ pub struct PreviewApp {
     masking: masking::Masking,
     before: bool,
     as_shot: (f32, f32),
+    fine_detail_supported: bool,
     latest_id: u64,
     require_latest: bool,
     shown: Option<Shown>,
     error: Option<String>,
     panel: PanelMode,
     active_control: Option<Knob>,
+    crop_edit: Option<CropEdit>,
     benchmark: Option<Benchmark>,
     subject_benchmark: Option<bench_subject::SubjectBenchmark>,
 }
@@ -80,6 +99,7 @@ enum PanelMode {
     Closed,
     Adjust,
     Masking,
+    Crop,
 }
 
 impl PanelMode {
@@ -123,6 +143,12 @@ impl PreviewApp {
             source: None,
             go_back: false,
             can_go_back: false,
+            navigation: None,
+            keyboard_command: Vec::new(),
+            navigation_steps: Vec::new(),
+            canvas_id: None,
+            canvas_surface: None,
+            trackpad: Vec::new(),
             photo: Photo::default(),
             scopes: Default::default(),
             filename,
@@ -131,12 +157,14 @@ impl PreviewApp {
             masking: Default::default(),
             before: false,
             as_shot: (5500.0, 0.0),
+            fine_detail_supported: false,
             latest_id: 0,
             require_latest: false,
             shown: None,
             error: None,
             panel: PanelMode::Adjust,
             active_control: None,
+            crop_edit: None,
             benchmark: Benchmark::from_arguments(),
             subject_benchmark: bench_subject::SubjectBenchmark::new(),
         }
@@ -153,14 +181,9 @@ impl PreviewApp {
     }
 
     fn submit(&mut self, exact: bool) {
+        let settings = self.render_settings();
         let Some(worker) = &self.worker else { return };
         self.photo.clear_detail(worker);
-        let settings = if self.before {
-            self.edits.initial()
-        } else {
-            self.edits.working()
-        }
-        .clone();
         self.require_latest = exact;
         self.latest_id = if exact {
             worker.submit_final(settings)
@@ -190,6 +213,16 @@ impl PreviewApp {
         self.panel = next;
     }
 
+    fn render_settings(&self) -> rpe_core::DevelopSettings {
+        if self.crop_edit.is_some() {
+            CropEdit::preview(self.edits.working())
+        } else if self.before {
+            self.edits.initial().clone()
+        } else {
+            self.edits.working().clone()
+        }
+    }
+
     fn settled_edit(&self) -> Option<u64> {
         self.shown
             .filter(|shown| !shown.interactive && shown.id == self.latest_id)
@@ -208,6 +241,7 @@ impl PreviewApp {
         }
         self.require_latest = false;
         self.as_shot = preview.as_shot;
+        self.fine_detail_supported = preview.fine_detail_supported;
         self.photo.set_fit(ctx, &preview);
         self.scopes.accept(
             [preview.width, preview.height],
@@ -281,6 +315,20 @@ impl PreviewApp {
 }
 
 impl eframe::App for PreviewApp {
+    fn raw_input_hook(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput) {
+        if self.export_modal_open() {
+            self.keyboard_command.clear();
+            self.trackpad = crate::gestures::route_trackpad(ctx, raw, None);
+            return;
+        }
+        if self.crop_keyboard(ctx, raw) {
+            self.keyboard_command.clear();
+        } else {
+            self.keyboard_command = develop_navigation::keyboard(ctx, self.canvas_id, raw);
+        }
+        self.trackpad = crate::gestures::route_trackpad(ctx, raw, self.canvas_surface);
+    }
+
     fn logic(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
         self.poll_export();
         if self
@@ -288,6 +336,10 @@ impl eframe::App for PreviewApp {
             .as_ref()
             .is_some_and(|request| request.cancelled())
         {
+            if let Some(crop) = &mut self.crop_edit {
+                crop.cancel_drag(&mut self.edits);
+                crop.finish_angle(&mut self.edits);
+            }
             self.edits.commit();
             self.active_control = None;
             if self.export.take().is_some() {
@@ -322,11 +374,7 @@ impl eframe::App for PreviewApp {
             let Some(request) = crate::lifecycle::request() else {
                 return;
             };
-            let settings = if self.before {
-                self.edits.initial()
-            } else {
-                self.edits.working()
-            };
+            let settings = self.render_settings();
             let worker = || {
                 RenderWorker::spawn_scoped_with_settings(
                     self.path.clone(),
@@ -397,28 +445,41 @@ impl eframe::App for PreviewApp {
         egui::Frame::central_panel(ui.style())
             .inner_margin(0)
             .show(ui, |ui| {
-                if sharing_export() {
+                if self.export_modal_open() {
                     ui.disable();
                 }
                 let content = ui.ctx().content_rect();
                 ui.set_min_size(content.size());
-                let mut layout = TabletLayout::new(content, self.panel != PanelMode::Closed);
-                let scopes_enabled =
-                    self.panel != PanelMode::Masking && self.photo.source.is_some();
+                let mut layout = TabletLayout::new(
+                    content,
+                    self.panel != PanelMode::Closed,
+                    self.crop_edit.is_none()
+                        && self
+                            .navigation
+                            .is_some_and(|navigation| navigation.previous || navigation.next),
+                );
+
+                self.canvas_id = Some(ui.id().with("photo"));
+                let trackpad = std::mem::take(&mut self.trackpad);
+                self.photo.navigation = None;
+                let scopes_enabled = self.crop_edit.is_none()
+                    && self.panel != PanelMode::Masking
+                    && self.photo.source.is_some();
                 if scopes_enabled && self.scopes.needs_more_canvas(layout.canvas) {
                     if self.active_control.take().is_some() {
                         self.edits.commit();
                         self.submit(true);
                     }
-                    layout = TabletLayout::new(content, false);
+                    layout = self.scopes.fit_layout(content, layout);
                 }
                 let dock = scopes_enabled.then(|| {
                     let (canvas, dock) = self.scopes.layout(layout.canvas);
                     layout.canvas = canvas;
                     dock
                 });
+                self.canvas_surface = Some((layout.canvas, ui.layer_id()));
                 self.advance_benchmark(ui.ctx(), layout.canvas);
-                let settled_edit = if self.export.is_some() {
+                let settled_edit = if self.export_modal_open() {
                     None
                 } else {
                     self.settled_edit()
@@ -430,20 +491,28 @@ impl eframe::App for PreviewApp {
                 } else {
                     None
                 };
+                let cropping = self.crop_edit.is_some();
+                let crop_ready = cropping && settled_edit.is_some() && self.error.is_none();
+                self.photo.crop_preview = crop_ready;
                 let clipping = self.scopes.overlay(ui.ctx(), scopes_enabled);
                 if let Some(detail) = self.worker.as_ref().and_then(|worker| {
                     self.photo.show(
                         ui,
                         layout.canvas,
                         worker,
-                        settled_edit,
+                        if cropping { None } else { settled_edit },
                         overlay.or(clipping),
+                        trackpad,
+                        cropping,
                     )
                 }) {
                     if let Some(benchmark) = &mut self.benchmark {
                         benchmark.record_view(detail.coverage, ui.ctx());
                     }
                     tablet::detail_status(ui, layout.canvas, detail.state);
+                }
+                if cropping {
+                    self.crop_overlay(ui, layout.canvas, crop_ready);
                 }
                 if self.before {
                     tablet::before_status(ui, layout.canvas);
@@ -470,11 +539,24 @@ impl eframe::App for PreviewApp {
                     scale,
                     self.can_go_back,
                     self.panel == PanelMode::Masking,
-                    !self.before && self.settled_edit().is_some(),
+                    !cropping && !self.before && self.settled_edit().is_some(),
+                    cropping,
                 ) {
                     match action {
-                        HeaderAction::Back => self.go_back = true,
                         HeaderAction::Export => self.export_options = true,
+                        HeaderAction::Back => {
+                            if cropping {
+                                self.finish_crop(true);
+                            }
+                            self.go_back = true;
+                        }
+                        HeaderAction::ToggleCrop => {
+                            if cropping {
+                                self.finish_crop(false);
+                            } else {
+                                self.enter_crop();
+                            }
+                        }
                         HeaderAction::Fit => self.photo.select_zoom(Zoom::Fit),
                         HeaderAction::Actual => self.photo.select_zoom(Zoom::Actual),
                         HeaderAction::ToggleAdjustments
@@ -485,12 +567,23 @@ impl eframe::App for PreviewApp {
                             self.scopes.open = false;
                         }
                         HeaderAction::ToggleAdjustments => self.toggle_panel(PanelMode::Adjust),
-                        HeaderAction::ToggleMasking => self.toggle_panel(PanelMode::Masking),
+                        HeaderAction::ToggleMasking => {
+                            if !cropping {
+                                self.toggle_panel(PanelMode::Masking)
+                            }
+                        }
                     }
                     ui.ctx().request_repaint();
                 }
+                if let Some(navigation) = self.navigation.filter(|_| !cropping) {
+                    if let Some(direction) = layout.navigation(ui, navigation) {
+                        self.photo.navigation = Some(direction);
+                    }
+                }
                 if let Some(panel) = layout.panel.filter(|_| self.panel != PanelMode::Closed) {
-                    if self.panel == PanelMode::Masking {
+                    if self.crop_edit.is_some() {
+                        self.crop_panel(ui, panel, crop_ready);
+                    } else if self.panel == PanelMode::Masking {
                         let was_active = self.masking.dragging();
                         let changed = ui
                             .add_enabled_ui(self.photo.source.is_some(), |ui| {
@@ -507,24 +600,54 @@ impl eframe::App for PreviewApp {
                             self.benchmark = None;
                             self.submit(!self.masking.dragging());
                         }
-                        return;
+                    } else {
+                        let was_active = self.active_control.is_some();
+                        let changed = ui
+                            .add_enabled_ui(self.photo.source.is_some(), |ui| {
+                                panel.show(
+                                    ui,
+                                    &mut self.edits,
+                                    &mut self.active_control,
+                                    &mut self.lens,
+                                    &mut self.before,
+                                    self.as_shot,
+                                    self.fine_detail_supported,
+                                )
+                            })
+                            .inner;
+                        if changed || (was_active && self.active_control.is_none()) {
+                            self.benchmark = None;
+                            self.submit(self.active_control.is_none());
+                        }
                     }
-                    let was_active = self.active_control.is_some();
-                    let changed = ui
-                        .add_enabled_ui(self.photo.source.is_some(), |ui| {
-                            panel.show(
-                                ui,
-                                &mut self.edits,
-                                &mut self.active_control,
-                                &mut self.lens,
-                                &mut self.before,
-                                self.as_shot,
-                            )
-                        })
-                        .inner;
-                    if changed || (was_active && self.active_control.is_none()) {
-                        self.benchmark = None;
-                        self.submit(self.active_control.is_none());
+                }
+                self.navigation_steps.clear();
+                if self.export_modal_open() {
+                    self.keyboard_command.clear();
+                    return;
+                }
+                if !cropping {
+                    self.navigation_steps.extend(self.photo.navigation.take());
+                }
+                for command in std::mem::take(&mut self.keyboard_command) {
+                    match command {
+                        DevelopCommand::Navigate(direction) if !cropping => {
+                            self.navigation_steps.push(direction)
+                        }
+                        DevelopCommand::ToggleZoom if self.photo.source.is_some() => {
+                            let zoom = if self.photo.viewport.zoom == Zoom::Fit {
+                                Zoom::Actual
+                            } else {
+                                Zoom::Fit
+                            };
+                            self.photo.select_zoom(zoom);
+                            ui.ctx().request_repaint();
+                        }
+                        DevelopCommand::ZoomIn => self.photo.zoom_by(layout.canvas, ui.ctx(), 1.25),
+                        DevelopCommand::ZoomOut => {
+                            self.photo.zoom_by(layout.canvas, ui.ctx(), 1.0 / 1.25)
+                        }
+                        _ => {}
                     }
                 }
             });
