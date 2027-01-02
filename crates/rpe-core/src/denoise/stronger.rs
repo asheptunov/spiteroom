@@ -280,7 +280,7 @@ impl DenoisePlanes {
                     // cache once on a miss when the whole target fits, so
                     // consecutive pans don't repeat progressively larger work.
                     let rows = if extends_prefix { self.qh } else { rows };
-                    color_levels::filter(self, reach, rows, cancel)
+                    color_levels::filter_banded(self, reach, rows, cancel)
                 },
             );
         }
@@ -288,7 +288,11 @@ impl DenoisePlanes {
         self.stronger
             .get_or_build(Key::Levels(reach), retain, cancel, || {
                 let rows = if retain { self.qh } else { scope.rows };
-                color_levels::filter(self, reach, rows, cancel)
+                if self.progressive_levels {
+                    color_levels::filter_banded(self, reach, rows, cancel)
+                } else {
+                    color_levels::filter(self, reach, rows, cancel)
+                }
             })
     }
 }

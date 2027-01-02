@@ -29,6 +29,8 @@ const KNOWN: f32 = 0.5;
 const TAPS: [f32; 5] = [1. / 16., 4. / 16., 6. / 16., 4. / 16., 1. / 16.];
 
 mod areas;
+mod native;
+pub(super) use native::filter_banded;
 mod edges;
 mod pass;
 mod preview;
