@@ -180,10 +180,14 @@ The program opens RAW sources read-only. Cancellation or background interruption
 stops the render and removes unpublished output.
 
 The v1 tiled path supports rendered local adjustments and native geometry,
-including saved Subject and Background masks. Whole-photo AI denoise and
-Auto Mask brush rendering require separate bounded implementations. If an
-existing recipe needs either, export reports the unsupported operation and
-can be retried on desktop. The JPEG contains the built-in sRGB ICC profile.
+including saved Subject and Background masks and Auto Mask brush strokes
+(#1019). Auto Mask resolves each stroke's first-point color on the same
+pre-local working grid as the desktop renderer, using padded sensor patches
+and sharing the native guide. One float RGB sample is retained per distinct
+reference pixel for each edit and sampling scale. Native detail, reduced
+preview tiles, and native mask overlays use the same reference sampling.
+Whole-photo AI denoise remains unsupported for iPad export and can be
+exported on desktop. The JPEG contains the built-in sRGB ICC profile.
 Original metadata is omitted; custom output profiles and resize presets are
 future work.
 
@@ -226,6 +230,18 @@ sequential peak readings from one process, including RAW decode. The synthetic
 parity test also checks rotated/cropped multi-tile output, sharpening, saved
 Subject and Background raster adjustments and output cleanup. Cancellation is
 covered by the interaction suite.
+
+For #1019, the checksum-verified 49.77 MP RAW was exported on macOS arm64
+with a persisted Paint and Erase Auto Mask recipe. The full-size quality-100
+JPEG, including its sRGB ICC profile, was byte-identical to desktop. The
+optimized host export took 13.09 seconds and had a kernel peak physical
+footprint of 464.8 MiB, including decode. The subsequent whole-frame desktop
+comparison peaked at 2459.0 MiB. On a separate optimized host render-worker
+run, a stale tile request was discarded after submitting an Auto Mask edit.
+Both new detail tiles matched their whole-photo grids byte-for-byte. The
+first reduced tile took 149.35 ms and the native tile 790.96 ms, with kernel
+peak footprint 552.6 MiB before the desktop comparison. Physical iPad Auto
+Mask detail and export acceptance remains outstanding.
 
 On the iPad (A16) simulator with iPadOS 27.3, the fixture-enabled optimized
 Debug build exported the same RAW at Exposure +0.93 EV and quality 100.

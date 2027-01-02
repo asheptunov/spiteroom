@@ -84,7 +84,7 @@ impl ExposurePreview {
         {
             return None;
         }
-        let passes = mask_preview::Prepared::new(head, raw, edit, &display, None, cancel)?;
+        let passes = mask_preview::Prepared::new(head, raw, edit, &display, None, None, cancel)?;
         if passes.haze.is_some() {
             return None;
         }

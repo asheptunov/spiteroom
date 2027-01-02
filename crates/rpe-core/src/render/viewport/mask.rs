@@ -3,7 +3,7 @@ use super::*;
 
 /// Use a head built from [params] for the requested window and pass the
 /// selected mask's index in the same settings. Cancellation drops all planes.
-/// Like [render_checked], this rejects Auto Mask and AI plates.
+/// Like [render_checked], this rejects AI plates.
 pub fn render_mask_checked(
     renderer: &CpuRenderer,
     head: &WorkingImage,
@@ -16,33 +16,53 @@ pub fn render_mask_checked(
     if is_cancelled(cancel) {
         return Ok(None);
     }
-    let plan = checked_plan(head, raw, settings, window)?;
     let mask = settings
         .masks
         .get(index)
         .ok_or_else(|| CoreError::Decode("The selected mask is unavailable.".into()))?;
+    let Some(native) =
+        NativeRender::prepare(renderer, head, raw, settings, window, Some(index), cancel)?
+    else {
+        return Ok(None);
+    };
+    let head = native.head.as_ref();
+    let plan = &native.plan;
+    let references = native.references.as_ref();
     let (image, screen, values) = if mask_preview::needs_separate(head, settings, mask) {
         let (image, screen) = if let Some(f) = convert {
-            let Some((image, screen)) =
-                render_preview_pair(renderer, head, raw, settings, Some(window), f, cancel)?
-            else {
+            let Some((image, screen)) = native.pair(f, cancel)? else {
                 return Ok(None);
             };
             (image, Some(screen))
         } else {
-            let Some(image) = render_checked(renderer, head, raw, settings, window, cancel)? else {
+            let Some(image) = native.render(None, cancel)? else {
                 return Ok(None);
             };
             (image, None)
         };
-        let Some(values) = mask_preview::coverage(renderer, head, raw, settings, mask, cancel)
-        else {
+        let Some(values) = mask_preview::coverage(
+            renderer,
+            head,
+            raw,
+            settings,
+            mask,
+            Some(references),
+            cancel,
+        ) else {
             return Ok(None);
         };
         (image, screen, values)
     } else {
-        let Some(planes) =
-            mask_preview::planes(renderer, head, raw, settings, index, convert, cancel)?
+        let Some(planes) = mask_preview::planes(
+            renderer,
+            head,
+            raw,
+            settings,
+            index,
+            convert,
+            Some(references),
+            cancel,
+        )?
         else {
             return Ok(None);
         };

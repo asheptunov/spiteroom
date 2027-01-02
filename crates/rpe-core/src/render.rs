@@ -52,7 +52,10 @@ use crate::color;
 use crate::denoise;
 use crate::develop::{DevelopSettings, Mask, ProcessVersion, Profile, WhiteBalance};
 use crate::error::{CoreError, Result};
-use crate::mask::{rasterize_coverage, rasterize_with_range, CoverageFrame, FrameSpace};
+use crate::mask::{
+    rasterize_coverage, rasterize_with_references, CoverageFrame, FrameSpace, MaskPixels,
+    ReferenceSamples,
+};
 use crate::raw::DecodedRaw;
 
 mod camera_white;
@@ -88,7 +91,9 @@ mod linear;
 mod linear_white;
 mod luma_candidate;
 mod manual;
+mod mask_pixels;
 mod mask_preview;
+use mask_pixels::{coverage_frame, pre_local_pixel, pre_local_pixels, resolve_mask_coverage};
 mod recovery_grid;
 use manual::ManualNr;
 pub use mask_preview::{render_mask_preview, MaskPreview};
@@ -432,10 +437,11 @@ pub struct WorkingImage {
     preview_filter: preview_nr::Cache,
     /// Full-roi quarter-resolution denoise planes for full-resolution heads.
     /// Amount-dependent filtering/application remains in the tail.
-    denoise: Option<denoise::DenoisePlanes>,
+    denoise: Option<std::sync::Arc<denoise::DenoisePlanes>>,
     /// Optional full-resolution AI denoise plate, injected by the caller
     /// after the expensive head is cached.
     ai_plate: Option<AiPlate>,
+    auto_mask_references: viewport::ReferenceCache,
 }
 
 impl WorkingImage {
@@ -451,7 +457,7 @@ impl WorkingImage {
     pub fn native_guide_bytes(&self) -> usize {
         self.denoise
             .as_ref()
-            .map_or(0, denoise::DenoisePlanes::retained_bytes)
+            .map_or(0, |planes| planes.retained_bytes())
     }
 }
 
@@ -635,7 +641,7 @@ impl CpuRenderer {
         mask: &Mask,
         cancel: Option<&AtomicBool>,
     ) -> Option<RenderedMaskCoverage> {
-        let plane = mask_preview::coverage(self, working, raw, settings, mask, cancel)?;
+        let plane = mask_preview::coverage(self, working, raw, settings, mask, None, cancel)?;
         Some(apply_mask_geometry(
             plane,
             raw.metadata.orientation,
@@ -1374,39 +1380,6 @@ impl ColorAdjust {
     }
 }
 
-fn resolve_mask_coverage(
-    mask: &Mask,
-    working: &WorkingImage,
-    raw: &DecodedRaw,
-    settings: &DevelopSettings,
-    pre_local: Option<&[[f32; 3]]>,
-) -> Vec<f32> {
-    let orientation = raw.metadata.orientation.then(
-        settings
-            .orientation
-            .unwrap_or(crate::metadata::Orientation::Normal),
-    );
-    let frame = CoverageFrame {
-        full_w: working.full_dims.0,
-        full_h: working.full_dims.1,
-        origin: working.origin,
-        buf_w: working.width,
-        buf_h: working.height,
-        orientation,
-        crop: settings.crop.unwrap_or_default(),
-        space: FrameSpace::Working,
-        smooth_gradient: crate::mask::smooth_gradient(settings),
-    };
-    match pre_local {
-        Some(disp) if mask.coverage_needs_pixels() => {
-            rasterize_with_range(mask, &frame, Some(disp), |i, component| {
-                component.range.map_or(1.0, |range| range.weight(disp[i]))
-            })
-        }
-        _ => rasterize_coverage(mask, &frame),
-    }
-}
-
 /// Per-slider strength of the local Temp/Tint shift at ±100, as a fractional
 /// channel gain before luma normalization.
 ///
@@ -1508,7 +1481,7 @@ impl<'a> LocalPass<'a> {
         raw: &DecodedRaw,
         settings: &DevelopSettings,
         pipeline: &DisplayPipeline<'_>,
-        pre_local: Option<&[[f32; 3]]>,
+        pre_local: Option<MaskPixels<'_>>,
         cancel: Option<&AtomicBool>,
     ) -> Option<LocalPass<'a>> {
         let working = source.head;
@@ -2077,7 +2050,7 @@ fn build_working(
     how: demosaic::Reconstruction<'_>,
     // A native cache can lend its complete guide. Transfer ownership only
     // on success so cancellation during a camera fill leaves it available.
-    guide: &mut Option<denoise::DenoisePlanes>,
+    guide: &mut Option<std::sync::Arc<denoise::DenoisePlanes>>,
 ) -> Option<WorkingImage> {
     let demosaic::Reconstruction {
         edge,
@@ -2210,7 +2183,7 @@ fn build_working(
             let nyq = denoise::moire::build_plane(&built, raw.metadata.iso, sample_nyq, cancel)?;
             built.set_nyquist(nyq);
         }
-        *guide = Some(built);
+        *guide = Some(std::sync::Arc::new(built));
     }
     if is_cancelled(cancel) {
         return None;
@@ -2283,6 +2256,7 @@ fn build_working(
         preview_filter: Default::default(),
         denoise: guide.take(),
         ai_plate: None,
+        auto_mask_references: Default::default(),
     })
 }
 
@@ -2714,32 +2688,6 @@ impl<'a> DisplayPipeline<'a> {
     }
 }
 
-fn pre_local_pixels(
-    working: &WorkingImage,
-    settings: &DevelopSettings,
-    denoise: Option<&ManualNr<'_>>,
-    pipeline: &DisplayPipeline<'_>,
-    scene: Option<&scene_mapping::Mapping>,
-    haze: Option<&haze::Pass>,
-) -> Vec<[f32; 3]> {
-    (0..working.width * working.height)
-        .into_par_iter()
-        .map(|i| {
-            let (x, y) = (i % working.width, i / working.width);
-            let cam = match denoise {
-                Some(pass) => denoised_camera_pixel(working, pass, x, y),
-                None => ai_camera_pixel(working, settings, x, y),
-            };
-            let sample = haze.map(|h| h.sample(x, y, 0.));
-            if pipeline.working_space == color::WorkingSpace::LinearProPhoto {
-                pipeline.wide_pixel(working, (x, y), cam, scene, sample, &[])
-            } else {
-                pipeline.apply(x, y, cam, scene, sample)
-            }
-        })
-        .collect()
-}
-
 /// The display-referred develop before geometry, including sharpening.
 /// The mask overlay reads exactly the same pre-global-sharpen pixels as
 /// the photo render, including the effects of any local passes.
@@ -2753,10 +2701,27 @@ fn develop_display(
     output: output::Target<'_>,
     cancel: Option<&AtomicBool>,
 ) -> Result<Option<RenderedImage>> {
+    develop_display_with_references(
+        working, raw, settings, pipeline, overlay, output, None, cancel,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn develop_display_with_references(
+    working: &WorkingImage,
+    raw: &DecodedRaw,
+    settings: &DevelopSettings,
+    pipeline: &DisplayPipeline<'_>,
+    overlay: bool,
+    output: output::Target<'_>,
+    references: Option<&ReferenceSamples>,
+    cancel: Option<&AtomicBool>,
+) -> Result<Option<RenderedImage>> {
     let Some(input) = ai::manual_input(working, settings, pipeline.calib, cancel) else {
         return Ok(None);
     };
-    let Some(prepared) = mask_preview::Prepared::new(&input, raw, settings, pipeline, None, cancel)
+    let Some(prepared) =
+        mask_preview::Prepared::new(&input, raw, settings, pipeline, None, references, cancel)
     else {
         return Ok(None);
     };

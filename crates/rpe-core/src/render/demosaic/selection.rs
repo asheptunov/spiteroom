@@ -201,6 +201,7 @@ impl WorkingImage {
                 preview_filter: Default::default(),
                 denoise: None,
                 ai_plate: None,
+                auto_mask_references: Default::default(),
             },
         ))
     }
@@ -266,7 +267,7 @@ impl CpuRenderer {
         params: &RenderParams,
         settings: &DevelopSettings,
         cancel: Option<&AtomicBool>,
-        guide: &mut Option<crate::denoise::DenoisePlanes>,
+        guide: &mut Option<std::sync::Arc<crate::denoise::DenoisePlanes>>,
     ) -> Option<WorkingImage> {
         if is_cancelled(cancel) {
             return None;

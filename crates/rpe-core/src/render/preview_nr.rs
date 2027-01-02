@@ -362,9 +362,8 @@ impl Filter {
     }
 }
 
-/// Prepare a private filtered preview for the render tail. The edit-invariant
-/// head remains reusable. A full-resolution head, AI session or disabled pair
-/// of sliders passes through unchanged. Cancellation discards the partial pass.
+/// Prepare a private filtered preview, preserving the reusable head. Native,
+/// AI and disabled filtering pass through. Cancellation discards partial work.
 pub fn prepare<'a>(
     working: &'a WorkingImage,
     raw: &DecodedRaw,
@@ -392,6 +391,7 @@ pub fn prepare<'a>(
         preview_filter: Cache::default(),
         denoise: None,
         ai_plate: None,
+        auto_mask_references: Default::default(),
         highlight_cache: working.highlight_cache.clone(),
         haze_cache: Default::default(),
         ..*working

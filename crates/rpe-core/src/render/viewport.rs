@@ -5,15 +5,22 @@ use super::*;
 
 mod cache;
 mod mask;
+mod native;
+use native::NativeRender;
+mod pair;
 mod reduced;
+#[cfg(test)]
+pub(super) use pair::needs_separate_passes;
+pub use pair::render_preview_pair;
+mod references;
 use crate::{
-    develop::MaskGeometry,
     geometry::{self, CropSampler},
     metadata::Orientation,
 };
 pub use cache::NativeHeadCache;
 pub use mask::render_mask_checked;
 pub use reduced::{render_reduced, supports_reduced};
+pub(super) use references::ReferenceCache;
 
 /// (x, y, width, height), in pixels with an inclusive origin.
 pub type Window = (usize, usize, usize, usize);
@@ -172,7 +179,7 @@ struct Plan {
 }
 
 /// Check eligibility before queuing a pan. AI plates require whole heads.
-/// Auto Mask samples stamp centers potentially far outside the visible area.
+/// Auto Mask samples are resolved on bounded sensor patches.
 pub fn supports(settings: &DevelopSettings) -> bool {
     if settings.ai_denoise.requested() {
         return false;
@@ -184,16 +191,7 @@ pub fn supports(settings: &DevelopSettings) -> bool {
             return false;
         }
     }
-    !settings
-        .masks
-        .iter()
-        .flat_map(|mask| &mask.components)
-        .any(|component| {
-            matches!(
-                &component.geometry,
-                MaskGeometry::Brush { strokes } if strokes.iter().any(|stroke| stroke.auto_mask)
-            )
-        })
+    true
 }
 
 fn plan(raw: &DecodedRaw, settings: &DevelopSettings, window: Window) -> Option<Plan> {
@@ -216,7 +214,7 @@ fn plan(raw: &DecodedRaw, settings: &DevelopSettings, window: Window) -> Option<
 
 /// Return the padded, pre-orientation head to cache for a native photo
 /// window. Key by source identity and the complete returned parameters.
-/// Use the existing whole-frame path for invalid windows, AI, Auto Mask,
+/// Use the existing whole-frame path for invalid windows, AI,
 /// or when a separate mask or sharpening overlay is required.
 pub fn params(
     raw: &DecodedRaw,
@@ -253,27 +251,11 @@ pub fn render_checked_with_output(
     output: Option<&OutputTransform<'_>>,
     cancel: Option<&AtomicBool>,
 ) -> Result<Option<RenderedImage>> {
-    if is_cancelled(cancel) {
-        return Ok(None);
-    }
-    let plan = checked_plan(head, raw, settings, window)?;
-    let pipeline = DisplayPipeline::new(raw, settings, renderer)?;
-    let Some(head) = demosaic::matching(renderer, head, raw, settings, cancel) else {
-        return Ok(None);
-    };
-    let Some(image) = develop_display(
-        &head,
-        raw,
-        settings,
-        &pipeline,
-        false,
-        output::Target::single(output),
-        cancel,
-    )?
+    let Some(native) = NativeRender::prepare(renderer, head, raw, settings, window, None, cancel)?
     else {
         return Ok(None);
     };
-    Ok(plan.finish(image, window, cancel))
+    native.render(output, cancel)
 }
 
 fn checked_plan(
@@ -313,85 +295,5 @@ impl Plan {
             image = crop_rendered(image, x, y, w, h);
         }
         self.frame.finish(image, window, self.bounds, cancel)
-    }
-}
-
-/// Return (original sRGB, transformed display) from a cached preview.
-/// Pass the same native window used by [params], or None for a whole preview.
-/// Both outputs use identical geometry. Errors and cancellation discard both.
-/// Large crops can use two passes to bound temporary storage before geometry.
-pub fn render_preview_pair(
-    renderer: &CpuRenderer,
-    head: &WorkingImage,
-    raw: &DecodedRaw,
-    settings: &DevelopSettings,
-    window: Option<Window>,
-    convert: &OutputTransform<'_>,
-    cancel: Option<&AtomicBool>,
-) -> Result<Option<(RenderedImage, RenderedImage)>> {
-    if is_cancelled(cancel) {
-        return Ok(None);
-    }
-    let native = window
-        .map(|w| checked_plan(head, raw, settings, w))
-        .transpose()?
-        .zip(window);
-    if native.is_none() && (head.origin != (0., 0.) || (head.width, head.height) != head.full_dims)
-    {
-        return Err(CoreError::Decode(
-            "A whole preview needs the entire cached image.".into(),
-        ));
-    }
-    // A full-resolution fallback (e.g. AI) can be much larger than its
-    // visible crop. Limit the extra untrimmed sRGB plane to 32 MiB. For
-    // larger crops finish geometry before allocating the device image.
-    if needs_separate_passes(head.width, head.height, window, settings) {
-        let render = |output: Option<&OutputTransform<'_>>| match window {
-            Some(w) => render_checked_with_output(renderer, head, raw, settings, w, output, cancel),
-            None => renderer.render_working_with_output(head, raw, settings, output, cancel),
-        };
-        return output::separate_previews(render, convert, cancel);
-    }
-    let pipeline = DisplayPipeline::new(raw, settings, renderer)?;
-    let Some(head) = demosaic::matching(renderer, head, raw, settings, cancel) else {
-        return Ok(None);
-    };
-    let mut original = RenderedImage {
-        width: head.width,
-        height: head.height,
-        rgba: vec![0; 4 * head.width * head.height],
-    };
-    let target = output::Target {
-        convert: Some(convert),
-        original: Some(&mut original),
-    };
-    let Some(display) = develop_display(&head, raw, settings, &pipeline, false, target, cancel)?
-    else {
-        return Ok(None);
-    };
-    let finish = |image| {
-        if is_cancelled(cancel) {
-            return None;
-        }
-        match &native {
-            Some((plan, window)) => plan.finish(image, *window, cancel),
-            None => Some(apply_geometry(image, raw.metadata.orientation, settings)),
-        }
-    };
-    let pair = finish(original).zip(finish(display));
-    Ok(pair.filter(|_| !is_cancelled(cancel)))
-}
-
-pub(super) fn needs_separate_passes(
-    width: usize,
-    height: usize,
-    window: Option<Window>,
-    settings: &DevelopSettings,
-) -> bool {
-    const LIMIT: usize = 32 * 1024 * 1024 / 4;
-    let pixels = width.saturating_mul(height);
-    match window {
-        Some((_, _, w, h)) => pixels.saturating_sub(w.saturating_mul(h)) > LIMIT,
-        None => pixels > LIMIT && settings.crop.as_ref().is_some_and(|c| !c.is_full_frame()),
     }
 }
