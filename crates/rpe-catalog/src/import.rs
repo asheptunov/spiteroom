@@ -26,6 +26,9 @@ mod backend;
 mod copy;
 mod extract;
 mod insert;
+#[path = "import/located.rs"]
+mod located;
+pub use located::import_managed_dir;
 mod landing;
 pub use backend::{ImportBackend, SystemBackend};
 use copy::{stage_copy, Known};
@@ -237,7 +240,7 @@ pub fn discover_streaming(
     error.map_or(Ok(()), Err)
 }
 
-fn source_walk(
+pub(crate) fn source_walk(
     dir: &Path,
     recursive: bool,
 ) -> impl Iterator<Item = walkdir::Result<walkdir::DirEntry>> {
@@ -247,7 +250,7 @@ fn source_walk(
         .filter_entry(|e| !is_private(e.file_name()))
 }
 
-fn discover(dir: &Path, recursive: bool) -> Vec<PathBuf> {
+pub(crate) fn discover(dir: &Path, recursive: bool) -> Vec<PathBuf> {
     let mut paths: Vec<_> = source_walk(dir, recursive)
         .flatten()
         .filter(|e| e.file_type().is_file() && rpe_core::is_supported(e.path()))
@@ -271,7 +274,8 @@ pub fn import_dir_with(
     recursive: bool,
     options: impl Into<ImportOptions>,
 ) -> Result<ImportReport> {
-    import_paths(catalog, discover(dir, recursive), options.into(), Some(dir))
+    let paths = discover(dir, recursive);
+    import_paths(catalog, paths, options.into(), Some(dir))
 }
 
 /// Import an explicit set of files — e.g. the checked subset of a [`scan_dir`]

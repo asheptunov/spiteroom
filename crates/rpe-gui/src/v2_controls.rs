@@ -1,6 +1,9 @@
 //! Shared geometry keeps icons independent of the installed symbol fonts.
 use egui::{vec2, Color32, Rect, Response, Shape, Stroke, StrokeKind, Ui, Vec2};
 
+#[path = "v2_control_symbols.rs"]
+mod symbols;
+
 pub(crate) fn icon(ui: &mut Ui, label: &str, glyph: &str) -> Response {
     if !super::enabled(ui.ctx()) {
         return super::classic::icon(ui, label, glyph);
@@ -73,6 +76,7 @@ pub(crate) fn icon(ui: &mut Ui, label: &str, glyph: &str) -> Response {
         p.add(Shape::line(path, stroke));
     };
     match glyph {
+        "settings" => symbols::settings(p, c, scale, stroke),
         "info" => {
             p.circle_filled(pt(0., -5.), 1.45 * scale, ink);
             line(&[(-2., -1.), (0., -1.), (0., 6.)]);
@@ -260,7 +264,8 @@ pub(crate) fn toggle(
 ) -> Response {
     let label = label.into();
     if !super::enabled(ui.ctx()) {
-        return ui.checkbox(checked, label);
+        let response = ui.checkbox(checked, label.clone());
+        return crate::mouse_click::recover_checkbox(response, checked, label.text());
     }
     let caption = label.text().to_owned();
     draw_switch(ui, checked, label, &caption, true, false)
@@ -269,7 +274,8 @@ pub(crate) fn toggle(
 /// Compact trailing switch for a row that already draws a label or heading.
 pub(crate) fn switch(ui: &mut Ui, checked: &mut bool, caption: &str) -> Response {
     if !super::enabled(ui.ctx()) {
-        let r = ui.checkbox(checked, "");
+        let response = ui.checkbox(checked, "");
+        let r = crate::mouse_click::recover_checkbox(response, checked, caption);
         let on = *checked;
         r.widget_info(|| {
             egui::WidgetInfo::selected(egui::WidgetType::Checkbox, ui.is_enabled(), on, caption)
@@ -305,7 +311,7 @@ pub(super) fn draw_switch(
     );
     let (rect, mut r) =
         ui.allocate_exact_size(vec2(width, galley.size().y.max(34.)), egui::Sense::click());
-    if r.clicked() {
+    if crate::mouse_click::clicked(&r) {
         *checked = !*checked;
         r.mark_changed();
     }

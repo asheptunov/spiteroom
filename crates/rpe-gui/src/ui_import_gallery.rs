@@ -204,7 +204,7 @@ pub(super) fn show(app: &mut RpeApp, ctx: &Context) {
         ctx,
         &title,
         |ui| {
-            settings = crate::mouse_click::button(ui, "Settings");
+            settings = crate::mouse_click::clicked(&v2::icon(ui, "Settings", "settings"));
         },
         |ui| {
             a.cancel_scan = ov.scan_progress(ui);

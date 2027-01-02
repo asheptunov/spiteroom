@@ -316,7 +316,7 @@ pub(crate) fn guide_opacity(_: &RpeApp, ui: &Ui, _: egui::Rect) -> f32 {
 /// The bright end ticks stay on the primary surface. Thin guide lines
 /// continue across the neutral matte, below all lens layers.
 pub(crate) fn extend_guides(app: &RpeApp, ui: &Ui, image: egui::Rect, area: egui::Rect) {
-    if slider_active(ui.ctx()) {
+    if slider_active(ui.ctx()) || app.mask_edit().is_some_and(|edit| edit.placement.is_some()) {
         return;
     }
     let Some((mi, ci)) = app.active_mask_component() else {

@@ -31,11 +31,13 @@ const TAPS: [f32; 5] = [1. / 16., 4. / 16., 6. / 16., 4. / 16., 1. / 16.];
 mod areas;
 mod edges;
 mod pass;
+mod preview;
 mod sides;
 mod surroundings;
 pub(crate) use areas::Limit;
 use edges::{between, brightness_limit, trust, EDGE};
 use pass::{Pass, Row};
+pub(crate) use preview::filter_preview;
 use sides::length;
 pub(crate) use surroundings::{Surroundings, REACH};
 
@@ -270,40 +272,6 @@ pub(super) fn filter(
     .smooth(reach, target_rows(rows, p.qh), cancel)?;
     let chroma = [0, 1].map(|c| smooth.color.iter().map(|v| v[c]).collect());
     Some(Targets::levels(chroma, smooth.mixed))
-}
-
-/// Replace the linear `Cr/Cb` of a preview's pixels. `cell` has their original
-/// `Y/Cr/Cb`.
-pub(crate) fn filter_preview(
-    pixels: &mut [[f32; 3]],
-    (width, downsample): (usize, usize),
-    (gains, noise): ([f32; 2], NoiseModel),
-    reach: Reach,
-    cell: impl Fn(usize) -> [f32; 3] + Sync,
-    cancel: Option<&AtomicBool>,
-) -> Option<()> {
-    let height = pixels.len() / width;
-    let smooth = Grid {
-        width,
-        height,
-        roots: Roots::new(noise),
-        gains,
-        samples: (downsample * downsample) as f32 / 4.,
-        first: preview_level(downsample),
-        cell,
-        pattern: |_| 0.,
-    }
-    .smooth(reach, height, cancel)?;
-    let colors = smooth.y.par_iter().zip(&smooth.color);
-    pixels
-        .par_iter_mut()
-        .zip(colors)
-        .for_each(|(pixel, (root, color))| {
-            for (out, c) in pixel[1..].iter_mut().zip(color) {
-                *out = (root + c).max(0.).powi(2) - root * root;
-            }
-        });
-    Some(())
 }
 
 /// The filtered blocks around a pixel.

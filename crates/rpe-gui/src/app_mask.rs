@@ -7,7 +7,8 @@
 use super::*;
 
 impl RpeApp {
-    /// Append a fresh empty mask and select it. Undoable like any edit.
+    /// Seed an empty Brush layer for tests that need an existing mask.
+    #[cfg(test)]
     pub(crate) fn add_brush_mask(&mut self) {
         self.add_geometry_mask(empty_brush_geometry());
     }
@@ -36,10 +37,14 @@ impl RpeApp {
         let Some(edit) = self.mask_edit_mut() else {
             return;
         };
+        edit.preview_before = false;
         if matches!(geometry, MaskGeometry::Brush { .. }) {
-            self.add_geometry_mask(geometry);
+            edit.active = None;
+            edit.active_component = 0;
+            edit.placement = None;
+            edit.allow_lazy_brush = true;
+            edit.overlay = None;
         } else {
-            edit.preview_before = false;
             edit.placement = Some(MaskPlacement {
                 geometry,
                 start: None,
