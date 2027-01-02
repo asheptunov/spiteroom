@@ -104,14 +104,15 @@ pub(crate) fn color_grading_controls(
     };
     ui.vertical_centered(|ui| {
         let size = ui.available_width().clamp(80.0, 140.0);
-        changed |= color_wheel(
+        let response = color_wheel(
             ui,
             "grade_color_wheel",
             &mut wheel.hue,
             &mut wheel.sat,
             size,
-        )
-        .changed();
+        );
+        crate::v2_develop::track_adjustment_drag(&response);
+        changed |= response.changed();
     });
     changed |= slider(ui, "Grade Hue", &mut wheel.hue, 0.0..=360.0, 0.0, fine);
     changed |= slider(
