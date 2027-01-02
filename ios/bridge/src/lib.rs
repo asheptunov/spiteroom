@@ -153,3 +153,4 @@ pub fn scoped_read<P: Provider, T>(
 #[cfg(target_os = "ios")]
 pub mod native;
 pub mod resolver;
+pub mod subject;
