@@ -1,6 +1,9 @@
 //! In-place import into a previously registered managed library. The host
 //! enumerates logical names and grants temporary access to their bytes.
-use super::{insert::insert_located, probe_file, ImportReport, ProbePlan, RollPolicy};
+use super::{
+    insert::{insert_located, Incoming},
+    probe_file, ImportReport, ProbePlan, RollPolicy,
+};
 use crate::organization::locations::{
     first_readable, valid_relative, Location, ResolvedFile, Unavailable, UnavailableKind,
 };
@@ -148,7 +151,7 @@ pub fn import_managed_dir(
                 Some(import_id),
                 &mut report,
                 Some(&managed),
-                false,
+                Incoming::Unbound,
             )?;
         }
     }
@@ -173,6 +176,46 @@ pub fn import_referenced_file(
     import_id: crate::ImportId,
     rolls: RollPolicy,
     cancel: &AtomicBool,
+) -> Result<ImportReport> {
+    referenced_file(
+        catalog,
+        file,
+        expected_hash,
+        import_id,
+        rolls,
+        cancel,
+        Incoming::Bound,
+    )
+}
+
+/// Resume an interrupted import without restoring previously hidden assets.
+pub fn recover_referenced_file(
+    catalog: &Catalog,
+    file: &ResolvedFile,
+    expected_hash: &str,
+    import_id: crate::ImportId,
+    rolls: RollPolicy,
+    cancel: &AtomicBool,
+) -> Result<ImportReport> {
+    referenced_file(
+        catalog,
+        file,
+        expected_hash,
+        import_id,
+        rolls,
+        cancel,
+        Incoming::Recovery,
+    )
+}
+
+fn referenced_file(
+    catalog: &Catalog,
+    file: &ResolvedFile,
+    expected_hash: &str,
+    import_id: crate::ImportId,
+    rolls: RollPolicy,
+    cancel: &AtomicBool,
+    incoming: Incoming,
 ) -> Result<ImportReport> {
     let path = file.path();
     let mut report = ImportReport::default();
@@ -210,6 +253,13 @@ pub fn import_referenced_file(
         .into());
     }
     report.import_id = Some(import_id);
-    insert_located(catalog, probed, Some(import_id), &mut report, None, true)?;
+    insert_located(
+        catalog,
+        probed,
+        Some(import_id),
+        &mut report,
+        None,
+        incoming,
+    )?;
     Ok(report)
 }

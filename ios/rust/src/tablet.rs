@@ -15,6 +15,8 @@ use rpe_core::{develop::controls::Adjustment, WhiteBalance};
 #[path = "tablet_controls.rs"]
 pub(super) mod controls;
 use controls::{adjustment, glass_button};
+#[path = "tablet_detail_controls.rs"]
+mod detail_controls;
 
 const MATTE: Color32 = Color32::from_gray(22);
 const INK: Color32 = Color32::from_gray(246);
@@ -41,11 +43,12 @@ pub(super) struct Edits {
     pub contrast: f32,
 }
 
-#[derive(Clone, Copy, Default, PartialEq)]
+#[derive(Clone, Copy, Default, PartialEq, Hash)]
 pub(super) enum Lens {
     #[default]
     Light,
     Color,
+    Detail,
 }
 
 pub(super) enum HeaderAction {
@@ -55,13 +58,14 @@ pub(super) enum HeaderAction {
     Actual,
     ToggleAdjustments,
     ToggleMasking,
+    ToggleCrop,
 }
 
 impl TabletLayout {
     pub fn new(content: Rect, adjustments_open: bool, navigate: bool) -> Self {
         let inset = if content.width() < 520.0 { 12.0 } else { 20.0 };
         let content = content.shrink2(vec2(inset, 10.0));
-        let header_height = if content.width() < 560.0 { 104.0 } else { 54.0 };
+        let header_height = if content.width() < 660.0 { 104.0 } else { 54.0 };
         let header = Rect::from_min_size(content.min, vec2(content.width(), header_height));
         let mut canvas = Rect::from_min_max(
             pos2(content.left(), header.bottom() + 12.0),
@@ -144,33 +148,59 @@ impl TabletLayout {
         can_go_back: bool,
         masking: bool,
         can_export: bool,
+        crop_active: bool,
     ) -> Option<HeaderAction> {
         let bar = self.header;
-        let compact = bar.width() < 560.0;
+        let compact = bar.width() < 660.0;
         let stacked = bar.height() > 54.0;
         let controls_y = if stacked {
             bar.bottom() - CONTROL
         } else {
             bar.center().y - CONTROL * 0.5
         };
+        let narrow = bar.width() < 336.0;
+        let gap = if narrow { 4.0 } else { 8.0 };
         let lens_size = if compact { CONTROL } else { 101.0 };
         let mask_size = if compact { CONTROL } else { 90.0 };
         let mask_lens = Rect::from_min_size(
             pos2(bar.right() - mask_size, controls_y),
             vec2(mask_size, CONTROL),
         );
-        let zoom_size = if compact { 100.0 } else { 120.0 };
+        let zoom_size = if narrow {
+            88.0
+        } else if compact {
+            100.0
+        } else {
+            120.0
+        };
+        let crop_size = if narrow {
+            CONTROL
+        } else if compact {
+            52.0
+        } else {
+            76.0
+        };
+        let crop_lens = Rect::from_min_size(
+            pos2(mask_lens.left() - gap - crop_size, controls_y),
+            vec2(crop_size, CONTROL),
+        );
         let lens = Rect::from_min_size(
-            pos2(mask_lens.left() - 8.0 - lens_size, controls_y),
+            pos2(crop_lens.left() - gap - lens_size, controls_y),
             vec2(lens_size, CONTROL),
         );
-        let export_width = if compact { 64.0 } else { 78.0 };
+        let export_width = if narrow {
+            CONTROL
+        } else if compact {
+            52.0
+        } else {
+            78.0
+        };
         let export = Rect::from_min_size(
-            pos2(lens.left() - 8.0 - export_width, lens.top()),
+            pos2(lens.left() - gap - export_width, lens.top()),
             vec2(export_width, CONTROL),
         );
         let selector = Rect::from_min_size(
-            pos2(export.left() - 8.0 - zoom_size, lens.top()),
+            pos2(export.left() - gap - zoom_size, lens.top()),
             vec2(zoom_size, CONTROL),
         );
         let back_width = if can_go_back { 86.0 } else { 0.0 };
@@ -237,25 +267,46 @@ impl TabletLayout {
             }
         });
         ui.add_enabled_ui(size.is_some(), |ui| {
-            if glass_button(
-                ui,
-                lens,
-                if compact { "" } else { "Adjust" },
-                "Adjust",
-                self.panel.is_some() && !masking,
-                true,
-            ) {
+            if ui
+                .add_enabled_ui(!crop_active, |ui| {
+                    glass_button(
+                        ui,
+                        lens,
+                        if compact { "" } else { "Adjust" },
+                        "Adjust",
+                        self.panel.is_some() && !crop_active && !masking,
+                        true,
+                    )
+                })
+                .inner
+            {
                 action = Some(HeaderAction::ToggleAdjustments);
             }
-            glass(ui.painter(), mask_lens, 22);
+            glass(ui.painter(), crop_lens, 22);
             if glass_button(
                 ui,
-                mask_lens,
-                if compact { "◉" } else { "Masking" },
-                "Masking",
-                self.panel.is_some() && masking,
+                crop_lens,
+                "Crop",
+                "Crop and straighten",
+                crop_active,
                 false,
             ) {
+                action = Some(HeaderAction::ToggleCrop);
+            }
+            glass(ui.painter(), mask_lens, 22);
+            if ui
+                .add_enabled_ui(!crop_active, |ui| {
+                    glass_button(
+                        ui,
+                        mask_lens,
+                        if compact { "◉" } else { "Masking" },
+                        "Masking",
+                        self.panel.is_some() && masking,
+                        false,
+                    )
+                })
+                .inner
+            {
                 action = Some(HeaderAction::ToggleMasking);
             }
         });
@@ -282,6 +333,21 @@ impl LightPanel {
         state.show(&mut panel, history, worker, self.side_by_side)
     }
 
+    pub fn show_crop(
+        &self,
+        ui: &mut Ui,
+        edit: &mut super::crop_edit::CropEdit,
+        history: &mut EditHistory,
+        aspect: f32,
+        ready: bool,
+    ) -> super::crop_ui::Command {
+        glass(ui.painter(), self.rect, 22);
+        let content = self.rect.shrink2(vec2(13.0, 7.0));
+        let mut panel = ui.new_child(UiBuilder::new().id_salt("crop-controls").max_rect(content));
+        panel.set_clip_rect(content);
+        super::crop_ui::controls(&mut panel, edit, history, aspect, ready)
+    }
+
     pub fn show(
         &self,
         ui: &mut Ui,
@@ -290,6 +356,7 @@ impl LightPanel {
         lens: &mut Lens,
         before: &mut bool,
         as_shot: (f32, f32),
+        fine_detail_supported: bool,
     ) -> bool {
         let rect = self.rect;
         glass(ui.painter(), rect, 22);
@@ -301,46 +368,33 @@ impl LightPanel {
         let fine_id = panel.id().with("fine-adjustments");
         let mut fine = panel.data(|data| data.get_temp::<bool>(fine_id).unwrap_or(false));
         panel.horizontal(|ui| {
-            if ui
-                .add_sized(
-                    [55.0, CONTROL],
-                    egui::Button::selectable(*lens == Lens::Light, "Light"),
-                )
-                .clicked()
-            {
-                *lens = Lens::Light;
-            }
-            if ui
-                .add_sized(
-                    [55.0, CONTROL],
-                    egui::Button::selectable(*lens == Lens::Color, "Color"),
-                )
-                .clicked()
-            {
-                *lens = Lens::Color;
+            for (candidate, label) in [
+                (Lens::Light, "Light"),
+                (Lens::Color, "Color"),
+                (Lens::Detail, "Detail"),
+            ] {
+                if ui
+                    .add_sized(
+                        [55.0, CONTROL],
+                        egui::Button::selectable(*lens == candidate, label),
+                    )
+                    .clicked()
+                {
+                    *lens = candidate;
+                }
             }
             let response = ui.add_sized([44.0, CONTROL], egui::Button::selectable(fine, "Fine"));
             if response.on_hover_text("Adjust in small steps").clicked() {
                 fine = !fine;
                 ui.data_mut(|data| data.insert_temp(fine_id, fine));
             }
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if ui
-                    .add_enabled(
-                        history.working() != history.initial(),
-                        egui::Button::new("Reset"),
-                    )
-                    .clicked()
-                {
-                    history.reset();
-                }
-            });
         });
         let help_id = panel.id().with("adjustment-help");
         panel.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 3.0;
             if ui
                 .add_enabled_ui(history.can_undo(), |ui| {
-                    ui.add_sized([50.0, CONTROL], egui::Button::new("Undo"))
+                    ui.add_sized([44.0, CONTROL], egui::Button::new("Undo"))
                 })
                 .inner
                 .clicked()
@@ -349,7 +403,7 @@ impl LightPanel {
             }
             if ui
                 .add_enabled_ui(history.can_redo(), |ui| {
-                    ui.add_sized([50.0, CONTROL], egui::Button::new("Redo"))
+                    ui.add_sized([44.0, CONTROL], egui::Button::new("Redo"))
                 })
                 .inner
                 .clicked()
@@ -357,11 +411,21 @@ impl LightPanel {
                 history.redo();
             }
             if ui
-                .add_sized([60.0, CONTROL], egui::Button::selectable(*before, "Before"))
+                .add_sized([48.0, CONTROL], egui::Button::selectable(*before, "Before"))
                 .on_hover_text("Compare with the imported photo")
                 .clicked()
             {
                 *before = !*before;
+            }
+            if ui
+                .add_enabled_ui(history.working() != history.initial(), |ui| {
+                    ui.add_sized([44.0, CONTROL], egui::Button::new("Reset"))
+                        .on_hover_text("Reset all adjustments")
+                })
+                .inner
+                .clicked()
+            {
+                history.reset();
             }
             let help = ui.add_sized([CONTROL, CONTROL], egui::Button::new("?"));
             help.widget_info(|| {
@@ -406,6 +470,7 @@ impl LightPanel {
         let controls: &[Knob] = match lens {
             Lens::Light => &Adjustment::LIGHT,
             Lens::Color => &Adjustment::COLOR,
+            Lens::Detail => &[],
         };
         let mut next = None;
         if help {
@@ -420,7 +485,7 @@ impl LightPanel {
                 .default_width(320.0)
                 .show(ui.ctx(), |ui| {
                     ui.label("Drag a slider to adjust. Choose Fine for small steps, or tap the number to enter a value.");
-                    for kind in controls {
+                    for kind in controls.iter().chain(if *lens == Lens::Detail { Adjustment::SHARPEN.as_slice() } else { &[] }).chain(if *lens == Lens::Detail { Adjustment::NOISE.as_slice() } else { &[] }) {
                         ui.label(format!("{}: {}", kind.label(), kind.description()));
                     }
                     close = ui.add_sized([70.0, CONTROL], egui::Button::new("Close")).clicked();
@@ -428,30 +493,25 @@ impl LightPanel {
             ui.data_mut(|data| data.insert_temp(help_id, help && !close));
         }
         egui::ScrollArea::vertical()
-            .id_salt("lens-controls")
+            .id_salt(("lens-controls", *lens))
             .show(&mut panel, |ui| {
                 let columns = if self.side_by_side { 2 } else { 1 };
-                let width = (ui.available_width() - 12.0 * (columns - 1) as f32) / columns as f32;
-                for group in controls.chunks(columns) {
-                    let (row, _) = ui.allocate_exact_size(
-                        vec2(ui.available_width(), 88.0),
-                        egui::Sense::hover(),
+                if *lens == Lens::Detail {
+                    super::tablet::detail_controls::show(
+                        ui,
+                        history,
+                        active,
+                        fine,
+                        columns,
+                        &mut next,
+                        fine_detail_supported,
                     );
-                    for (column, &kind) in group.iter().enumerate() {
-                        let row = Rect::from_min_size(
-                            row.min + vec2(column as f32 * (width + 12.0), 0.0),
-                            vec2(width, 88.0),
-                        );
-                        let mut value = kind.value(history.working(), as_shot);
-                        let original = value;
-                        if adjustment(ui, row, kind, &mut value, *active, fine) {
-                            next = Some(kind);
-                        }
-                        if original != value {
-                            kind.set(history.working_mut(), value, as_shot);
-                        }
-                    }
+                    return;
                 }
+                detail_controls::processing(ui, history.working_mut(), *lens);
+                detail_controls::rows(
+                    ui, history, active, fine, columns, &mut next, controls, as_shot,
+                );
             });
         *active = next;
         if active.is_none() {
@@ -522,6 +582,18 @@ pub(super) fn detail_status(ui: &Ui, area: Rect, state: DetailState) {
     );
     glass(painter, rect, 14);
     painter.galley(rect.min + vec2(11.0, 6.0), galley, INK);
+}
+
+pub(super) fn preparing_crop(ui: &Ui, area: Rect) {
+    let rect = Rect::from_center_size(area.center(), vec2(174.0, 44.0));
+    glass(ui.painter(), rect, 20);
+    ui.painter().text(
+        rect.center(),
+        egui::Align2::CENTER_CENTER,
+        "Preparing crop…",
+        FontId::proportional(15.0),
+        INK,
+    );
 }
 
 pub(super) fn empty_canvas(ui: &mut Ui, rect: Rect, error: Option<&str>) {

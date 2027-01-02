@@ -428,6 +428,7 @@ mod tests {
             name: "Files".into(),
             bookmark: vec![1],
             folder: true,
+            managed: false,
         });
         let source = |name: &str| PhotoSource {
             grant: grant.clone(),

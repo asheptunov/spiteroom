@@ -205,7 +205,8 @@ reopened a copy with the verified matching RAW and read Subject and +1.57
 EV. During physical relaunch the 2160 × 1440 preview rendered in 4079 ms
 (4085 ms through texture enqueue), with a sampled process peak of 558.8 MiB
 and settled undo/redo frames at 86–151 ms through texture. Physical external
-drives, card ingest and iCloud eviction remain outstanding.
+drives and iCloud eviction remain outstanding. Card ingest evidence is
+recorded below.
 
 ### Isolated physical fixture catalog
 
@@ -224,6 +225,48 @@ Application Support. Subsequent launches with the same argument reopen that
 catalog, including after app upgrades that preserve the app container. The
 fixture staging never overwrites an existing copy. Release builds have no
 fixture setup or alternate test catalog launch mode.
+
+### Copy to library (#366)
+
+Use a test folder containing several RAW files and select Copy to library →
+Copy folder. The Photos view shows the current file, total file count and
+Cancel. Select the same files through Copy photos and confirm the library
+contains a single entry per original. For an interruption check, cancel during
+a larger batch; reopen the same source to finish the remaining copies. Move the
+test source outside Files, terminate and relaunch the app, and open a copied
+photo in Develop. The copy must render without the original source.
+
+Managed originals are kept in Application Support/Originals, grouped by their
+verified SHA-256 content identity and stored under their camera filenames.
+Each copy is flushed, read back and published exclusively before its
+directory entry is synced and registered. A durable pending marker supports
+recovery until all probed frames have been added to the catalog. Recovery
+adds missing frames without restoring previously hidden photos. Verified
+copies are recovered on the next launch even if the app terminated before
+their registry or catalog entries could be saved. Partial
+copies are never catalogued. Selecting these same bytes from a card or drive
+reuses the verified local binding. Source files are opened for reading only.
+
+In an isolated iPadOS 27.3 A16 simulator, the Files folder and multi-file
+pickers copied three synthetic DNGs and deduplicated a second selection of two.
+After removing the test source, relaunching rendered the first DNG at
+512 × 512. A 30-file batch (67.1 MB each) showed per-file progress, Cancel
+preserved seven completed catalog entries and one verified pending entry.
+Retry importing recovered the pending photo, and reselecting the folder
+finished the batch. All 33 resulting original files matched their source
+SHA-256 hashes, the catalog passed SQLite integrity checking, and no partial
+files or duplicate original files remained. A separate synthetic original
+staged in the published-file location without any registry row or source grant
+was automatically recovered into the registry and catalog on relaunch.
+On the physical iPad Pro M4, the product owner directly verified Copy to
+library → Copy photos from a connected camera card, disconnected the card
+and successfully opened the copied photo at 1:1 in the combined local
+development build. Physical disk-full behavior and selectable dated or
+external copy destinations remain outstanding.
+A hash-verified three-frame Canon CR3 fixture also confirmed that recovering
+a pending import after one frame was catalogued adds the other two frames
+and preserves the first frame’s hidden state and rating. The desktop roll
+import and extraction suite passed against the same fixture.
 
 ## Develop recipe parity
 
@@ -398,3 +441,53 @@ return navigation, hidden-folder restore, and touch/keyboard checks on iPad.
 Grouping and the shoot workflow remain open. Folder identity follows the
 stored catalog path. A Windows-style path without native parent components
 is shown under Unknown folder until the catalog path is relinked.
+
+### Crop and straighten simulator evidence
+
+A unique Debug build ran on iPad (A16) with iPadOS 27.3, opening the
+checksum-verified `DSC00121.ARW` fixture. The Crop tool exposed all eight
+handles, dimmed the margin and retained the full oriented frame during
+editing. A bottom-right drag resized the frame, Undo restored the full
+frame, and Redo restored the drag. The 1:1 preset produced a square, the
+straighten control rotated by 30 degrees, and rotating right exchanged the
+source dimensions. Cancel restored the original 8640 × 5760 frame. A
+second crop applied at 5976 × 4874; reopening Crop showed its saved framing.
+Dragging the Ruler line set a 10.44-degree correction and device rotation
+preserved that framing while switching from the bottom sheet to the side
+panel. Screenshots with the private fixture are retained locally.
+
+Repeat in an imported photo and verify catalog persistence on reopening.
+Physical Pencil, multitouch and Magic Keyboard workflows require hardware
+acceptance; the host interaction tests cover cancellation on a second touch,
+keyboard scope, ratio constraints, ruler, orientation and gesture history.
+
+The final build expanded the straighten rail to the panel width. Another
+crop with a 6-degree correction applied at 5752 × 4440; Fit displayed the
+settled photo and 1:1 refined to Native detail. Cropped intermediate scales
+use the settled Fit texture until bounded reduced crop tiles are supported
+(#990). A synthetic RAW worker test verifies native cropped tile dimensions
+and data, and a temporary shared-catalog test verifies crop, rotate, cancel,
+Undo and Redo after reopening SQLite.
+
+### Develop Detail controls
+
+The iPad Detail lens uses the shared sharpening and manual noise-reduction
+parameter definitions, including fractional Radius, V2-only noise tuning,
+and the same noise processing revisions as desktop. Legacy processing
+options appear when the existing edit permits them. Recover fine detail
+also checks the RAW sensor layout.
+
+An iPadOS 27.3 simulator run (iPad A16) opened the verified 50 MP Sony RAW
+in landscape, with the Detail lens showing Amount 40, Radius 1.0,
+Detail 25 and Masking 0 on a side panel. Manual noise reduction was visible
+below Sharpening. The core regression test verifies parameter ranges,
+fractional values, noise revision updates and JSON round-trip. Gesture
+acceptance, edge-mask preview, rendered reference comparisons for the new
+controls and physical-device checks remain open.
+
+Expensive sensor-preview rebuilds retain lifecycle cancellation. A subsequent
+edit can supersede the result, though rebuilding the head for a legacy
+processing switch may delay the newest preview until that preparation
+finishes. Request-level cancellation needs a transactional head, renderer
+and reduced-preview replacement so interrupted preparation cannot publish
+inconsistent processing state.
