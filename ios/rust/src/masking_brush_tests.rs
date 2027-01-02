@@ -184,6 +184,7 @@ fn completed_stroke_reopens_from_catalog_and_undo_restores_empty_mask_list() {
     let mut history =
         EditHistory::from_catalog(catalog.clone(), &catalog.get(id).unwrap().unwrap()).unwrap();
     let mut state = state();
+    state.brush.auto_mask = true;
     let a = image().center();
     assert!(state.brush_events(
         &mut history,
@@ -195,6 +196,7 @@ fn completed_stroke_reopens_from_catalog_and_undo_restores_empty_mask_list() {
             ended(a + vec2(30.0, 0.0), None)
         ]
     ));
+    assert!(strokes(&history)[0].auto_mask);
     let expected = history.working().masks.clone();
     drop(history);
     drop(catalog);
@@ -331,4 +333,88 @@ fn brush_can_subtract_from_existing_geometric_mask_in_one_step() {
     assert!(coverage[100 * 400 + 200] < 0.75);
     assert!(history.undo());
     assert_eq!(history.working().masks[0], original);
+}
+
+#[test]
+fn auto_mask_is_a_per_stroke_option_with_independent_history_and_coverage() {
+    let mut state = state();
+    let mut history = EditHistory::default();
+    let ctx = egui::Context::default();
+    let center = image().center();
+    let geometry = (400, 200);
+    let source = [400, 200];
+    assert!(state.brush_events(
+        &mut history,
+        image(),
+        geometry,
+        vec![started(center, None), ended(center, None)]
+    ));
+    assert!(!strokes(&history)[0].auto_mask);
+    state.brush.auto_mask = true;
+    assert!(!state.brush_events(&mut history, image(), geometry, vec![started(center, None)]));
+    assert_eq!(strokes(&history).len(), 1);
+    assert_eq!(
+        state.overlay_status(history.working(), 1, 1),
+        Some("Approximate mask")
+    );
+    assert!(state
+        .texture(&ctx, history.working(), source, geometry, 1, 1)
+        .is_some());
+    // Options are captured at contact start, even if the caller changes them mid-stroke.
+    state.brush.auto_mask = false;
+    assert!(state.brush_events(&mut history, image(), geometry, vec![ended(center, None)]));
+    assert!(strokes(&history)[1].auto_mask);
+    assert_eq!(state.pixel_overlay_request(history.working()), Some(0));
+    assert_eq!(
+        state.overlay_status(history.working(), 1, 2),
+        Some("Updating mask…")
+    );
+    assert!(state
+        .texture(&ctx, history.working(), source, geometry, 1, 2)
+        .is_none());
+    state.accept_pixel_overlay(
+        &ctx,
+        2,
+        Some((
+            0,
+            rpe_core::render::RenderedMaskCoverage {
+                width: 2,
+                height: 1,
+                coverage: vec![1., 0.],
+            },
+        )),
+    );
+    assert!(state
+        .texture(&ctx, history.working(), source, geometry, 1, 2)
+        .is_none());
+    assert!(state
+        .texture(&ctx, history.working(), source, geometry, 2, 2)
+        .is_some());
+    assert_eq!(state.overlay_status(history.working(), 2, 2), None);
+    state.brush.auto_mask = true;
+    state.brush.erase = true;
+    assert!(!state.brush_events(
+        &mut history,
+        image(),
+        geometry,
+        vec![started(center, None), ToolPointer::Cancel]
+    ));
+    assert_eq!(strokes(&history).len(), 2);
+    assert!(state.brush_events(
+        &mut history,
+        image(),
+        geometry,
+        vec![started(center, None), ended(center, None)]
+    ));
+    assert!(strokes(&history)[2].auto_mask && strokes(&history)[2].erase);
+    assert!(history.undo());
+    assert_eq!(strokes(&history).len(), 2);
+    assert!(history.undo());
+    assert_eq!(strokes(&history).len(), 1);
+    assert!(!strokes(&history)[0].auto_mask);
+    assert_eq!(state.pixel_overlay_request(history.working()), None);
+    assert!(history.redo());
+    assert!(strokes(&history)[1].auto_mask);
+    assert!(history.redo());
+    assert!(strokes(&history)[2].auto_mask && strokes(&history)[2].erase);
 }

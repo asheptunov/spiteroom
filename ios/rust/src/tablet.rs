@@ -17,6 +17,8 @@ pub(super) mod controls;
 use controls::{adjustment, glass_button};
 #[path = "tablet_detail_controls.rs"]
 mod detail_controls;
+#[path = "tablet_switch.rs"]
+pub(super) mod switch;
 
 const MATTE: Color32 = Color32::from_gray(22);
 const INK: Color32 = Color32::from_gray(246);
@@ -523,14 +525,18 @@ pub(super) fn dialog(id: &'static str, ctx: &egui::Context) -> egui::Modal {
 }
 
 pub(super) fn before_status(ui: &Ui, area: Rect, name: &str) {
-    let painter = ui.painter();
     let text = if name == "Original" {
         "Before".into()
     } else {
         format!("Before · {name}")
     };
+    canvas_status(ui, area, &text);
+}
+
+pub(super) fn canvas_status(ui: &Ui, area: Rect, text: &str) {
+    let painter = ui.painter();
     let font = FontId::proportional(14.0);
-    let galley = painter.layout_no_wrap(text, font, INK);
+    let galley = painter.layout_no_wrap(text.to_owned(), font, INK);
     let rect = Rect::from_min_size(
         area.left_top() + vec2(12.0, 12.0),
         vec2(
@@ -539,6 +545,8 @@ pub(super) fn before_status(ui: &Ui, area: Rect, name: &str) {
         ),
     );
     glass(painter, rect, 14);
+    ui.interact(rect, ui.id().with("canvas status"), egui::Sense::hover())
+        .widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Label, true, text));
     painter.with_clip_rect(rect).galley(
         rect.left_center() + vec2(12.0, -galley.size().y * 0.5),
         galley,

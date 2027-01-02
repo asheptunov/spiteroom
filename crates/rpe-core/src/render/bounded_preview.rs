@@ -136,6 +136,25 @@ impl BoundedPreview {
         })
     }
 
+    /// Render exact coverage alongside the bounded Fit image.
+    pub fn render_with_mask(
+        &mut self,
+        renderer: &CpuRenderer,
+        head: &PreviewHead,
+        raw: &DecodedRaw,
+        settings: &DevelopSettings,
+        index: usize,
+        cancel: Option<&AtomicBool>,
+    ) -> Result<Option<super::MaskPreview>> {
+        if is_cancelled(cancel) {
+            return Ok(None);
+        }
+        self.validate_head(head, raw, settings)?;
+        self.pool.install(|| {
+            super::render_mask_preview(renderer, &head.0, raw, settings, index, None, cancel)
+        })
+    }
+
     /// Render against the same RAW and reconstruction settings used to
     /// prepare the head. Re-prepare after changing reconstruction settings.
     pub fn render(
@@ -149,6 +168,17 @@ impl BoundedPreview {
         if is_cancelled(cancel) {
             return Ok(None);
         }
+        self.validate_head(head, raw, settings)?;
+        self.pool
+            .install(|| renderer.render_working_checked(&head.0, raw, settings, cancel))
+    }
+
+    fn validate_head(
+        &self,
+        head: &PreviewHead,
+        raw: &DecodedRaw,
+        settings: &DevelopSettings,
+    ) -> Result<()> {
         let (width, height) = head.dimensions();
         if width.max(height) > self.max_dim || width.saturating_mul(height) > self.max_pixels {
             return Err(CoreError::Decode("Preview head exceeds size limits".into()));
@@ -159,8 +189,7 @@ impl BoundedPreview {
         if !head.0.matches_demosaic(raw, settings) {
             return Err(CoreError::Decode("Preview head needs to be rebuilt".into()));
         }
-        self.pool
-            .install(|| renderer.render_working_checked(&head.0, raw, settings, cancel))
+        Ok(())
     }
 }
 
@@ -207,6 +236,47 @@ mod tests {
             .render(&renderer, &head, &raw, &settings, None)
             .is_err());
     }
+    #[test]
+    fn range_coverage_matches_exact_fit_pixels_within_bounds() {
+        use crate::develop::{Mask, MaskGeometry, RangeMask};
+        let renderer = CpuRenderer::default();
+        let raw = synth_raw(143, 97, 4095, [1., 1., 1., 1.], None, |x, _| {
+            (x * 28) as u16
+        });
+        let mut settings = DevelopSettings::default();
+        settings.upgrade_process();
+        let mut mask = Mask::from_geometry(MaskGeometry::Rect {
+            min: [0., 0.],
+            max: [1., 1.],
+            feather: 0.,
+        });
+        mask.components[0].range = Some(RangeMask {
+            low: 0.4,
+            high: 0.7,
+            feather: 0.,
+            ..Default::default()
+        });
+        settings.masks.push(mask);
+        let mut preview = BoundedPreview::new(100, 2000).unwrap();
+        let head = preview.prepare(&renderer, &raw, &settings, None).unwrap();
+        let selected = preview
+            .render_with_mask(&renderer, &head, &raw, &settings, 0, None)
+            .unwrap()
+            .unwrap();
+        let ordinary = preview
+            .render(&renderer, &head, &raw, &settings, None)
+            .unwrap()
+            .unwrap();
+        assert_eq!(selected.image, ordinary);
+        assert_eq!(
+            (selected.coverage.width, selected.coverage.height),
+            (ordinary.width, ordinary.height)
+        );
+        assert!(selected.coverage.coverage.iter().any(|&x| x > 0.9));
+        assert!(selected.coverage.coverage.iter().any(|&x| x < 0.1));
+        assert!(selected.coverage.width * selected.coverage.height <= 2000);
+    }
+
     #[test]
     fn requested_ai_requires_a_matching_plate_and_disables_unplated_reduction() {
         let renderer = CpuRenderer::default();

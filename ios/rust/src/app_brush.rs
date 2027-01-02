@@ -29,8 +29,14 @@ impl PreviewApp {
             ui.ctx().request_repaint();
         }
         if let Some(texture) = self.photo.source.and_then(|source| {
-            self.masking
-                .texture(ui.ctx(), self.edits.working(), source, shown.oriented_size)
+            self.masking.texture(
+                ui.ctx(),
+                self.edits.working(),
+                source,
+                shown.oriented_size,
+                shown.id,
+                self.latest_id,
+            )
         }) {
             ui.painter().with_clip_rect(area).image(
                 texture.id(),

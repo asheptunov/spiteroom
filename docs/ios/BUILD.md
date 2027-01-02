@@ -666,6 +666,65 @@ and drag-out, Save to Files and Share using a generated photo. Check output
 bytes and compare the original source paths and hashes before and after. Repeat
 with a disconnected or evicted provider, and with keyboard and VoiceOver.
 
+### Range mask refinement
+
+The iPad Masking panel offers Luma, Red, Green and Blue channel gates and
+percentage controls for the low and high cutoffs and range feather. Reset
+removes the selected component's range gate. Color-dependent overlays use the
+shared renderer's bounded Fit mask coverage so the gate has the same source
+pixels and final crop as the displayed preview.
+
+Host interaction tests exercise the range controls at 270- and 620-point
+panel widths, including channel changes, cutoff and feather edits, reset,
+undo, redo, selected-component isolation and catalog reopening. A synthetic
+RAW worker test verifies exact coverage geometry and image identity with
+and without coverage requested. The bounded core test verifies the
+coverage uses the same image and stays within the Fit pixel budget.
+
+A local iPad Pro 11-inch (M5) simulator running iPadOS 27.3 displayed the
+verified DSC00121.ARW repository fixture with a preselected full-frame
+rectangle and Green refinement (25–75%, 25% feather), using temporary startup
+and scroll-state injection for visual review before the final collapsible
+Refine header was added. The red overlay followed
+actual image intensity, including branches and background detail. The
+temporary fixture and startup code were removed. Touch, Pencil,
+VoiceOver and sustained physical-device behavior await acceptance.
+
+### Auto Mask brush edge guidance
+
+In Masking, choose Brush, enable Auto Mask, and paint across an obvious color
+edge. Start on one side and move the tip onto the other. The stroke uses the
+color sampled at its first point. Switch Auto Mask off and paint a second
+stroke; the first stroke retains its setting. Repeat with Erase on an existing
+brush component. Undo and Redo each stroke, recrop the photo, and reopen the
+saved recipe on desktop. Auto Mask uses the same vector recipe and shared
+rasterizer on both platforms.
+
+During a gesture the overlay displays the bounded geometric approximation
+with an Approximate mask label. On release the bounded Fit worker calculates
+pixel-aware coverage, showing Updating mask while the selected overlay is
+pending. Native and reduced zoom tiles for Auto Mask photos are currently
+unsupported because a stroke's first point may be outside the requested
+sensor window. The zoomed view uses the bounded Fit texture. Full-size JPEG
+export for these photos currently requires desktop rendering. The shared
+native and export follow-up is [#1019](https://github.com/asheptunov/spiteroom/issues/1019).
+
+The host tests exercise the actual switch at 270- and 620-point panel widths,
+keyboard activation, help, mixed Paint and Erase history, canceled strokes,
+reopened catalog recipes and stale overlay rejection. The worker test uses a
+generated DNG with a sharp brightness edge to verify coverage with Auto Mask
+off and on, Auto Mask erasure, JSON round-trip and normal render equality.
+
+A Debug build with a temporary launch-only probe opened Masking on the
+isolated iPad (A16), iPadOS 27.3 simulator using the checksum-verified 50 MP
+Sony fixture. The probe created an Auto Mask brush with the normal gesture
+path and displayed its selected coverage at Fit. The settled request was
+2160 × 1440, with a sampled peak physical footprint of 247.0 MiB. The brush
+switch and controls rendered in portrait. The probe is excluded from the
+committed source. Repeat with direct touch, Apple Pencil, Magic Keyboard,
+VoiceOver and sustained drawing on a physical iPad before marking parity
+Matched. Private screenshots and the fixture are retained locally.
+
 ### Gallery comparison and review
 
 Select two photos and open Compare for Split, Wipe (matching image proportions)

@@ -201,10 +201,13 @@ impl PreviewApp {
         let Some(worker) = &self.worker else { return };
         self.photo.clear_detail(worker);
         self.require_latest = exact;
-        self.latest_id = if exact {
-            worker.submit_final(settings)
-        } else {
-            worker.submit(settings)
+        let mask = (self.panel == PanelMode::Masking)
+            .then(|| self.masking.pixel_overlay_request(&settings))
+            .flatten();
+        self.latest_id = match (mask, exact) {
+            (Some(index), _) => worker.submit_fit(settings, !exact, Some(index)),
+            (None, true) => worker.submit_final(settings),
+            (None, false) => worker.submit(settings),
         };
     }
 
@@ -226,11 +229,18 @@ impl PreviewApp {
             self.benchmark = None;
             self.before = false;
         }
+        self.panel = next;
         if finished || leave_before {
             self.edits.commit();
             self.submit(true);
+        } else if next == PanelMode::Masking
+            && self
+                .masking
+                .pixel_overlay_request(self.edits.working())
+                .is_some()
+        {
+            self.submit(true);
         }
-        self.panel = next;
     }
 
     fn render_settings(&self) -> rpe_core::DevelopSettings {
@@ -267,6 +277,8 @@ impl PreviewApp {
             [preview.width, preview.height],
             std::mem::take(&mut preview.rgba),
         );
+        self.masking
+            .accept_pixel_overlay(ctx, preview.id, preview.mask_coverage.take());
         self.shown = Some(Shown {
             id: preview.id,
             interactive: preview.interactive,
@@ -422,6 +434,16 @@ impl eframe::App for PreviewApp {
             let worker = worker();
             self.worker = Some(worker);
             self.request = Some(request);
+            // A replacement worker's cold preview has no selected coverage.
+            // Re-request it when returning from a suspended masking session.
+            if self.panel == PanelMode::Masking
+                && self
+                    .masking
+                    .pixel_overlay_request(self.edits.working())
+                    .is_some()
+            {
+                self.submit(true);
+            }
         }
         while let Some(result) = self.worker.as_ref().and_then(RenderWorker::try_recv) {
             match result {
@@ -533,6 +555,8 @@ impl eframe::App for PreviewApp {
                             self.edits.working(),
                             source,
                             self.shown?.oriented_size,
+                            self.shown?.id,
+                            self.latest_id,
                         )
                     })
                 } else {
@@ -565,6 +589,14 @@ impl eframe::App for PreviewApp {
                 }
                 if self.before {
                     tablet::before_status(ui, layout.canvas, self.edits.before_name());
+                }
+                if self.panel == PanelMode::Masking && mask_geometry_ready && self.error.is_none() {
+                    if let Some(status) = self.shown.and_then(|shown| {
+                        self.masking
+                            .overlay_status(self.edits.working(), shown.id, self.latest_id)
+                    }) {
+                        tablet::canvas_status(ui, layout.canvas, status);
+                    }
                 }
                 if self.photo.source.is_none()
                     || self.error.is_some()
@@ -656,6 +688,8 @@ impl eframe::App for PreviewApp {
                         self.crop_panel(ui, panel, crop_ready);
                     } else if self.panel == PanelMode::Masking {
                         let was_active = self.masking.dragging();
+                        let prior_overlay =
+                            self.masking.pixel_overlay_request(self.edits.working());
                         let changed = ui
                             .add_enabled_ui(self.photo.source.is_some(), |ui| {
                                 panel.show_masking(
@@ -666,7 +700,9 @@ impl eframe::App for PreviewApp {
                                 )
                             })
                             .inner;
-                        if changed || (was_active && !self.masking.dragging()) {
+                        let overlay_changed = prior_overlay
+                            != self.masking.pixel_overlay_request(self.edits.working());
+                        if changed || overlay_changed || (was_active && !self.masking.dragging()) {
                             self.before = false;
                             self.benchmark = None;
                             self.submit(!self.masking.dragging());
