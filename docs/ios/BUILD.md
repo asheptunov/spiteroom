@@ -384,3 +384,11 @@ Repeat in an imported photo and verify catalog persistence on reopening.
 Physical Pencil, multitouch and Magic Keyboard workflows require hardware
 acceptance; the host interaction tests cover cancellation on a second touch,
 keyboard scope, ratio constraints, ruler, orientation and gesture history.
+
+The final build expanded the straighten rail to the panel width. Another
+crop with a 6-degree correction applied at 5752 × 4440; Fit displayed the
+settled photo and 1:1 refined to Native detail. Cropped intermediate scales
+use the settled Fit texture until bounded reduced crop tiles are supported
+(#990). A synthetic RAW worker test verifies native cropped tile dimensions
+and data, and a temporary shared-catalog test verifies crop, rotate, cancel,
+Undo and Redo after reopening SQLite.
