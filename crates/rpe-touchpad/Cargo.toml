@@ -17,7 +17,7 @@ windows = { version = "0.62.2", features = [
     "Win32_UI_WindowsAndMessaging",
 ] }
 # `windows::core::implement` expands to paths in this crate.
-windows-core = "0.62.2"
+windows-core = "0.101.0"
 
 [lints]
 workspace = true
