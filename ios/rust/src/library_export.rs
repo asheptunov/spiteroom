@@ -5,8 +5,7 @@ use eframe::egui;
 use spiteroom_ios_bridge::{native::NativeProvider, Request};
 use std::{
     collections::HashSet,
-    ffi::{c_char, CString},
-    os::unix::ffi::OsStrExt,
+    ffi::c_char,
     path::PathBuf,
     sync::{
         atomic::{AtomicBool, Ordering},
@@ -14,6 +13,10 @@ use std::{
     },
 };
 use tempfile::TempDir;
+
+#[path = "export_handoff.rs"]
+mod handoff;
+use handoff::{Destination, Handoff, Outcome};
 
 #[derive(Default)]
 pub(super) struct BatchExport {
@@ -47,6 +50,7 @@ struct Progress {
 
 struct Report {
     folder: TempDir,
+    handoff: Handoff,
     paths: Vec<PathBuf>,
     errors: Vec<(String, String)>,
     cancelled: bool,
@@ -115,6 +119,7 @@ fn run(
         .map_err(|e| e.to_string())?;
     let mut report = Report {
         folder,
+        handoff: Handoff::default(),
         paths: Vec::new(),
         errors: Vec::new(),
         cancelled: false,
@@ -202,26 +207,22 @@ impl BatchExport {
     pub(super) fn poll(&mut self, _ctx: &egui::Context, idle: bool) {
         if self.choosing_destination {
             extern "C" {
-                fn spiteroom_take_export_picker_result() -> std::ffi::c_int;
+                fn spiteroom_take_export_destination_result() -> std::ffi::c_int;
             }
-            let status = unsafe { spiteroom_take_export_picker_result() };
-            if status == 0 {
+            let status = unsafe { spiteroom_take_export_destination_result() };
+            let Some(Ok(report)) = &mut self.result else {
+                self.choosing_destination = false;
                 return;
-            }
-            // The picker no longer needs the handoff grace period. An app
-            // termination before the next save can reclaim the staged files.
-            if let Some(Ok(report)) = &self.result {
-                let _ = std::fs::remove_file(report.folder.path().join("shared"));
-            }
-            match status {
-                1 => {
+            };
+            let Some(outcome) = report.handoff.finish(&mut report.folder, status) else {
+                return;
+            };
+            match outcome {
+                Outcome::Completed => {
                     self.result = None;
                     self.save_error = None;
                 }
-                2 => self.save_error = None,
-                _ => {
-                    self.save_error = Some("Files saved part of the batch. Choose a destination again or discard the prepared photos.".into());
-                }
+                Outcome::Retry(message) => self.save_error = message.map(str::to_owned),
             }
             self.choosing_destination = false;
         }
@@ -347,7 +348,7 @@ impl BatchExport {
             });
         }
         if let Some(result) = &self.result {
-            let mut save = false;
+            let mut destination = None;
             let response = tablet::dialog("batch-export-result", ctx).show(ctx, |ui| {
                 ui.set_width(320.0);
                 match result {
@@ -357,7 +358,7 @@ impl BatchExport {
                         } else {
                             "Export prepared"
                         });
-                        ui.label(format!("{} ready to save", photo_count(report.paths.len())));
+                        ui.label(format!("{} ready", jpeg_count(report.paths.len())));
                         if report.cancelled {
                             ui.label(format!(
                                 "{} skipped",
@@ -385,9 +386,20 @@ impl BatchExport {
                             ui.label(error);
                         }
                         if !report.paths.is_empty() {
-                            save = ui
-                                .add_sized([140.0, 44.0], egui::Button::new("Save to Files"))
-                                .clicked();
+                            ui.horizontal_wrapped(|ui| {
+                                if ui
+                                    .add_sized([140.0, 44.0], egui::Button::new("Save to Files"))
+                                    .clicked()
+                                {
+                                    destination = Some(Destination::Files);
+                                }
+                                if ui
+                                    .add_sized([140.0, 44.0], egui::Button::new("Share JPEGs"))
+                                    .clicked()
+                                {
+                                    destination = Some(Destination::Share);
+                                }
+                            });
                         }
                     }
                     Err(error) => {
@@ -404,11 +416,11 @@ impl BatchExport {
                 }
                 ui.add_sized([88.0, 44.0], button).clicked()
             });
-            if save {
-                let Ok(report) = self.result.as_ref().unwrap() else {
+            if let Some(destination) = destination {
+                let Ok(report) = self.result.as_mut().unwrap() else {
                     return;
                 };
-                match present_picker(report) {
+                match present_destination(report, destination) {
                     Ok(()) => {
                         self.choosing_destination = true;
                         self.save_error = None;
@@ -430,6 +442,10 @@ fn photo_count(count: usize) -> String {
     format!("{count} {}", if count == 1 { "photo" } else { "photos" })
 }
 
+fn jpeg_count(count: usize) -> String {
+    format!("{count} {}", if count == 1 { "JPEG" } else { "JPEGs" })
+}
+
 fn cancel_button(ui: &mut egui::Ui) -> bool {
     ui.add_sized(
         [88.0, 44.0],
@@ -439,22 +455,18 @@ fn cancel_button(ui: &mut egui::Ui) -> bool {
     .clicked()
 }
 
-fn present_picker(report: &Report) -> Result<(), String> {
+fn present_destination(report: &mut Report, destination: Destination) -> Result<(), String> {
     extern "C" {
-        fn spiteroom_save_exports(paths: *const *const c_char, count: usize) -> bool;
+        fn spiteroom_publish_exports(
+            paths: *const *const c_char,
+            count: usize,
+            share: bool,
+        ) -> bool;
     }
-    let paths = report
-        .paths
-        .iter()
-        .map(|path| CString::new(path.as_os_str().as_bytes()))
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(|e| e.to_string())?;
-    let pointers = paths.iter().map(|path| path.as_ptr()).collect::<Vec<_>>();
-    std::fs::File::create(report.folder.path().join("shared")).map_err(|e| e.to_string())?;
-    if unsafe { spiteroom_save_exports(pointers.as_ptr(), pointers.len()) } {
-        Ok(())
-    } else {
-        let _ = std::fs::remove_file(report.folder.path().join("shared"));
-        Err("Could not open Files. Try again.".into())
-    }
+    report.handoff.present(
+        &mut report.folder,
+        &report.paths,
+        destination,
+        |paths, share| unsafe { spiteroom_publish_exports(paths.as_ptr(), paths.len(), share) },
+    )
 }

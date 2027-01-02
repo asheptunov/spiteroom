@@ -1,7 +1,9 @@
 //! Replay a tablet-generated Develop recipe on the desktop using the same
 //! bounded renderer and a perceptual tolerance of 0.1 ΔE.
 use rpe_core::{
-    develop::controls::Adjustment, raw::decode_editable, render::bounded_preview::BoundedPreview,
+    develop::{controls::Adjustment, ColorGrade, GradeWheel},
+    raw::decode_editable,
+    render::bounded_preview::BoundedPreview,
     CpuRenderer, DevelopSettings, ParityOptions,
 };
 use std::path::PathBuf;
@@ -39,6 +41,30 @@ fn replays_tablet_develop_recipe() {
         ] {
             control.set(&mut edit, value, as_shot);
         }
+        edit.color_grade = ColorGrade {
+            shadows: GradeWheel {
+                hue: 220.0,
+                sat: 24.0,
+                luma: -8.0,
+            },
+            midtones: GradeWheel {
+                hue: 140.0,
+                sat: 12.0,
+                luma: 3.0,
+            },
+            highlights: GradeWheel {
+                hue: 40.0,
+                sat: 18.0,
+                luma: 6.0,
+            },
+            global: GradeWheel {
+                hue: 15.0,
+                sat: 7.0,
+                luma: -2.0,
+            },
+            blending: 72.0,
+            balance: -17.0,
+        };
         edit.to_json().unwrap()
     };
     let settings = DevelopSettings::from_json(&json).unwrap();

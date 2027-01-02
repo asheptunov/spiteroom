@@ -1,6 +1,7 @@
 use eframe::egui::{self, Context, Id, Key, RawInput};
 
 pub(super) use super::canvas_input::Direction;
+use super::cull::{self, Cull};
 
 /// The currently available steps are derived from the visible gallery order.
 #[derive(Clone, Copy, Default)]
@@ -63,6 +64,7 @@ pub(super) enum Command {
     ZoomOut,
     BrushSmaller,
     BrushLarger,
+    Cull(Cull),
 }
 
 /// Mirror the Develop defaults in the desktop keymap. Route commands before
@@ -93,10 +95,17 @@ pub(super) fn keyboard(
             egui::Event::Text(text) if text == " " && consumed.contains(&Key::Space) => {
                 return false
             }
-            // iPad UIKeyInput delivers ordinary character input as text.
-            egui::Event::Text(text)
-                if allowed && brushing && matches!(text.as_str(), "[" | "]") =>
-            {
+            egui::Event::Text(text) if allowed && text.chars().count() == 1 => {
+                if let Some((key, change)) = cull::text_shortcut(text) {
+                    if !consumed.contains(&key) {
+                        commands.push(Command::Cull(change));
+                    }
+                    return false;
+                }
+                // Let the brush branch below handle its own keys.
+                if !brushing || !matches!(text.as_str(), "[" | "]") {
+                    return true;
+                }
                 let (key, command) = if text == "[" {
                     (Key::OpenBracket, Command::BrushSmaller)
                 } else {
@@ -120,7 +129,7 @@ pub(super) fn keyboard(
                         Key::Space => Some(Command::ToggleZoom),
                         Key::OpenBracket if brushing => Some(Command::BrushSmaller),
                         Key::CloseBracket if brushing => Some(Command::BrushLarger),
-                        _ => None,
+                        _ => cull::shortcut(*key).map(Command::Cull),
                     }
                 } else if modifiers.command && !modifiers.alt {
                     match key {
@@ -222,6 +231,43 @@ mod tests {
         context.memory_mut(|memory| memory.request_focus(Id::new("field")));
         assert!(keyboard(&context, Some(canvas), &mut raw, true).is_empty());
         assert_eq!(raw.events.len(), 1);
+    }
+
+    #[test]
+    fn metadata_shortcuts_consume_keys_and_text_once_only_with_canvas_focus() {
+        use rpe_catalog::{ColorLabel, Flag};
+        let context = Context::default();
+        let canvas = Id::new("canvas");
+        let key = egui::Event::Key {
+            key: Key::Num4,
+            physical_key: Some(Key::Num4),
+            pressed: true,
+            repeat: false,
+            modifiers: Modifiers::NONE,
+        };
+        let events = vec![
+            key,
+            egui::Event::Text("4".into()),
+            egui::Event::Text("p".into()),
+            egui::Event::Text("6".into()),
+        ];
+        let mut raw = RawInput {
+            events: events.clone(),
+            ..Default::default()
+        };
+        context.memory_mut(|memory| memory.request_focus(Id::new("field")));
+        assert!(keyboard(&context, Some(canvas), &mut raw, false).is_empty());
+        assert_eq!(raw.events, events);
+        context.memory_mut(|memory| memory.request_focus(canvas));
+        assert_eq!(
+            keyboard(&context, Some(canvas), &mut raw, false),
+            [
+                Command::Cull(Cull::Rating(4)),
+                Command::Cull(Cull::Flag(Flag::Pick)),
+                Command::Cull(Cull::Label(ColorLabel::Red))
+            ]
+        );
+        assert!(raw.events.is_empty());
     }
 
     #[test]

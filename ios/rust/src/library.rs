@@ -19,8 +19,7 @@ use rpe_catalog::{AssetId, Catalog, PhotoSummary};
 mod batch_export;
 #[path = "gallery_compare.rs"]
 mod compare;
-#[path = "library_cull.rs"]
-mod cull;
+use super::cull;
 #[path = "gallery_filters.rs"]
 mod filters;
 #[path = "gallery_grid.rs"]
@@ -33,6 +32,8 @@ mod library_import;
 mod navigation;
 #[path = "gallery_organization.rs"]
 mod organization;
+#[path = "library_info.rs"]
+mod photo_info;
 #[path = "gallery_review.rs"]
 mod review;
 #[path = "gallery_scopes.rs"]
@@ -54,6 +55,7 @@ pub struct EmptyApp {
     error: Option<String>,
     preview: Option<PreviewApp>,
     scope_options: super::scopes::Options,
+    info: super::photo_info::InfoDialog,
     retiring: Option<RenderWorker>,
     thumbs: Thumbnails<CatalogPhoto>,
     selection: selection::Selection<AssetId>,
@@ -141,6 +143,7 @@ impl EmptyApp {
             error,
             preview,
             scope_options: Default::default(),
+            info: Default::default(),
             retiring: None,
             thumbs: Thumbnails::new(Arc::new(gallery_thumbs::decode)),
             selection: selection::Selection::default(),
@@ -240,7 +243,11 @@ impl eframe::App for EmptyApp {
                 && self.inspection_thumbs.idle()
                 && self.retiring.is_none(),
         );
-        if in_gallery && self.inspection_thumbs.idle() && !self.batch_export.active() {
+        if in_gallery
+            && self.recovery_ready()
+            && self.inspection_thumbs.idle()
+            && !self.batch_export.active()
+        {
             if let (Some(path), Some(request)) =
                 (self.registry_path.clone(), crate::lifecycle::request())
             {
@@ -258,6 +265,7 @@ impl eframe::App for EmptyApp {
                 preview.logic(ctx, frame);
             }
         }
+        files::set_drop_enabled(self.drop_ready());
         ctx.request_repaint_after(std::time::Duration::from_millis(100));
     }
 
@@ -309,12 +317,10 @@ impl eframe::App for EmptyApp {
             .inner_margin(24)
             .show(ui, |ui| {
                 ui.set_min_size(ui.available_size());
-                let ready = self.recovery_read.is_none()
-                    && self.recovery_conflict.is_none()
-                    && !crate::pending_journal::clearing()
-                    && self.registry_path.is_some()
-                    && self.imports.ready()
-                    && !self.batch_export.active();
+                if self.info.is_open() || self.settings.open || !self.recovery_ready() {
+                    ui.disable();
+                }
+                let ready = self.gallery_ready();
                 self.gallery_header(ui, ready);
                 self.imports.show(ui, ready);
                 if let Some(error) = &self.error {
@@ -359,7 +365,7 @@ impl eframe::App for EmptyApp {
                 self.show_assets(ui, ready, browse_changed || scope_changed);
                 self.batch_export.show(ui.ctx());
             });
-        if self.settings.open {
+        if self.settings.open && self.recovery_ready() {
             self.settings.show(ui.ctx(), self.registry_path.is_some());
         }
         if self.recovery_read.is_some() {
@@ -402,20 +408,51 @@ impl eframe::App for EmptyApp {
                     self.recovery_conflict = None;
                 }
             }
+        } else if self.info.show(ui.ctx()) {
+            self.browse.invalidate();
+            self.refresh_assets();
         }
+        files::set_drop_enabled(self.drop_ready());
     }
 }
 
 impl EmptyApp {
+    fn recovery_ready(&self) -> bool {
+        self.recovery_read.is_none()
+            && self.recovery_conflict.is_none()
+            && !crate::pending_journal::clearing()
+    }
+    fn gallery_ready(&self) -> bool {
+        self.recovery_ready()
+            && self.preview.is_none()
+            && self.inspection.is_none()
+            && self.registry_path.is_some()
+            && self.imports.ready()
+            && !files::busy()
+            && !self.batch_export.active()
+    }
+
+    fn drop_ready(&self) -> bool {
+        self.gallery_ready()
+            && !self.info.is_open()
+            && !self.settings.open
+            && !self.organization.modal_open()
+            && !self.paste_pending
+            && crate::lifecycle::request().is_some()
+    }
+
     fn gallery_header(&mut self, ui: &mut egui::Ui, ready: bool) {
         let width = ui.available_width();
-        let compact = width < 980.0;
+        let compact = width < 1060.0;
         let review_inline = width >= 420.0;
         let mut change = None;
         let actions = |ui: &mut egui::Ui| {
             if ui
                 .add_enabled(
-                    !self.batch_export.active() && !self.paste_pending,
+                    !self.batch_export.active()
+                        && !self.paste_pending
+                        && !files::busy()
+                        && !self.organization.modal_open(),
                     egui::Button::new("Settings").min_size(egui::vec2(100.0, 44.0)),
                 )
                 .clicked()
@@ -463,7 +500,7 @@ impl EmptyApp {
             self.paste_controls(ui);
         });
         if let (Some(change), Some(catalog)) = (change, self.catalog.as_ref()) {
-            if let Err(error) = cull::apply(catalog, &self.selection, change) {
+            if let Err(error) = cull::apply(catalog, self.selection.ids().copied(), change) {
                 self.error = Some(error.to_string());
             }
             self.browse.invalidate();
@@ -474,6 +511,7 @@ impl EmptyApp {
     fn selection_controls(&mut self, ui: &mut egui::Ui) -> Option<cull::Cull> {
         ui.label(format!("{} selected", self.selection.len()));
         let change = cull::controls(ui, self.selection.len());
+        self.info_controls(ui);
         self.export_button(ui);
         self.inspection_controls(ui);
         change
@@ -543,8 +581,9 @@ impl EmptyApp {
                     });
             });
         }
-        let (opened, wanted) = ui
-            .add_enabled_ui(ready, |ui| {
+        let enabled = ready && !self.info.is_open() && !self.organization.modal_open();
+        let (opened, wanted, changes) = ui
+            .add_enabled_ui(enabled, |ui| {
                 grid::show(
                     ui,
                     &self.assets,
@@ -572,6 +611,22 @@ impl EmptyApp {
             let photo = wanted.iter().find(|photo| photo.id == id)?;
             CatalogPhoto::new(catalog?, (*photo).clone(), registry).ok()
         });
+        if !changes.is_empty() {
+            if let Some(catalog) = &self.catalog {
+                for (focused, change) in changes {
+                    let result = if self.selection.active() && self.selection.len() > 0 {
+                        cull::apply(catalog, self.selection.ids().copied(), change)
+                    } else {
+                        cull::apply_one(catalog, focused, change)
+                    };
+                    if let Err(error) = result {
+                        self.error = Some(error.to_string());
+                    }
+                }
+            }
+            self.browse.invalidate();
+            self.refresh_assets();
+        }
         if let Some(id) = opened {
             self.open_photo(id);
         }

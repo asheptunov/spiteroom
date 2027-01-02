@@ -11,7 +11,7 @@ use eframe::egui;
 
 impl PreviewApp {
     pub(super) fn enter_crop(&mut self) {
-        if !self.edits.commit() {
+        if self.masking.has_draft() || !self.edits.commit() {
             return;
         }
         self.active_control = None;

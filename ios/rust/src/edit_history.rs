@@ -203,6 +203,7 @@ impl EditHistory {
     pub fn working(&self) -> &DevelopSettings {
         &self.working
     }
+    #[cfg(test)]
     pub fn initial(&self) -> &DevelopSettings {
         &self.initial
     }
@@ -441,11 +442,15 @@ impl EditHistory {
         true
     }
 
+    pub fn can_reset(&self) -> bool {
+        self.working != rpe_core::develop::reset_defaults(&self.working)
+    }
+
     pub fn reset(&mut self) -> bool {
-        if self.save_failed() || self.working == self.initial {
+        if self.save_failed() || !self.can_reset() {
             return false;
         }
-        *self.working_mut() = self.initial.clone();
+        self.working_mut().reset();
         self.commit_as(DevelopAction::Reset)
     }
 }
@@ -507,5 +512,7 @@ pub(super) mod version_history;
 #[path = "edit_history_failure_tests.rs"]
 mod failure_tests;
 
+#[path = "process_choice.rs"]
+pub(super) mod process_choice;
 #[path = "edit_recovery.rs"]
 mod recovery;

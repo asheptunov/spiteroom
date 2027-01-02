@@ -28,6 +28,8 @@ mod render;
 mod render_denoise;
 #[cfg(target_os = "ios")]
 mod source_scan;
+#[cfg(target_os = "ios")]
+mod staged_drop;
 
 #[cfg(target_os = "ios")]
 extern "C" {
@@ -55,6 +57,7 @@ pub unsafe extern "C" fn spiteroom_main(raw_path: *const std::ffi::c_char) {
 
     diagnostics::install();
     render::recover_exports();
+    let _ = std::fs::remove_dir_all(staged_drop::root());
 
     let path = if raw_path.is_null() {
         None

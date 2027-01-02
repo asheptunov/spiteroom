@@ -29,8 +29,12 @@ use crop_edit::CropEdit;
 #[path = "develop_navigation.rs"]
 mod develop_navigation;
 use develop_navigation::{Command as DevelopCommand, Navigation};
+#[path = "library_cull.rs"]
+mod cull;
 #[path = "photo.rs"]
 mod photo;
+#[path = "photo_info.rs"]
+mod photo_info;
 #[path = "photo_texture.rs"]
 mod photo_texture;
 #[path = "photo_tiles.rs"]
@@ -44,13 +48,15 @@ mod viewport;
 
 use bench::{Benchmark, Command};
 use photo::Photo;
-use tablet::{HeaderAction, Knob, Lens, TabletLayout};
+use tablet::{ActiveControl, HeaderAction, Lens, TabletLayout};
 #[path = "edit_clipboard.rs"]
 mod edit_clipboard;
 #[path = "edit_history.rs"]
 mod edit_history;
 #[path = "masking.rs"]
 mod masking;
+#[path = "process_ui.rs"]
+mod process_ui;
 #[path = "versions_ui.rs"]
 mod versions_ui;
 use edit_history::EditHistory;
@@ -65,6 +71,7 @@ pub struct PreviewApp {
     request: Option<spiteroom_ios_bridge::Request>,
     path: PathBuf,
     source: Option<crate::catalog_session::CatalogPhoto>,
+    info: photo_info::InfoDialog,
     go_back: bool,
     can_go_back: bool,
     back_to_compare: bool,
@@ -88,8 +95,9 @@ pub struct PreviewApp {
     shown: Option<Shown>,
     error: Option<String>,
     panel: PanelMode,
-    active_control: Option<Knob>,
+    active_control: Option<ActiveControl>,
     versions: versions_ui::VersionsUi,
+    process: process_ui::ProcessUi,
     crop_edit: Option<CropEdit>,
     mask_entry: Option<rpe_core::DevelopSettings>,
     leave: Option<pending_edit::Leave>,
@@ -155,6 +163,7 @@ impl PreviewApp {
             request: None,
             path,
             source: None,
+            info: Default::default(),
             go_back: false,
             can_go_back: false,
             back_to_compare: false,
@@ -180,6 +189,7 @@ impl PreviewApp {
             panel: PanelMode::Adjust,
             active_control: None,
             versions: Default::default(),
+            process: Default::default(),
             crop_edit: None,
             mask_entry: None,
             leave: None,
@@ -222,10 +232,12 @@ impl PreviewApp {
             || self.leave.is_some()
             || self.ready_leave.is_some()
             || crate::pending_journal::clearing()
+            || self.process.is_open()
+            || self.info.is_open()
     }
 
     fn toggle_panel(&mut self, target: PanelMode) {
-        if !self.edits.commit() {
+        if self.masking.has_draft() || !self.edits.commit() {
             return;
         }
         let next = self.panel.toggle(target);
@@ -490,17 +502,12 @@ impl eframe::App for PreviewApp {
                 .and_then(RenderWorker::try_recv_selection)
             {
                 if !self.edits.save_failed()
-                    && self.leave.is_none()
-                    && self.ready_leave.is_none()
-                    && !crate::pending_journal::clearing()
+                    && !self.modal_open()
                     && self.masking.accept(result, &mut self.edits)
                 {
                     self.before = false;
                     self.submit(true);
-                } else if self.edits.save_failed()
-                    || self.leave.is_some()
-                    || self.ready_leave.is_some()
-                {
+                } else if self.modal_open() {
                     self.masking.cancel_selection(self.worker.as_ref());
                     if self.edits.save_failed() {
                         self.submit(true);
@@ -666,12 +673,16 @@ impl eframe::App for PreviewApp {
                     self.panel == PanelMode::Masking,
                     !cropping && !self.before && self.settled_edit().is_some(),
                     cropping,
+                    self.info.available(),
+                    self.masking.has_draft(),
                 ) {
                     match action {
                         HeaderAction::Export => {
-                            self.masking.cancel_brush();
-                            self.masking.cancel_shape();
-                            self.export_options = true;
+                            if !self.masking.has_draft() && self.edits.commit() {
+                                self.active_control = None;
+                                self.masking.cancel_selection(self.worker.as_ref());
+                                self.export_options = true;
+                            }
                         }
                         HeaderAction::Back => {
                             self.go_back = true;
@@ -698,6 +709,13 @@ impl eframe::App for PreviewApp {
                                 self.toggle_panel(PanelMode::Masking);
                             }
                         }
+                        HeaderAction::Info => {
+                            if !self.masking.has_draft() && self.edits.commit() {
+                                self.active_control = None;
+                                self.masking.cancel_selection(self.worker.as_ref());
+                                self.info.open();
+                            }
+                        }
                         HeaderAction::Versions => {
                             if cropping {
                                 self.finish_crop(false);
@@ -718,13 +736,10 @@ impl eframe::App for PreviewApp {
                         self.photo.navigation = Some(direction);
                     }
                 }
-                if let Some(panel) = layout.panel.filter(|_| {
-                    self.panel != PanelMode::Closed
-                        && !self.edits.save_failed()
-                        && self.leave.is_none()
-                        && self.ready_leave.is_none()
-                        && !crate::pending_journal::clearing()
-                }) {
+                if let Some(panel) = layout
+                    .panel
+                    .filter(|_| self.panel != PanelMode::Closed && !self.modal_open())
+                {
                     if self.crop_edit.is_some() {
                         self.crop_panel(ui, panel, crop_ready);
                     } else if self.panel == PanelMode::Masking {
@@ -760,6 +775,7 @@ impl eframe::App for PreviewApp {
                                     &mut self.before,
                                     self.as_shot,
                                     self.fine_detail_supported,
+                                    &mut self.process,
                                 )
                             })
                             .inner;
@@ -795,6 +811,13 @@ impl eframe::App for PreviewApp {
                         DevelopCommand::ZoomOut => {
                             self.photo.zoom_by(layout.canvas, ui.ctx(), 1.0 / 1.25)
                         }
+                        DevelopCommand::Cull(change)
+                            if !cropping && !self.masking.has_draft() && self.edits.commit() =>
+                        {
+                            if let Err(error) = self.info.apply_cull(change) {
+                                self.error = Some(error.to_string());
+                            }
+                        }
                         DevelopCommand::BrushSmaller => self.masking.step_brush(1.0 / 1.15),
                         DevelopCommand::BrushLarger => self.masking.step_brush(1.15),
                         _ => {}
@@ -822,6 +845,18 @@ impl eframe::App for PreviewApp {
             self.benchmark = None;
             self.submit(true);
         }
+        if self.edits.save_failed() {
+            self.edits.freeze_failed();
+            self.publish_edit();
+            return;
+        }
+        if self.process.show(ui.ctx(), &mut self.edits) {
+            self.before = false;
+            self.active_control = None;
+            self.benchmark = None;
+            self.submit(true);
+        }
+        self.info.show(ui.ctx());
         self.export_dialog(ui.ctx());
         self.publish_edit();
     }

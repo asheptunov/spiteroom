@@ -153,6 +153,11 @@ fn pending_brush_and_shape_survive_cancel_then_apply() {
         }
         assert!(app.masking.has_draft());
         assert_eq!(app.edits.working(), &baseline);
+        app.toggle_panel(PanelMode::Adjust);
+        assert!(app.panel == PanelMode::Masking);
+        app.enter_crop();
+        assert!(app.crop_edit.is_none());
+        assert!(app.masking.has_draft());
         assert!(!app.request_leave(Leave::Gallery));
         click(&mut app, "Cancel", 390.);
         assert!(app.masking.has_draft());

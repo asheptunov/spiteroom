@@ -20,10 +20,7 @@ impl PreviewApp {
     }
 
     pub(super) fn request_leave(&mut self, action: Leave) -> bool {
-        if self.edits.save_failed()
-            || self.ready_leave.is_some()
-            || crate::pending_journal::clearing()
-        {
+        if self.modal_open() {
             return false;
         }
         let dirty = self.masking.has_draft()

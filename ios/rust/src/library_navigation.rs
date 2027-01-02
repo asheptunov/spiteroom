@@ -17,9 +17,12 @@ impl EmptyApp {
             .map_err(|error| error.to_string())?
             .ok_or("Photo is unavailable.")?;
         let photo = CatalogPhoto::new(&catalog, PhotoSummary::from(&asset), &self.registry)?;
-        let edits =
-            EditHistory::from_catalog(catalog, &asset).map_err(|error| error.to_string())?;
-        Ok(PreviewApp::from_source(photo, edits))
+        let edits = EditHistory::from_catalog(Rc::clone(&catalog), &asset)
+            .map_err(|error| error.to_string())?;
+        let mut preview = PreviewApp::from_source(photo, edits);
+        preview.info =
+            super::super::photo_info::InfoDialog::new(catalog, &asset, preview.filename.clone());
+        Ok(preview)
     }
 
     pub(super) fn open_photo(&mut self, id: AssetId) {
@@ -81,6 +84,7 @@ impl EmptyApp {
         }
         next.scopes.restore_options(self.scope_options);
         self.preview = Some(next);
+        crate::files::set_drop_enabled(false);
     }
 
     pub(super) fn close_photo(&mut self) {
@@ -119,6 +123,7 @@ impl EmptyApp {
 
     fn retire_invalidated(&mut self, catalog_changed: bool) {
         self.inspection = None;
+        self.info = Default::default();
         self.selection.done();
         self.paste_history.clear();
         self.thumbs.reset();

@@ -154,6 +154,7 @@ fn tools_menu_reaches_each_action_in_compact_header() {
         style(&ctx);
         let screen = Rect::from_min_size(pos2(0., 0.), size);
         let layout = TabletLayout::new(screen, false, false);
+        let staged = std::cell::Cell::new(false);
         let frame = |events, cropping: bool| {
             let mut action = None;
             let output = ctx.run_ui(
@@ -174,6 +175,8 @@ fn tools_menu_reaches_each_action_in_compact_header() {
                         false,
                         !cropping,
                         cropping,
+                        true,
+                        staged.get(),
                     );
                 },
             );
@@ -208,6 +211,7 @@ fn tools_menu_reaches_each_action_in_compact_header() {
             ("Masking", HeaderAction::ToggleMasking),
             ("Crop", HeaderAction::ToggleCrop),
             ("Versions", HeaderAction::Versions),
+            ("Info", HeaderAction::Info),
             ("Export", HeaderAction::Export),
         ] {
             frame(vec![], false);
@@ -218,5 +222,15 @@ fn tools_menu_reaches_each_action_in_compact_header() {
             assert!(screen.contains(option));
             assert_eq!(click(option, false), Some(expected), "{size:?} {label}");
         }
+        staged.set(true);
+        frame(vec![], false);
+        let menu = point(frame(vec![], false).1, "Tools ...");
+        click(menu, false);
+        frame(vec![], false);
+        let option = point(frame(vec![], false).1, "Info");
+        assert!(
+            click(option, false).is_none(),
+            "Info must wait for an active mask draft"
+        );
     }
 }

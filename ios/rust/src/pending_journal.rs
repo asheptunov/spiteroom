@@ -35,11 +35,11 @@ impl Identity {
             ordinal: asset.versions.active_ordinal,
         })
     }
+    pub fn matches_path(&self, path: &Path) -> bool {
+        fs::metadata(path).is_ok_and(|file| file.dev() == self.device && file.ino() == self.inode)
+    }
     pub fn matches_file(&self, catalog: &Catalog) -> bool {
-        catalog
-            .path()
-            .and_then(|path| fs::metadata(path).ok())
-            .is_some_and(|file| file.dev() == self.device && file.ino() == self.inode)
+        catalog.path().is_some_and(|path| self.matches_path(path))
     }
     pub fn matches_photo(&self, asset: &Asset) -> bool {
         self.asset == asset.id && self.hash == asset.content_hash && self.frame == asset.frame_index

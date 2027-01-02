@@ -133,6 +133,7 @@ pub(super) fn processing(ui: &mut Ui, edit: &mut DevelopSettings, lens: Lens) {
                 set_spatial_dehaze(edit, enabled);
             }
         }
+        Lens::Grading => {}
         Lens::Detail => {
             if offers_v2_switch(edit, edit.float_sharpen) {
                 toggle(
