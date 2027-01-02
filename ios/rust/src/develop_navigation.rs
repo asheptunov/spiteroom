@@ -9,15 +9,6 @@ pub(super) struct Navigation {
     pub next: bool,
 }
 
-impl Navigation {
-    pub fn allows(self, direction: Direction) -> bool {
-        match direction {
-            Direction::Previous => self.previous,
-            Direction::Next => self.next,
-        }
-    }
-}
-
 /// Stable neighbors in the visible sequence. A missing current identity has
 /// no neighbors, and the ends never wrap around.
 #[derive(Debug, PartialEq, Eq)]
@@ -27,6 +18,7 @@ pub(super) struct Neighbors<Id> {
 }
 
 impl<Id: Copy> Neighbors<Id> {
+    #[cfg(test)]
     pub fn get(&self, direction: Direction) -> Option<Id> {
         match direction {
             Direction::Previous => self.previous,
@@ -73,45 +65,76 @@ pub(super) enum Command {
 
 /// Mirror the Develop defaults in the desktop keymap. Route commands before
 /// egui's focus pass, while retaining normal widget navigation and editing.
-pub(super) fn keyboard(ctx: &Context, canvas: Option<Id>, raw: &mut RawInput) -> Option<Command> {
-    if canvas
-        .is_some_and(|canvas| ctx.memory(|memory| memory.focused().is_some_and(|id| id != canvas)))
-    {
-        return None;
-    }
-    let (key, command) = raw.events.iter().find_map(|event| {
-        let egui::Event::Key {
-            key,
-            pressed: true,
-            modifiers,
-            ..
-        } = *event
-        else {
-            return None;
-        };
-        let command = if !modifiers.any() {
-            match key {
-                Key::ArrowLeft => Command::Navigate(Direction::Previous),
-                Key::ArrowRight => Command::Navigate(Direction::Next),
-                Key::Space => Command::ToggleZoom,
-                _ => return None,
-            }
-        } else if modifiers.command && !modifiers.alt {
-            match key {
-                Key::Equals | Key::Plus => Command::ZoomIn,
-                Key::Minus => Command::ZoomOut,
-                _ => return None,
-            }
-        } else {
-            return None;
-        };
-        Some((key, command))
-    })?;
+pub(super) fn keyboard(ctx: &Context, canvas: Option<Id>, raw: &mut RawInput) -> Vec<Command> {
+    let mut commands = Vec::new();
+    let mut allowed = canvas
+        .is_none_or(|canvas| ctx.memory(|memory| memory.focused().is_none_or(|id| id == canvas)));
+    let mut consumed = std::collections::HashSet::new();
     raw.events.retain(|event| {
-        !matches!(event, egui::Event::Key { key: event_key, .. } if *event_key == key)
-            && !matches!(event, egui::Event::Text(text) if key == Key::Space && text == " ")
+        match event {
+            egui::Event::PointerButton { pressed: true, .. }
+            | egui::Event::Key {
+                key: Key::Tab | Key::Escape,
+                pressed: true,
+                ..
+            } => allowed = false,
+            egui::Event::Key {
+                key,
+                pressed: false,
+                ..
+            } if consumed.remove(key) => return false,
+            egui::Event::Text(text) if text == " " && consumed.contains(&Key::Space) => {
+                return false
+            }
+            egui::Event::Key {
+                key,
+                pressed: true,
+                modifiers,
+                ..
+            } if allowed => {
+                let command = if !modifiers.any() {
+                    match key {
+                        Key::ArrowLeft => Some(Command::Navigate(Direction::Previous)),
+                        Key::ArrowRight => Some(Command::Navigate(Direction::Next)),
+                        Key::Space => Some(Command::ToggleZoom),
+                        _ => None,
+                    }
+                } else if modifiers.command && !modifiers.alt {
+                    match key {
+                        Key::Equals | Key::Plus => Some(Command::ZoomIn),
+                        Key::Minus => Some(Command::ZoomOut),
+                        _ => None,
+                    }
+                } else {
+                    None
+                };
+                if let Some(command) = command {
+                    commands.push(command);
+                    consumed.insert(*key);
+                    return false;
+                }
+            }
+            _ => {}
+        }
+        true
     });
-    Some(command)
+    commands
+}
+
+pub(super) fn step_sequence<Id: Eq + Copy>(
+    ids: &[Id],
+    current: Id,
+    directions: impl IntoIterator<Item = Direction>,
+) -> Option<Id> {
+    let initial = ids.iter().position(|id| *id == current)?;
+    let mut index = initial;
+    for direction in directions {
+        index = match direction {
+            Direction::Previous => index.saturating_sub(1),
+            Direction::Next => (index + 1).min(ids.len() - 1),
+        };
+    }
+    (index != initial).then(|| ids[index])
 }
 
 #[cfg(test)]
@@ -148,13 +171,57 @@ mod tests {
             ..Default::default()
         };
         context.memory_mut(|memory| memory.request_focus(field));
-        assert_eq!(keyboard(&context, Some(canvas), &mut raw), None);
+        assert_eq!(keyboard(&context, Some(canvas), &mut raw), vec![]);
         assert_eq!(raw.events, vec![event]);
         context.memory_mut(|memory| memory.request_focus(canvas));
         assert_eq!(
             keyboard(&context, Some(canvas), &mut raw),
-            Some(Command::Navigate(Direction::Next))
+            vec![Command::Navigate(Direction::Next)]
         );
         assert!(raw.events.is_empty());
+    }
+    #[test]
+    fn batches_preserve_repeats_and_stop_after_focus_changes() {
+        let context = Context::default();
+        let canvas = Id::new("canvas");
+        context.memory_mut(|memory| memory.request_focus(canvas));
+        let key = |key| egui::Event::Key {
+            key,
+            physical_key: Some(key),
+            pressed: true,
+            repeat: false,
+            modifiers: Modifiers::NONE,
+        };
+        let mut raw = RawInput {
+            events: vec![
+                key(Key::ArrowRight),
+                key(Key::ArrowRight),
+                key(Key::Tab),
+                key(Key::ArrowLeft),
+            ],
+            ..Default::default()
+        };
+        assert_eq!(
+            keyboard(&context, Some(canvas), &mut raw),
+            vec![Command::Navigate(Direction::Next); 2]
+        );
+        assert_eq!(raw.events, vec![key(Key::Tab), key(Key::ArrowLeft)]);
+        assert_eq!(
+            step_sequence(&[1, 2, 3, 4], 1, [Direction::Next, Direction::Next]),
+            Some(3)
+        );
+        assert_eq!(
+            step_sequence(&[1, 2, 3], 3, [Direction::Next, Direction::Previous]),
+            Some(2)
+        );
+        let pointer = egui::Event::PointerButton {
+            pos: egui::Pos2::ZERO,
+            button: egui::PointerButton::Primary,
+            pressed: true,
+            modifiers: Modifiers::NONE,
+        };
+        raw.events = vec![pointer.clone(), key(Key::ArrowRight)];
+        assert!(keyboard(&context, Some(canvas), &mut raw).is_empty());
+        assert_eq!(raw.events, vec![pointer, key(Key::ArrowRight)]);
     }
 }

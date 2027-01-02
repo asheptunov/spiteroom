@@ -45,7 +45,8 @@ pub struct PreviewApp {
     go_back: bool,
     can_go_back: bool,
     navigation: Option<Navigation>,
-    keyboard_command: Option<DevelopCommand>,
+    keyboard_command: Vec<DevelopCommand>,
+    navigation_steps: Vec<develop_navigation::Direction>,
     canvas_id: Option<egui::Id>,
     canvas_surface: Option<(egui::Rect, egui::LayerId)>,
     trackpad: Vec<crate::gestures::TrackpadGesture>,
@@ -117,7 +118,8 @@ impl PreviewApp {
             go_back: false,
             can_go_back: false,
             navigation: None,
-            keyboard_command: None,
+            keyboard_command: Vec::new(),
+            navigation_steps: Vec::new(),
             canvas_id: None,
             canvas_surface: None,
             trackpad: Vec::new(),
@@ -480,31 +482,32 @@ impl eframe::App for PreviewApp {
                             self.benchmark = None;
                             self.submit(!self.masking.dragging());
                         }
-                        return;
-                    }
-
-                    let was_active = self.active_control.is_some();
-                    let changed = ui
-                        .add_enabled_ui(self.photo.source.is_some(), |ui| {
-                            panel.show(
-                                ui,
-                                &mut self.edits,
-                                &mut self.active_control,
-                                &mut self.lens,
-                                &mut self.before,
-                                self.as_shot,
-                            )
-                        })
-                        .inner;
-                    if changed || (was_active && self.active_control.is_none()) {
-                        self.benchmark = None;
-                        self.submit(self.active_control.is_none());
+                    } else {
+                        let was_active = self.active_control.is_some();
+                        let changed = ui
+                            .add_enabled_ui(self.photo.source.is_some(), |ui| {
+                                panel.show(
+                                    ui,
+                                    &mut self.edits,
+                                    &mut self.active_control,
+                                    &mut self.lens,
+                                    &mut self.before,
+                                    self.as_shot,
+                                )
+                            })
+                            .inner;
+                        if changed || (was_active && self.active_control.is_none()) {
+                            self.benchmark = None;
+                            self.submit(self.active_control.is_none());
+                        }
                     }
                 }
-                if let Some(command) = self.keyboard_command.take() {
+                self.navigation_steps.clear();
+                self.navigation_steps.extend(self.photo.navigation.take());
+                for command in std::mem::take(&mut self.keyboard_command) {
                     match command {
                         DevelopCommand::Navigate(direction) => {
-                            self.photo.navigation = Some(direction)
+                            self.navigation_steps.push(direction)
                         }
                         DevelopCommand::ToggleZoom if self.photo.source.is_some() => {
                             let zoom = if self.photo.viewport.zoom == Zoom::Fit {
@@ -522,10 +525,6 @@ impl eframe::App for PreviewApp {
                         _ => {}
                     }
                 }
-                self.photo.navigation = self.photo.navigation.filter(|direction| {
-                    self.navigation
-                        .is_some_and(|navigation| navigation.allows(*direction))
-                });
             });
     }
 }

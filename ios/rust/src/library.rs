@@ -262,13 +262,17 @@ impl eframe::App for EmptyApp {
             if preview.go_back {
                 preview.go_back = false;
                 self.close_photo();
-            } else if let Some(id) = preview
-                .photo
-                .navigation
-                .take()
-                .and_then(|direction| neighbors.and_then(|neighbors| neighbors.get(direction)))
-            {
-                self.open_photo(id);
+            } else if !preview.navigation_steps.is_empty() {
+                if let Some(source) = &preview.source {
+                    let ids = self.assets.iter().map(|asset| asset.id).collect::<Vec<_>>();
+                    if let Some(id) = develop_navigation::step_sequence(
+                        &ids,
+                        source.asset.id,
+                        preview.navigation_steps.drain(..),
+                    ) {
+                        self.open_photo(id);
+                    }
+                }
             }
             return;
         }
