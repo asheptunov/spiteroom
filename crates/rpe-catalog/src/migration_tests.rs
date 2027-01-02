@@ -19,6 +19,7 @@ fn upgrade(path: &Path, observe: &mut super::Observer<'_>) -> crate::Result<()> 
     let catalog = Catalog {
         conn: Connection::open(path)?,
         path: Some(path.to_path_buf()),
+        resolver: None,
     };
     catalog.init_observed(None, observe).map(|_| ())
 }
