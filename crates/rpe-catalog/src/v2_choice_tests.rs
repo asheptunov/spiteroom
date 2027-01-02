@@ -118,11 +118,14 @@ fn a_yes_backs_up_first_and_a_no_leaves_the_format_alone() {
     assert!(after > before.0);
     assert_eq!(backups(), before.1 + 1);
 
-    // As if a newer V2 version needed a new format.
-    let old = format!("PRAGMA user_version={}", before.0);
-    catalog.conn.execute_batch(&old).unwrap();
-    assert!(ready_for_import(&catalog).unwrap());
-    assert_eq!(format(), after);
+    // Old consent authorizes V2.1 in format 9, never an import-time upgrade.
+    let catalog = Catalog::open_in_memory().unwrap();
+    turn_on_with_version(&catalog, V2Minor::V2_1).unwrap();
+    assert_eq!(ready_for_import(&catalog).unwrap(), Some(V2Minor::V2_1));
+    assert_eq!(
+        crate::compatibility::stored_v2_minor(&catalog).unwrap(),
+        Some(V2Minor::V2_1)
+    );
 }
 
 #[test]
@@ -131,7 +134,7 @@ fn the_first_v2_photo_can_be_an_edited_one() {
     let catalog = Catalog::open(dir.path().join("a.rpedb")).unwrap();
     let id = add(&catalog, 0);
     catalog.update_develop(id, &edited()).unwrap();
-    assert!(!ready_for_import(&catalog).unwrap());
+    assert_eq!(ready_for_import(&catalog).unwrap(), None);
     switch(&catalog, id).unwrap();
     assert_eq!(process(&catalog, id), [V1, V2]);
     assert_eq!(read(&catalog).unwrap(), None);

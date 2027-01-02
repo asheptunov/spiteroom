@@ -69,6 +69,9 @@ pub enum CatalogError {
     )]
     SchemaTooNew(i32, i32),
 
+    #[error("catalog format {0} is awaiting compatible desktop and iPad releases")]
+    SchemaNotReleased(i32),
+
     #[error("catalog has no on-disk path; in-memory catalogs cannot be backed up")]
     NoBackupPath,
 

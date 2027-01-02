@@ -92,3 +92,18 @@ fn only_tagged_release_binaries_are_official() {
     assert!(kind(Some("v1.2.3"), false, true, Some("abc")).is_err());
     assert!(kind(Some("v1.2.3"), true, false, Some("abc")).is_err());
 }
+
+#[test]
+fn official_upgrade_ceiling_preserves_existing_newer_catalogs() -> Result<()> {
+    check_upgrade(8, 9, false)?;
+    assert!(matches!(
+        check_upgrade(9, 10, false),
+        Err(CatalogError::SchemaNotReleased(10))
+    ));
+    assert!(check_upgrade(10, 11, false).is_err());
+    check_upgrade(10, 10, false)?;
+    check_upgrade(11, 11, false)?;
+    check_upgrade(9, 10, true)?;
+    check_upgrade(10, 11, true)?;
+    Ok(())
+}
