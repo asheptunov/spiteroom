@@ -110,6 +110,54 @@ fn format(catalog: &crate::Catalog) -> Result<i32> {
         .query_row("PRAGMA user_version", [], |r| r.get(0))?)
 }
 
+/// Format 9 is the shared baseline supported by desktop 0.6.1 and the
+/// first iPad release. Raise this only after compatible readers are deployed
+/// on both platforms. Development builds remain available for schema work.
+pub const SHARED_WRITE_SCHEMA: i32 = 9;
+const _: () = assert!(
+    SCHEMA_VERSION <= SHARED_WRITE_SCHEMA,
+    "Automatic catalog migration requires a reader deployed on both platforms"
+);
+
+pub(crate) fn allow_upgrade(previous: i32, target: i32) -> Result<()> {
+    check_upgrade(previous, target, development_writes())
+}
+
+/// A shipped iPad binary is built outside the desktop tag workflow.
+fn development_writes() -> bool {
+    KIND == "development" && !cfg!(target_os = "ios")
+}
+
+pub(crate) fn upgrade_minor(catalog: &crate::Catalog) -> Result<V2Minor> {
+    let format = format(catalog)?;
+    Ok(
+        if development_writes() || format.max(SHARED_WRITE_SCHEMA) >= V2_2_BASELINE.0 {
+            V2Minor::V2_2
+        } else {
+            V2Minor::V2_1
+        },
+    )
+}
+
+fn check_upgrade(previous: i32, target: i32, development: bool) -> Result<()> {
+    if target > previous && target > SHARED_WRITE_SCHEMA && !development {
+        return Err(CatalogError::SchemaNotReleased(target));
+    }
+    Ok(())
+}
+
+/// The latest V2 minor that fits the catalog's current format.
+pub(crate) fn stored_v2_minor(catalog: &crate::Catalog) -> Result<Option<V2Minor>> {
+    let format = format(catalog)?;
+    Ok(if format >= V2_2_BASELINE.0 {
+        Some(V2Minor::V2_2)
+    } else if format >= V2_BASELINE.0 {
+        Some(V2Minor::V2_1)
+    } else {
+        None
+    })
+}
+
 /// Whether switching a photo to V2 raises the format, so that older versions
 /// can't open the catalog. Check before asking the user to opt in. The edit
 /// transaction repeats this check before writing, even if the catalog has
@@ -117,6 +165,7 @@ fn format(catalog: &crate::Catalog) -> Result<i32> {
 pub fn needs_process_upgrade(catalog: &crate::Catalog) -> Result<bool> {
     let mut edit = DevelopSettings::default();
     edit.upgrade_process();
+    edit.v2_minor = upgrade_minor(catalog)?;
     let format = format(catalog)?;
     Ok(required(&edit).is_some_and(|(needed, _)| format < needed))
 }
@@ -162,6 +211,7 @@ pub(crate) fn require_process_with(
     if version >= needed {
         return Ok(());
     }
+    allow_upgrade(version, needed)?;
     if let Some(path) = path {
         let reason = BackupReason::PreMigration;
         backup::perform_backup_with(tx, path, reason, |_| Ok(()), report)?;

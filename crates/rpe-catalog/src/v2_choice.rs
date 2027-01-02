@@ -7,7 +7,7 @@
 use crate::compatibility::{attach, needs_process_upgrade, require_process, require_process_with};
 use crate::store::{add_version, utc_timestamp};
 use crate::{AssetId, Catalog, DevelopHistoryEntry, DevelopVersion, DevelopVersionId, Result};
-use rpe_core::{DevelopSettings, ProcessVersion};
+use rpe_core::{DevelopSettings, ProcessVersion, V2Minor};
 use rusqlite::{params, Connection, OptionalExtension, Transaction, TransactionBehavior};
 use std::collections::HashMap;
 use std::path::Path;
@@ -88,20 +88,12 @@ fn before_backup(catalog: &Catalog) -> Result<Transaction<'_>> {
     Ok(catalog.conn.unchecked_transaction()?)
 }
 
-/// Whether to import photos in V2. Call it before the import locks the catalog.
-/// A newer V2 version than the one the user agreed to can need a new format.
-pub(crate) fn ready_for_import(catalog: &Catalog) -> Result<bool> {
+/// Choose a process that fits the current catalog without raising its format.
+pub(crate) fn ready_for_import(catalog: &Catalog) -> Result<Option<V2Minor>> {
     if read(catalog)? != Some(true) {
-        return Ok(false);
+        return Ok(None);
     }
-    if needs_process_upgrade(catalog)? {
-        let mut v2 = DevelopSettings::default();
-        v2.upgrade_process();
-        let tx = before_backup(catalog)?;
-        require_process(&tx, catalog.path(), &v2)?;
-        tx.commit()?;
-    }
-    Ok(true)
+    crate::compatibility::stored_v2_minor(catalog)
 }
 
 /// Start new photos in V1. Photos that use V2 already keep it.
@@ -120,8 +112,26 @@ pub fn turn_on(catalog: &Catalog) -> Result<usize> {
 
 /// [`turn_on`] for a background thread. A large catalog takes seconds.
 pub fn turn_on_with(catalog: &Catalog, report: &mut dyn FnMut(Progress)) -> Result<usize> {
+    turn_on_version_with(
+        catalog,
+        crate::compatibility::upgrade_minor(catalog)?,
+        report,
+    )
+}
+
+/// Opt into V2 using an explicitly selected minor version.
+pub fn turn_on_with_version(catalog: &Catalog, minor: V2Minor) -> Result<usize> {
+    turn_on_version_with(catalog, minor, &mut |_| {})
+}
+
+fn turn_on_version_with(
+    catalog: &Catalog,
+    minor: V2Minor,
+    report: &mut dyn FnMut(Progress),
+) -> Result<usize> {
     let mut v2 = DevelopSettings::default();
     v2.upgrade_process();
+    v2.v2_minor = minor;
     let json = v2.to_json()?;
     let tx = before_backup(catalog)?;
     let mut copied = |done, total| report(Progress::Backup(done, total));
@@ -209,6 +219,7 @@ pub fn switch_with(
     if needs_process_upgrade(catalog)? {
         let mut v2 = DevelopSettings::default();
         v2.upgrade_process();
+        v2.v2_minor = crate::compatibility::upgrade_minor(catalog)?;
         let tx = before_backup(catalog)?;
         require_process_with(&tx, catalog.path(), &v2, Some(&mut copied))?;
         tx.commit()?;
@@ -222,6 +233,7 @@ pub fn switch_with(
     if !edit.upgrade_process() {
         return Ok(Switched::Already);
     }
+    edit.v2_minor = crate::compatibility::upgrade_minor(catalog)?;
     let tx = before_backup(catalog)?;
     require_process(&tx, catalog.path(), &edit)?;
     let version = add_version(&tx, asset, Some("V2"), &current.name, &edit.to_json()?)?;

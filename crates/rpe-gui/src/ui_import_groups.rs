@@ -106,7 +106,7 @@ impl Titles {
         rpe_catalog::shoots::name_imported(c, &self.requests)
     }
 }
-pub(super) fn controls(ui: &mut Ui, ov: &mut ImportOverlay) {
+pub(super) fn controls(ui: &mut Ui, ov: &mut ImportOverlay, organization_available: bool) {
     let mut mode = ov.gallery.current(ov);
     ui.horizontal_wrapped(|ui| {
         ui.label("Group by");
@@ -114,6 +114,9 @@ pub(super) fn controls(ui: &mut Ui, ov: &mut ImportOverlay) {
             .selected_text(mode.label())
             .show_ui(ui, |ui| {
                 for choice in [Mode::None, Mode::Shoots, Mode::Folders] {
+                    if choice == Mode::Shoots && !organization_available {
+                        continue;
+                    }
                     if choice == Mode::Shoots && !ov.organization.group {
                         ui.add_enabled(false, egui::Button::selectable(false, choice.label()))
                             .on_disabled_hover_text(

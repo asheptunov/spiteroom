@@ -42,6 +42,14 @@ pub(crate) fn upgrade_trial(c: &Catalog, version: i32) -> Result<()> {
     }
     Ok(())
 }
+/// Whether this catalog can use organization features in this build.
+pub fn available(c: &Catalog) -> Result<bool> {
+    let previous = c
+        .conn
+        .query_row("PRAGMA user_version", [], |row| row.get(0))?;
+    Ok(crate::compatibility::allow_upgrade(previous, crate::compatibility::ORGANIZED.0).is_ok())
+}
+
 pub fn needs_upgrade(c: &Catalog) -> Result<bool> {
     Ok(!enabled(&c.conn)?)
 }
@@ -52,6 +60,8 @@ pub(crate) fn install(db: &Connection, path: Option<&Path>) -> Result<()> {
     if enabled(db)? {
         return crate::shoots::install(db);
     }
+    let previous = db.query_row("PRAGMA user_version", [], |row| row.get(0))?;
+    crate::compatibility::allow_upgrade(previous, crate::compatibility::ORGANIZED.0)?;
     if let Some(path) = path {
         crate::backup::perform_backup(db, path, crate::BackupReason::PreMigration)?;
     }
