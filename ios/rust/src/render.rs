@@ -23,6 +23,10 @@ mod selection;
 pub use selection::enabled_benchmark as subject_benchmark_enabled;
 pub use selection::SelectionResult;
 use spiteroom_ios_bridge::subject::Target;
+#[path = "render_export.rs"]
+mod export;
+use export::ExportJob;
+pub use export::{ExportTask, Output as ExportOutput};
 
 const MAX_PREVIEW_DIM: usize = 2_160;
 const MAX_PREVIEW_PIXELS: usize = 2_160 * 1_440;
@@ -65,6 +69,7 @@ enum Work {
     Fit(FitRequest),
     Detail(detail::Request),
     Selection(selection::SelectionRequest),
+    Export(ExportJob),
 }
 
 #[derive(Default)]
@@ -78,6 +83,8 @@ struct Queue {
     detail: detail::Queue,
     selection: selection::SelectionQueue,
     closed: bool,
+    export: Option<ExportJob>,
+    export_cancel: Option<Arc<AtomicBool>>,
 }
 
 #[derive(Default)]
@@ -108,6 +115,9 @@ impl Mailbox {
         loop {
             if queue.closed || self.cancelled() {
                 return None;
+            }
+            if let Some(job) = queue.export.take() {
+                return Some(Work::Export(job));
             }
             if let Some(request) = queue.pending.take() {
                 *refine = None;
@@ -280,6 +290,10 @@ impl RenderWorker {
         queue.complete = None;
         queue.detail.clear();
         queue.selection.clear();
+        queue.export = None;
+        if let Some(cancel) = queue.export_cancel.take() {
+            cancel.store(true, Ordering::Relaxed);
+        }
         self.mailbox.ready.notify_one();
     }
 
@@ -318,6 +332,35 @@ impl RenderWorker {
         });
         self.mailbox.ready.notify_one();
         id
+    }
+
+    pub fn start_export(&self, settings: DevelopSettings, name: String, quality: u8) -> ExportTask {
+        let cancel = Arc::new(AtomicBool::new(false));
+        self.mailbox.bind_cancellation(&cancel);
+        let progress = Arc::new(Mutex::new(0.0));
+        let (sender, result) = std::sync::mpsc::channel();
+        let mut queue = self.mailbox.queue.lock().unwrap();
+        queue.detail.clear();
+        queue.selection.clear();
+        if let Some(previous) = queue.export_cancel.replace(cancel.clone()) {
+            previous.store(true, Ordering::Relaxed);
+        }
+        if !queue.closed {
+            queue.export = Some(ExportJob {
+                settings,
+                name,
+                quality,
+                cancel: cancel.clone(),
+                progress: progress.clone(),
+                result: sender,
+            });
+        }
+        self.mailbox.ready.notify_one();
+        ExportTask {
+            cancel,
+            progress,
+            result,
+        }
     }
 
     pub fn try_recv(&self) -> Option<Result<Preview, String>> {
@@ -506,6 +549,50 @@ fn run_worker(
                     request.interactive = false;
                     refine = Some(request);
                 }
+            }
+            Work::Export(job) => {
+                native = viewport::NativeHeadCache::progressive_preview();
+                drop(reduced.take());
+                drop(head);
+                drop(fit);
+                log_footprint("export_start");
+                let result = rpe_catalog::dcp::renderer_for(catalog.as_deref(), &raw, &path, &job.settings)
+                    .map_err(|e| e.to_string())
+                    .and_then(|renderer| {
+                        export::render(
+                            &renderer,
+                            &raw,
+                            &job.settings,
+                            &job.name,
+                            job.quality,
+                            &job.cancel,
+                            |value| {
+                                *job.progress.lock().unwrap() = value;
+                                repaint.request_repaint();
+                            },
+                        )
+                    });
+                log_footprint("export_finish");
+                let mut queue = mailbox.queue.lock().unwrap();
+                if queue
+                    .export_cancel
+                    .as_ref()
+                    .is_some_and(|cancel| Arc::ptr_eq(cancel, &job.cancel))
+                {
+                    queue.export_cancel = None;
+                }
+                drop(queue);
+                let _ = job.result.send(result);
+                repaint.request_repaint();
+                if mailbox.cancelled() {
+                    return Ok(());
+                }
+                fit = BoundedPreview::new(MAX_PREVIEW_DIM, MAX_PREVIEW_PIXELS)
+                    .map_err(|e| e.to_string())?;
+                head = fit
+                    .prepare(&renderer, &raw, &settings, Some(&cold_cancel))
+                    .ok_or("Could not restore photo preview")?;
+                reduced = fit.reduced(&renderer, &head, &raw, &settings, Some(&cold_cancel));
             }
             Work::Selection(request) => {
                 // Reclaim the native-window guide before allocating the

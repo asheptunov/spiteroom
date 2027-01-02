@@ -1,0 +1,267 @@
+//! Full-resolution export with bounded sensor windows and an on-disk RGB spool.
+use std::{
+    cell::RefCell,
+    fs::File,
+    io::{self, BufReader, BufWriter, Read, Seek, SeekFrom, Write},
+    path::{Path, PathBuf},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc, Mutex,
+    },
+};
+
+use image::{codecs::jpeg::JpegEncoder, GenericImageView, Rgb};
+use rpe_core::{
+    render::viewport::{self, NativeHeadCache},
+    CpuRenderer, DecodedRaw, DevelopSettings,
+};
+use tempfile::TempDir;
+
+pub(super) struct ExportJob {
+    pub(super) settings: DevelopSettings,
+    pub(super) name: String,
+    pub(super) quality: u8,
+    pub(super) cancel: Arc<AtomicBool>,
+    pub(super) progress: Arc<Mutex<f32>>,
+    pub(super) result: std::sync::mpsc::Sender<Result<Output, String>>,
+}
+
+pub struct ExportTask {
+    pub(super) cancel: Arc<AtomicBool>,
+    pub(super) progress: Arc<Mutex<f32>>,
+    pub(super) result: std::sync::mpsc::Receiver<Result<Output, String>>,
+}
+
+impl ExportTask {
+    pub fn cancel(&self) {
+        self.cancel.store(true, Ordering::Relaxed);
+    }
+    pub fn cancelled(&self) -> bool {
+        self.cancel.load(Ordering::Relaxed)
+    }
+    pub fn progress(&self) -> f32 {
+        *self.progress.lock().unwrap()
+    }
+    pub fn poll(&self) -> Option<Result<Output, String>> {
+        match self.result.try_recv() {
+            Ok(result) => Some(result),
+            Err(std::sync::mpsc::TryRecvError::Empty) => None,
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                Some(Err("Export interrupted".into()))
+            }
+        }
+    }
+}
+impl Drop for ExportTask {
+    fn drop(&mut self) {
+        self.cancel();
+    }
+}
+
+const TILE: usize = 512;
+
+pub struct Output {
+    folder: TempDir,
+    path: PathBuf,
+}
+
+impl Output {
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    /// UIKit owns the directory until the activity controller completes.
+    #[cfg(target_os = "ios")]
+    pub fn handoff(self) {
+        let _ = self.folder.keep();
+    }
+}
+
+fn check(cancel: &AtomicBool) -> Result<(), String> {
+    if cancel.load(Ordering::Relaxed) {
+        Err("Export cancelled".into())
+    } else {
+        Ok(())
+    }
+}
+
+fn io_error(error: io::Error) -> String {
+    format!("Could not write the export. {error}")
+}
+
+/// Render complete, oriented pixels using the same native window pipeline as
+/// the desktop renderer, with finite scratch independent of image area.
+pub fn render(
+    renderer: &CpuRenderer,
+    raw: &Arc<DecodedRaw>,
+    settings: &DevelopSettings,
+    name: &str,
+    quality: u8,
+    cancel: &AtomicBool,
+    progress: impl Fn(f32),
+) -> Result<Output, String> {
+    if !viewport::supports(settings) {
+        return Err(
+            "Some edits require whole-photo rendering. Export this photo on desktop.".into(),
+        );
+    }
+    check(cancel)?;
+    let (width, height) = viewport::full_size(raw, settings);
+    if width == 0 || height == 0 || width > u16::MAX as usize || height > u16::MAX as usize {
+        return Err("Photo dimensions exceed JPEG limits.".into());
+    }
+    let folder = tempfile::Builder::new()
+        .prefix("spiteroom-export-")
+        .tempdir()
+        .map_err(io_error)?;
+    let filename = Path::new(name)
+        .file_stem()
+        .and_then(|stem| stem.to_str())
+        .unwrap_or("Photo");
+    let path = folder.path().join(format!("{filename}.jpg"));
+    let mut spool = tempfile::tempfile_in(folder.path()).map_err(io_error)?;
+    render_spool(
+        renderer,
+        raw,
+        settings,
+        (width, height),
+        &mut spool,
+        cancel,
+        &progress,
+    )?;
+    check(cancel)?;
+    spool.seek(SeekFrom::Start(0)).map_err(io_error)?;
+    let view = SpoolView::new(spool, width, height, &progress);
+    let mut writer = CancelWriter {
+        writer: BufWriter::new(File::create(&path).map_err(io_error)?),
+        cancel,
+        failed: &view.failed,
+    };
+    JpegEncoder::new_with_quality(&mut writer, quality.clamp(1, 100))
+        .encode_image(&view)
+        .map_err(|error| error.to_string())?;
+    writer.flush().map_err(io_error)?;
+    drop(writer);
+    check(cancel)?;
+    if let Some(error) = view.error.into_inner() {
+        return Err(error);
+    }
+    progress(1.0);
+    Ok(Output { folder, path })
+}
+
+fn render_spool(
+    renderer: &CpuRenderer,
+    raw: &Arc<DecodedRaw>,
+    settings: &DevelopSettings,
+    (width, height): (usize, usize),
+    spool: &mut File,
+    cancel: &AtomicBool,
+    progress: &impl Fn(f32),
+) -> Result<(), String> {
+    let mut cache = NativeHeadCache::default();
+    let mut band = vec![0; width * TILE.min(height) * 3];
+    let cols = width.div_ceil(TILE);
+    let rows = height.div_ceil(TILE);
+    for (j, y) in (0..height).step_by(TILE).enumerate() {
+        let h = TILE.min(height - y);
+        for (i, x) in (0..width).step_by(TILE).enumerate() {
+            check(cancel)?;
+            let w = TILE.min(width - x);
+            let window = (x, y, w, h);
+            let params =
+                viewport::params(raw, settings, window).ok_or("Could not prepare export window")?;
+            let head = cache
+                .prepare(renderer, raw, &params, settings, Some(cancel))
+                .ok_or("Could not prepare export pixels")?;
+            let image =
+                viewport::render_checked(renderer, head, raw, settings, window, Some(cancel))
+                    .map_err(|e| e.to_string())?
+                    .ok_or("Could not render export pixels")?;
+            for (row, rgba) in image.rgba.chunks_exact(w * 4).enumerate() {
+                let start = (row * width + x) * 3;
+                for (rgb, pixel) in band[start..start + w * 3]
+                    .chunks_exact_mut(3)
+                    .zip(rgba.chunks_exact(4))
+                {
+                    rgb.copy_from_slice(&pixel[..3]);
+                }
+            }
+            progress(0.9 * (j * cols + i + 1) as f32 / (cols * rows) as f32);
+        }
+        spool.write_all(&band[..width * h * 3]).map_err(io_error)?;
+    }
+    Ok(())
+}
+
+// The JPEG encoder's documented encode_image interface reads 8-by-8 pixel
+// blocks. Retain only the eight rows needed for the current block band.
+struct SpoolView<'a> {
+    width: usize,
+    height: usize,
+    source: RefCell<(BufReader<File>, usize, Vec<u8>)>,
+    failed: AtomicBool,
+    error: RefCell<Option<String>>,
+    progress: &'a dyn Fn(f32),
+}
+
+impl<'a> SpoolView<'a> {
+    fn new(file: File, width: usize, height: usize, progress: &'a dyn Fn(f32)) -> Self {
+        Self {
+            width,
+            height,
+            source: RefCell::new((BufReader::new(file), usize::MAX, vec![0; width * 8 * 3])),
+            failed: AtomicBool::default(),
+            error: RefCell::new(None),
+            progress,
+        }
+    }
+}
+
+impl GenericImageView for SpoolView<'_> {
+    type Pixel = Rgb<u8>;
+    fn dimensions(&self) -> (u32, u32) {
+        (self.width as u32, self.height as u32)
+    }
+    fn get_pixel(&self, x: u32, y: u32) -> Rgb<u8> {
+        let (x, y) = (x as usize, y as usize);
+        let start = y / 8 * 8;
+        let mut source = self.source.borrow_mut();
+        let (file, cached, bytes) = &mut *source;
+        if *cached != start && !self.failed.load(Ordering::Relaxed) {
+            let n = (self.height - start).min(8) * self.width * 3;
+            let result = file
+                .seek(SeekFrom::Start((start * self.width * 3) as u64))
+                .and_then(|_| file.read_exact(&mut bytes[..n]));
+            if let Err(error) = result {
+                self.failed.store(true, Ordering::Relaxed);
+                *self.error.borrow_mut() = Some(io_error(error));
+            }
+            *cached = start;
+            (self.progress)(0.9 + 0.1 * start as f32 / self.height as f32);
+        }
+        let offset = ((y - start) * self.width + x) * 3;
+        Rgb([bytes[offset], bytes[offset + 1], bytes[offset + 2]])
+    }
+}
+
+struct CancelWriter<'a> {
+    writer: BufWriter<File>,
+    cancel: &'a AtomicBool,
+    failed: &'a AtomicBool,
+}
+impl Write for CancelWriter<'_> {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        if self.cancel.load(Ordering::Relaxed) || self.failed.load(Ordering::Relaxed) {
+            return Err(io::Error::other("Export interrupted"));
+        }
+        self.writer.write(bytes)
+    }
+    fn flush(&mut self) -> io::Result<()> {
+        self.writer.flush()
+    }
+}
+
+#[cfg(test)]
+#[path = "render_export_tests.rs"]
+mod tests;

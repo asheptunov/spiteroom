@@ -311,3 +311,37 @@ const char *spiteroom_library_path(void) {
     }
     return path.fileSystemRepresentation;
 }
+
+static bool sharingExport;
+static CFAbsoluteTime shareDismissedAt;
+
+bool spiteroom_export_sharing(void) {
+    return sharingExport || CFAbsoluteTimeGetCurrent() - shareDismissedAt < 0.25;
+}
+
+bool spiteroom_share_export(const char *path) {
+    UIViewController *presenter = winitWindow.rootViewController;
+    if (sharingExport || presenter == nil || presenter.presentedViewController != nil ||
+        connectedScene.activationState != UISceneActivationStateForegroundActive) {
+        return false;
+    }
+    NSURL *url = [NSURL fileURLWithFileSystemRepresentation:path isDirectory:NO relativeToURL:nil];
+    UIView *view = presenter.view;
+    UIActivityViewController *controller = [[UIActivityViewController alloc] initWithActivityItems:@[url] applicationActivities:nil];
+    controller.popoverPresentationController.sourceView = view;
+    CGRect safe = UIEdgeInsetsInsetRect(view.bounds, view.safeAreaInsets);
+    controller.popoverPresentationController.sourceRect = CGRectMake(CGRectGetMaxX(safe) - 140, CGRectGetMinY(safe) + 34, 1, 1);
+    controller.completionWithItemsHandler = ^(UIActivityType activity, BOOL completed, NSArray *returnedItems, NSError *error) {
+        [NSFileManager.defaultManager removeItemAtURL:url.URLByDeletingLastPathComponent error:NULL];
+        sharingExport = false;
+        shareDismissedAt = CFAbsoluteTimeGetCurrent();
+        if (error != nil) {
+            UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"Could not share photo" message:error.localizedDescription preferredStyle:UIAlertControllerStyleAlert];
+            [alert addAction:[UIAlertAction actionWithTitle:@"Close" style:UIAlertActionStyleDefault handler:nil]];
+            [presenter presentViewController:alert animated:YES completion:nil];
+        }
+    };
+    sharingExport = true;
+    [presenter presentViewController:controller animated:YES completion:nil];
+    return true;
+}

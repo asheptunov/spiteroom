@@ -1,0 +1,165 @@
+use super::*;
+use rpe_core::{
+    color, develop::RasterSource, Crop, LocalAdjustments, Mask, MaskGeometry, Orientation,
+    RenderParams, Renderer,
+};
+
+fn raw() -> Arc<DecodedRaw> {
+    let (width, height) = (702, 618);
+    let metadata = serde_json::from_value(serde_json::json!({
+        "make":"Synthetic","model":"Export","orientation":"Rotate90","width":width,"height":height,
+        "cfa_pattern":"RGGB","bits_per_sample":16,"white_level":65535,
+        "black_levels":([0.;4]),"wb_coeffs":([1.;4]),
+        "crop_area":[4,6,695,609],
+        "color_matrix":color::invert3(&color::SRGB_TO_XYZ_D65).unwrap()
+    }))
+    .unwrap();
+    Arc::new(DecodedRaw {
+        width,
+        height,
+        metadata,
+        dng_baseline_ev: None,
+        as_shot_estimate: Default::default(),
+        samples: (0..width * height)
+            .map(|i| {
+                let (x, y) = (i % width, i / width);
+                ((x * 73 + y * 123 + x * y * 47) % 29417) as u16
+            })
+            .collect(),
+    })
+}
+
+#[test]
+fn jpeg_matches_desktop_with_rotated_crop_and_two_saved_raster_masks() {
+    let raw = raw();
+    let renderer = CpuRenderer::default();
+    let mut settings = DevelopSettings::default();
+    settings.upgrade_process();
+    settings.exposure = 0.35;
+    settings.sharpen.amount = 35.0;
+    settings.crop = Some(Crop {
+        x: 0.03,
+        y: 0.04,
+        width: 0.94,
+        height: 0.92,
+        angle: 2.1,
+    });
+    settings.orientation = Some(Orientation::Rotate180);
+    for (source, exposure) in [
+        (RasterSource::Subject, 0.6),
+        (RasterSource::Background, -0.4),
+    ] {
+        let mask = if source == RasterSource::Subject {
+            MaskGeometry::raster_from_coverage_with_source(
+                3,
+                2,
+                &[0.0, 1.0, 0.6, 0.2, 0.4, 0.9],
+                Some(source),
+            )
+        } else {
+            MaskGeometry::raster_from_coverage_inverted_with_source(
+                3,
+                2,
+                &[0.0, 1.0, 0.6, 0.2, 0.4, 0.9],
+                Some(source),
+            )
+        };
+        let mut mask = Mask::from_geometry(mask);
+        mask.adjustments = LocalAdjustments {
+            exposure,
+            ..Default::default()
+        };
+        settings.masks.push(mask);
+    }
+    let desktop = renderer
+        .render(&raw, &settings, &RenderParams::full())
+        .unwrap()
+        .image;
+    let expected =
+        rpe_core::export::encode(&desktop, rpe_core::ExportFormat::Jpeg { quality: 87 }).unwrap();
+    let output = render(
+        &renderer,
+        &raw,
+        &settings,
+        "photo.ARW",
+        87,
+        &AtomicBool::default(),
+        |_| {},
+    )
+    .unwrap();
+    assert_eq!(std::fs::read(output.path()).unwrap(), expected);
+    assert_eq!(output.path().file_name().unwrap(), "photo.jpg");
+    let path = output.path().to_path_buf();
+    drop(output);
+    assert!(!path.exists());
+}
+
+#[test]
+fn cancellation_during_render_does_not_publish_a_jpeg() {
+    let raw = raw();
+    let cancel = AtomicBool::default();
+    let result = render(
+        &CpuRenderer::default(),
+        &raw,
+        &DevelopSettings::default(),
+        "cancel.ARW",
+        100,
+        &cancel,
+        |_| cancel.store(true, Ordering::Relaxed),
+    );
+    assert!(result.is_err());
+}
+
+#[test]
+fn cancellation_during_encoding_does_not_publish_a_jpeg() {
+    let raw = raw();
+    let cancel = AtomicBool::default();
+    let result = render(
+        &CpuRenderer::default(),
+        &raw,
+        &DevelopSettings::default(),
+        "cancel.ARW",
+        100,
+        &cancel,
+        |value| {
+            if value > 0.9 {
+                cancel.store(true, Ordering::Relaxed);
+            }
+        },
+    );
+    assert!(result.is_err());
+}
+
+#[test]
+#[ignore = "requires 50 MP samples/DSC00121.ARW"]
+fn fifty_megapixel_export_matches_desktop() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../samples/DSC00121.ARW");
+    let raw = Arc::new(rpe_core::raw::decode_editable(&path, 0).unwrap());
+    let mut settings = DevelopSettings::default();
+    settings.upgrade_process();
+    settings.exposure = 0.75;
+    settings.contrast = -20.0;
+    let renderer = CpuRenderer::default();
+    crate::render::log_footprint("50mp_before_export");
+    let started = std::time::Instant::now();
+    let output = render(
+        &renderer,
+        &raw,
+        &settings,
+        "photo.ARW",
+        100,
+        &AtomicBool::default(),
+        |_| {},
+    )
+    .unwrap();
+    crate::render::log_footprint("50mp_after_export");
+    eprintln!("50 MP export elapsed: {:?}", started.elapsed());
+    let desktop = renderer
+        .render(&raw, &settings, &RenderParams::full())
+        .unwrap()
+        .image;
+    let expected =
+        rpe_core::export::encode(&desktop, rpe_core::ExportFormat::Jpeg { quality: 100 }).unwrap();
+    assert_eq!(std::fs::read(output.path()).unwrap(), expected);
+    crate::render::log_footprint("50mp_after_desktop");
+}
