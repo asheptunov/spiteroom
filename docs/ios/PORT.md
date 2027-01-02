@@ -208,7 +208,11 @@ one ready photo and named the missing original. Saving the successful photo
 to the same destination presented Replace, Keep Both and Stop; Keep Both
 preserved the initial SHA-256 digests and created `duplicate 2.jpg`. After
 each handoff, the private export directory contained no staged jobs.
-The original fixture was restored after the test.
+The original fixture was restored after the test. Cancelling an active
+batch returned a cancellation report and skipped the remaining photos.
+In the revised Files handoff, cancelling the destination picker twice
+kept the same two prepared JPEGs and allowed retry without rendering.
+An outside tap left the report open. Explicit Discard removed all staging.
 
 Verification on macOS arm64 used the checksum-verified 49.77 MP
 `DSC00121.ARW` (8640 × 5760) with Exposure +0.75 and Contrast −20.
