@@ -36,6 +36,12 @@ const ITEMS: &[Item] = &[
     Item::new("Appearance", Interface, "Appearance").gallery(),
     Item::new("Interface size", Interface, "Appearance").gallery(),
     Item::new("Reduce motion", Interface, "Accessibility").gallery(),
+    Item::new(
+        "Collapse unpinned panels immediately on exit",
+        Interface,
+        "Lenses",
+    )
+    .gallery(),
     Item::new("Colorblind mode", Interface, "Accessibility").gallery(),
     Item::new("Show recent actions", Interface, "Accessibility").gallery(),
     Item::new("Mask coverage color", Interface, "Accessibility").gallery(),

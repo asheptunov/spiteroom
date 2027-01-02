@@ -72,12 +72,9 @@ pub(super) fn motion_setting(ui: &mut Ui) {
 pub(super) fn collapse_setting(ui: &mut Ui) {
     let ctx = ui.ctx().clone();
     let mut quick = instant(&ctx);
-    if super::toggle(
-        ui,
-        &mut quick,
-        "Collapse unpinned panels immediately on exit",
-    )
-    .changed()
+    let label = "Collapse unpinned panels immediately on exit";
+    if crate::ui_settings_overlay::jump_target(label, super::toggle(ui, &mut quick, label))
+        .changed()
     {
         ctx.data_mut(|d| d.insert_temp(Id::new("quick collapse"), quick));
     }

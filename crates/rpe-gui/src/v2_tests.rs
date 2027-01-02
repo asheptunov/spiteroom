@@ -154,16 +154,22 @@ fn file_menu_switches_workspace_without_replacing_the_catalog() {
 fn appearance_controls_change_gallery_style_and_restore_classic() {
     let (app, _) = app_with_photos(2);
     let mut h = gallery(app);
-    for label in [
-        "File",
-        "Settings",
-        "Light",
-        "Reduce motion",
-        "Collapse unpinned panels immediately on exit",
-    ] {
+    for label in ["File", "Settings", "Light", "Reduce motion"] {
         h.get_by_label(label).click();
         h.run_steps(16);
     }
+    let search = h
+        .get_by_role_and_label(egui::accesskit::Role::TextInput, "Search settings")
+        .rect();
+    crate::a11y_harness::click_at(&mut h, search.center());
+    h.event(egui::Event::Text("collapse unpinned".into()));
+    h.run_steps(8);
+    h.get_by_label("Collapse unpinned panels immediately on exit · Interface")
+        .click();
+    h.run_steps(16);
+    h.get_by_label("Collapse unpinned panels immediately on exit")
+        .click();
+    h.run_steps(16);
     assert!(light(&h.ctx));
     assert!(!motion(&h.ctx));
     assert!(instant(&h.ctx));
