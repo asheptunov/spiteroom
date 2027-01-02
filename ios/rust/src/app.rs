@@ -476,7 +476,12 @@ impl eframe::App for PreviewApp {
                     && mask_geometry_ready
                 {
                     self.photo.source.and_then(|source| {
-                        self.masking.texture(ui.ctx(), self.edits.working(), source)
+                        self.masking.texture(
+                            ui.ctx(),
+                            self.edits.working(),
+                            source,
+                            self.shown?.oriented_size,
+                        )
                     })
                 } else {
                     None

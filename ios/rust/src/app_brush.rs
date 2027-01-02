@@ -8,20 +8,24 @@ impl PreviewApp {
             self.masking.cancel_brush();
             return;
         }
-        let Some(image) = self.photo.image_rect(area, ui.ctx()) else {
+        let (Some(image), Some(shown)) = (self.photo.image_rect(area, ui.ctx()), self.shown) else {
+            self.masking.cancel_brush();
             return;
         };
-        if !events.is_empty() {
-            if self.masking.brush_events(&mut self.edits, image, events) {
-                self.submit(true);
-            }
+        let had_events = !events.is_empty();
+        if self
+            .masking
+            .brush_events(&mut self.edits, image, shown.oriented_size, events)
+        {
+            self.submit(true);
+        }
+        if had_events {
             ui.ctx().request_repaint();
         }
-        if let Some(texture) = self
-            .photo
-            .source
-            .and_then(|source| self.masking.texture(ui.ctx(), self.edits.working(), source))
-        {
+        if let Some(texture) = self.photo.source.and_then(|source| {
+            self.masking
+                .texture(ui.ctx(), self.edits.working(), source, shown.oriented_size)
+        }) {
             ui.painter().with_clip_rect(area).image(
                 texture.id(),
                 image,

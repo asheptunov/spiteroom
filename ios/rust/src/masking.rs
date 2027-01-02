@@ -112,6 +112,7 @@ impl Masking {
         ctx: &egui::Context,
         edit: &DevelopSettings,
         source: [usize; 2],
+        oriented: (usize, usize),
     ) -> Option<&egui::TextureHandle> {
         let mask = if let Some(draft) = &self.draft {
             &draft.mask
@@ -125,15 +126,10 @@ impl Masking {
             return None;
         }
         if self.texture_dirty || self.texture.is_none() {
-            let crop = edit.crop.unwrap_or_default();
             let resolution = if self.draft.is_some() { 256.0 } else { 768.0 };
             let scale = (resolution / source[0].max(source[1]) as f32).min(1.0);
             let width = (source[0] as f32 * scale).round().max(1.0) as usize;
             let height = (source[1] as f32 * scale).round().max(1.0) as usize;
-            let oriented = (
-                (source[0] as f32 / crop.width.max(1e-6)).round() as usize,
-                (source[1] as f32 / crop.height.max(1e-6)).round() as usize,
-            );
             let coverage = rpe_core::coverage_for_edit(mask, width, height, oriented, edit);
             let pixels = coverage
                 .into_iter()

@@ -40,11 +40,12 @@ fn brush_creates_on_release_and_undoes_the_entire_stroke() {
     assert!(!state.brush_events(
         &mut history,
         image(),
+        (400, 200),
         vec![started(a, None), moved(a, None), moved(b, Some(0.6))]
     ));
     assert!(!history.can_undo());
     assert!(history.working().masks.is_empty());
-    assert!(state.brush_events(&mut history, image(), vec![ended(b, Some(0.0))]));
+    assert!(state.brush_events(&mut history, image(), (400, 200), vec![ended(b, Some(0.0))]));
     assert_eq!(strokes(&history).len(), 1);
     assert_eq!(strokes(&history)[0].points.len(), 2);
     assert_eq!(
@@ -70,6 +71,7 @@ fn cancel_and_off_photo_starts_leave_no_mask_or_history() {
     assert!(!state.brush_events(
         &mut history,
         image(),
+        (400, 200),
         vec![
             started(a, None),
             moved(a + vec2(20.0, 0.0), None),
@@ -82,6 +84,7 @@ fn cancel_and_off_photo_starts_leave_no_mask_or_history() {
     assert!(!state.brush_events(
         &mut history,
         image(),
+        (400, 200),
         vec![
             started(pos2(0.0, 0.0), None),
             moved(a, None),
@@ -102,6 +105,7 @@ fn erase_reuses_brush_and_changes_coverage_in_one_step() {
     assert!(state.brush_events(
         &mut history,
         image(),
+        (400, 200),
         vec![started(center, None), ended(center, None)]
     ));
     let coverage = |history: &EditHistory| {
@@ -118,6 +122,7 @@ fn erase_reuses_brush_and_changes_coverage_in_one_step() {
     assert!(state.brush_events(
         &mut history,
         image(),
+        (400, 200),
         vec![started(center, None), ended(center, None)]
     ));
     assert!(strokes(&history)[1].erase);
@@ -135,6 +140,7 @@ fn brush_uses_original_component_anchor_after_recrop() {
     assert!(state.brush_events(
         &mut history,
         image(),
+        (400, 200),
         vec![started(center, None), ended(center, None)]
     ));
     let crop = Crop {
@@ -150,6 +156,7 @@ fn brush_uses_original_component_anchor_after_recrop() {
     assert!(state.brush_events(
         &mut history,
         image(),
+        (400, 200),
         vec![started(position, None), ended(position, None)]
     ));
     let stroke = &strokes(&history)[1];
@@ -181,6 +188,7 @@ fn completed_stroke_reopens_from_catalog_and_undo_restores_empty_mask_list() {
     assert!(state.brush_events(
         &mut history,
         image(),
+        (400, 200),
         vec![
             started(a, None),
             moved(a + vec2(20.0, 0.0), None),
@@ -212,6 +220,7 @@ fn sparse_fast_samples_still_deposit_continuous_coverage() {
     assert!(state.brush_events(
         &mut history,
         image(),
+        (400, 200),
         vec![started(start, None), ended(end, None)]
     ));
     assert_eq!(strokes(&history)[0].points.len(), 2);
@@ -225,4 +234,66 @@ fn sparse_fast_samples_still_deposit_continuous_coverage() {
     for x in 20..380 {
         assert!(coverage[100 * 400 + x] > 0.95, "gap at x={x}");
     }
+}
+
+#[test]
+fn changed_image_rect_cancels_draft_before_release() {
+    let mut state = state();
+    let mut history = EditHistory::default();
+    let center = image().center();
+    assert!(!state.brush_events(
+        &mut history,
+        image(),
+        (400, 200),
+        vec![started(center, None)]
+    ));
+    assert!(!state.brush_events(
+        &mut history,
+        image().translate(vec2(3.0, 0.0)),
+        (400, 200),
+        vec![]
+    ));
+    assert!(state.draft.is_none());
+    assert!(!state.brush_events(&mut history, image(), (400, 200), vec![ended(center, None)]));
+    assert!(!history.can_undo());
+}
+
+#[test]
+fn fractional_rotated_crop_uses_exact_oriented_pixels() {
+    let mut state = state();
+    let mut history = EditHistory::default();
+    let size = (4031, 2017);
+    let center = image().center();
+    assert!(state.brush_events(
+        &mut history,
+        image(),
+        size,
+        vec![started(center, None), ended(center, None)]
+    ));
+    let crop = Crop {
+        x: 0.13,
+        y: 0.21,
+        width: 0.611,
+        height: 0.473,
+        angle: 17.0,
+        ..Crop::default()
+    };
+    rpe_core::orientation_edit::set_recipe_crop(history.working_mut(), Some(crop));
+    history.commit();
+    let uv = [0.22, 0.81];
+    let position = image().min + vec2(image().width() * uv[0], image().height() * uv[1]);
+    assert!(state.brush_events(
+        &mut history,
+        image(),
+        size,
+        vec![started(position, None), ended(position, None)]
+    ));
+    let expected = crop.remap_uv(&Crop::default(), uv, size.0 as f32, size.1 as f32);
+    let stroke = &strokes(&history)[1];
+    assert!((stroke.points[0].pos[0] - expected[0]).abs() < 1e-6);
+    assert!((stroke.points[0].pos[1] - expected[1]).abs() < 1e-6);
+    assert!(
+        (stroke.size - crop.remap_size(&Crop::default(), 0.12, size.0 as f32, size.1 as f32)).abs()
+            < 1e-6
+    );
 }

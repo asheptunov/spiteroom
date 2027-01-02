@@ -42,6 +42,7 @@ pub(super) struct Draft {
     view: Crop,
     anchor: Crop,
     image: Rect,
+    oriented: (usize, usize),
 }
 
 impl Draft {
@@ -50,6 +51,7 @@ impl Draft {
         options: BrushOptions,
         edit: &DevelopSettings,
         image: Rect,
+        oriented: (usize, usize),
         position: Pos2,
         force: Option<f32>,
     ) -> Option<Self> {
@@ -73,10 +75,15 @@ impl Draft {
         let MaskGeometry::Brush { strokes } = &mut target_component.geometry else {
             return None;
         };
-        let oriented = oriented_size(image, view);
+
         strokes.push(BrushStroke {
             points: Vec::new(),
-            size: view.remap_size(&anchor, options.size / 200.0, oriented.0, oriented.1),
+            size: view.remap_size(
+                &anchor,
+                options.size / 200.0,
+                oriented.0 as f32,
+                oriented.1 as f32,
+            ),
             feather: options.feather / 100.0,
             flow: options.flow / 100.0,
             density: options.density / 100.0,
@@ -90,6 +97,7 @@ impl Draft {
             view,
             anchor,
             image,
+            oriented,
         };
         draft.sample(position, force);
         Some(draft)
@@ -103,7 +111,7 @@ impl Draft {
             (position.x - self.image.left()) / self.image.width(),
             (position.y - self.image.top()) / self.image.height(),
         ];
-        let (ow, oh) = oriented_size(self.image, self.view);
+        let (ow, oh) = (self.oriented.0 as f32, self.oriented.1 as f32);
         let pos = self.view.remap_uv(&self.anchor, uv, ow, oh);
         let pressure = force
             .filter(|force| force.is_finite())
@@ -143,13 +151,6 @@ impl Draft {
         };
         history.commit_as(DevelopAction::Mask).then_some(index)
     }
-}
-
-fn oriented_size(image: Rect, crop: Crop) -> (f32, f32) {
-    (
-        image.width() / crop.width.max(1e-6),
-        image.height() / crop.height.max(1e-6),
-    )
 }
 
 impl Masking {
@@ -229,8 +230,16 @@ impl Masking {
         &mut self,
         history: &mut EditHistory,
         image: Rect,
+        oriented: (usize, usize),
         events: Vec<ToolPointer>,
     ) -> bool {
+        if self.draft.as_ref().is_some_and(|draft| {
+            draft.image != image
+                || draft.oriented != oriented
+                || draft.view != history.working().crop.unwrap_or_default()
+        }) {
+            self.cancel_brush();
+        }
         let mut committed = false;
         for event in events {
             match event {
@@ -243,6 +252,7 @@ impl Masking {
                                 self.brush,
                                 history.working(),
                                 image,
+                                oriented,
                                 position,
                                 force,
                             );
