@@ -25,3 +25,6 @@ moxcms = "0.8"
 
 [profile.release]
 strip = "debuginfo"
+
+[dev-dependencies]
+rusqlite = "0.41"

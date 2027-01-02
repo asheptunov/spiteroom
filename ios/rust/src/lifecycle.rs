@@ -1,11 +1,15 @@
 //! UIKit callbacks and the active request generation. All callbacks run on the main thread.
-use std::{cell::RefCell, sync::LazyLock};
+use std::{
+    cell::{Cell, RefCell},
+    sync::LazyLock,
+};
 
 use eframe::egui::Context;
 use spiteroom_ios_bridge::{Lifecycle, Request};
 
 static LIFECYCLE: LazyLock<Lifecycle> = LazyLock::new(Lifecycle::default);
 thread_local! {
+    static ACTIVE: Cell<bool> = const { Cell::new(false) };
     static CONTEXT: RefCell<Option<Context>> = const { RefCell::new(None) };
 }
 
@@ -37,6 +41,9 @@ extern "C" fn spiteroom_scene_attached(attached: bool) {
 
 #[no_mangle]
 extern "C" fn spiteroom_scene_active(active: bool) {
+    if ACTIVE.with(|was_active| was_active.replace(active)) && !active {
+        crate::pending_journal::checkpoint();
+    }
     LIFECYCLE.set_active(active);
     repaint();
 }

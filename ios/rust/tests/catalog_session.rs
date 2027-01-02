@@ -8,6 +8,8 @@ mod catalog_session;
 mod edit_history;
 #[path = "../src/file_registry.rs"]
 mod file_registry;
+#[path = "../src/pending_journal.rs"]
+mod pending_journal;
 #[path = "../src/source_scan.rs"]
 mod source_scan;
 

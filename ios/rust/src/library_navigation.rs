@@ -3,7 +3,7 @@ use std::rc::Rc;
 use rpe_catalog::{AssetId, PhotoSummary};
 
 use super::{CatalogPhoto, EmptyApp};
-use crate::app::{edit_history::EditHistory, PreviewApp};
+use crate::app::{edit_history::EditHistory, pending_edit::Leave, PreviewApp};
 
 impl EmptyApp {
     fn prepare_photo(&self, id: AssetId) -> Result<PreviewApp, String> {
@@ -23,6 +23,14 @@ impl EmptyApp {
     }
 
     pub(super) fn open_photo(&mut self, id: AssetId) {
+        if self.recovery_conflict.is_some() {
+            return;
+        }
+        if let Some(preview) = &mut self.preview {
+            if !preview.request_leave(Leave::Photo(id)) {
+                return;
+            }
+        }
         // Prepare the new durable recipe before releasing the current photo.
         // A catalog read failure leaves the current editor and worker usable.
         let mut next = match self.prepare_photo(id) {
@@ -48,6 +56,9 @@ impl EmptyApp {
             // Gesture ownership, edit history and render requests belong to
             // the individual photo and start fresh.
             next.panel = previous.panel;
+            if next.panel == crate::app::PanelMode::Masking {
+                next.mask_entry = Some(next.edits.working().clone());
+            }
             next.lens = previous.lens;
             next.before = previous.before;
             next.photo.viewport = std::mem::take(&mut previous.photo.viewport);
@@ -63,6 +74,11 @@ impl EmptyApp {
     }
 
     pub(super) fn close_photo(&mut self) {
+        if let Some(preview) = &mut self.preview {
+            if !preview.request_leave(Leave::Gallery) {
+                return;
+            }
+        }
         if self.commit_current_photo() {
             self.retire_current_photo();
         }
@@ -77,10 +93,10 @@ impl EmptyApp {
         if preview.edits.commit() {
             return true;
         }
-        // A failed commit rolls the working recipe back; make that rollback
-        // visible and leave the editor open with its save error.
+        // Keep the failed intent and editor open until the user resolves it.
         preview.active_control = None;
         preview.submit(true);
+        preview.publish_edit();
         false
     }
 
@@ -102,5 +118,33 @@ impl EmptyApp {
         }
         self.browse.invalidate();
         self.refresh_assets();
+    }
+}
+
+impl EmptyApp {
+    pub(super) fn recover_edit(&mut self) {
+        let Some(catalog) = &self.catalog else {
+            return;
+        };
+        let Some(path) = catalog.path().map(crate::pending_journal::path) else {
+            return;
+        };
+        let result = (|| -> Result<(), String> {
+            let Some(candidate) = crate::pending_journal::read(&path)? else {
+                return Ok(());
+            };
+            let mut preview = self.prepare_photo(candidate.identity.asset())?;
+            if preview.edits.recover(&candidate)? {
+                crate::pending_journal::adopt(path.clone(), &candidate);
+                preview.publish_edit();
+                self.preview = Some(preview);
+            } else {
+                crate::pending_journal::discard_file(&path)?;
+            }
+            Ok(())
+        })();
+        if let Err(error) = result {
+            self.recovery_conflict = Some((path, error));
+        }
     }
 }

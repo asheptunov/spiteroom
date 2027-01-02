@@ -66,6 +66,7 @@ pub struct EmptyApp {
     inspection: Option<inspection::Inspection>,
     inspection_thumbs: Thumbnails<CatalogPhoto>,
     settings: super::app_settings::Settings,
+    recovery_conflict: Option<(PathBuf, String)>,
 }
 
 impl EmptyApp {
@@ -126,7 +127,7 @@ impl EmptyApp {
             &context.egui_ctx,
             path.as_ref().map(|p| p.with_file_name("interface-size")),
         );
-        Self {
+        let mut app = Self {
             catalog,
             assets,
             unresolved_legacy,
@@ -151,7 +152,12 @@ impl EmptyApp {
                 2,
             ),
             settings,
+            recovery_conflict: None,
+        };
+        if app.preview.is_none() {
+            app.recover_edit();
         }
+        app
     }
 
     fn finish_import(&mut self) {
@@ -265,7 +271,16 @@ impl eframe::App for EmptyApp {
             let preview = self.preview.as_mut().unwrap();
             preview.navigation = neighbors.as_ref().map(|neighbors| neighbors.availability());
             preview.ui(ui, frame);
-            if preview.go_back {
+            if let Some(action) = preview
+                .ready_leave
+                .filter(|_| !crate::pending_journal::clearing())
+            {
+                preview.ready_leave = None;
+                match action {
+                    super::pending_edit::Leave::Gallery => self.close_photo(),
+                    super::pending_edit::Leave::Photo(id) => self.open_photo(id),
+                }
+            } else if preview.go_back {
                 preview.go_back = false;
                 self.close_photo();
             } else if !preview.navigation_steps.is_empty() {
@@ -340,6 +355,25 @@ impl eframe::App for EmptyApp {
             });
         if self.settings.open {
             self.settings.show(ui.ctx(), self.registry_path.is_some());
+        }
+        if let Some((path, problem)) = &self.recovery_conflict {
+            let response = tablet::dialog("recovery-conflict", ui.ctx()).show(ui.ctx(), |ui| {
+                ui.set_width(340.0_f32.min((ui.ctx().content_rect().width() - 48.0).max(200.0)));
+                ui.heading("Recovered edit unavailable");
+                ui.label(problem);
+                ui.label("Discard the recovery file to continue editing.");
+                ui.add(
+                    egui::Button::new("Discard recovery file")
+                        .stroke(egui::Stroke::new(1., egui::Color32::LIGHT_RED)),
+                )
+                .clicked()
+            });
+            if response.inner {
+                match crate::pending_journal::discard_file(path) {
+                    Ok(()) => self.recovery_conflict = None,
+                    Err(error) => self.recovery_conflict = Some((path.clone(), error)),
+                }
+            }
         }
     }
 }

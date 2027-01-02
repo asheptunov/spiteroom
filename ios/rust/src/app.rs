@@ -23,6 +23,8 @@ mod crop_edit;
 mod crop_ui;
 #[path = "app_export.rs"]
 mod export;
+#[path = "app_pending_edit.rs"]
+mod pending_edit;
 use crop_edit::CropEdit;
 #[path = "develop_navigation.rs"]
 mod develop_navigation;
@@ -89,6 +91,9 @@ pub struct PreviewApp {
     active_control: Option<Knob>,
     versions: versions_ui::VersionsUi,
     crop_edit: Option<CropEdit>,
+    mask_entry: Option<rpe_core::DevelopSettings>,
+    leave: Option<pending_edit::Leave>,
+    ready_leave: Option<pending_edit::Leave>,
     benchmark: Option<Benchmark>,
     subject_benchmark: Option<bench_subject::SubjectBenchmark>,
 }
@@ -175,6 +180,9 @@ impl PreviewApp {
             active_control: None,
             versions: Default::default(),
             crop_edit: None,
+            mask_entry: None,
+            leave: None,
+            ready_leave: None,
             benchmark: Benchmark::from_arguments(),
             subject_benchmark: bench_subject::SubjectBenchmark::new(),
         }
@@ -206,10 +214,17 @@ impl PreviewApp {
     }
 
     fn modal_open(&self) -> bool {
-        self.export_modal_open() || self.versions.is_open()
+        self.export_modal_open()
+            || self.versions.is_open()
+            || self.edits.save_failed()
+            || self.leave.is_some()
+            || crate::pending_journal::clearing()
     }
 
     fn toggle_panel(&mut self, target: PanelMode) {
+        if !self.edits.commit() {
+            return;
+        }
         let next = self.panel.toggle(target);
         let finished = if self.panel == PanelMode::Masking {
             self.masking.cancel(self.worker.as_ref());
@@ -235,6 +250,7 @@ impl PreviewApp {
         {
             self.submit(true);
         }
+        self.mask_entry = (next == PanelMode::Masking).then(|| self.edits.working().clone());
     }
 
     fn render_settings(&self) -> rpe_core::DevelopSettings {
@@ -359,6 +375,7 @@ impl eframe::App for PreviewApp {
             );
         }
         self.trackpad = crate::gestures::route_trackpad(ctx, raw, self.canvas_surface);
+        self.publish_edit();
     }
 
     fn logic(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
@@ -369,7 +386,7 @@ impl eframe::App for PreviewApp {
             .is_some_and(|request| request.cancelled())
         {
             if let Some(crop) = &mut self.crop_edit {
-                crop.cancel_drag(&mut self.edits);
+                crop.finish_drag(&mut self.edits);
                 crop.finish_angle(&mut self.edits);
             }
             self.edits.commit();
@@ -389,6 +406,7 @@ impl eframe::App for PreviewApp {
             self.subject_benchmark = None;
             self.masking.cancel(self.worker.as_ref());
             self.masking.finish(&mut self.edits);
+            self.publish_edit();
             // The old decode may still be inside an uninterruptible library call.
             // Retain its handle until it exits, without waiting on the UI thread.
             if self
@@ -464,10 +482,14 @@ impl eframe::App for PreviewApp {
                 .as_ref()
                 .and_then(RenderWorker::try_recv_selection)
             {
-                if self.masking.accept(result, &mut self.edits) {
+                if !self.edits.save_failed() && self.masking.accept(result, &mut self.edits) {
                     self.before = false;
                     self.submit(true);
+                } else if self.edits.save_failed() {
+                    self.masking.cancel(self.worker.as_ref());
+                    self.submit(true);
                 }
+                self.publish_edit();
             }
         }
         // Keep a queued group of uploads from taking over an input frame.
@@ -576,7 +598,9 @@ impl eframe::App for PreviewApp {
                     }
                     tablet::detail_status(ui, layout.canvas, detail.state);
                 }
-                if cropping {
+                if self.edits.save_failed() || self.leave.is_some() {
+                    self.photo.take_tool_events();
+                } else if cropping {
                     self.crop_overlay(ui, layout.canvas, crop_ready);
                 } else {
                     self.brush_overlay(ui, layout.canvas, brush_ready);
@@ -594,12 +618,12 @@ impl eframe::App for PreviewApp {
                 }
                 if self.photo.source.is_none()
                     || self.error.is_some()
-                    || self.edits.error().is_some()
+                    || (self.edits.error().is_some() && !self.edits.save_failed())
                 {
                     tablet::empty_canvas(
                         ui,
                         layout.canvas,
-                        self.edits.error().or(self.error.as_deref()),
+                        self.error.as_deref().or(self.edits.error()),
                     );
                 }
                 if let Some(dock) = dock {
@@ -625,9 +649,6 @@ impl eframe::App for PreviewApp {
                             self.export_options = true;
                         }
                         HeaderAction::Back => {
-                            if cropping {
-                                self.finish_crop(true);
-                            }
                             self.go_back = true;
                         }
                         HeaderAction::ToggleCrop => {
@@ -654,7 +675,7 @@ impl eframe::App for PreviewApp {
                         }
                         HeaderAction::Versions => {
                             if cropping {
-                                self.finish_crop(true);
+                                self.finish_crop(false);
                             }
                             if self.panel == PanelMode::Masking {
                                 self.toggle_panel(PanelMode::Masking);
@@ -672,7 +693,12 @@ impl eframe::App for PreviewApp {
                         self.photo.navigation = Some(direction);
                     }
                 }
-                if let Some(panel) = layout.panel.filter(|_| self.panel != PanelMode::Closed) {
+                if let Some(panel) = layout.panel.filter(|_| {
+                    self.panel != PanelMode::Closed
+                        && !self.edits.save_failed()
+                        && self.leave.is_none()
+                        && !crate::pending_journal::clearing()
+                }) {
                     if self.crop_edit.is_some() {
                         self.crop_panel(ui, panel, crop_ready);
                     } else if self.panel == PanelMode::Masking {
@@ -749,6 +775,12 @@ impl eframe::App for PreviewApp {
                     }
                 }
             });
+        self.publish_edit();
+        if self.edits.save_failed() || self.leave.is_some() || crate::pending_journal::clearing() {
+            self.pending_edit_dialog(ui.ctx());
+            self.publish_edit();
+            return;
+        }
         let outcome = self.versions.show(
             ui.ctx(),
             &mut self.edits,
@@ -760,6 +792,7 @@ impl eframe::App for PreviewApp {
             self.submit(true);
         }
         self.export_dialog(ui.ctx());
+        self.publish_edit();
     }
 }
 

@@ -1,0 +1,304 @@
+//! A device-local checkpoint of a single unsaved Develop intent. No catalog
+//! connection or native media grant is needed by the serial checkpoint writer.
+use rpe_catalog::{Asset, Catalog, DevelopAction, DevelopHistoryId};
+use rpe_core::DevelopSettings;
+use serde::{Deserialize, Serialize};
+use std::{
+    cell::RefCell,
+    fs, io,
+    os::unix::fs::MetadataExt,
+    path::{Path, PathBuf},
+    sync::{mpsc, Arc, Mutex, OnceLock},
+};
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Identity {
+    device: u64,
+    inode: u64,
+    asset: i64,
+    hash: String,
+    frame: u32,
+    version: i64,
+    ordinal: i64,
+}
+
+impl Identity {
+    pub fn new(catalog: &Catalog, asset: &Asset) -> Option<Self> {
+        let file = fs::metadata(catalog.path()?).ok()?;
+        Some(Self {
+            device: file.dev(),
+            inode: file.ino(),
+            asset: asset.id,
+            hash: asset.content_hash.clone(),
+            frame: asset.frame_index,
+            version: asset.versions.active_version_id,
+            ordinal: asset.versions.active_ordinal,
+        })
+    }
+    pub fn asset(&self) -> i64 {
+        self.asset
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Action {
+    Auto,
+    Crop,
+    RotateLeft,
+    RotateRight,
+    Mirror,
+    Mask,
+    Reset,
+    Undo,
+    Redo,
+    RestoreHistory(i64),
+    ExternalUpdate,
+}
+impl From<DevelopAction> for Action {
+    fn from(action: DevelopAction) -> Self {
+        match action {
+            DevelopAction::Auto => Self::Auto,
+            DevelopAction::Crop => Self::Crop,
+            DevelopAction::RotateLeft => Self::RotateLeft,
+            DevelopAction::RotateRight => Self::RotateRight,
+            DevelopAction::Mirror => Self::Mirror,
+            DevelopAction::Mask => Self::Mask,
+            DevelopAction::Reset => Self::Reset,
+            DevelopAction::Undo => Self::Undo,
+            DevelopAction::Redo => Self::Redo,
+            DevelopAction::RestoreHistory(id) => Self::RestoreHistory(id),
+            DevelopAction::ExternalUpdate => Self::ExternalUpdate,
+        }
+    }
+}
+impl From<Action> for DevelopAction {
+    fn from(action: Action) -> Self {
+        match action {
+            Action::Auto => Self::Auto,
+            Action::Crop => Self::Crop,
+            Action::RotateLeft => Self::RotateLeft,
+            Action::RotateRight => Self::RotateRight,
+            Action::Mirror => Self::Mirror,
+            Action::Mask => Self::Mask,
+            Action::Reset => Self::Reset,
+            Action::Undo => Self::Undo,
+            Action::Redo => Self::Redo,
+            Action::RestoreHistory(id) => Self::RestoreHistory(id),
+            Action::ExternalUpdate => Self::ExternalUpdate,
+        }
+    }
+}
+
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+pub struct Candidate {
+    pub format: u8,
+    pub identity: Identity,
+    pub latest: Option<DevelopHistoryId>,
+    pub base: DevelopSettings,
+    pub target: DevelopSettings,
+    pub action: Action,
+}
+
+pub fn path(catalog_path: &Path) -> PathBuf {
+    catalog_path.with_file_name("pending-develop.json")
+}
+
+pub fn read(path: &Path) -> Result<Option<Candidate>, String> {
+    match fs::read(path) {
+        Ok(bytes) => {
+            let candidate: Candidate = serde_json::from_slice(&bytes)
+                .map_err(|_| "The recovered edit could not be read.")?;
+            if candidate.format != 1 {
+                return Err("This recovery file uses an unsupported format.".into());
+            }
+            Ok(Some(candidate))
+        }
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(format!("Could not read the recovered edit: {error}")),
+    }
+}
+
+fn write(path: &Path, candidate: Option<&Candidate>) -> io::Result<()> {
+    let parent = path.parent().ok_or(io::ErrorKind::InvalidInput)?;
+    if let Some(candidate) = candidate {
+        let mut temporary = tempfile::NamedTempFile::new_in(parent)?;
+        serde_json::to_writer(&mut temporary, candidate).map_err(io::Error::other)?;
+        temporary.as_file().sync_all()?;
+        temporary.persist(path)?;
+    } else if let Err(error) = fs::remove_file(path) {
+        if error.kind() != io::ErrorKind::NotFound {
+            return Err(error);
+        }
+    }
+    fs::File::open(parent)?.sync_all()
+}
+
+#[derive(Default)]
+struct Mailbox {
+    current: Option<(PathBuf, Arc<Candidate>)>,
+    enqueued: Option<(PathBuf, Arc<Candidate>)>,
+    result: Option<ResultSlot>,
+    clearing: Option<PathBuf>,
+}
+thread_local! { static MAILBOX: RefCell<Mailbox> = RefCell::new(Mailbox::default()); }
+type ResultSlot = Arc<Mutex<Option<Result<(), String>>>>;
+type Job = (PathBuf, Option<Arc<Candidate>>, ResultSlot, usize);
+static WRITER: OnceLock<mpsc::Sender<Job>> = OnceLock::new();
+
+fn writer() -> &'static mpsc::Sender<Job> {
+    WRITER.get_or_init(|| {
+        let (send, jobs) = mpsc::channel::<Job>();
+        std::thread::spawn(move || {
+            for (path, candidate, result, background) in jobs {
+                *result.lock().unwrap() =
+                    Some(write(&path, candidate.as_deref()).map_err(|error| error.to_string()));
+                end_background(background);
+            }
+        });
+        send
+    })
+}
+
+fn send(path: PathBuf, candidate: Option<Arc<Candidate>>, background: usize) -> ResultSlot {
+    let result = Arc::new(Mutex::new(None));
+    if writer()
+        .send((path, candidate, Arc::clone(&result), background))
+        .is_err()
+    {
+        *result.lock().unwrap() = Some(Err("Recovery storage unavailable.".into()));
+        end_background(background);
+    }
+    result
+}
+
+/// Frames publish an immutable candidate; no disk work occurs during dragging.
+/// A checkpoint is cleared only through the same ordered writer, after a save
+/// or explicit discard. A newer checkpoint cannot be revived by an older job.
+pub fn publish(candidate: Option<(PathBuf, Candidate)>, failed: bool) {
+    MAILBOX.with_borrow_mut(|mailbox| {
+        mailbox.current = candidate.map(|(path, candidate)| (path, Arc::new(candidate)));
+        if mailbox.current.is_none() {
+            if let Some((path, _)) = mailbox.enqueued.take() {
+                mailbox.clearing = Some(path.clone());
+                mailbox.result = Some(send(path, None, 0));
+            }
+        } else if failed && mailbox.current != mailbox.enqueued {
+            enqueue(mailbox, 0);
+        }
+    });
+}
+
+fn enqueue(mailbox: &mut Mailbox, background: usize) {
+    if let Some((path, candidate)) = mailbox.current.clone() {
+        mailbox.result = Some(send(path.clone(), Some(candidate.clone()), background));
+        mailbox.enqueued = Some((path, candidate));
+    } else {
+        end_background(background);
+    }
+}
+
+/// Called by UIKit before the renderer stops; requires no idle frame or app borrow.
+pub fn checkpoint() {
+    MAILBOX.with_borrow_mut(|mailbox| {
+        if mailbox.current.is_some()
+            && (mailbox.current != mailbox.enqueued
+                || !mailbox
+                    .result
+                    .as_ref()
+                    .is_some_and(|result| matches!(*result.lock().unwrap(), Some(Ok(())))))
+        {
+            enqueue(mailbox, begin_background());
+        } else if let Some(path) = &mailbox.clearing {
+            if !mailbox
+                .result
+                .as_ref()
+                .is_some_and(|result| matches!(*result.lock().unwrap(), Some(Ok(()))))
+            {
+                mailbox.result = Some(send(path.clone(), None, begin_background()));
+            }
+        }
+    });
+}
+
+fn error_from(mailbox: &Mailbox) -> Option<String> {
+    mailbox.result.as_ref().and_then(|result| {
+        result
+            .lock()
+            .unwrap()
+            .as_ref()
+            .and_then(|value| value.as_ref().err().cloned())
+    })
+}
+pub fn error() -> Option<String> {
+    MAILBOX.with_borrow(error_from)
+}
+
+/// Keep the editor blocked until a discarded checkpoint is durably removed.
+pub fn clearing() -> bool {
+    MAILBOX.with_borrow_mut(|mailbox| {
+        if mailbox.clearing.is_some()
+            && mailbox
+                .result
+                .as_ref()
+                .is_some_and(|result| matches!(*result.lock().unwrap(), Some(Ok(()))))
+        {
+            mailbox.clearing = None;
+        }
+        mailbox.clearing.is_some()
+    })
+}
+pub fn retry_clear() {
+    MAILBOX.with_borrow_mut(|mailbox| {
+        if let Some(path) = &mailbox.clearing {
+            mailbox.result = Some(send(path.clone(), None, 0));
+        }
+    });
+}
+
+/// Recovery starts with an existing checkpoint and must clear it on confirmation.
+pub fn adopt(path: PathBuf, candidate: &Candidate) {
+    MAILBOX.with_borrow_mut(|mailbox| {
+        mailbox.enqueued = Some((path, Arc::new(candidate.clone())));
+    });
+}
+
+pub fn discard_file(path: &Path) -> Result<(), String> {
+    write(path, None).map_err(|error| error.to_string())
+}
+
+#[cfg(target_os = "ios")]
+fn begin_background() -> usize {
+    extern "C" {
+        fn spiteroom_begin_edit_checkpoint() -> usize;
+    }
+    unsafe { spiteroom_begin_edit_checkpoint() }
+}
+#[cfg(not(target_os = "ios"))]
+fn begin_background() -> usize {
+    0
+}
+#[cfg(target_os = "ios")]
+fn end_background(id: usize) {
+    if id != 0 {
+        extern "C" {
+            fn spiteroom_end_edit_checkpoint(id: usize);
+        }
+        unsafe { spiteroom_end_edit_checkpoint(id) }
+    }
+}
+#[cfg(not(target_os = "ios"))]
+fn end_background(_: usize) {}
+
+#[cfg(test)]
+pub fn await_write() {
+    let result = MAILBOX
+        .with_borrow(|mailbox| mailbox.result.clone())
+        .expect("checkpoint scheduled");
+    for _ in 0..500 {
+        if result.lock().unwrap().is_some() {
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    panic!("checkpoint timed out");
+}

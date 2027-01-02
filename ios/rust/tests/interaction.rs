@@ -14,6 +14,8 @@ mod file_registry;
 mod gestures;
 #[path = "../src/lifecycle.rs"]
 mod lifecycle;
+#[path = "../src/pending_journal.rs"]
+mod pending_journal;
 #[path = "../src/render.rs"]
 mod render;
 #[path = "../src/render_denoise.rs"]

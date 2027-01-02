@@ -22,6 +22,8 @@ pub struct EditHistory {
     pending: Option<DevelopSettings>,
     binding: Option<Binding>,
     error: Option<String>,
+    failed: Option<DevelopAction>,
+    failed_target: Option<DevelopSettings>,
 }
 
 #[derive(Clone)]
@@ -59,6 +61,7 @@ struct Binding {
     asset: rpe_catalog::AssetId,
     version: DevelopVersionId,
     latest: Option<DevelopHistoryId>,
+    identity: Option<crate::pending_journal::Identity>,
 }
 
 impl EditHistory {
@@ -72,6 +75,8 @@ impl EditHistory {
             pending: None,
             binding: None,
             error: None,
+            failed: None,
+            failed_target: None,
         }
     }
 
@@ -100,6 +105,7 @@ impl EditHistory {
         }
         history.working = asset.develop.clone();
         history.binding = Some(Binding {
+            identity: crate::pending_journal::Identity::new(&catalog, asset),
             catalog,
             asset: asset.id,
             version,
@@ -196,12 +202,17 @@ impl EditHistory {
     }
 
     pub(super) fn commit_as(&mut self, action: DevelopAction) -> bool {
+        if self.failed.is_some() {
+            return false;
+        }
         if let Some(before) = self.pending.take() {
             if before != self.working {
                 let previous = self.snapshot(&before);
                 let settings = self.working.clone();
                 if !self.persist(&settings, action) {
-                    self.working = before;
+                    self.pending = Some(before);
+                    self.failed = Some(action);
+                    self.failed_target = Some(settings);
                     return false;
                 }
                 self.past.push(previous);
@@ -212,8 +223,38 @@ impl EditHistory {
         true
     }
 
+    pub fn save_failed(&self) -> bool {
+        self.failed.is_some()
+    }
+
+    pub fn retry_failed(&mut self) -> bool {
+        let target = self.failed_target.take();
+        match self.failed.take() {
+            Some(DevelopAction::Undo) => self.undo(),
+            Some(DevelopAction::Redo) => self.redo(),
+            Some(action) => {
+                if let Some(target) = target {
+                    self.working = target;
+                }
+                self.commit_as(action)
+            }
+            None => true,
+        }
+    }
+
+    pub fn discard_failed(&mut self) {
+        if self.failed.take().is_some() {
+            self.failed_target = None;
+            self.cancel_pending();
+            self.error = None;
+        }
+    }
+
     /// Abort an uncommitted pointer gesture, including ancillary recipe edits.
     pub fn cancel_pending(&mut self) {
+        if self.failed.is_some() {
+            return;
+        }
         if let Some(before) = self.pending.take() {
             self.working = before;
         }
@@ -248,6 +289,8 @@ impl EditHistory {
         };
         let current = self.snapshot(&self.working);
         if !self.persist(&previous, DevelopAction::Undo) {
+            self.failed = Some(DevelopAction::Undo);
+            self.failed_target = Some(previous);
             return false;
         }
         self.past.pop();
@@ -271,6 +314,8 @@ impl EditHistory {
         };
         let current = self.snapshot(&self.working);
         if !self.persist(&next, DevelopAction::Redo) {
+            self.failed = Some(DevelopAction::Redo);
+            self.failed_target = Some(next);
             return false;
         }
         self.future.pop();
@@ -281,7 +326,7 @@ impl EditHistory {
     }
 
     pub fn reset(&mut self) -> bool {
-        if self.working == self.initial {
+        if self.save_failed() || self.working == self.initial {
             return false;
         }
         *self.working_mut() = self.initial.clone();
@@ -341,3 +386,10 @@ fn sample_history_caps_large_masks() {
 
 #[path = "version_history.rs"]
 pub(super) mod version_history;
+
+#[cfg(test)]
+#[path = "edit_history_failure_tests.rs"]
+mod failure_tests;
+
+#[path = "edit_recovery.rs"]
+mod recovery;
