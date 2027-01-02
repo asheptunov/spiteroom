@@ -15,6 +15,8 @@ use std::{
 use eframe::egui;
 use rpe_catalog::{AssetId, Catalog, PhotoSummary};
 
+#[path = "library_export.rs"]
+mod batch_export;
 #[path = "library_cull.rs"]
 mod cull;
 #[path = "gallery_filters.rs"]
@@ -46,6 +48,7 @@ pub struct EmptyApp {
     selection: selection::Selection<AssetId>,
     browse: filters::Browse,
     total_assets: usize,
+    batch_export: batch_export::BatchExport,
 }
 
 impl EmptyApp {
@@ -109,6 +112,7 @@ impl EmptyApp {
             selection: selection::Selection::default(),
             browse: filters::Browse::default(),
             total_assets,
+            batch_export: Default::default(),
         }
     }
 
@@ -174,7 +178,9 @@ impl eframe::App for EmptyApp {
             self.imports.select(selection);
         }
         self.finish_import();
-        if self.preview.is_none() {
+        self.batch_export
+            .poll(ctx, self.thumbs.idle() && self.retiring.is_none());
+        if self.preview.is_none() && !self.batch_export.active() {
             if let (Some(path), Some(request)) =
                 (self.registry_path.clone(), crate::lifecycle::request())
             {
@@ -230,7 +236,9 @@ impl eframe::App for EmptyApp {
             .inner_margin(24)
             .show(ui, |ui| {
                 ui.set_min_size(ui.available_size());
-                let ready = self.registry_path.is_some() && self.imports.ready();
+                let ready = self.registry_path.is_some()
+                    && self.imports.ready()
+                    && !self.batch_export.active();
                 ui.add_enabled_ui(ready, |ui| self.gallery_header(ui));
                 self.imports.show(ui, ready);
                 if let Some(error) = &self.error {
@@ -253,6 +261,7 @@ impl eframe::App for EmptyApp {
                     ui.label(format!("{} photos", self.assets.len()));
                 }
                 self.show_assets(ui, ready, browse_changed);
+                self.batch_export.show(ui.ctx());
             });
     }
 }
@@ -260,7 +269,7 @@ impl eframe::App for EmptyApp {
 impl EmptyApp {
     fn gallery_header(&mut self, ui: &mut egui::Ui) {
         let mut change = None;
-        let compact = ui.available_width() < 520.0;
+        let compact = ui.available_width() < 620.0;
         ui.horizontal(|ui| {
             ui.heading("Photos");
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -273,6 +282,7 @@ impl EmptyApp {
                     }
                     if !compact {
                         change = cull::controls(ui, self.selection.len());
+                        self.export_button(ui);
                     }
                     ui.label(format!("{} selected", self.selection.len()));
                 } else if ui
@@ -286,6 +296,7 @@ impl EmptyApp {
         if compact && self.selection.active() {
             ui.horizontal_wrapped(|ui| {
                 change = cull::controls(ui, self.selection.len());
+                self.export_button(ui);
             });
         }
         if let (Some(change), Some(catalog)) = (change, self.catalog.as_ref()) {

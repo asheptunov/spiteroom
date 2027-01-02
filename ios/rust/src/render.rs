@@ -24,7 +24,7 @@ pub use selection::enabled_benchmark as subject_benchmark_enabled;
 pub use selection::SelectionResult;
 use spiteroom_ios_bridge::subject::Target;
 #[path = "render_export.rs"]
-mod export;
+pub(crate) mod export;
 #[cfg(target_os = "ios")]
 pub(crate) use export::recover_exports;
 use export::ExportJob;

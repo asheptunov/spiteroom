@@ -183,8 +183,32 @@ The v1 tiled path supports rendered local adjustments and native geometry,
 including saved Subject and Background masks. Whole-photo AI denoise and
 Auto Mask brush rendering require separate bounded implementations. If an
 existing recipe needs either, export reports the unsupported operation and
-can be retried on desktop. Custom output ICC and metadata controls, batch
-export and resize presets are outside this single-JPEG flow.
+can be retried on desktop. The JPEG contains the built-in sRGB ICC profile.
+Original metadata is omitted; custom output profiles and resize presets are
+future work.
+
+Gallery selection also exports full-size JPEGs. Selected photos use their
+saved catalog recipes and verified originals, with one in-flight decode and
+render. The batch stages each finished JPEG in a private directory, using
+case-insensitive unique filenames and exclusive publication. The progress
+dialog reports completed photos and temporary storage; cancelling stops the
+current render and the following photos. Completed photos and per-photo
+failures appear together before saving. Files receives the completed JPEGs
+through its native export-as-copy picker, and handles conflicts in the
+destination. Completing the save or explicitly discarding the prepared
+batch removes staging. Dismissing the picker returns to the prepared
+results, allowing a different destination without rendering again.
+
+On an isolated iPad Pro 11-inch (M4) simulator running iPadOS 27.3,
+managed fixture originals from two different RAWs with the same stem
+were recovered into the Gallery. Selecting both saved `duplicate.jpg` and
+`duplicate-2.jpg` to On My iPad, both 8640 × 5760, with embedded
+sRGB IEC61966-2.1. With one fixture temporarily missing, the result showed
+one ready photo and named the missing original. Saving the successful photo
+to the same destination presented Replace, Keep Both and Stop; Keep Both
+preserved the initial SHA-256 digests and created `duplicate 2.jpg`. After
+each handoff, the private export directory contained no staged jobs.
+The original fixture was restored after the test.
 
 Verification on macOS arm64 used the checksum-verified 49.77 MP
 `DSC00121.ARW` (8640 × 5760) with Exposure +0.75 and Contrast −20.
