@@ -203,6 +203,7 @@ mod tests {
         PhotoSummary {
             id,
             filename: format!("photo-{id}.ARW"),
+            captured_at: None,
             content_hash: format!("hash-{id}"),
             frame_index: 0,
             rating: 0,

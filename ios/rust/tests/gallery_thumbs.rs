@@ -5,6 +5,8 @@ mod catalog_session;
 mod cull;
 #[path = "../src/file_registry.rs"]
 mod file_registry;
+#[path = "../src/gallery_filters.rs"]
+mod gallery_filters;
 #[path = "../src/gallery_grid.rs"]
 mod gallery_grid;
 #[path = "../src/gallery_thumbs.rs"]

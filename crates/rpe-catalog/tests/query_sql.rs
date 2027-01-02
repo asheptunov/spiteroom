@@ -569,3 +569,40 @@ fn photo_summaries_match_visible_assets_in_default_order() {
         .collect();
     assert_eq!(catalog.photo_summaries().unwrap(), expected);
 }
+
+#[test]
+fn filtered_photo_summaries_match_visible_query_for_each_sort_and_page() {
+    let catalog = seeded_catalog();
+    let assets = catalog.all_assets().unwrap();
+    catalog.hide_assets(&[assets[0].id]).unwrap();
+    for key in SortKey::ALL {
+        for order in [SortOrder::Asc, SortOrder::Desc] {
+            for page in [
+                None,
+                Some(Page {
+                    offset: 1,
+                    limit: 2,
+                }),
+            ] {
+                let spec = QuerySpec {
+                    filter: Filter {
+                        min_rating: Some(2),
+                        ..Default::default()
+                    },
+                    sort: Some((key, order)),
+                    page,
+                };
+                let expected = spec
+                    .apply(catalog.all_assets().unwrap())
+                    .iter()
+                    .map(rpe_catalog::PhotoSummary::from)
+                    .collect::<Vec<_>>();
+                assert_eq!(
+                    catalog.query_photo_summaries(&spec).unwrap(),
+                    expected,
+                    "{key:?} {order:?} {page:?}"
+                );
+            }
+        }
+    }
+}
