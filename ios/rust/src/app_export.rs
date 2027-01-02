@@ -79,6 +79,8 @@ impl PreviewApp {
             let response = tablet::dialog("export-options", ctx).show(ctx, |ui| {
                 ui.set_width(300.0);
                 ui.heading("Export JPEG");
+                ui.label("Embedded sRGB profile");
+                ui.label("Original metadata will be omitted.");
                 ui.add_space(12.0);
                 if let Some((width, height)) = self.export_dimensions() {
                     ui.horizontal(|ui| {
