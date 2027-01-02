@@ -520,7 +520,9 @@ impl eframe::App for PreviewApp {
                             self.go_back = true;
                         }
                         HeaderAction::ToggleCrop => {
-                            if !cropping {
+                            if cropping {
+                                self.finish_crop(false);
+                            } else {
                                 self.enter_crop();
                             }
                         }
@@ -585,7 +587,9 @@ impl eframe::App for PreviewApp {
                     self.keyboard_command.clear();
                     return;
                 }
-                self.navigation_steps.extend(self.photo.navigation.take());
+                if !cropping {
+                    self.navigation_steps.extend(self.photo.navigation.take());
+                }
                 for command in std::mem::take(&mut self.keyboard_command) {
                     match command {
                         DevelopCommand::Navigate(direction) if !cropping => {

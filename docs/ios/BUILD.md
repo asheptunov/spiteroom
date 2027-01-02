@@ -365,3 +365,22 @@ allowed two photos to be highlighted. Portrait and landscape layouts rendered
 with the navigation controls outside the photograph and adjustment panel.
 Actual Magic Keyboard trackpad pan/pinch, VoiceOver, Apple Pencil, and
 multi-touch gestures require the physical acceptance run.
+
+### Crop and straighten simulator evidence
+
+A unique Debug build ran on iPad (A16) with iPadOS 27.3, opening the
+checksum-verified `DSC00121.ARW` fixture. The Crop tool exposed all eight
+handles, dimmed the margin and retained the full oriented frame during
+editing. A bottom-right drag resized the frame, Undo restored the full
+frame, and Redo restored the drag. The 1:1 preset produced a square, the
+straighten control rotated by 30 degrees, and rotating right exchanged the
+source dimensions. Cancel restored the original 8640 × 5760 frame. A
+second crop applied at 5976 × 4874; reopening Crop showed its saved framing.
+Dragging the Ruler line set a 10.44-degree correction and device rotation
+preserved that framing while switching from the bottom sheet to the side
+panel. Screenshots with the private fixture are retained locally.
+
+Repeat in an imported photo and verify catalog persistence on reopening.
+Physical Pencil, multitouch and Magic Keyboard workflows require hardware
+acceptance; the host interaction tests cover cancellation on a second touch,
+keyboard scope, ratio constraints, ruler, orientation and gesture history.

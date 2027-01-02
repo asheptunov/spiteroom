@@ -194,11 +194,16 @@ pub(super) fn controls(
                     });
                 });
                 let mut angle = CropEdit::crop(history).angle;
-                let response = ui.add(
-                    egui::Slider::new(&mut angle, -MAX_STRAIGHTEN..=MAX_STRAIGHTEN)
-                        .suffix("°")
-                        .fixed_decimals(2),
-                );
+                let response = ui
+                    .scope(|ui| {
+                        ui.spacing_mut().slider_width = (ui.available_width() - 72.0).max(70.0);
+                        ui.add(
+                            egui::Slider::new(&mut angle, -MAX_STRAIGHTEN..=MAX_STRAIGHTEN)
+                                .suffix("°")
+                                .fixed_decimals(2),
+                        )
+                    })
+                    .inner;
                 if response.changed() {
                     edit.angle(history, angle, aspect);
                 }

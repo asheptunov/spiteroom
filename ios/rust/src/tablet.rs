@@ -62,7 +62,7 @@ impl TabletLayout {
     pub fn new(content: Rect, adjustments_open: bool, navigate: bool) -> Self {
         let inset = if content.width() < 520.0 { 12.0 } else { 20.0 };
         let content = content.shrink2(vec2(inset, 10.0));
-        let header_height = if content.width() < 570.0 { 104.0 } else { 54.0 };
+        let header_height = if content.width() < 660.0 { 104.0 } else { 54.0 };
         let header = Rect::from_min_size(content.min, vec2(content.width(), header_height));
         let mut canvas = Rect::from_min_max(
             pos2(content.left(), header.bottom() + 12.0),
@@ -148,7 +148,7 @@ impl TabletLayout {
         crop_active: bool,
     ) -> Option<HeaderAction> {
         let bar = self.header;
-        let compact = bar.width() < 560.0;
+        let compact = bar.width() < 660.0;
         let stacked = bar.height() > 54.0;
         let controls_y = if stacked {
             bar.bottom() - CONTROL
@@ -259,6 +259,7 @@ impl TabletLayout {
             {
                 action = Some(HeaderAction::ToggleAdjustments);
             }
+            glass(ui.painter(), crop_lens, 22);
             if glass_button(
                 ui,
                 crop_lens,
@@ -270,14 +271,19 @@ impl TabletLayout {
                 action = Some(HeaderAction::ToggleCrop);
             }
             glass(ui.painter(), mask_lens, 22);
-            if glass_button(
-                ui,
-                mask_lens,
-                if compact { "◉" } else { "Masking" },
-                "Masking",
-                self.panel.is_some() && masking,
-                false,
-            ) {
+            if ui
+                .add_enabled_ui(!crop_active, |ui| {
+                    glass_button(
+                        ui,
+                        mask_lens,
+                        if compact { "◉" } else { "Masking" },
+                        "Masking",
+                        self.panel.is_some() && masking,
+                        false,
+                    )
+                })
+                .inner
+            {
                 action = Some(HeaderAction::ToggleMasking);
             }
         });
