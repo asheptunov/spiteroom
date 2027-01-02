@@ -587,6 +587,7 @@ fn import_settings_returns_to_the_same_checked_photos() {
     let checks: Vec<bool> = import.rows.iter().map(|(_, checked)| *checked).collect();
     let mut h = crate::a11y_harness::launch(app, true);
     let button = h.get_by_label("Settings").rect();
+    assert!((button.width() - button.height()).abs() < 1.0);
     let start = button.center();
     let end = start + egui::vec2(8., 0.);
     assert!(button.contains(end));
