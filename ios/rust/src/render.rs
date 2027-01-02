@@ -396,14 +396,6 @@ impl RenderWorker {
         self.mailbox.bind_cancellation(&cancel);
         let progress = Arc::new(Mutex::new(0.0));
         let (sender, result) = std::sync::mpsc::channel();
-        if settings.ai_denoise.requested() {
-            let _ = sender.send(Err(export::AI_EXPORT_UNAVAILABLE.into()));
-            return ExportTask {
-                cancel,
-                progress,
-                result,
-            };
-        }
         let mut queue = self.mailbox.queue.lock().unwrap();
         queue.detail.clear();
         queue.selection.clear();
@@ -491,7 +483,7 @@ impl Drop for RenderWorker {
 }
 
 #[test]
-fn ai_export_refused_before_releasing_fit_head() {
+fn ai_export_is_queued_for_attachment_validation() {
     let worker = RenderWorker {
         mailbox: Arc::default(),
         thread: None,
@@ -500,8 +492,90 @@ fn ai_export_refused_before_releasing_fit_head() {
     settings.ai_denoise.enabled = true;
     settings.ai_denoise.amount = 100.;
     let job = worker.start_export(settings, "photo.raw".into(), 100);
-    assert!(matches!(job.poll(), Some(Err(error)) if error == export::AI_EXPORT_UNAVAILABLE));
-    assert!(worker.mailbox.queue.lock().unwrap().export.is_none());
+    assert!(job.poll().is_none());
+    assert!(worker.mailbox.queue.lock().unwrap().export.is_some());
+}
+
+#[test]
+fn transferred_ai_worker_cold_fit_native_and_export() {
+    use rpe_catalog::denoise_attachment as attachment;
+    use rpe_core::{render::camera_dimensions, AiPlate, RenderParams};
+    let dir = tempfile::tempdir().unwrap();
+    let original = dir.path().join("generated.dng");
+    let catalog = dir.path().join("Library.rpedb");
+    let (w, h) = (2162, 64);
+    let samples: Vec<_> = (0..w * h).map(|i| (1000 + i % 16000) as u16).collect();
+    std::fs::write(
+        &original,
+        rpe_core::test_support::mosaic_dng(w, h, &samples),
+    )
+    .unwrap();
+    let raw = decode_editable(&original, 0).unwrap();
+    let mut settings = initial_settings();
+    rpe_core::develop::set_ai_denoise(&mut settings, true);
+    settings.color_nr = 30.;
+    settings.luma_nr = 40.;
+    let hash = rpe_catalog::import::hash_file(&original).unwrap();
+    let identity = attachment::Identity::for_settings(&hash, 0, &raw, &settings);
+    let path = attachment::path(&catalog, identity).unwrap();
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    let (w, h) = camera_dimensions(&raw);
+    let plate = AiPlate::new(
+        w,
+        h,
+        (0..w * h)
+            .map(|i| [4000 + (i % 1000) as u16, 5000, 6000])
+            .collect(),
+    )
+    .unwrap();
+    attachment::write(&mut std::fs::File::create(path).unwrap(), identity, &plate).unwrap();
+    let recipe = settings.clone();
+    let worker = RenderWorker::spawn_inner(
+        move || Ok((original, ())),
+        egui::Context::default(),
+        None,
+        settings,
+        None,
+        0,
+        Some(catalog),
+    );
+    fn wait<T>(mut poll: impl FnMut() -> Option<T>) -> T {
+        let start = Instant::now();
+        loop {
+            if let Some(result) = poll() {
+                return result;
+            }
+            assert!(start.elapsed() < std::time::Duration::from_secs(30));
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+    }
+    let fit = wait(|| worker.try_recv()).unwrap();
+    assert!(fit.supports_native_detail);
+    assert!(fit.width < fit.full_width);
+    let full = CpuRenderer::default()
+        .render_with_ai_plate(&raw, &recipe, &RenderParams::full(), Some(plate))
+        .unwrap()
+        .image;
+    let key = DetailKey {
+        window: (512, 0, 256, h),
+        scale: 1,
+    };
+    let request = worker.request_tiles(fit.id, &[key]);
+    let tile = wait(|| worker.try_recv_detail());
+    assert_eq!(tile.id, request);
+    assert!(tile.has_pixels());
+    for y in 0..h {
+        assert_eq!(
+            &tile.rgba[y * 256 * 4..(y + 1) * 256 * 4],
+            &full.rgba[(y * w + 512) * 4..(y * w + 768) * 4]
+        );
+    }
+    let task = worker.start_export(recipe, "generated.dng".into(), 90);
+    let output = wait(|| task.poll()).unwrap();
+    assert_eq!(
+        image::image_dimensions(output.path()).unwrap(),
+        (w as u32, h as u32)
+    );
 }
 
 #[cfg(test)]
@@ -524,6 +598,7 @@ fn run_worker(
         return Ok(());
     }
     let benchmark = std::env::args_os().any(|arg| arg == "--bench-interactive");
+    let source = denoise::Source::new(&path, catalog.as_deref(), frame as u32);
     let raw = Arc::new(decode_editable(&path, frame).map_err(|error| error.to_string())?);
     if mailbox.cancelled() {
         return Ok(());
@@ -542,11 +617,6 @@ fn run_worker(
     mailbox.bind_cancellation(&cold_cancel);
     let mut fit = BoundedPreview::new(MAX_PREVIEW_DIM, MAX_PREVIEW_PIXELS)
         .map_err(|error| error.to_string())?;
-    let source = denoise::Source {
-        original: &path,
-        catalog: catalog.as_deref(),
-        frame: frame as u32,
-    };
     let mut head = denoise::prepare(&source, &mut fit, &renderer, &raw, &settings, &cold_cancel)?;
     if benchmark {
         log_footprint("fit_head");
@@ -582,6 +652,7 @@ fn run_worker(
     }
     let mut reduced = fit.reduced(&renderer, &head, &raw, &settings, Some(&cold_cancel));
     let mut native = viewport::NativeHeadCache::progressive_preview();
+    let mut ai_native = None;
     let mut refine = None;
     while let Some(work) = mailbox.next(&mut refine) {
         match work {
@@ -590,6 +661,7 @@ fn run_worker(
                 // full-sensor native guide and previous window before fit
                 // scratch is allocated, then reuse a fresh guide across pans.
                 native = viewport::NativeHeadCache::progressive_preview();
+                ai_native = None;
                 let profile_changed = settings.profile != request.settings.profile
                     || settings.creative_look != request.settings.creative_look;
                 let denoise_changed = denoise::identity_changed(&settings, &request.settings);
@@ -638,6 +710,7 @@ fn run_worker(
             }
             Work::Export(job) => {
                 native = viewport::NativeHeadCache::progressive_preview();
+                ai_native = None;
                 drop(reduced.take());
                 drop(head);
                 drop(fit);
@@ -650,6 +723,7 @@ fn run_worker(
                                 &renderer,
                                 &raw,
                                 &job.settings,
+                                Some(&source),
                                 &export::source_name(&path, frame, catalog.is_some(), &job.name),
                                 job.quality,
                                 &job.cancel,
@@ -684,6 +758,7 @@ fn run_worker(
                 // Reclaim the native-window guide before allocating the
                 // selection render's bounded scratch.
                 native = viewport::NativeHeadCache::progressive_preview();
+                ai_native = None;
                 #[cfg(target_os = "ios")]
                 let result = match rpe_catalog::dcp::renderer_for(
                     catalog.as_deref(),
@@ -722,6 +797,8 @@ fn run_worker(
                     full_size,
                     &request,
                     proof.as_ref(),
+                    &mut ai_native,
+                    &source,
                 );
                 let image = result.unwrap_or_else(|error| {
                     if !request.cancelled() {
@@ -813,7 +890,11 @@ fn render_fit(
         crop: settings.crop,
         orientation: settings.orientation,
         interactive: request.interactive,
-        supports_native_detail: viewport::supports(settings),
+        supports_native_detail: if settings.ai_denoise.requested() {
+            viewport::supports_ai(settings)
+        } else {
+            viewport::supports(settings)
+        },
         supports_reduced_detail: viewport::supports_reduced(settings),
         rgba: image.rgba,
         screen_rgba,

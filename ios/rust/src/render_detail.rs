@@ -176,12 +176,11 @@ pub(super) fn render(
     full_size: (usize, usize),
     request: &Request,
     proof: Option<&rpe_icc::Transform>,
+    ai_native: &mut Option<crate::render_denoise::Native>,
+    source: &crate::render_denoise::Source<'_>,
 ) -> Result<Option<RenderedImage>, String> {
     if request.cancelled() {
         return Ok(None);
-    }
-    if settings.ai_denoise.requested() {
-        return Err("Native detail for AI denoise results is unavailable on iPad".into());
     }
     let window = request
         .key
@@ -193,6 +192,24 @@ pub(super) fn render(
         .as_ref()
         .map(|convert| convert as &rpe_core::render::OutputTransform<'_>);
     let scale = request.key.scale;
+    if settings.ai_denoise.requested() {
+        if scale != 1 {
+            return Err("Reduced AI detail is unavailable".into());
+        }
+        if ai_native.is_none() {
+            *ai_native = Some(crate::render_denoise::Native::open(
+                source,
+                renderer,
+                raw,
+                settings,
+                &request.cancel,
+            )?);
+        }
+        return ai_native
+            .as_mut()
+            .unwrap()
+            .render(renderer, window, output, &request.cancel);
+    }
     if scale > 1 {
         return cache
             .render_reduced_with_output(renderer, raw, settings, (window, scale), output, cancel)

@@ -81,6 +81,7 @@ fn jpeg_matches_desktop_with_rotated_crop_and_two_saved_raster_masks() {
         &renderer,
         &raw,
         &settings,
+        None,
         "photo.ARW",
         87,
         &AtomicBool::default(),
@@ -159,6 +160,7 @@ fn tiled_jpeg_matches_desktop_with_persisted_auto_mask_brush() {
         &cpu,
         &raw,
         &settings,
+        None,
         "auto-mask.ARW",
         87,
         &AtomicBool::default(),
@@ -176,6 +178,7 @@ fn cancellation_during_render_does_not_publish_a_jpeg() {
         &CpuRenderer::default(),
         &raw,
         &DevelopSettings::default(),
+        None,
         "cancel.ARW",
         100,
         &cancel,
@@ -192,6 +195,7 @@ fn cancellation_during_encoding_does_not_publish_a_jpeg() {
         &CpuRenderer::default(),
         &raw,
         &DevelopSettings::default(),
+        None,
         "cancel.ARW",
         100,
         &cancel,
@@ -220,6 +224,7 @@ fn fifty_megapixel_export_matches_desktop() {
         &renderer,
         &raw,
         &settings,
+        None,
         "photo.ARW",
         100,
         &AtomicBool::default(),
@@ -253,6 +258,7 @@ fn fifty_megapixel_auto_mask_export_matches_desktop() {
         &cpu,
         &raw,
         &settings,
+        None,
         "auto-mask.ARW",
         100,
         &AtomicBool::default(),
@@ -331,12 +337,143 @@ fn ai_denoise_never_exports_ordinary_raw() {
         &CpuRenderer::default(),
         &raw(),
         &settings,
+        None,
         "ai.ARW",
         100,
         &AtomicBool::default(),
         |_| panic!("export must stop before rendering"),
     );
-    assert!(matches!(result, Err(error) if error.contains("AI-denoised")));
+    assert!(matches!(result, Err(error) if error.contains("AI denoise result unavailable")));
+}
+
+#[test]
+fn transferred_ai_denoise_matches_desktop_native_and_jpeg() {
+    use rpe_catalog::denoise_attachment as attachment;
+    use rpe_core::{render::camera_dimensions, AiPlate};
+    let directory = tempfile::tempdir().unwrap();
+    let original = directory.path().join("original.raw");
+    std::fs::write(&original, b"generated synthetic source").unwrap();
+    let catalog = directory.path().join("Library.rpedb");
+    let source = crate::render_denoise::Source::new(&original, Some(&catalog), 1);
+    let hash = rpe_catalog::import::hash_file(&original).unwrap();
+    let mut raw = raw();
+    Arc::get_mut(&mut raw).unwrap().metadata.wb_coeffs = [1.8, 1., 1.35, 1.];
+    let cpu = CpuRenderer::default();
+    let (w, h) = camera_dimensions(&raw);
+    let plate = AiPlate::new(
+        w,
+        h,
+        (0..w * h)
+            .map(|i| {
+                let (x, y) = (i % w, i / w);
+                [
+                    4000 + ((x * 13 + y * 17) % 1000) as u16,
+                    5000 + ((x * 23 + y * 29) % 1000) as u16,
+                    6000 + ((x * 31 + y * 37) % 1000) as u16,
+                ]
+            })
+            .collect(),
+    )
+    .unwrap();
+    let cancel = AtomicBool::default();
+    for modern in [false, true] {
+        let mut settings = auto_mask_recipe();
+        settings.ai_denoise.enabled = true;
+        settings.ai_denoise.amount = 55.;
+        settings.orientation = Some(Orientation::Rotate180);
+        settings.highlights = -18.;
+        settings.shadows = 12.;
+        settings.dehaze = 8.;
+        settings.saturation = 13.;
+        settings.white_balance = settings.white_balance.with_temperature(6300.);
+        if modern {
+            settings.ai_denoise.prior_manual = Some([0., 0.]);
+            settings.ai_denoise.input_version = rpe_core::V2Minor::V2_1;
+            settings.color_nr = 20.;
+            settings.luma_nr = 30.;
+        }
+        let identity = attachment::Identity::for_settings(&hash, 1, &raw, &settings);
+        assert!(
+            !identity.lens,
+            "checkbox without lens opcodes must match desktop"
+        );
+        let path = attachment::path(&catalog, identity).unwrap();
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let mut bytes = Vec::new();
+        attachment::write(&mut bytes, identity, &plate).unwrap();
+        std::fs::write(&path, &bytes).unwrap();
+        let desktop = cpu
+            .render_with_ai_plate(&raw, &settings, &RenderParams::full(), Some(plate.clone()))
+            .unwrap()
+            .image;
+        let mut native =
+            crate::render_denoise::Native::open(&source, &cpu, &raw, &settings, &cancel).unwrap();
+        let (x, y, ww, hh) = (330, 420, 110, 105);
+        let window = native
+            .render(&cpu, (x, y, ww, hh), None, &cancel)
+            .unwrap()
+            .unwrap();
+        for j in 0..hh {
+            assert_eq!(
+                window.rgba[j * ww * 4..(j + 1) * ww * 4],
+                desktop.rgba
+                    [((y + j) * desktop.width + x) * 4..((y + j) * desktop.width + x + ww) * 4],
+                "modern={modern}, row={j}"
+            );
+        }
+        let expected =
+            rpe_core::export::encode_profiled_jpeg(&desktop, 87, srgb_profile().unwrap()).unwrap();
+        let output = render(
+            &cpu,
+            &raw,
+            &settings,
+            Some(&source),
+            "photo.raw",
+            87,
+            &cancel,
+            |_| {},
+        )
+        .unwrap();
+        assert_profiled_export(output.path(), &expected);
+        let wrong_frame = crate::render_denoise::Source::new(&original, Some(&catalog), 2);
+        assert!(
+            crate::render_denoise::Native::open(&wrong_frame, &cpu, &raw, &settings, &cancel)
+                .is_err()
+        );
+        let stopped = AtomicBool::new(true);
+        assert!(
+            crate::render_denoise::Native::open(&source, &cpu, &raw, &settings, &stopped).is_err()
+        );
+        assert!(render(
+            &cpu,
+            &raw,
+            &settings,
+            Some(&source),
+            "photo.raw",
+            87,
+            &stopped,
+            |_| panic!("cancelled export produced progress")
+        )
+        .is_err());
+        // Damage the last strip while requesting a native area in the first.
+        let last = bytes.len() - 1;
+        bytes[last] ^= 0x80;
+        std::fs::write(&path, bytes).unwrap();
+        assert!(
+            crate::render_denoise::Native::open(&source, &cpu, &raw, &settings, &cancel).is_err()
+        );
+        assert!(render(
+            &cpu,
+            &raw,
+            &settings,
+            Some(&source),
+            "photo.raw",
+            87,
+            &cancel,
+            |_| panic!("corrupt result reached export")
+        )
+        .is_err());
+    }
 }
 
 #[test]

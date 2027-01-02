@@ -74,15 +74,17 @@ fn render_item(
         .ok_or("Photo is unavailable.")?;
     let settings = edit.develop;
     drop(catalog);
-    if settings.ai_denoise.requested() {
-        return Err(export::AI_EXPORT_UNAVAILABLE.into());
-    }
     let lease = source.resolve_until(NativeProvider, request.clone(), || {
         cancel.load(Ordering::Relaxed)
     })?;
     if cancel.load(Ordering::Relaxed) {
         return Err("Export cancelled".into());
     }
+    let denoise_source = crate::render_denoise::Source::new(
+        lease.path(),
+        Some(source.catalog_path()),
+        source.asset.frame_index,
+    );
     let raw = Arc::new(
         rpe_core::raw::decode_editable(lease.path(), source.asset.frame_index as usize)
             .map_err(|e| e.to_string())?,
@@ -103,6 +105,7 @@ fn render_item(
         &renderer,
         &raw,
         &settings,
+        Some(&denoise_source),
         "photo.jpg",
         quality,
         cancel,

@@ -184,21 +184,18 @@ fn check_space(root: &Path, width: usize, height: usize) -> Result<(), String> {
 
 /// Render complete, oriented pixels using the same native window pipeline as
 /// the desktop renderer, with finite scratch independent of image area.
-pub(crate) const AI_EXPORT_UNAVAILABLE: &str = "Export AI-denoised photos on desktop.";
 
 pub fn render(
     renderer: &CpuRenderer,
     raw: &Arc<DecodedRaw>,
     settings: &DevelopSettings,
+    source: Option<&crate::render_denoise::Source<'_>>,
     name: &str,
     quality: u8,
     cancel: &AtomicBool,
     progress: impl Fn(f32),
 ) -> Result<Output, String> {
-    if settings.ai_denoise.requested() {
-        return Err(AI_EXPORT_UNAVAILABLE.into());
-    }
-    if !viewport::supports(settings) {
+    if !viewport::supports_ai(settings) {
         return Err(
             "Some edits require whole-photo rendering. Export this photo on desktop.".into(),
         );
@@ -208,6 +205,17 @@ pub fn render(
     if width == 0 || height == 0 || width > u16::MAX as usize || height > u16::MAX as usize {
         return Err("Photo dimensions exceed JPEG limits.".into());
     }
+    let mut ai = if settings.ai_denoise.requested() {
+        Some(crate::render_denoise::Native::open(
+            source.ok_or(crate::render_denoise::MISSING)?,
+            renderer,
+            raw,
+            settings,
+            cancel,
+        )?)
+    } else {
+        None
+    };
     let root = export_root();
     std::fs::create_dir_all(&root).map_err(io_error)?;
     check_space(&root, width, height)?;
@@ -226,6 +234,7 @@ pub fn render(
         raw,
         settings,
         (width, height),
+        &mut ai,
         &mut spool,
         cancel,
         &progress,
@@ -259,6 +268,7 @@ fn render_spool(
     raw: &Arc<DecodedRaw>,
     settings: &DevelopSettings,
     (width, height): (usize, usize),
+    ai: &mut Option<crate::render_denoise::Native>,
     spool: &mut File,
     cancel: &AtomicBool,
     progress: &impl Fn(f32),
@@ -273,15 +283,19 @@ fn render_spool(
             check(cancel)?;
             let w = TILE.min(width - x);
             let window = (x, y, w, h);
-            let params =
-                viewport::params(raw, settings, window).ok_or("Could not prepare export window")?;
-            let head = cache
-                .prepare(renderer, raw, &params, settings, Some(cancel))
-                .ok_or("Could not prepare export pixels")?;
-            let image =
+            let image = if let Some(ai) = ai.as_mut() {
+                ai.render(renderer, window, None, cancel)?
+                    .ok_or("Could not render export pixels")?
+            } else {
+                let params = viewport::params(raw, settings, window)
+                    .ok_or("Could not prepare export window")?;
+                let head = cache
+                    .prepare(renderer, raw, &params, settings, Some(cancel))
+                    .ok_or("Could not prepare export pixels")?;
                 viewport::render_checked(renderer, head, raw, settings, window, Some(cancel))
                     .map_err(|e| e.to_string())?
-                    .ok_or("Could not render export pixels")?;
+                    .ok_or("Could not render export pixels")?
+            };
             for (row, rgba) in image.rgba.chunks_exact(w * 4).enumerate() {
                 let start = (row * width + x) * 3;
                 for (rgb, pixel) in band[start..start + w * 3]
