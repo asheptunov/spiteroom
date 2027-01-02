@@ -7,9 +7,8 @@ use crate::{
     render::{ExportTask, Preview, RenderWorker},
 };
 
-#[path = "app_export.rs"]
-mod export;
-
+#[path = "app_brush.rs"]
+mod app_brush;
 #[path = "app_crop.rs"]
 mod app_crop;
 #[path = "bench.rs"]
@@ -22,6 +21,8 @@ mod canvas_input;
 mod crop_edit;
 #[path = "crop_ui.rs"]
 mod crop_ui;
+#[path = "app_export.rs"]
+mod export;
 use crop_edit::CropEdit;
 #[path = "develop_navigation.rs"]
 mod develop_navigation;
@@ -88,6 +89,7 @@ struct Shown {
     id: u64,
     interactive: bool,
     oriented_size: (usize, usize),
+    crop: Option<rpe_core::Crop>,
     orientation: Option<rpe_core::Orientation>,
 }
 
@@ -243,6 +245,7 @@ impl PreviewApp {
             id: preview.id,
             interactive: preview.interactive,
             oriented_size: preview.oriented_size,
+            crop: preview.crop,
             orientation: preview.orientation,
         });
         self.error = None;
@@ -316,7 +319,12 @@ impl eframe::App for PreviewApp {
         if self.crop_keyboard(ctx, raw) {
             self.keyboard_command.clear();
         } else {
-            self.keyboard_command = develop_navigation::keyboard(ctx, self.canvas_id, raw);
+            self.keyboard_command = develop_navigation::keyboard(
+                ctx,
+                self.canvas_id,
+                raw,
+                self.panel == PanelMode::Masking && self.masking.brush_active(),
+            );
         }
         self.trackpad = crate::gestures::route_trackpad(ctx, raw, self.canvas_surface);
     }
@@ -394,6 +402,8 @@ impl eframe::App for PreviewApp {
                 Err(error) => {
                     log(&format!("[ios-prototype] render failed: {error}"));
                     self.error = Some(error);
+                    self.photo = Photo::default();
+                    self.shown = None;
                     self.benchmark = None;
                 }
             }
@@ -437,6 +447,7 @@ impl eframe::App for PreviewApp {
             .inner_margin(0)
             .show(ui, |ui| {
                 if self.export_modal_open() {
+                    self.masking.cancel_brush();
                     ui.disable();
                 }
                 let content = ui.ctx().content_rect();
@@ -460,9 +471,26 @@ impl eframe::App for PreviewApp {
                 } else {
                     self.settled_edit()
                 };
-                let overlay = if self.panel == PanelMode::Masking && !self.before {
+                let brushing = self.panel == PanelMode::Masking
+                    && self.masking.brush_active()
+                    && !self.export_modal_open();
+                let mask_geometry_ready = self.shown.is_some_and(|shown| {
+                    shown.crop == self.edits.working().crop
+                        && shown.orientation == self.edits.working().orientation
+                });
+                let brush_ready = brushing && mask_geometry_ready && self.error.is_none();
+                let overlay = if self.panel == PanelMode::Masking
+                    && !self.before
+                    && !brushing
+                    && mask_geometry_ready
+                {
                     self.photo.source.and_then(|source| {
-                        self.masking.texture(ui.ctx(), self.edits.working(), source)
+                        self.masking.texture(
+                            ui.ctx(),
+                            self.edits.working(),
+                            source,
+                            self.shown?.oriented_size,
+                        )
                     })
                 } else {
                     None
@@ -478,7 +506,7 @@ impl eframe::App for PreviewApp {
                         if cropping { None } else { settled_edit },
                         overlay,
                         trackpad,
-                        cropping,
+                        cropping || brushing,
                     )
                 }) {
                     if let Some(benchmark) = &mut self.benchmark {
@@ -488,6 +516,8 @@ impl eframe::App for PreviewApp {
                 }
                 if cropping {
                     self.crop_overlay(ui, layout.canvas, crop_ready);
+                } else {
+                    self.brush_overlay(ui, layout.canvas, brush_ready);
                 }
                 if self.before {
                     tablet::before_status(ui, layout.canvas);
@@ -515,7 +545,10 @@ impl eframe::App for PreviewApp {
                     cropping,
                 ) {
                     match action {
-                        HeaderAction::Export => self.export_options = true,
+                        HeaderAction::Export => {
+                            self.masking.cancel_brush();
+                            self.export_options = true;
+                        }
                         HeaderAction::Back => {
                             if cropping {
                                 self.finish_crop(true);
@@ -612,6 +645,8 @@ impl eframe::App for PreviewApp {
                         DevelopCommand::ZoomOut => {
                             self.photo.zoom_by(layout.canvas, ui.ctx(), 1.0 / 1.25)
                         }
+                        DevelopCommand::BrushSmaller => self.masking.step_brush(1.0 / 1.15),
+                        DevelopCommand::BrushLarger => self.masking.step_brush(1.15),
                         _ => {}
                     }
                 }
