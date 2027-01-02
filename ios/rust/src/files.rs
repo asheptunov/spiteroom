@@ -5,7 +5,9 @@ use std::{
     ffi::{c_char, CStr},
 };
 
-pub use crate::file_registry::{Grant, PhotoSource};
+pub use crate::file_registry::Grant;
+#[cfg(target_os = "ios")]
+use crate::file_registry::PhotoSource;
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 pub enum Mode {

@@ -749,3 +749,30 @@ xcrun --sdk iphonesimulator clang -target arm64-apple-ios17.0-simulator \
   ios/host/tests/batch_destination.m -o /tmp/spiteroom-batch-destination-test
 xcrun simctl spawn "$sim" /tmp/spiteroom-batch-destination-test
 ```
+
+### Combined Gallery integration
+
+The Photos view now keeps the Compare, Review and Settings actions alongside
+metadata and native Files destinations. The Files picker and drop callbacks
+reserve one import selection until Gallery consumes it. Drops are also gated
+while an Info, Settings, organization or paste dialog is open, during export,
+and while the scene is inactive. The Files picker handles native cancellation
+and dismissal and ignores callbacks from an earlier presentation.
+
+The combined iPad simulator app (code at `86b71426`, host checks at `48466c26`)
+was built for an isolated iPad (A16), iPadOS 27.3 simulator
+(`EA0D8962-597E-49FD-BABA-918911E85A28`). Two generated, locally managed
+320 × 240 DNG originals rendered in the Photos grid with distinct filenames,
+ratings, flag and text-backed color labels. The empty and populated Photos
+screens displayed the native import choices and gallery actions. The native
+drop-copy, drop-session and batch-destination probes passed with locally
+generated test bytes on this simulator. Host checks of picker selection
+admission, duplicated completion, culling, tags, comparison, and JPEG retention
+across cancellation and retry passed across eight test suites (150 passed,
+one private 50 MP RAW test ignored). Physical touch and Magic Keyboard
+interaction, VoiceOver, Files multitasking, interruption and actual recipient
+handoff are pending.
+
+```sh
+cargo test --locked --manifest-path ios/rust/Cargo.toml --test files_selection
+```
