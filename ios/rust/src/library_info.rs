@@ -10,7 +10,10 @@ impl EmptyApp {
         if self.selection.len() != 1 {
             return;
         }
-        if ui.button("Info").clicked() {
+        if ui
+            .add_sized([72.0, 44.0], egui::Button::new("Info"))
+            .clicked()
+        {
             let result = (|| {
                 let id = *self.selection.ids().next().ok_or("Select a photo")?;
                 let catalog = self

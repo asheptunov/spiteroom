@@ -32,10 +32,10 @@ mod library_import;
 mod navigation;
 #[path = "gallery_organization.rs"]
 mod organization;
-#[path = "gallery_review.rs"]
-mod review;
 #[path = "library_info.rs"]
 mod photo_info;
+#[path = "gallery_review.rs"]
+mod review;
 #[path = "gallery_scopes.rs"]
 mod scopes;
 #[path = "gallery_selection.rs"]
@@ -249,6 +249,7 @@ impl eframe::App for EmptyApp {
                 preview.logic(ctx, frame);
             }
         }
+        files::set_drop_enabled(self.drop_ready());
         ctx.request_repaint_after(std::time::Duration::from_millis(100));
     }
 
@@ -297,9 +298,7 @@ impl eframe::App for EmptyApp {
                 if self.info.is_open() || self.settings.open {
                     ui.disable();
                 }
-                let ready = self.registry_path.is_some()
-                    && self.imports.ready()
-                    && !self.batch_export.active();
+                let ready = self.gallery_ready();
                 self.gallery_header(ui, ready);
                 self.imports.show(ui, ready);
                 if let Some(error) = &self.error {
@@ -351,19 +350,41 @@ impl eframe::App for EmptyApp {
             self.browse.invalidate();
             self.refresh_assets();
         }
+        files::set_drop_enabled(self.drop_ready());
     }
 }
 
 impl EmptyApp {
+    fn gallery_ready(&self) -> bool {
+        self.preview.is_none()
+            && self.inspection.is_none()
+            && self.registry_path.is_some()
+            && self.imports.ready()
+            && !files::busy()
+            && !self.batch_export.active()
+    }
+
+    fn drop_ready(&self) -> bool {
+        self.gallery_ready()
+            && !self.info.is_open()
+            && !self.settings.open
+            && !self.organization.modal_open()
+            && !self.paste_pending
+            && crate::lifecycle::request().is_some()
+    }
+
     fn gallery_header(&mut self, ui: &mut egui::Ui, ready: bool) {
         let width = ui.available_width();
-        let compact = width < 980.0;
+        let compact = width < 1060.0;
         let review_inline = width >= 420.0;
         let mut change = None;
         let actions = |ui: &mut egui::Ui| {
             if ui
                 .add_enabled(
-                    !self.batch_export.active() && !self.paste_pending,
+                    !self.batch_export.active()
+                        && !self.paste_pending
+                        && !files::busy()
+                        && !self.organization.modal_open(),
                     egui::Button::new("Settings").min_size(egui::vec2(100.0, 44.0)),
                 )
                 .clicked()
@@ -408,7 +429,6 @@ impl EmptyApp {
             } else if !self.selection.active() && !review_inline {
                 self.inspection_controls(ui);
             }
-            self.info_controls(ui);
             self.paste_controls(ui);
         });
         if let (Some(change), Some(catalog)) = (change, self.catalog.as_ref()) {
@@ -423,6 +443,7 @@ impl EmptyApp {
     fn selection_controls(&mut self, ui: &mut egui::Ui) -> Option<cull::Cull> {
         ui.label(format!("{} selected", self.selection.len()));
         let change = cull::controls(ui, self.selection.len());
+        self.info_controls(ui);
         self.export_button(ui);
         self.inspection_controls(ui);
         change

@@ -1,6 +1,7 @@
 //! Native Files selection. Callbacks copy opaque bookmarks before returning.
+use crate::staged_drop::StagedFiles;
 use std::{
-    cell::RefCell,
+    cell::{Cell, RefCell},
     ffi::{c_char, CStr},
 };
 
@@ -17,21 +18,94 @@ pub enum Mode {
 pub struct Selection {
     pub mode: Mode,
     pub grants: Vec<Grant>,
+    pub staged: StagedFiles,
     pub error: Option<String>,
 }
 
 thread_local! {
+    static PICKING: Cell<bool> = const { Cell::new(false) };
     static PENDING: RefCell<Selection> = RefCell::new(Selection::default());
+    static DROPPED: RefCell<StagedFiles> = RefCell::new(StagedFiles::default());
     static FINISHED: RefCell<Option<Selection>> = const { RefCell::new(None) };
 }
 
 extern "C" {
     fn spiteroom_pick_files(folders: bool);
+    fn spiteroom_drop_enabled(enabled: bool);
+    fn spiteroom_drop_loading() -> bool;
+    fn spiteroom_drop_cancelling() -> bool;
+    fn spiteroom_drop_cancel();
 }
 
 pub fn pick(folders: bool, mode: Mode) {
+    if busy() {
+        return;
+    }
+    PICKING.set(true);
     PENDING.with_borrow_mut(|pending| pending.mode = mode);
     unsafe { spiteroom_pick_files(folders) }
+}
+
+pub fn set_drop_enabled(enabled: bool) {
+    unsafe { spiteroom_drop_enabled(enabled && !busy()) }
+}
+
+pub fn busy() -> bool {
+    PICKING.get() || FINISHED.with_borrow(Option::is_some) || drop_loading()
+}
+
+pub fn drop_loading() -> bool {
+    unsafe { spiteroom_drop_loading() }
+}
+
+pub fn drop_cancelling() -> bool {
+    unsafe { spiteroom_drop_cancelling() }
+}
+
+pub fn cancel_drop() {
+    unsafe { spiteroom_drop_cancel() }
+}
+
+#[no_mangle]
+extern "C" fn spiteroom_drop_stage_root() -> *const c_char {
+    use std::{ffi::CString, os::unix::ffi::OsStrExt, sync::OnceLock};
+    static ROOT: OnceLock<CString> = OnceLock::new();
+    ROOT.get_or_init(|| CString::new(crate::staged_drop::root().as_os_str().as_bytes()).unwrap())
+        .as_ptr()
+}
+
+#[no_mangle]
+unsafe extern "C" fn spiteroom_drop_accepts_name(name: *const c_char) -> bool {
+    use std::{os::unix::ffi::OsStrExt, path::Path};
+    let name = unsafe { CStr::from_ptr(name) }.to_bytes();
+    rpe_core::is_supported(Path::new(std::ffi::OsStr::from_bytes(name)))
+}
+
+#[no_mangle]
+unsafe extern "C" fn spiteroom_dropped_file(path: *const c_char) -> bool {
+    use std::{os::unix::ffi::OsStrExt, path::PathBuf};
+    let path = PathBuf::from(std::ffi::OsStr::from_bytes(
+        unsafe { CStr::from_ptr(path) }.to_bytes(),
+    ));
+    DROPPED.with_borrow_mut(|staged| staged.push(path))
+}
+
+#[no_mangle]
+unsafe extern "C" fn spiteroom_drop_finished(error: *const c_char) {
+    let error = (!error.is_null()).then(|| {
+        unsafe { CStr::from_ptr(error) }
+            .to_string_lossy()
+            .into_owned()
+    });
+    let staged = DROPPED.with_borrow_mut(std::mem::take);
+    FINISHED.with_borrow_mut(|finished| {
+        *finished = Some(Selection {
+            mode: Mode::Copy,
+            staged,
+            error,
+            ..Default::default()
+        })
+    });
 }
 
 pub fn take_selection() -> Option<Selection> {
@@ -45,6 +119,9 @@ unsafe extern "C" fn spiteroom_picker_record(
     length: usize,
     folder: bool,
 ) {
+    if !PICKING.get() {
+        return;
+    }
     let name = unsafe { CStr::from_ptr(name) }
         .to_string_lossy()
         .into_owned();
@@ -61,6 +138,9 @@ unsafe extern "C" fn spiteroom_picker_record(
 
 #[no_mangle]
 unsafe extern "C" fn spiteroom_picker_finished(error: *const c_char) {
+    if !PICKING.replace(false) {
+        return;
+    }
     let mut selection = PENDING.with_borrow_mut(std::mem::take);
     if !error.is_null() {
         selection.error = Some(

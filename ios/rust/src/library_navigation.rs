@@ -63,6 +63,7 @@ impl EmptyApp {
         }
         next.scopes.restore_options(self.scope_options);
         self.preview = Some(next);
+        crate::files::set_drop_enabled(false);
     }
 
     pub(super) fn close_photo(&mut self) {

@@ -5,11 +5,14 @@
 #include <stdlib.h>
 
 #import "Host.h"
+#import "DragDrop.h"
+#import "BatchDestination.h"
 extern void spiteroom_trackpad_pan(double x, double y, double dx, double dy);
 extern void spiteroom_trackpad_pinch(double x, double y, double scale);
 
 static __weak UIWindowScene *connectedScene;
 static __weak UIWindow *winitWindow;
+static void cancelFilesPicker(void);
 
 static CGPoint panDeltaInView(UIView *view, CGPoint delta) {
     id<UICoordinateSpace> screen = view.window.windowScene.screen.fixedCoordinateSpace;
@@ -230,6 +233,7 @@ static void attachWindow(void) {
 - (void)sceneWillResignActive:(UIScene *)scene {
     if (connectedScene == scene) {
         spiteroom_scene_active(false);
+        spiteroom_drop_enabled(false);
     }
     NSLog(@"[spiteroom-ios] window scene resigning active");
 }
@@ -237,6 +241,7 @@ static void attachWindow(void) {
 - (void)sceneDidEnterBackground:(UIScene *)scene {
     if (connectedScene == scene) {
         spiteroom_scene_active(false);
+        spiteroom_drop_cancel();
     }
     NSLog(@"[spiteroom-ios] window scene entered background");
 }
@@ -253,6 +258,9 @@ static void attachWindow(void) {
     if (connectedScene == scene) {
         spiteroom_scene_active(false);
         spiteroom_scene_attached(false);
+        spiteroom_drop_enabled(false);
+        spiteroom_drop_cancel();
+        cancelFilesPicker();
         connectedScene = nil;
     }
     self.window = nil;
@@ -269,6 +277,7 @@ void spiteroom_attach_view(void *ui_view) {
                                                         queue:NSOperationQueue.mainQueue
                                                    usingBlock:^(NSNotification *notification) {
             spiteroom_cancel_requests();
+            spiteroom_drop_cancel();
         }];
     });
     UIView *view = (__bridge UIView *)ui_view;
@@ -277,6 +286,7 @@ void spiteroom_attach_view(void *ui_view) {
         SpiteroomTrackpad *trackpad = [[SpiteroomTrackpad alloc] initWithView:view];
         objc_setAssociatedObject(view, &trackpadKey, trackpad, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
+    spiteroom_install_drop(view);
     winitWindow = view.window;
     NSLog(@"[ios-prototype] Rust supplied UIKit view, window %s",
           winitWindow == nil ? "missing" : "resolved");
@@ -287,18 +297,27 @@ void spiteroom_log(const char *message) {
     NSLog(@"%s", message);
 }
 
-@interface SpiteroomFilesPicker : NSObject <UIDocumentPickerDelegate>
+@interface SpiteroomFilesPicker : NSObject <UIDocumentPickerDelegate, UIAdaptivePresentationControllerDelegate>
+- (void)finish:(const char *)error;
 @property(nonatomic) BOOL folders;
 @end
 
 static SpiteroomFilesPicker *activePicker;
 @implementation SpiteroomFilesPicker
-- (void)documentPickerWasCancelled:(UIDocumentPickerViewController *)controller {
-    spiteroom_picker_finished(NULL);
+- (void)finish:(const char *)error {
+    if (activePicker != self) return;
     activePicker = nil;
+    spiteroom_picker_finished(error);
+}
+- (void)documentPickerWasCancelled:(UIDocumentPickerViewController *)controller {
+    [self finish:NULL];
+}
+- (void)presentationControllerDidDismiss:(UIPresentationController *)presentationController {
+    [self finish:NULL];
 }
 
 - (void)documentPicker:(UIDocumentPickerViewController *)controller didPickDocumentsAtURLs:(NSArray<NSURL *> *)urls {
+    if (activePicker != self) return;
     // Create independent bookmarks for every selected item while its scope is open.
     NSMutableArray<NSDictionary *> *records = [NSMutableArray array];
     NSString *errorMessage = nil;
@@ -321,24 +340,31 @@ static SpiteroomFilesPicker *activePicker;
         spiteroom_picker_record([record[@"name"] UTF8String], bookmark.bytes, bookmark.length,
                                 [record[@"folder"] boolValue]);
     }
-    spiteroom_picker_finished(errorMessage.UTF8String);
-    activePicker = nil;
+    [self finish:errorMessage.UTF8String];
 }
 @end
+
+static void cancelFilesPicker(void) {
+    [activePicker finish:NULL];
+}
 
 void spiteroom_pick_files(bool folders) {
     if (activePicker != nil) return;
     UIViewController *presenter = winitWindow.rootViewController;
-    if (presenter == nil || presenter.presentedViewController != nil) {
+    if (spiteroom_drop_loading() || spiteroom_export_sharing() || presenter == nil ||
+        presenter.presentedViewController != nil ||
+        connectedScene == nil || connectedScene.activationState != UISceneActivationStateForegroundActive) {
         spiteroom_picker_finished("Files is unavailable. Try again.");
         return;
     }
+    spiteroom_drop_enabled(false);
     activePicker = [SpiteroomFilesPicker new];
     activePicker.folders = folders;
     NSArray<UTType *> *types = folders ? @[UTTypeFolder] : @[UTTypeImage];
     UIDocumentPickerViewController *picker = [[UIDocumentPickerViewController alloc] initForOpeningContentTypes:types asCopy:NO];
     picker.allowsMultipleSelection = YES;
     picker.delegate = activePicker;
+    picker.presentationController.delegate = activePicker;
     [presenter presentViewController:picker animated:YES completion:nil];
 }
 
@@ -374,13 +400,15 @@ const char *spiteroom_export_error(void) {
 }
 
 bool spiteroom_export_sharing(void) {
-    return sharingExport || CFAbsoluteTimeGetCurrent() - shareDismissedAt < 0.25;
+    return spiteroom_drag_export_visible() || sharingExport || spiteroom_batch_destination_active() ||
+        CFAbsoluteTimeGetCurrent() - shareDismissedAt < 0.25;
 }
 
 bool spiteroom_share_export(const char *path) {
     UIViewController *presenter = winitWindow.rootViewController;
-    if (sharingExport || presenter == nil || presenter.presentedViewController != nil ||
-        connectedScene.activationState != UISceneActivationStateForegroundActive) {
+    if (spiteroom_export_sharing() || activePicker != nil || spiteroom_drop_loading() ||
+        presenter == nil || presenter.presentedViewController != nil ||
+        connectedScene == nil || connectedScene.activationState != UISceneActivationStateForegroundActive) {
         return false;
     }
     NSURL *url = [NSURL fileURLWithFileSystemRepresentation:path isDirectory:NO relativeToURL:nil];
@@ -416,8 +444,9 @@ const char *spiteroom_build_version(void) {
 
 bool spiteroom_share_diagnostics(const char *report) {
     UIViewController *presenter = winitWindow.rootViewController;
-    if (sharingExport || presenter == nil || presenter.presentedViewController != nil ||
-        connectedScene.activationState != UISceneActivationStateForegroundActive) {
+    if (spiteroom_export_sharing() || activePicker != nil || spiteroom_drop_loading() ||
+        presenter == nil || presenter.presentedViewController != nil ||
+        connectedScene == nil || connectedScene.activationState != UISceneActivationStateForegroundActive) {
         return false;
     }
     NSString *text = [NSString stringWithUTF8String:report];
@@ -431,52 +460,17 @@ bool spiteroom_share_diagnostics(const char *report) {
     return true;
 }
 
-@interface SpiteroomExportPicker : NSObject <UIDocumentPickerDelegate, UIAdaptivePresentationControllerDelegate>
-@property(nonatomic) NSUInteger expectedCount;
-@end
-static SpiteroomExportPicker *activeExportPicker;
-// 1 = all saved, 2 = cancelled, 3 = partially saved.
-static int exportPickerResult;
-int spiteroom_take_export_picker_result(void) {
-    if (spiteroom_export_sharing()) return 0;
-    int result = exportPickerResult;
-    exportPickerResult = 0;
-    return result;
+// The existing direct share sheet remains available to other export workflows.
+bool spiteroom_show_export(const char *path) {
+    if (spiteroom_export_sharing() || activePicker != nil || spiteroom_drop_loading() ||
+        connectedScene == nil || connectedScene.activationState != UISceneActivationStateForegroundActive) return false;
+    NSURL *url = [NSURL fileURLWithFileSystemRepresentation:path isDirectory:NO relativeToURL:nil];
+    return spiteroom_present_drag_export(winitWindow.rootViewController, url);
 }
-@implementation SpiteroomExportPicker
-- (void)finish:(int)result {
-    if (activeExportPicker != self) return;
-    exportPickerResult = result;
-    sharingExport = false;
-    shareDismissedAt = CFAbsoluteTimeGetCurrent();
-    activeExportPicker = nil;
-}
-- (void)presentationControllerDidDismiss:(UIPresentationController *)presentationController {
-    [self finish:2];
-}
-- (void)documentPickerWasCancelled:(UIDocumentPickerViewController *)controller {
-    [self finish:2];
-}
-- (void)documentPicker:(UIDocumentPickerViewController *)controller didPickDocumentsAtURLs:(NSArray<NSURL *> *)urls {
-    [self finish:urls.count == self.expectedCount ? 1 : 3];
-}
-@end
 
-bool spiteroom_save_exports(const char *const *paths, size_t count) {
-    UIViewController *presenter = winitWindow.rootViewController;
-    if (count == 0 || sharingExport || presenter == nil || presenter.presentedViewController != nil ||
-        connectedScene.activationState != UISceneActivationStateForegroundActive) return false;
-    NSMutableArray<NSURL *> *urls = [NSMutableArray arrayWithCapacity:count];
-    for (size_t index = 0; index < count; index++) {
-        [urls addObject:[NSURL fileURLWithFileSystemRepresentation:paths[index] isDirectory:NO relativeToURL:nil]];
-    }
-    activeExportPicker = [SpiteroomExportPicker new];
-    activeExportPicker.expectedCount = count;
-    exportPickerResult = 0;
-    UIDocumentPickerViewController *picker = [[UIDocumentPickerViewController alloc] initForExportingURLs:urls asCopy:YES];
-    picker.delegate = activeExportPicker;
-    picker.presentationController.delegate = activeExportPicker;
-    sharingExport = true;
-    [presenter presentViewController:picker animated:YES completion:nil];
-    return true;
+
+bool spiteroom_publish_exports(const char *const *paths, size_t count, bool share) {
+    if (spiteroom_export_sharing() || activePicker != nil || spiteroom_drop_loading() ||
+        connectedScene == nil || connectedScene.activationState != UISceneActivationStateForegroundActive) return false;
+    return spiteroom_present_batch_destination(winitWindow.rootViewController, paths, count, share);
 }
