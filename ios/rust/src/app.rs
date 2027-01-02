@@ -7,8 +7,6 @@ use crate::{
     render::{ExportTask, Preview, RenderWorker},
 };
 
-#[path = "app_export.rs"]
-mod export;
 #[path = "app_brush.rs"]
 mod app_brush;
 #[path = "app_crop.rs"]
@@ -23,6 +21,8 @@ mod canvas_input;
 mod crop_edit;
 #[path = "crop_ui.rs"]
 mod crop_ui;
+#[path = "app_export.rs"]
+mod export;
 use crop_edit::CropEdit;
 #[path = "develop_navigation.rs"]
 mod develop_navigation;
@@ -463,8 +463,14 @@ impl eframe::App for PreviewApp {
                 let trackpad = std::mem::take(&mut self.trackpad);
                 self.photo.navigation = None;
                 self.advance_benchmark(ui.ctx(), layout.canvas);
-                let settled_edit = if self.export_modal_open() { None } else { self.settled_edit() };
-                let brushing = self.panel == PanelMode::Masking && self.masking.brush_active() && !self.export_modal_open();
+                let settled_edit = if self.export_modal_open() {
+                    None
+                } else {
+                    self.settled_edit()
+                };
+                let brushing = self.panel == PanelMode::Masking
+                    && self.masking.brush_active()
+                    && !self.export_modal_open();
                 let mask_geometry_ready = self.shown.is_some_and(|shown| {
                     shown.crop == self.edits.working().crop
                         && shown.orientation == self.edits.working().orientation
