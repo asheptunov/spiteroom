@@ -202,8 +202,18 @@ prompt and created an 8640 × 5760 photo. Photos added 192 container bytes
 while the decoded pixels matched the Files JPEG exactly (per-channel MAE,
 RMSE and maximum absolute difference were all zero). The temporary output
 was removed after both activity completions. No external transfer was made.
-Physical-device memory and jetsam testing and AirDrop recipient verification
-remain outstanding.
+A signed optimized Debug build at `373c8b08` was installed in place on an
+11-inch iPad Pro (M4), iPadOS 27.2.1, and opened the existing DebugCatalog
+with `DSC00121.ARW` and saved Subject Exposure +1.57 EV. The edit was
+confirmed before export. At 8640 × 5760 and quality 100, an active export
+was cancelled and retried; the complete retry took 8.46 seconds to reach
+JPEG handoff. Kernel peak footprint was 594.9 MiB (cold preview 524.0 MiB,
+first export start 548.7 MiB). The system share sheet presented a 26.3 MB
+JPEG with AirDrop and Save Image available. Dismissing the sheet returned
+to the same edited photo, Subject +1.57, in the same process. The device
+survived both runs without jetsam. No personal Photos write, recipient
+selection or external transfer was performed. Physical AirDrop recipient
+verification remains outstanding.
 
 Run the optional host parity check from the repository root with the
 checksum-verified fixture staged in `samples/`:
