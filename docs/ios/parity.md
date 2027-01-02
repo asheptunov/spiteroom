@@ -11,6 +11,24 @@ or simulator engine check does not establish application feature parity.
 Use the Decisions sheet for existing scope decisions and questions awaiting
 the owner's approval.
 
+The Parity sheet also breaks each capability into three filterable fields.
+
+| Field | Meaning |
+| --- | --- |
+| Supported actions | The iPad actions implemented so far. Qualify engine-only, host-only and simulator evidence when relevant. |
+| Missing actions | Known required actions that lack an implementation, including missing parts of adapted workflows. |
+| Verification still needed | Acceptance checks that remain open and actions whose coverage is uncertain. |
+
+Use the field's filter to show nonblank cells for implementation or testing
+work. Filter by Area, iPad status and Scope to narrow the list. A blank cell
+means no item is currently recorded in that category. Consult the original
+Acceptance, evidence, status and scope fields for the completion criteria.
+The action fields alone cannot establish parity or change scope. Recorded
+exclusions and deferrals remain visible in Scope and Decision. Their
+out-of-scope implementation is omitted from Missing actions. Where a scope
+decision requires verification (for example, confirming the iPad-only target),
+that check remains visible in Verification still needed.
+
 | iPad status | Meaning |
 | --- | --- |
 | Gap | Required application capability has no implemented iPad path. |
@@ -36,6 +54,18 @@ changing scope. A pending decision is still an open capability.
    workflow steps and accessibility behavior. A purely internal refactor
    needs a row update only if it changes the cited evidence or status.
    Record the actual evidence and acceptance criteria. Link a tracking issue.
+   Review the three action fields in [parity-actions.csv](parity-actions.csv)
+   for each affected capability ID, including when new evidence changes an
+   outstanding check. Add exactly one action record for a new capability and
+   remove its record if a capability is removed. Describe specific action
+   outcomes rather than duplicating the status label. Move a missing action
+   to supported when its implementation has evidence, and record any
+   outstanding verification. Keep uncertain coverage in the verification
+   field until its implementation can be established. Leave a category empty
+   only when there is no known outstanding item to list in that category.
+   Partial capabilities need at least one missing action or outstanding
+   verification check. Gap capabilities need a missing action. Matched
+   capabilities require supported actions and empty outstanding fields.
    Mark a capability Matched after exercising its application acceptance
    criteria on iPad. For touch, Pencil, Magic Keyboard, accessibility,
    external drives, sustained performance and lifecycle behavior, record a
@@ -69,13 +99,18 @@ changing scope. A pending decision is still an open capability.
    ```
 
    The bundled runtime supplies Node and `@oai/artifact-tool`. Commit the
-   two CSVs and regenerated XLSX; the PR gate uses Python's standard library.
+   three CSVs and regenerated XLSX; the PR gate uses Python's standard library.
 
 The standard-library PR gate compares the workbook's saved cells with the
 CSV sources, checks evidence paths and decision references, and accounts
-for every V1 carryover ID and semantic action in `keymap.rs`. These checks
+for every V1 carryover ID and semantic action in `keymap.rs`. It requires a
+matching action record for every capability ID and rejects missing, duplicate
+and unknown IDs, stale spreadsheet values, and action fields that conflict
+with status. It also checks the native table filters, frozen header and
+identifying columns and wrapped action cells. These checks
 detect inventory drift on those surfaces. New features without shortcuts
-also need the photographer-visible PR review above. The functional
+also need the photographer-visible PR review above. Review the action fields
+against changed behavior and evidence during that review. The functional
 acceptance criteria remain separate from registry consistency.
 
 ## Run functional checks
