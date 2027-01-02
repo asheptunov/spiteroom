@@ -40,6 +40,7 @@ pub(super) enum Knob {
 }
 
 pub(super) enum HeaderAction {
+    Back,
     Fit,
     Actual,
     ToggleAdjustments,
@@ -94,6 +95,7 @@ impl TabletLayout {
         size: Option<[usize; 2]>,
         zoom: Zoom,
         scale: Option<f32>,
+        can_go_back: bool,
     ) -> Option<HeaderAction> {
         let bar = self.header;
         let compact = bar.width() < 460.0;
@@ -107,14 +109,21 @@ impl TabletLayout {
             pos2(lens.left() - 8.0 - zoom_size, lens.top()),
             vec2(zoom_size, CONTROL),
         );
+        let back_width = if can_go_back { 86.0 } else { 0.0 };
         let title = Rect::from_min_max(
-            bar.min + vec2(2.0, 6.0),
+            bar.min + vec2(2.0 + back_width, 6.0),
             pos2(selector.left() - 8.0, bar.bottom()),
         );
         title_block(ui, title, filename, size, scale, compact);
 
         glass(ui.painter(), selector, 22);
         let mut action = None;
+        if can_go_back {
+            let back = Rect::from_min_size(pos2(bar.left(), selector.top()), vec2(78.0, CONTROL));
+            if glass_button(ui, back, "‹ Photos", "Back to photos", false, false) {
+                action = Some(HeaderAction::Back);
+            }
+        }
         ui.add_enabled_ui(size.is_some(), |ui| {
             let split = selector.center().x;
             let fit = Rect::from_min_max(selector.min, pos2(split, selector.bottom()));

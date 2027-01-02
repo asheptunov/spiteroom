@@ -47,7 +47,7 @@ xcrun simctl install "$sim" /tmp/spiteroom-ipad/Build/Products/Debug-iphonesimul
 xcrun simctl launch "$sim" dev.spiteroom.ios
 ```
 
-Expect the screen to show Spiteroom and the engine readiness status. The
+Expect the Photos screen with Open folder and Open photos controls. The
 Xcode debug console should report the Metal adapter, the requested shader
 limits and an attached UIKit window. An error during startup is logged
 before the Rust entry point returns.
@@ -155,7 +155,18 @@ from the iPad graph. Distribution and updates will use TestFlight or the
 App Store, which requires App Store-managed application updates. Distribution
 setup is a later phase.
 
-The initial packaging scaffold does not expose a catalog or Files access.
-Issue #364 will connect the production lifecycle and scoped-access services
-and issue #366 will supply the Files picker, before Library and Develop are
-built out.
+## Verify Files access
+
+On an iPad simulator, download a test RAW through Safari into Files Downloads.
+Open the app, choose Open folder, select Downloads, and open a photo. Repeat
+with Open photos and select the same file. The library contains one photo.
+Terminate and relaunch, select the saved photo and verify its dimensions and
+preview. Rename the test original in Files, relaunch and open the original.
+Select the renamed file through Open photos and verify one library entry.
+
+The simulator exercised a 54.2 MB Sony ARW (8640 × 5760 pixels), selected from
+Downloads as a folder and individual file; the hash-based registry retained
+one identity and the renamed file rendered. Physical external drives, card
+ingest and iCloud eviction remain outstanding. The device-local Files registry
+is a preliminary source registry; shared catalog integration belongs to the
+location-model decision in #361.
