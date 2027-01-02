@@ -21,13 +21,29 @@ BUNDLE = "dev.spiteroom.ios.acceptance.synthetic"
 MODEL = "com.apple.CoreSimulator.SimDeviceType.iPad-A16"
 COAST = "Synthetic Coast.dng"
 HILLS = "Synthetic Hills.dng"
+
+
 def rating_change(name):
     return (f"editor-before-{name}", f"editor-after-{name}", name)
 
 
+def metadata_change(name):
+    return (*rating_change(name), f"filter-{name}", f"unfiltered-{name}")
+
+
 PHASES = {
-    "testRatings": ("initial-grid", *(item for star in range(1, 6) for item in rating_change(f"grid-{star}"))),
-    "testReopenAndClear": ("reopened-grid", *rating_change("cleared-grid"), "reopened-cleared-grid", "reopened-cleared-editor"),
+    "META-01": {
+        "testRatings": (("initial-grid", *(item for star in range(1, 6) for item in rating_change(f"grid-{star}"))), (5, 0, "none")),
+        "testReopenAndClear": (("reopened-grid", *rating_change("cleared-grid"), "reopened-cleared-grid", "reopened-cleared-editor"), (0, 0, "none")),
+    },
+    "META-02": {
+        "testFlags": (("initial-flag-grid", *metadata_change("picked-grid"), *metadata_change("rejected-grid")), (0, -1, "none")),
+        "testReopenFlags": (("reopened-rejected-grid", *metadata_change("cleared-flag-grid"), "reopened-cleared-flag-grid", "reopened-cleared-flag-editor"), (0, 0, "none")),
+    },
+    "META-03": {
+        "testLabels": ((*rating_change("label-rating-grid"), *(item for label in ("red", "yellow", "green", "blue", "purple") for item in metadata_change(f"grid-{label}"))), (4, 0, "purple")),
+        "testReopenLabels": (("reopened-purple-grid", *metadata_change("cleared-label-grid"), "reopened-cleared-label-grid", "reopened-cleared-label-editor"), (4, 0, "none")),
+    },
 }
 
 
@@ -51,7 +67,7 @@ def catalog_snapshot(path, expected):
             "SELECT id, filename, content_hash, rating, flag, label FROM assets ORDER BY filename"
         ).fetchall()
     if [(row[1], row[3], row[4], row[5]) for row in rows] != [
-        (COAST, expected, 0, "none"), (HILLS, 3, 0, "none")
+        (COAST, *expected), (HILLS, 3, 0, "none")
     ]:
         raise ValueError(f"Unexpected stored catalog state: {rows}")
     return [{"id": row[0], "filename": row[1], "sha256": row[2], "rating": row[3],
@@ -59,15 +75,16 @@ def catalog_snapshot(path, expected):
 
 
 class Runner:
-    def __init__(self, output, timeout):
+    def __init__(self, output, timeout, capabilities=None):
         self.output = output
         self.timeout = timeout
         self.env = dict(os.environ, CARGO_TERM_COLOR="never")
         self.name = f"Spiteroom Acceptance Synthetic {uuid.uuid4()}"
         self.udid = None
+        self.capabilities = tuple(capabilities or PHASES)
         self.report = {"revision": git("rev-parse", "HEAD"), "dirty": False,
                        "host": platform.platform(), "started_at": datetime.now(timezone.utc).isoformat(),
-                       "capability": "META-01", "commands": [], "phases": {}, "status": "failed"}
+                       "capabilities": self.capabilities, "commands": [], "phases": {}, "status": "failed"}
 
     def run(self, args, name):
         print(f"Running {name}", flush=True)
@@ -142,14 +159,14 @@ class Runner:
             raise ValueError("Expected exactly two generated DNGs")
         return fixture / "Library.rpedb"
 
-    def phase(self, name, database, rating):
+    def phase(self, name, database, expected, state):
         result = self.output / f"{name}.xcresult"
         log = self.run(["xcodebuild", "-project", "ios/acceptance/Acceptance.xcodeproj", "-scheme", "Acceptance",
                         "-destination", f"id={self.udid}", "-derivedDataPath", str(self.output / "test-build"),
                         "-parallel-testing-enabled", "NO", "-resultBundlePath", str(result),
                         "CODE_SIGNING_ALLOWED=NO", "ONLY_ACTIVE_ARCH=YES", f"-only-testing:Acceptance/Acceptance/{name}",
                         "test"], name)
-        records = checkpoints(log, PHASES[name])
+        records = checkpoints(log, expected)
         attachments = self.output / f"{name}-attachments"
         self.run(["xcrun", "xcresulttool", "export", "attachments", "--path", str(result),
                   "--output-path", str(attachments)], f"{name}-attachments")
@@ -160,18 +177,19 @@ class Runner:
                        and (attachments / item["exportedFileName"]).is_file() for item in images) for record in records):
             raise ValueError(f"Missing screenshot attachments for {name}")
         self.report["phases"][name] = {"checkpoints": records, "attachments": attachments.name,
-                                      "catalog": catalog_snapshot(database, rating)}
+                                      "catalog": catalog_snapshot(database, state)}
 
     def execute(self):
         try:
             app = self.build_app()
             self.create_device()
             database = self.seed(app)
-            self.report["initial_catalog"] = catalog_snapshot(database, 0)
+            self.report["initial_catalog"] = catalog_snapshot(database, (0, 0, "none"))
             if sorted(self.report["fixture"].values()) != sorted(row["sha256"] for row in self.report["initial_catalog"]):
                 raise ValueError("Generated original hashes do not match catalog identities")
-            self.phase("testRatings", database, 5)
-            self.phase("testReopenAndClear", database, 0)
+            for capability in self.capabilities:
+                for name, (expected, state) in PHASES[capability].items():
+                    self.phase(name, database, expected, state)
             identity = lambda rows: [(row["id"], row["sha256"]) for row in rows]
             if any(identity(phase["catalog"]) != identity(self.report["initial_catalog"])
                    for phase in self.report["phases"].values()):
@@ -192,6 +210,7 @@ class Runner:
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("output", type=Path, help="New evidence directory outside the checkout")
+    parser.add_argument("--capability", choices=PHASES, help="Run one metadata workflow (default: all in order)")
     parser.add_argument("--timeout", type=int, default=1800, help="Per-command timeout in seconds")
     args = parser.parse_args()
     if platform.system() != "Darwin" or platform.machine() != "arm64":
@@ -202,7 +221,7 @@ def main():
     if output.is_relative_to(ROOT):
         parser.error("Choose an output directory outside the source checkout")
     output.mkdir(parents=True, exist_ok=False)
-    runner = Runner(output, args.timeout)
+    runner = Runner(output, args.timeout, [args.capability] if args.capability else None)
     try:
         runner.execute()
     except (OSError, RuntimeError, ValueError, KeyError, IndexError, sqlite3.Error, KeyboardInterrupt) as error:

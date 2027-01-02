@@ -26,15 +26,21 @@ class RunningAppAcceptanceTests(unittest.TestCase):
                 connection.execute("CREATE TABLE assets(id, filename, content_hash, rating, flag, label)")
                 connection.executemany("INSERT INTO assets VALUES (?, ?, ?, ?, ?, ?)",
                                        [(1, COAST, "a", 5, 0, "none"), (2, HILLS, "b", 3, 0, "none")])
-            self.assertEqual([row["rating"] for row in catalog_snapshot(path, 5)], [5, 3])
+            self.assertEqual([row["rating"] for row in catalog_snapshot(path, (5, 0, "none"))], [5, 3])
             with self.assertRaises(ValueError):
-                catalog_snapshot(path, 4)
+                catalog_snapshot(path, (4, 0, "none"))
+            with sqlite3.connect(path) as connection:
+                connection.execute("UPDATE assets SET flag=-1, label='blue' WHERE id=1")
+            self.assertEqual(catalog_snapshot(path, (5, -1, "blue"))[0]["label"], "blue")
+            for unexpected in ((5, 0, "blue"), (5, -1, "red")):
+                with self.assertRaises(ValueError):
+                    catalog_snapshot(path, unexpected)
             with sqlite3.connect(path) as connection:
                 connection.execute("UPDATE assets SET rating=5 WHERE id=2")
             with self.assertRaises(ValueError):
-                catalog_snapshot(path, 5)
+                catalog_snapshot(path, (5, -1, "blue"))
             with self.assertRaises(sqlite3.OperationalError):
-                catalog_snapshot(Path(directory) / "absent", 0)
+                catalog_snapshot(Path(directory) / "absent", (0, 0, "none"))
             self.assertFalse((Path(directory) / "absent").exists())
 
     def test_cleanup_guard_refuses_unowned_or_wrong_simulator(self):

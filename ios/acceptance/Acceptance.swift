@@ -56,7 +56,35 @@ final class Acceptance: XCTestCase {
         }
 
         func selectedRating() -> Int? {
-            guard let buttons = ratingButtons(), let image = screenshot.image.cgImage else { return nil }
+            guard let buttons = ratingButtons() else { return nil }
+            return selectedButton(buttons)
+        }
+
+        func flagButtons() -> [CGPoint]? {
+            guard named("Photo info") != nil, let flag = named("Flag") else { return nil }
+            let names = ["None", "Pick", "Reject"]
+            let points = names.compactMap { name in
+                text.first { $0.value == name && abs($0.center.y - flag.center.y) < 0.008 &&
+                    $0.center.x > flag.center.x }?.center
+            }
+            return points.count == names.count ? points : nil
+        }
+
+        func selectedFlag() -> String? {
+            guard let buttons = flagButtons(), let selected = selectedButton(buttons) else { return nil }
+            return ["None", "Pick", "Reject"][selected]
+        }
+
+        func editorLabel() -> String? {
+            guard named("Photo info") != nil, let label = named("Label") else { return nil }
+            let names = ["No label", "Red", "Yellow", "Green", "Blue", "Purple"]
+            let matches = text.filter { names.contains($0.value) &&
+                abs($0.center.y - label.center.y) < 0.008 && $0.center.x > label.center.x }
+            return matches.count == 1 ? matches[0].value : nil
+        }
+
+        private func selectedButton(_ buttons: [CGPoint]) -> Int? {
+            guard let image = screenshot.image.cgImage else { return nil }
             let fills = buttons.compactMap { button -> UInt8? in
                 // Blank 5px patch 12 points above each glyph, inside its pill.
                 let patch = CGRect(x: button.x * CGFloat(image.width) - 2,
@@ -72,20 +100,67 @@ final class Acceptance: XCTestCase {
                 }
                 return sampled ? brightness : nil
             }
-            guard fills.count == 6, let selected = fills.indices.max(by: { fills[$0] < fills[$1] }),
+            guard fills.count == buttons.count, let selected = fills.indices.max(by: { fills[$0] < fills[$1] }),
                 fills.indices.filter({ $0 != selected }).allSatisfy({ Int(fills[selected]) - Int(fills[$0]) > 24 })
             else { return nil }
             return selected
         }
 
-        func rating(_ name: String, stars: Int) -> Bool {
-            guard let title = named(name) else { return false }
-            // Grid paints rating and flag centered 23 points below filename.
-            return text.contains { line in
+        func caption(_ name: String, stars: Int, flag: String = "No flag") -> Text? {
+            guard let title = named(name), named("Photo info") == nil else { return nil }
+            // The caption is painted below its own filename, at the tile center.
+            let matches = text.filter { line in
                 abs(line.center.x - title.center.x) < 0.065 &&
                     (0.005...0.036).contains(line.center.y - title.center.y) &&
-                    line.value.first == Character(String(stars)) && line.value.lowercased().contains("no flag")
+                    line.value.first == Character(String(stars)) &&
+                    line.value.lowercased().hasSuffix(flag.lowercased())
             }
+            return matches.count == 1 ? matches[0] : nil
+        }
+
+        func rating(_ name: String, stars: Int) -> Bool {
+            caption(name, stars: stars) != nil
+        }
+
+        /// Examine the label mark at the left of the tile's metadata line.
+        /// The two synthetic tiles are adjacent on the known portrait screen;
+        /// their filename centers anchor the cell stride and each badge center.
+        func labelMark(_ name: String, neighbor: String, stars: Int, label: String) -> String? {
+            guard let title = named(name), let other = named(neighbor),
+                  abs(title.center.y - other.center.y) < 0.008,
+                  let caption = caption(name, stars: stars),
+                  let image = screenshot.image.cgImage, image.width == 1640, image.height == 2360 else { return nil }
+            let cellStride = abs(title.center.x - other.center.x) * 820
+            guard (180...300).contains(cellStride) else { return nil }
+            let center = CGPoint(x: title.center.x * 1640 - cellStride + 34, y: caption.center.y * 2360)
+            let patch = CGRect(x: center.x - 10, y: center.y - 10, width: 20, height: 20)
+            guard let crop = image.cropping(to: patch) else { return nil }
+            let colors: [String: [Int]] = ["Red": [255, 128, 128], "Yellow": [255, 255, 0],
+                "Green": [144, 238, 144], "Blue": [173, 216, 230], "Purple": [206, 148, 255]]
+            var pixels = [UInt8](repeating: 0, count: 10 * 10 * 4)
+            let sampled = pixels.withUnsafeMutableBytes { bytes in
+                guard let context = CGContext(data: bytes.baseAddress, width: 10, height: 10,
+                    bitsPerComponent: 8, bytesPerRow: 40, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                    bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else { return false }
+                context.draw(crop, in: CGRect(x: 0, y: 0, width: 10, height: 10))
+                return true
+            }
+            guard sampled else { return nil }
+            let rgb = stride(from: 0, to: pixels.count, by: 4).map { offset in
+                (0..<3).map { Int(pixels[offset + $0]) }
+            }
+            let matching = { (color: [Int]) in rgb.filter { pixel in
+                zip(pixel, color).allSatisfy { abs($0.0 - $0.1) <= 28 }
+            }.count }
+            if label == "No label" {
+                return colors.values.allSatisfy { matching($0) < 5 } ? "none" : nil
+            }
+            guard let color = colors[label], matching(color) >= 25,
+                  colors.filter({ $0.key != label }).values.allSatisfy({ matching($0) < 10 }) else { return nil }
+            // Record the actual dark letter strokes independently of badge color.
+            let ink = rgb.map { $0.max()! < 80 ? "#" : "." }.joined()
+            guard ink.filter({ $0 == "#" }).count >= 6 else { return nil }
+            return ink
         }
     }
 
@@ -114,7 +189,7 @@ final class Acceptance: XCTestCase {
         return screen
     }
 
-    private func capture(_ name: String, _ screen: Screen) {
+    private func capture(_ name: String, _ screen: Screen, mark: String? = nil) {
         let attachment = XCTAttachment(screenshot: screen.screenshot)
         attachment.name = name
         attachment.lifetime = .keepAlways
@@ -122,6 +197,9 @@ final class Acceptance: XCTestCase {
         var record: [String: Any] = ["checkpoint": name,
             "text": screen.text.map { ["label": $0.value, "x": $0.center.x, "y": $0.center.y] }]
         if let rating = screen.selectedRating() { record["selected_rating"] = rating }
+        if let flag = screen.selectedFlag() { record["selected_flag"] = flag }
+        if let label = screen.editorLabel() { record["selected_label"] = label }
+        if let mark { record["label_ink"] = mark }
         let data = try! JSONSerialization.data(withJSONObject: record, options: [.sortedKeys])
         print("ACCEPTANCE \(String(decoding: data, as: UTF8.self))")
     }
@@ -144,7 +222,7 @@ final class Acceptance: XCTestCase {
         capture(checkpoint, screen)
     }
 
-    private func editorInfo(_ stars: Int, checkpoint: String) throws -> Screen {
+    private func openEditorInfo() throws {
         try tap(coast)
         let menu = try waitFor("develop tools") { screen in
             screen.text.contains { $0.value.hasPrefix("Adjust") && $0.center.y < 0.12 }
@@ -153,6 +231,10 @@ final class Acceptance: XCTestCase {
         try tap("Info")
         _ = try waitFor("photo info for Coast") { $0.named("Photo info") != nil && $0.named(self.coast) != nil }
         try tap("Rating & tags")
+    }
+
+    private func editorInfo(_ stars: Int, checkpoint: String) throws -> Screen {
+        try openEditorInfo()
         return try editorRating(stars, checkpoint: checkpoint)
     }
 
@@ -176,6 +258,92 @@ final class Acceptance: XCTestCase {
         try grid(new, checkpoint: name)
     }
 
+    private func flagGrid(_ flag: String, checkpoint: String) throws {
+        let screen = try waitFor("grid flag \(flag)") {
+            $0.caption(self.coast, stars: 0, flag: flag) != nil && $0.rating(self.hills, stars: 3)
+        }
+        capture(checkpoint, screen)
+    }
+
+    private func editorFlag(_ flag: String, checkpoint: String) throws -> Screen {
+        let screen = try waitFor("editor flag \(flag)") {
+            $0.selectedFlag() == flag && $0.selectedRating() == 0
+        }
+        capture(checkpoint, screen)
+        return screen
+    }
+
+    /// Filter membership must include the intended asset and exclude the other
+    /// when the control asset has different metadata. Closing the filter panel
+    /// before checking avoids accidentally accepting OCR of menu options.
+    private func filter(_ kind: String, value: String, stars: Int, flag: String = "No flag",
+                        both: Bool = false, name: String) throws {
+        try tap("Filters")
+        let panel = try waitFor("open \(kind) filter") { $0.named("Done") != nil &&
+            $0.text.filter { $0.value.hasPrefix("\(kind): Any") }.count == 1
+        }
+        tap(try XCTUnwrap(panel.text.first { $0.value.hasPrefix("\(kind): Any") }))
+        let menu = try waitFor("\(kind) filter menu") { $0.named("Any \(kind.lowercased())") != nil && $0.named(value) != nil }
+        tap(try XCTUnwrap(menu.named(value)))
+        _ = try waitFor("selected \(kind) filter") { $0.text.contains { $0.value.hasPrefix("\(kind): \(value)") } }
+        try tap("Done")
+        let filtered = try waitFor("filtered \(name) grid") { screen in
+            screen.named("Done") == nil && screen.named(both ? "2 of 2 photos" : "1 of 2 photos") != nil &&
+                screen.caption(self.coast, stars: stars, flag: flag) != nil &&
+                (both ? screen.rating(self.hills, stars: 3) : screen.named(self.hills) == nil)
+        }
+        capture("filter-\(name)", filtered)
+        try tap("Clear filters")
+        let restored = try waitFor("restored grid") { screen in
+            screen.named("2 photos") != nil && screen.named("Filters") != nil &&
+                screen.caption(self.coast, stars: stars, flag: flag) != nil && screen.rating(self.hills, stars: 3)
+        }
+        capture("unfiltered-\(name)", restored)
+    }
+
+    private func changeFlag(from old: String, to new: String, name: String) throws {
+        try openEditorInfo()
+        let info = try editorFlag(old, checkpoint: "editor-before-\(name)")
+        let buttons = try XCTUnwrap(info.flagButtons())
+        tap(buttons[try XCTUnwrap(["None", "Pick", "Reject"].firstIndex(of: new))])
+        _ = try editorFlag(new, checkpoint: "editor-after-\(name)")
+        try returnToGrid()
+        let caption = new == "None" ? "No flag" : new
+        try flagGrid(caption, checkpoint: name)
+        try filter("Flag", value: caption, stars: 0, flag: caption, both: new == "None", name: name)
+    }
+
+    private func labelGrid(_ label: String, checkpoint: String) throws -> String {
+        let screen = try waitFor("grid label \(label)") { screen in
+            screen.labelMark(self.coast, neighbor: self.hills, stars: 4, label: label) != nil &&
+                screen.labelMark(self.hills, neighbor: self.coast, stars: 3, label: "No label") == "none"
+        }
+        let mark = try XCTUnwrap(screen.labelMark(coast, neighbor: hills, stars: 4, label: label))
+        capture(checkpoint, screen, mark: mark)
+        return mark
+    }
+
+    private func editorLabel(_ label: String, checkpoint: String) throws -> Screen {
+        let screen = try waitFor("editor label \(label)") {
+            $0.editorLabel() == label && $0.selectedRating() == 4 && $0.selectedFlag() == "None"
+        }
+        capture(checkpoint, screen)
+        return screen
+    }
+
+    private func changeLabel(from old: String, to new: String, name: String) throws -> String {
+        try openEditorInfo()
+        let info = try editorLabel(old, checkpoint: "editor-before-\(name)")
+        tap(try XCTUnwrap(info.named(old)))
+        let menu = try waitFor("editor label menu") { $0.named("Red") != nil && $0.named("Purple") != nil && $0.named(new) != nil }
+        tap(try XCTUnwrap(menu.named(new)))
+        _ = try editorLabel(new, checkpoint: "editor-after-\(name)")
+        try returnToGrid()
+        let mark = try labelGrid(new, checkpoint: name)
+        try filter("Label", value: new, stars: 4, both: new == "No label", name: name)
+        return mark
+    }
+
     func testRatings() throws {
         openApp()
         try grid(0, checkpoint: "initial-grid")
@@ -193,6 +361,51 @@ final class Acceptance: XCTestCase {
         openApp()
         try grid(0, checkpoint: "reopened-cleared-grid")
         _ = try editorInfo(0, checkpoint: "reopened-cleared-editor")
+        app.terminate()
+    }
+
+    func testFlags() throws {
+        openApp()
+        try flagGrid("No flag", checkpoint: "initial-flag-grid")
+        try changeFlag(from: "None", to: "Pick", name: "picked-grid")
+        try changeFlag(from: "Pick", to: "Reject", name: "rejected-grid")
+        app.terminate()
+    }
+
+    func testReopenFlags() throws {
+        openApp()
+        try flagGrid("Reject", checkpoint: "reopened-rejected-grid")
+        try changeFlag(from: "Reject", to: "None", name: "cleared-flag-grid")
+        app.terminate()
+        openApp()
+        try flagGrid("No flag", checkpoint: "reopened-cleared-flag-grid")
+        try openEditorInfo()
+        _ = try editorFlag("None", checkpoint: "reopened-cleared-flag-editor")
+        app.terminate()
+    }
+
+    func testLabels() throws {
+        openApp()
+        try changeRating(from: 0, to: 4, name: "label-rating-grid")
+        var old = "No label"
+        var marks = Set<String>()
+        for label in ["Red", "Yellow", "Green", "Blue", "Purple"] {
+            let mark = try changeLabel(from: old, to: label, name: "grid-\(label.lowercased())")
+            XCTAssertTrue(marks.insert(mark).inserted, "Label letterforms must be distinguishable")
+            old = label
+        }
+        app.terminate()
+    }
+
+    func testReopenLabels() throws {
+        openApp()
+        _ = try labelGrid("Purple", checkpoint: "reopened-purple-grid")
+        _ = try changeLabel(from: "Purple", to: "No label", name: "cleared-label-grid")
+        app.terminate()
+        openApp()
+        _ = try labelGrid("No label", checkpoint: "reopened-cleared-label-grid")
+        try openEditorInfo()
+        _ = try editorLabel("No label", checkpoint: "reopened-cleared-label-editor")
         app.terminate()
     }
 }
