@@ -1,4 +1,5 @@
 #import <UIKit/UIKit.h>
+#import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #import <objc/runtime.h>
 #include <math.h>
 #include <stdlib.h>
@@ -234,4 +235,69 @@ void spiteroom_attach_view(void *ui_view) {
 
 void spiteroom_log(const char *message) {
     NSLog(@"%s", message);
+}
+
+@interface SpiteroomFilesPicker : NSObject <UIDocumentPickerDelegate>
+@property(nonatomic) BOOL folders;
+@end
+
+static SpiteroomFilesPicker *activePicker;
+@implementation SpiteroomFilesPicker
+- (void)documentPickerWasCancelled:(UIDocumentPickerViewController *)controller {
+    spiteroom_picker_finished(NULL);
+    activePicker = nil;
+}
+
+- (void)documentPicker:(UIDocumentPickerViewController *)controller didPickDocumentsAtURLs:(NSArray<NSURL *> *)urls {
+    // Create independent bookmarks for every selected item while its scope is open.
+    NSMutableArray<NSDictionary *> *records = [NSMutableArray array];
+    NSString *errorMessage = nil;
+    for (NSURL *url in urls) {
+        if (![url startAccessingSecurityScopedResource]) {
+            errorMessage = @"Could not open some selected items.";
+            continue;
+        }
+        NSError *error = nil;
+        NSData *bookmark = [url bookmarkDataWithOptions:0 includingResourceValuesForKeys:nil relativeToURL:nil error:&error];
+        [url stopAccessingSecurityScopedResource];
+        if (bookmark == nil) {
+            errorMessage = @"Could not save access to some selected items.";
+            continue;
+        }
+        [records addObject:@{@"name": url.lastPathComponent, @"bookmark": bookmark, @"folder": @(self.folders)}];
+    }
+    for (NSDictionary *record in records) {
+        NSData *bookmark = record[@"bookmark"];
+        spiteroom_picker_record([record[@"name"] UTF8String], bookmark.bytes, bookmark.length,
+                                [record[@"folder"] boolValue]);
+    }
+    spiteroom_picker_finished(errorMessage.UTF8String);
+    activePicker = nil;
+}
+@end
+
+void spiteroom_pick_files(bool folders) {
+    if (activePicker != nil) return;
+    UIViewController *presenter = winitWindow.rootViewController;
+    if (presenter == nil || presenter.presentedViewController != nil) {
+        spiteroom_picker_finished("Files is unavailable. Try again.");
+        return;
+    }
+    activePicker = [SpiteroomFilesPicker new];
+    activePicker.folders = folders;
+    NSArray<UTType *> *types = folders ? @[UTTypeFolder] : @[UTTypeImage];
+    UIDocumentPickerViewController *picker = [[UIDocumentPickerViewController alloc] initForOpeningContentTypes:types asCopy:NO];
+    picker.allowsMultipleSelection = YES;
+    picker.delegate = activePicker;
+    [presenter presentViewController:picker animated:YES completion:nil];
+}
+
+const char *spiteroom_library_path(void) {
+    static NSString *path;
+    if (path == nil) {
+        NSURL *folder = [NSFileManager.defaultManager URLForDirectory:NSApplicationSupportDirectory
+            inDomain:NSUserDomainMask appropriateForURL:nil create:YES error:NULL];
+        path = [folder URLByAppendingPathComponent:@"FilesLibrary.json"].path;
+    }
+    return path.fileSystemRepresentation;
 }

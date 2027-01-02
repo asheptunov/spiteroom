@@ -66,7 +66,7 @@ static void exposePath(SpiteroomScope *lease, NSURL *root, NSURL *url, NSString 
         return;
     }
     NSString *path = url.URLByResolvingSymlinksInPath.path;
-    NSString *expected = [root.URLByResolvingSymlinksInPath URLByAppendingPathComponent:suffix].path;
+    NSString *expected = suffix.length == 0 ? root.URLByResolvingSymlinksInPath.path : [root.URLByResolvingSymlinksInPath URLByAppendingPathComponent:suffix].path;
     // Reject indirection in any granted relative component, including a symlink
     // from Originals to a different folder on the same drive.
     if (![path isEqualToString:expected]) {
@@ -101,7 +101,7 @@ static void beginAccess(SpiteroomScope *lease, NSData *data, NSString *suffix) {
         fail(lease, ScopePermission);
         return;
     }
-    NSURL *file = [root URLByAppendingPathComponent:suffix];
+    NSURL *file = suffix.length == 0 ? root : [root URLByAppendingPathComponent:suffix];
     NSFileAccessIntent *intent = [NSFileAccessIntent readingIntentWithURL:file options:0];
     NSOperationQueue *queue = [NSOperationQueue new];
     // Scheduling async coordination and publishing its coordinator happen
