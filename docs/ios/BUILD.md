@@ -205,7 +205,8 @@ reopened a copy with the verified matching RAW and read Subject and +1.57
 EV. During physical relaunch the 2160 × 1440 preview rendered in 4079 ms
 (4085 ms through texture enqueue), with a sampled process peak of 558.8 MiB
 and settled undo/redo frames at 86–151 ms through texture. Physical external
-drives, physical card ingest and iCloud eviction remain outstanding.
+drives and iCloud eviction remain outstanding. Card ingest evidence is
+recorded below.
 
 ### Isolated physical fixture catalog
 
@@ -240,8 +241,9 @@ verified SHA-256 content identity and stored under their camera filenames.
 Each copy is flushed, read back and published exclusively before its
 directory entry is synced and registered. A durable pending marker supports
 recovery until all probed frames have been added to the catalog. Recovery
-adds missing frames without restoring previously hidden photos. Verified copies are recovered on the next launch even if the app
-terminated before their registry or catalog entries could be saved. Partial
+adds missing frames without restoring previously hidden photos. Verified
+copies are recovered on the next launch even if the app terminated before
+their registry or catalog entries could be saved. Partial
 copies are never catalogued. Selecting these same bytes from a card or drive
 reuses the verified local binding. Source files are opened for reading only.
 
@@ -255,8 +257,12 @@ finished the batch. All 33 resulting original files matched their source
 SHA-256 hashes, the catalog passed SQLite integrity checking, and no partial
 files or duplicate original files remained. A separate synthetic original
 staged in the published-file location without any registry row or source grant
-was automatically recovered into the registry and catalog on relaunch. Actual
-card removal and disk-full behavior still require physical iPad testing.
+was automatically recovered into the registry and catalog on relaunch.
+On the physical iPad Pro M4, the product owner directly verified Copy to
+library → Copy photos from a connected camera card, disconnected the card
+and successfully opened the copied photo at 1:1 in the combined local
+development build. Physical disk-full behavior and selectable dated or
+external copy destinations remain outstanding.
 A hash-verified three-frame Canon CR3 fixture also confirmed that recovering
 a pending import after one frame was catalogued adds the other two frames
 and preserves the first frame’s hidden state and rating. The desktop roll

@@ -23,6 +23,8 @@
             </array>
         </dict>
     </dict>
+    <key>NSPhotoLibraryAddUsageDescription</key>
+    <string>Save exported photos to your photo library.</string>
     <key>UILaunchScreen</key>
     <dict/>
     <key>UISupportedInterfaceOrientations~ipad</key>
