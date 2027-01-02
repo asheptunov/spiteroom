@@ -340,7 +340,8 @@ impl eframe::App for EmptyApp {
                 if let Some(error) = &self.error {
                     ui.label(error);
                 }
-                if ui.add_enabled_ui(ready, |ui| self.browse.show(ui)).inner {
+                let browse_changed = ui.add_enabled_ui(ready, |ui| self.browse.show(ui)).inner;
+                if browse_changed {
                     self.refresh_assets();
                 }
                 if self.assets.is_empty() && self.browse.is_filtered() {
@@ -355,7 +356,7 @@ impl eframe::App for EmptyApp {
                 } else {
                     ui.label(format!("{} photos", self.assets.len()));
                 }
-                self.show_assets(ui, ready);
+                self.show_assets(ui, ready, browse_changed);
             });
     }
 }
@@ -399,7 +400,7 @@ impl EmptyApp {
         }
     }
 
-    fn show_assets(&mut self, ui: &mut egui::Ui, ready: bool) {
+    fn show_assets(&mut self, ui: &mut egui::Ui, ready: bool, reset_scroll: bool) {
         if !self.unresolved_legacy.is_empty() {
             ui.collapsing("Reconnect photos", |ui| {
                 egui::ScrollArea::vertical()
@@ -430,6 +431,7 @@ impl EmptyApp {
                     &self.registry,
                     &mut self.thumbs,
                     &mut self.selection,
+                    reset_scroll,
                 )
             })
             .inner;

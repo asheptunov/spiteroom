@@ -11,6 +11,9 @@ enum RatingComparison {
     AtLeast,
     Exactly,
     AtMost,
+    Greater,
+    Less,
+    NotEqual,
 }
 
 #[derive(Clone, Default, PartialEq, Eq)]
@@ -69,6 +72,9 @@ impl Browse {
             RatingComparison::AtLeast => photo.rating >= rating,
             RatingComparison::Exactly => photo.rating == rating,
             RatingComparison::AtMost => photo.rating <= rating,
+            RatingComparison::Greater => photo.rating > rating,
+            RatingComparison::Less => photo.rating < rating,
+            RatingComparison::NotEqual => photo.rating != rating,
         });
         let date_matches = c.capture_date.trim().is_empty()
             || photo
@@ -199,6 +205,9 @@ impl Criteria {
                         RatingComparison::AtLeast,
                         RatingComparison::Exactly,
                         RatingComparison::AtMost,
+                        RatingComparison::Greater,
+                        RatingComparison::Less,
+                        RatingComparison::NotEqual,
                     ] {
                         ui.selectable_value(&mut self.comparison, value, comparison_name(value));
                     }
@@ -234,7 +243,7 @@ impl Criteria {
             field(ui, &mut self.tag, "Tag");
             field(ui, &mut self.make, "Camera make");
             field(ui, &mut self.model, "Camera model");
-            field(ui, &mut self.file_type, "File extension");
+            field(ui, &mut self.file_type, "File type (e.g. DNG)");
             field(ui, &mut self.capture_date, "Date (YYYY-MM-DD)");
         });
     }
@@ -262,6 +271,9 @@ fn comparison_name(value: RatingComparison) -> &'static str {
         RatingComparison::AtLeast => "At least",
         RatingComparison::Exactly => "Exactly",
         RatingComparison::AtMost => "At most",
+        RatingComparison::Greater => "More than",
+        RatingComparison::Less => "Less than",
+        RatingComparison::NotEqual => "Not equal to",
     }
 }
 
