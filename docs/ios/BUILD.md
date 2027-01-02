@@ -491,6 +491,68 @@ processing switch may delay the newest preview until that preparation
 finishes. Request-level cancellation needs a transactional head, renderer
 and reduced-preview replacement so interrupted preparation cannot publish
 inconsistent processing state.
+## Portable-catalog host probes (#795)
+
+The writable external-catalog host is an opt-in adapter. It creates no local
+catalog copy and requires the opener to route all catalog operations and
+workers through the portable session. Production Files selection, grant
+persistence, app routing, and physical SSD validation remain gated.
+
+Run the synthetic Rust host integration tests or package the two isolated
+simulator probes. Select a dedicated test simulator and use its UUID for
+`simulator`; the probes create their own temporary catalogs and require no RAW
+samples or existing application data.
+
+```sh
+cargo test --locked --manifest-path ios/bridge/Cargo.toml --test portable_host
+export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer
+for suite in portable portable-native; do
+  app=$(scripts/ios/simulator-app.sh "$suite")
+  id="com.spiteroom.simulator-tests.$suite"
+  xcrun simctl install "$simulator" "$app"
+  xcrun simctl launch "$simulator" "$id"
+  # After the probe finishes:
+  result=$(xcrun simctl get_app_container "$simulator" "$id" data)/Documents
+  cat "$result/engine-tests.log"
+done
+```
+
+The Rust suite tests catalog edits and identity across close/reopen, original
+loss independently of catalog loss, and worker drain. The native standalone
+probe tests real iPadOS file coordination in its temporary app sandbox,
+competing accessors, queued cancellation, and simulated application background
+notifications. It uses a simulator-only local fixture entry point; security
+scope from a valid Files-picked bookmark, actual app suspension, and direct
+external-volume unplug/replug still require device validation.
+
+Native coordination now uses bounded SQLite connections for every iPad
+catalog operation and explicit write access intents for the catalog, WAL,
+SHM, rollback and rename-journal paths, portable identity (including its
+exclusive publication file), and lock paths, plus explicit resource
+paths supplied using `with_catalog_declared`, `run_declared`, or
+`read_declared_resources`. Unspecified scoped resource reads are refused.
+Unstarted scoped worker tickets hold no grant, so revocation and clean close
+can release the scope without waiting for a stale ticket to be dropped.
+The ordinary-folder
+simulator probe exercises competing writes to several of these files, including
+while the app receives a simulated background notification. Presenters are
+invalidated on resignation and unregistered on background; the active intent
+interval remains held until its SQLite connection closes. Desktop sessions
+retain their existing connection lifecycle.
+
+Production activation remains gated. The native bookmark route additionally
+requires local and removable volume resource flags. These flags do not prove
+physical USB behavior. Existing ordinary directories are refused
+until local external-volume capability, all resource storage paths, and the
+scope of unknown future files are addressed. Operations that create additional
+files, such as migration, renaming originals, or arbitrary resource generation,
+require an explicit coordination design and must remain excluded from the
+scoped UI route. A directory's own file
+coordination does not protect its arbitrary children. The current package
+probe is only a synthetic `.bundle`; a future `.rpecatalog` type would require
+formal registration and desktop compatibility validation. No existing folder
+is renamed or converted. Physical USB grants, unplug/replug, real suspension,
+and background task expiration are still unverified.
 
 ### Manual Brush simulator evidence
 
@@ -535,6 +597,64 @@ ellipse boundaries, and three handles rendered at fit scale. The offscreen
 egui interaction test exercises component selection, both inversion controls,
 component reordering and undo at 270- and 620-point panel widths. Physical
 Pencil interaction and simulator touch placement still require acceptance.
+
+### Range mask refinement
+
+The iPad Masking panel offers Luma, Red, Green and Blue channel gates and
+percentage controls for the low and high cutoffs and range feather. Reset
+removes the selected component's range gate. Color-dependent overlays use the
+shared renderer's bounded Fit mask coverage so the gate has the same source
+pixels and final crop as the displayed preview.
+
+Host interaction tests exercise the range controls at 270- and 620-point
+panel widths, including channel changes, cutoff and feather edits, reset,
+undo, redo, selected-component isolation and catalog reopening. A synthetic
+RAW worker test verifies exact coverage geometry and image identity with
+and without coverage requested. The bounded core test verifies the
+coverage uses the same image and stays within the Fit pixel budget.
+
+A local iPad Pro 11-inch (M5) simulator running iPadOS 27.3 displayed the
+verified DSC00121.ARW repository fixture with a preselected full-frame
+rectangle and Green refinement (25–75%, 25% feather), using temporary startup
+and scroll-state injection for visual review before the final collapsible
+Refine header was added. The red overlay followed
+actual image intensity, including branches and background detail. The
+temporary fixture and startup code were removed. Touch, Pencil,
+VoiceOver and sustained physical-device behavior await acceptance.
+
+### Auto Mask brush edge guidance
+
+In Masking, choose Brush, enable Auto Mask, and paint across an obvious color
+edge. Start on one side and move the tip onto the other. The stroke uses the
+color sampled at its first point. Switch Auto Mask off and paint a second
+stroke; the first stroke retains its setting. Repeat with Erase on an existing
+brush component. Undo and Redo each stroke, recrop the photo, and reopen the
+saved recipe on desktop. Auto Mask uses the same vector recipe and shared
+rasterizer on both platforms.
+
+During a gesture the overlay displays the bounded geometric approximation
+with an Approximate mask label. On release the bounded Fit worker calculates
+pixel-aware coverage, showing Updating mask while the selected overlay is
+pending. Native and reduced zoom tiles sample the same stroke reference color
+even when its first point is outside the requested sensor window. Full-size
+JPEG export uses the same bounded renderer. Engine verification is recorded in
+[#1019](https://github.com/asheptunov/spiteroom/issues/1019).
+
+The host tests exercise the actual switch at 270- and 620-point panel widths,
+keyboard activation, help, mixed Paint and Erase history, canceled strokes,
+reopened catalog recipes and stale overlay rejection. The worker test uses a
+generated DNG with a sharp brightness edge to verify coverage with Auto Mask
+off and on, Auto Mask erasure, JSON round-trip and normal render equality.
+
+A Debug build with a temporary launch-only probe opened Masking on the
+isolated iPad (A16), iPadOS 27.3 simulator using the checksum-verified 50 MP
+Sony fixture. The probe created an Auto Mask brush with the normal gesture
+path and displayed its selected coverage at Fit. The settled request was
+2160 × 1440, with a sampled peak physical footprint of 247.0 MiB. The brush
+switch and controls rendered in portrait. The probe is excluded from the
+committed source. Repeat with direct touch, Apple Pencil, Magic Keyboard,
+VoiceOver and sustained drawing on a physical iPad before marking parity
+Matched. Private screenshots and the fixture are retained locally.
 
 ### Gallery comparison and review
 

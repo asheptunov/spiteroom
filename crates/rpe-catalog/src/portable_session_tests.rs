@@ -1,8 +1,9 @@
 use super::*;
 use crate::{
     organization::locations::{Access, Location, Unavailable, UnavailableKind},
-    Flag, NewAsset,
+    Flag, NewAsset, MAX_READABLE_SCHEMA, SCHEMA_VERSION,
 };
+use rusqlite::Connection;
 use std::{
     fs,
     path::PathBuf,
@@ -10,6 +11,7 @@ use std::{
         atomic::{AtomicUsize, Ordering},
         mpsc,
     },
+    time::Duration,
 };
 
 struct Offline;

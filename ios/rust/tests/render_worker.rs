@@ -329,3 +329,138 @@ fn auto_mask_native_and_reduced_tiles_discard_stale_generation() {
         }
     }
 }
+
+#[test]
+fn selected_range_coverage_is_paired_with_the_latest_fit_and_crop() {
+    use rpe_core::develop::{Mask, MaskGeometry, RangeMask};
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("range.dng");
+    let pixels: Vec<u16> = (0..256 * 192)
+        .map(|i| ((i % 256) * 200 + 500) as u16)
+        .collect();
+    std::fs::write(&path, rpe_core::test_support::mosaic_dng(256, 192, &pixels)).unwrap();
+    let worker = RenderWorker::spawn(path, eframe::egui::Context::default());
+    assert!(fit(&worker).mask_coverage.is_none());
+    let mut settings = edit(0., 0.);
+    let mut mask = Mask::from_geometry(MaskGeometry::Rect {
+        min: [0., 0.],
+        max: [1., 1.],
+        feather: 0.,
+    });
+    mask.components[0].range = Some(RangeMask {
+        low: 0.4,
+        high: 0.7,
+        feather: 0.,
+        ..Default::default()
+    });
+    settings.masks.push(mask);
+    settings.crop = Some(rpe_core::Crop {
+        x: 0.1,
+        y: 0.1,
+        width: 0.8,
+        height: 0.8,
+        angle: 7.,
+    });
+    let id = worker.submit_fit(settings.clone(), false, Some(0));
+    let shown = fit(&worker);
+    assert_eq!(shown.id, id);
+    let (index, coverage) = shown.mask_coverage.unwrap();
+    assert_eq!(index, 0);
+    assert_eq!(
+        (coverage.width, coverage.height),
+        (shown.width, shown.height)
+    );
+    assert!(coverage.coverage.iter().any(|&x| x > 0.9));
+    assert!(coverage.coverage.iter().any(|&x| x < 0.1));
+    let id = worker.submit_final(settings);
+    let shown_without = fit(&worker);
+    assert_eq!(shown_without.id, id);
+    assert_eq!(shown.rgba, shown_without.rgba);
+    assert!(shown_without.mask_coverage.is_none());
+}
+
+#[test]
+fn auto_mask_edge_and_erase_render_with_bounded_fit_coverage() {
+    use rpe_core::develop::{BrushStroke, Mask, MaskGeometry, StrokePoint};
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("edge.dng");
+    let pixels: Vec<u16> = (0..256 * 192)
+        .map(|i| if i % 256 < 128 { 512 } else { 32_000 })
+        .collect();
+    std::fs::write(&path, rpe_core::test_support::mosaic_dng(256, 192, &pixels)).unwrap();
+    let worker = RenderWorker::spawn(path, eframe::egui::Context::default());
+    let base = fit(&worker);
+    assert!(base.supports_native_detail);
+    let brush = BrushStroke {
+        points: vec![
+            StrokePoint {
+                pos: [0.35, 0.5],
+                pressure: 1.,
+            },
+            StrokePoint {
+                pos: [0.65, 0.5],
+                pressure: 1.,
+            },
+        ],
+        size: 0.2,
+        feather: 0.,
+        flow: 1.,
+        density: 1.,
+        erase: false,
+        auto_mask: false,
+    };
+    let recipe = |strokes| {
+        let mut settings = edit(0., 0.);
+        let mut mask = Mask::from_geometry(MaskGeometry::Brush { strokes });
+        mask.adjustments.exposure = 2.;
+        settings.masks.push(mask);
+        settings
+    };
+    let render = |settings| {
+        let id = worker.submit_fit(settings, false, Some(0));
+        let preview = fit(&worker);
+        assert_eq!(preview.id, id);
+        let (index, coverage) = preview.mask_coverage.as_ref().unwrap();
+        assert_eq!(*index, 0);
+        assert_eq!(
+            (coverage.width, coverage.height),
+            (preview.width, preview.height)
+        );
+        assert!(coverage.width * coverage.height <= 2160 * 1440);
+        preview
+    };
+    let off = render(recipe(vec![brush.clone()]));
+    assert!(off.supports_native_detail && off.supports_reduced_detail);
+    let auto = BrushStroke {
+        auto_mask: true,
+        ..brush.clone()
+    };
+    let settings = recipe(vec![auto.clone()]);
+    let on = render(settings.clone());
+    assert!(on.supports_native_detail && on.supports_reduced_detail);
+    let pixel = |preview: &Preview, x: f32| {
+        let c = &preview.mask_coverage.as_ref().unwrap().1;
+        c.coverage[(c.height / 2) * c.width + (c.width as f32 * x) as usize]
+    };
+    assert!(pixel(&off, 0.35) > 0.95 && pixel(&off, 0.65) > 0.95);
+    assert!(pixel(&on, 0.35) > 0.95 && pixel(&on, 0.65) < 0.05);
+    let decoded = DevelopSettings::from_json(&settings.to_json().unwrap()).unwrap();
+    let settled_id = worker.submit_final(decoded);
+    let settled = fit(&worker);
+    assert_eq!(settled.id, settled_id);
+    assert_eq!(
+        settled.rgba, on.rgba,
+        "selected coverage and normal rendering share the same developed image"
+    );
+    let erase = render(recipe(vec![
+        brush,
+        BrushStroke {
+            erase: true,
+            ..auto
+        },
+    ]));
+    assert!(pixel(&erase, 0.35) < 0.05 && pixel(&erase, 0.65) > 0.95);
+    let restore = render(recipe(vec![]));
+    assert!(restore.supports_native_detail && restore.supports_reduced_detail);
+    assert_eq!(restore.rgba, base.rgba);
+}

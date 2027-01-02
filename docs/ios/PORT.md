@@ -38,7 +38,7 @@ ONNX Runtime-backed AI crate are outside this phase.
 
 | Area | Finding |
 | --- | --- |
-| File operations | The catalog shares the Darwin backend with macOS. The iOS SDK declares `renamex_np` and uses the same 64-bit `statfs` layout. This preserves the atomic no-overwrite operation used by imports and renames. |
+| File operations | The catalog shares the Darwin backend with macOS. Both platforms use `renamex_np` for atomic no-overwrite imports and renames. On iOS, CoreFoundation queries whether the volume is local and supports persistent file IDs; an unavailable or unsupported answer retains content-hash identity. |
 | Home and temporary directories | `rpe_catalog::open_apps::folder` reads `HOME` or `USERPROFILE` for desktop app discovery. It assumes other desktop processes can see that folder. An iOS host should pass app-container paths explicitly and keep desktop app discovery out of the mobile flow. Engine test helpers use temporary directories. Catalog staging files are created beside their destinations. |
 | Separators and long paths | Filesystem paths use `Path` and `PathBuf`. The forward slash in stored location keys and backup labels is normalization. Rename validation rejects Windows-reserved characters for portable names. Windows long-path prefix handling is compiled only on Windows. |
 | Drives and external files | Offline-volume detection recognizes desktop mounts such as `/Volumes`, `/media` and Windows drive or UNC roots. iOS storage access and availability need to come from the app host, which owns the sandbox and any security-scoped document access. Catalog paths and filesystem identities need runtime verification against those locations. |

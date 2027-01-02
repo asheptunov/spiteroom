@@ -139,7 +139,7 @@ pub(in crate::app) fn local_adjustment(
     let center_tick = *range.start() < 0.0;
     let format = match title {
         "Exposure" => ValueFormat::Exposure,
-        "Size" | "Feather" | "Flow" | "Density" => ValueFormat::Percent,
+        "Size" | "Feather" | "Flow" | "Density" | "Low" | "High" => ValueFormat::Percent,
         _ => ValueFormat::Relative,
     };
     draw_adjustment(
