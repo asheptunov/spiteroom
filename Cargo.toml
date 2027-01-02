@@ -50,7 +50,7 @@ rusqlite = { version = "0.41", features = ["bundled", "backup"] }
 
 # Concurrency / filesystem
 rayon = "1"
-walkdir = "2"
+walkdir = "3"
 sha2 = "0.10"
 
 # Baked mask rasters (issue #176): AI coverage maps persist inside
