@@ -297,3 +297,38 @@ fn fractional_rotated_crop_uses_exact_oriented_pixels() {
             < 1e-6
     );
 }
+
+#[test]
+fn brush_can_subtract_from_existing_geometric_mask_in_one_step() {
+    let mut history = EditHistory::default();
+    history
+        .working_mut()
+        .masks
+        .push(Mask::from_geometry(MaskGeometry::Rect {
+            min: [0.; 2],
+            max: [1.; 2],
+            feather: 0.,
+        }));
+    assert!(history.commit());
+    let original = history.working().masks[0].clone();
+    let mut state = Masking {
+        selected: Some(0),
+        brush_target: Some(BrushTarget::Add(0, CombineOp::Subtract)),
+        ..Default::default()
+    };
+    let center = image().center();
+    assert!(state.brush_events(
+        &mut history,
+        image(),
+        (400, 200),
+        vec![started(center, None), ended(center, None)]
+    ));
+    let mask = &history.working().masks[0];
+    assert_eq!(mask.components.len(), 2);
+    assert_eq!(mask.components[0], original.components[0]);
+    assert_eq!(mask.components[1].op, CombineOp::Subtract);
+    let coverage = rpe_core::coverage_for_edit(mask, 400, 200, (400, 200), history.working());
+    assert!(coverage[100 * 400 + 200] < 0.75);
+    assert!(history.undo());
+    assert_eq!(history.working().masks[0], original);
+}
