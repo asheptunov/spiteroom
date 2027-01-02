@@ -92,6 +92,7 @@ SemVer with `vX.Y.Z` Git tags.
 - Library: Library navigation, filter resets, and dialog entry buttons respond more reliably to slight mouse movement before release.
 - Library: Settings opens on Interface, the first section.
 - Library: Section headers, switches, segmented choices, and more Import, review, and masking controls respond more reliably to slight mouse movement.
+- Library: The macOS title bar follows Spiteroom’s Light, Dark, and Match system appearance settings.
 - Performance: Keep Gallery scrolling responsive while imported photos are written to the catalog.
 - Updates: In the New UI, update notices, checks, and downloads now match the interface layout and show a progress bar.
 
