@@ -1,0 +1,21 @@
+// !$*UTF8*$!
+{
+ archiveVersion = 1; classes = {}; objectVersion = 56;
+ objects = {
+  A00000000000000000000100 = { isa = PBXProject; attributes = { LastUpgradeCheck = 2730; }; buildConfigurationList = A00000000000000000000101; compatibilityVersion = "Xcode 14.0"; developmentRegion = en; hasScannedForEncodings = 0; knownRegions = (en, Base); mainGroup = A00000000000000000000102; productRefGroup = A00000000000000000000103; projectDirPath = ""; projectRoot = ""; targets = (A00000000000000000000104); };
+  A00000000000000000000101 = { isa = XCConfigurationList; buildConfigurations = (A00000000000000000000105); defaultConfigurationIsVisible = 0; defaultConfigurationName = Debug; };
+  A00000000000000000000102 = { isa = PBXGroup; children = (A00000000000000000000107, A00000000000000000000103); sourceTree = "<group>"; };
+  A00000000000000000000103 = { isa = PBXGroup; children = (A00000000000000000000108); name = Products; sourceTree = "<group>"; };
+  A00000000000000000000104 = { isa = PBXNativeTarget; buildConfigurationList = A00000000000000000000109; buildPhases = (A00000000000000000000110, A00000000000000000000111, A00000000000000000000112); buildRules = (); dependencies = (); name = Acceptance; productName = Acceptance; productReference = A00000000000000000000108; productType = "com.apple.product-type.bundle.ui-testing"; };
+  A00000000000000000000105 = { isa = XCBuildConfiguration; buildSettings = { SDKROOT = iphonesimulator; IPHONEOS_DEPLOYMENT_TARGET = 17.0; }; name = Debug; };
+  A00000000000000000000106 = { isa = XCBuildConfiguration; buildSettings = { PRODUCT_BUNDLE_IDENTIFIER = dev.spiteroom.acceptance.syntheticUITests; PRODUCT_NAME = "$(TARGET_NAME)"; GENERATE_INFOPLIST_FILE = YES; SWIFT_VERSION = 5.0; TARGETED_DEVICE_FAMILY = 2; CODE_SIGNING_ALLOWED = NO; CODE_SIGN_STYLE = Automatic; LD_RUNPATH_SEARCH_PATHS = ("$(inherited)", "@executable_path/Frameworks", "@loader_path/Frameworks"); }; name = Debug; };
+  A00000000000000000000107 = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Acceptance.swift; sourceTree = "<group>"; };
+  A00000000000000000000108 = { isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = Acceptance.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+  A00000000000000000000109 = { isa = XCConfigurationList; buildConfigurations = (A00000000000000000000106); defaultConfigurationIsVisible = 0; defaultConfigurationName = Debug; };
+  A00000000000000000000110 = { isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (A00000000000000000000113); runOnlyForDeploymentPostprocessing = 0; };
+  A00000000000000000000111 = { isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
+  A00000000000000000000112 = { isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
+  A00000000000000000000113 = { isa = PBXBuildFile; fileRef = A00000000000000000000107; };
+ };
+ rootObject = A00000000000000000000100;
+}

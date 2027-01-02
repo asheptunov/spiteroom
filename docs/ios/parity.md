@@ -124,3 +124,23 @@ fixture, platform/model, OS version, observed outcomes and any limitations
 in a linked repository document. Use physical-device evidence for the
 hardware-dependent criteria described above. The collector does not change
 registry statuses or connect to a physical device.
+
+### Run application acceptance in a fresh simulator
+
+On an Apple-silicon Mac with full Xcode, run from a clean, committed checkout.
+
+```sh
+python3 scripts/ios/run_app_acceptance.py /tmp/ipad-app-acceptance
+```
+
+The runner creates and deletes a dedicated iPad (A16) simulator. It builds the
+Debug application with a separate synthetic bundle ID and no bundled sample,
+then seeds two generated DNGs into its isolated catalog. The XCTest runner
+locates rendered text, performs taps, and checks the rating selection and grid
+captions. It terminates and reopens the app to exercise persistence. The host
+also verifies stored ratings, asset identities and original checksums. The
+new output directory contains command logs, screenshots, XCTest results and
+`report.json` including the source revision, simulator model and OS, observed
+checkpoints and catalog state. The currently implemented scenario covers
+META-01 only. Refer to the hardware-dependent acceptance requirements above
+for additional capabilities.
