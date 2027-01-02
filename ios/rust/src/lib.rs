@@ -3,6 +3,10 @@
 #[cfg(target_os = "ios")]
 mod app;
 #[cfg(target_os = "ios")]
+mod card_copy;
+#[cfg(target_os = "ios")]
+mod card_import;
+#[cfg(target_os = "ios")]
 mod catalog_session;
 #[cfg(target_os = "ios")]
 mod diagnostics;
@@ -18,6 +22,8 @@ mod gestures;
 mod lifecycle;
 #[cfg(target_os = "ios")]
 mod render;
+#[cfg(target_os = "ios")]
+mod source_scan;
 
 #[cfg(target_os = "ios")]
 extern "C" {
@@ -44,6 +50,7 @@ pub unsafe extern "C" fn spiteroom_main(raw_path: *const std::ffi::c_char) {
     use std::{ffi::CStr, os::unix::ffi::OsStrExt, path::PathBuf};
 
     diagnostics::install();
+    render::recover_exports();
 
     let path = if raw_path.is_null() {
         None

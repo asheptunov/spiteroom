@@ -1,6 +1,6 @@
 //! Recording which file a path meant, and checking it again later.
 use super::sys;
-use crate::import::hash_file;
+use crate::import::{hash_file, hash_file_until};
 use serde::{Deserialize, Serialize};
 use std::{
     io,
@@ -98,6 +98,14 @@ impl FileIdentity {
     /// Fails if the file changes while it is read.
     pub fn read_with_hash(path: &Path) -> io::Result<Self> {
         Self::hash_with(path, hash_file)
+    }
+
+    /// The same identity check, allowing interruption during the content read.
+    pub(super) fn read_with_hash_until(
+        path: &Path,
+        cancelled: impl Fn() -> bool,
+    ) -> io::Result<Self> {
+        Self::hash_with(path, |path| hash_file_until(path, cancelled))
     }
 
     fn hash_with(path: &Path, hash: impl FnOnce(&Path) -> io::Result<String>) -> io::Result<Self> {

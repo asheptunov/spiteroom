@@ -139,6 +139,55 @@ static NSString *viewAxes(UIView *view, id<UICoordinateSpace> space) {
 
 @end
 
+// Winit iOS provides UIKeyInput for inserted text and Backspace, but it
+// does not emit arrow, Tab, Escape or modified physical key events. UIKit's
+// key commands cover those inputs without stealing normal character entry.
+@interface UIViewController (SpiteroomKeyboard)
+- (void)spiteroomKeyCommand:(UIKeyCommand *)command;
+@end
+
+static NSArray<NSString *> *keyboardInputs(void) {
+    return @[UIKeyInputLeftArrow, UIKeyInputRightArrow, UIKeyInputUpArrow,
+             UIKeyInputDownArrow, @"\t", UIKeyInputEscape, @"\r", @" ", @"=", @"+", @"-"];
+}
+
+@implementation UIViewController (SpiteroomKeyboard)
+- (void)spiteroomKeyCommand:(UIKeyCommand *)command {
+    if (self.presentedViewController != nil) return;
+    NSUInteger index = [keyboardInputs() indexOfObject:command.input];
+    if (index == NSNotFound) return;
+    UIKeyModifierFlags flags = command.modifierFlags;
+    uint32_t modifiers = ((flags & UIKeyModifierShift) ? 1 : 0)
+        | ((flags & UIKeyModifierControl) ? 2 : 0)
+        | ((flags & UIKeyModifierAlternate) ? 4 : 0)
+        | ((flags & UIKeyModifierCommand) ? 8 : 0);
+    spiteroom_key_command((uint32_t)(index + 1), modifiers);
+}
+@end
+
+static void installKeyboardCommands(UIViewController *controller) {
+    if (controller == nil) return;
+    static char keyboardKey;
+    if (objc_getAssociatedObject(controller, &keyboardKey) != nil) return;
+    objc_setAssociatedObject(controller, &keyboardKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    NSArray<NSString *> *inputs = keyboardInputs();
+    for (NSUInteger index = 0; index < inputs.count; index++) {
+        NSString *input = inputs[index];
+        UIKeyModifierFlags modifiers = index >= 8 ? UIKeyModifierCommand : 0;
+        UIKeyCommand *command = [UIKeyCommand keyCommandWithInput:input
+                                                     modifierFlags:modifiers
+                                                            action:@selector(spiteroomKeyCommand:)];
+        [controller addKeyCommand:command];
+        if (index <= 4 || index == 9) {
+            // Shift-arrow supports text selection, Shift-Tab reverses focus,
+            // and the physical + key may include Shift.
+            [controller addKeyCommand:[UIKeyCommand keyCommandWithInput:input
+                                                           modifierFlags:modifiers | UIKeyModifierShift
+                                                                  action:@selector(spiteroomKeyCommand:)]];
+        }
+    }
+}
+
 @interface SpiteroomSceneDelegate : UIResponder <UIWindowSceneDelegate>
 @property(nonatomic, strong) UIWindow *window;
 @end
@@ -155,6 +204,7 @@ static void attachWindow(void) {
     window.windowScene = scene;
     window.frame = scene.coordinateSpace.bounds;
     [window makeKeyAndVisible];
+    installKeyboardCommands(window.rootViewController);
     spiteroom_scene_attached(true);
     spiteroom_scene_active(scene.activationState == UISceneActivationStateForegroundActive);
     NSLog(@"[ios-prototype] winit window attached, size %@, key %d",
@@ -310,4 +360,44 @@ const char *spiteroom_library_path(void) {
         path = [folder URLByAppendingPathComponent:@"FilesLibrary.json"].path;
     }
     return path.fileSystemRepresentation;
+}
+
+static bool sharingExport;
+static CFAbsoluteTime shareDismissedAt;
+static NSString *shareError;
+static NSString *returnedShareError;
+const char *spiteroom_export_error(void) {
+    if (sharingExport || CFAbsoluteTimeGetCurrent() - shareDismissedAt < 0.25) return NULL;
+    returnedShareError = shareError;
+    shareError = nil;
+    return returnedShareError.UTF8String;
+}
+
+bool spiteroom_export_sharing(void) {
+    return sharingExport || CFAbsoluteTimeGetCurrent() - shareDismissedAt < 0.25;
+}
+
+bool spiteroom_share_export(const char *path) {
+    UIViewController *presenter = winitWindow.rootViewController;
+    if (sharingExport || presenter == nil || presenter.presentedViewController != nil ||
+        connectedScene.activationState != UISceneActivationStateForegroundActive) {
+        return false;
+    }
+    NSURL *url = [NSURL fileURLWithFileSystemRepresentation:path isDirectory:NO relativeToURL:nil];
+    UIView *view = presenter.view;
+    UIActivityViewController *controller = [[UIActivityViewController alloc] initWithActivityItems:@[url] applicationActivities:nil];
+    controller.popoverPresentationController.sourceView = view;
+    CGRect safe = UIEdgeInsetsInsetRect(view.bounds, view.safeAreaInsets);
+    controller.popoverPresentationController.sourceRect = CGRectMake(CGRectGetMaxX(safe) - 140, CGRectGetMinY(safe) + 34, 1, 1);
+    controller.completionWithItemsHandler = ^(UIActivityType activity, BOOL completed, NSArray *returnedItems, NSError *error) {
+        [NSFileManager.defaultManager removeItemAtURL:url.URLByDeletingLastPathComponent error:NULL];
+        sharingExport = false;
+        shareDismissedAt = CFAbsoluteTimeGetCurrent();
+        if (error != nil) {
+            shareError = error.localizedDescription;
+        }
+    };
+    sharingExport = true;
+    [presenter presentViewController:controller animated:YES completion:nil];
+    return true;
 }

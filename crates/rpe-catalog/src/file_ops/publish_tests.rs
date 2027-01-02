@@ -22,6 +22,7 @@ fn publish(
     let steps = Steps {
         rename: &unsupported,
         copy,
+        cancelled: &|| false,
     };
     file.publish_with(OsStr::new("a.arw"), on_collision, &steps)
 }
@@ -160,4 +161,21 @@ fn a_file_that_replaced_the_claim_is_kept_and_not_reported_as_published() {
         fs::remove_file(&path).unwrap();
         fs::remove_file(dir.path().join("moved aside")).unwrap();
     }
+}
+
+#[test]
+fn cancellation_during_verification_cleans_only_private_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut pending = PendingFile::create(dir.path()).unwrap();
+    pending.copy_from(&vec![7u8; 3 << 20][..], None).unwrap();
+    fs::write(dir.path().join("existing.arw"), b"keep").unwrap();
+    let calls = std::cell::Cell::new(0);
+    let result = pending.publish_until(OsStr::new("photo.arw"), OnCollision::Suffix, || {
+        calls.set(calls.get() + 1);
+        calls.get() > 1
+    });
+    assert!(
+        matches!(result, Err(PublishError::Io { source, .. }) if source.kind() == io::ErrorKind::Interrupted)
+    );
+    assert_eq!(files(dir.path()), expected([("existing.arw", b"keep")]));
 }
