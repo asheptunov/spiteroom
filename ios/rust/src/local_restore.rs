@@ -109,7 +109,7 @@ fn resume_with(path: &Path, checkpoint: impl Fn(Boundary) -> Result<()>) -> Resu
     // delete an original, completed backup, or unrelated file during cleanup.
     let _ = remove_transient(&directory.join(PREPARING));
     let _ = remove_transient(&directory.join(COMPLETE));
-    cleanup_incomplete_backups(directory);
+    let _ = remove_transient(&directory.join(BACKUP_PREPARING));
     match fs::symlink_metadata(&intent) {
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
         Err(error) => return Err(error.into()),
@@ -166,41 +166,6 @@ fn resume_with(path: &Path, checkpoint: impl Fn(Boundary) -> Result<()>) -> Resu
     Ok(true)
 }
 
-fn remove_transient(path: &Path) -> Result<()> {
-    match fs::symlink_metadata(path) {
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
-        Err(error) => Err(error.into()),
-        Ok(metadata) if metadata.is_dir() => {
-            fs::remove_dir_all(path)?;
-            Ok(())
-        }
-        Ok(_) => Err(invalid("Expected an app-owned restore folder.")),
-    }
-}
-
-fn cleanup_incomplete_backups(directory: &Path) {
-    let parent = directory.join(BACKUPS);
-    if require_directory(&parent).is_err() {
-        return;
-    }
-    let Ok(entries) = fs::read_dir(parent) else {
-        return;
-    };
-    for entry in entries.flatten() {
-        if !entry.file_name().to_str().is_some_and(valid_backup_name)
-            || !entry.file_type().is_ok_and(|kind| kind.is_dir())
-        {
-            continue;
-        }
-        let path = entry.path();
-        if fs::symlink_metadata(path.join(RECORD))
-            .is_err_and(|error| error.kind() == io::ErrorKind::NotFound)
-        {
-            let _ = remove_transient(&path);
-        }
-    }
-}
-
 fn verify_backup(directory: &Path, backup: &Backup) -> Result<()> {
     let snapshot = directory.join(SNAPSHOT);
     require_directory(&snapshot)?;
@@ -252,8 +217,8 @@ fn install_prepared(
     }
     // Both directories may need to persist the rename even if it happened
     // during an earlier run. The staged file itself was synced pre-intent.
-    sync_directory(root(source)?)?;
     sync_directory(root(target)?)?;
+    sync_directory(root(source)?)?;
     Ok(())
 }
 

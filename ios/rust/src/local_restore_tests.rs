@@ -197,6 +197,20 @@ fn pending_publication_or_unmatched_registry_blocks_backup_but_empty_marker_does
     assert!(card_copy::pending_import(temp.path(), &hash));
     fs::remove_file(&copied).unwrap();
     assert!(create(&catalog, &path, false).is_ok());
+    // A hash-valid file may still be an unreadable RAW. Its bytes and marker
+    // are retained, but it has no recoverable import intent.
+    let invalid_source = temp.path().join("invalid.dng");
+    fs::write(&invalid_source, b"invalid RAW bytes").unwrap();
+    let invalid_hash = hash_file(&invalid_source).unwrap();
+    let invalid_relative =
+        card_copy::copy_bytes_to_library(temp.path(), &invalid_source, &invalid_hash, || false)
+            .unwrap();
+    assert!(create(&catalog, &path, false).is_ok());
+    assert_eq!(
+        hash_file(&temp.path().join(invalid_relative)).unwrap(),
+        invalid_hash
+    );
+    assert!(card_copy::pending_import(temp.path(), &invalid_hash));
     Registry::load(&path)
         .unwrap()
         .prepare(&path, vec![PhotoSource::managed(relative, hash)])
@@ -260,13 +274,20 @@ fn storage_full_before_intent_preserves_current_catalog_and_cleans_only_owned_wo
     let chosen = create(&catalog, &path, false).unwrap();
     let (id, _, _) = add(&catalog, &path, "current.dng", b"current photo");
     let backup_root = temp.path().join(BACKUPS);
-    let abandoned = backup_root.join("backup-Abandoned");
-    fs::create_dir(&abandoned).unwrap();
+    let abandoned = temp.path().join(BACKUP_PREPARING).join("backup-Abandoned");
+    fs::create_dir_all(&abandoned).unwrap();
+    let damaged_complete = backup_root.join("backup-Damaged");
+    fs::create_dir(&damaged_complete).unwrap();
+    fs::write(damaged_complete.join("damaged"), b"keep").unwrap();
     fs::write(abandoned.join("unfinished"), b"partial").unwrap();
     let unrelated = temp.path().join("unrelated");
     fs::create_dir(&unrelated).unwrap();
     let result = restore_with(catalog, &path, &chosen.name, |point| {
         if point == Boundary::Prepared {
+            // Simulate another uncompleted backup staging directory left by
+            // termination alongside the prepared restore.
+            fs::create_dir_all(&abandoned)?;
+            fs::write(abandoned.join("unfinished"), b"partial")?;
             return Err(io::Error::from(io::ErrorKind::StorageFull).into());
         }
         Ok(())
@@ -277,6 +298,7 @@ fn storage_full_before_intent_preserves_current_catalog_and_cleans_only_owned_wo
     assert!(!resume_restore(&path).unwrap());
     assert!(!temp.path().join(PREPARING).exists());
     assert!(!abandoned.exists());
+    assert_eq!(fs::read(damaged_complete.join("damaged")).unwrap(), b"keep");
     assert!(unrelated.is_dir());
     assert_eq!(list(&path).unwrap().len(), 2);
     let catalog = catalog_session::open_local(&path).unwrap();
@@ -296,4 +318,23 @@ fn nonempty_catalog_with_missing_registry_cannot_be_backed_up() {
         .to_string()
         .contains("source access is missing"));
     assert!(list(&path).unwrap().is_empty());
+}
+
+#[test]
+fn pending_develop_recovery_blocks_backup_and_restore_until_resolved() {
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("FilesLibrary.json");
+    let catalog = catalog_session::open_local(&path).unwrap();
+    let backup = create(&catalog, &path, false).unwrap();
+    let checkpoint = crate::pending_journal::path(catalog.path().unwrap());
+    fs::write(&checkpoint, b"pending edit checkpoint").unwrap();
+    assert!(create(&catalog, &path, false)
+        .unwrap_err()
+        .to_string()
+        .contains("pending edit recovery"));
+    assert!(restore(catalog, &path, &backup.name).is_err());
+    assert_eq!(fs::read(&checkpoint).unwrap(), b"pending edit checkpoint");
+    assert!(!temp.path().join(INTENT).exists());
+    assert!(!resume_restore(&path).unwrap());
+    assert!(checkpoint.exists());
 }

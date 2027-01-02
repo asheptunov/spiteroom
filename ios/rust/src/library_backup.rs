@@ -209,7 +209,8 @@ impl EmptyApp {
         }
         self.thumbs.update(ctx, None, &[], |_| None);
         self.inspection_thumbs.update(ctx, None, &[], |_| None);
-        if !self.thumbs.idle()
+        if !self.recovery_ready()
+            || !self.thumbs.idle()
             || !self.inspection_thumbs.idle()
             || self.retiring.is_some()
             || !self.imports.ready()
@@ -302,6 +303,7 @@ impl EmptyApp {
                 self.catalog = Some(Rc::new(catalog));
                 self.unresolved_legacy = unresolved;
                 self.refresh_assets();
+                self.recover_edit();
             }
             Err(error) => {
                 self.registry_path = None;

@@ -17,6 +17,7 @@ pub use restore::{restore, resume_restore};
 
 pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
 const BACKUPS: &str = "CatalogBackups";
+const BACKUP_PREPARING: &str = "CatalogBackupPreparing";
 const RECORD: &str = "local-backup.json";
 const REGISTRY: &str = "registry.json";
 const SNAPSHOT: &str = "catalog";
@@ -66,10 +67,10 @@ fn check_catalog(catalog: &Catalog, registry: &Registry, path: &Path) -> Result<
     }
     // A recovery candidate belongs to the old database inode. Never capture
     // or replace a catalog while its pending edit awaits a decision.
-    if root(path)?.join("pending-develop.json").try_exists()? {
-        return Err(invalid(
-            "Resolve the unsaved edit before backing up or restoring your catalog.",
-        ));
+    match fs::symlink_metadata(crate::pending_journal::path(database)) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => (),
+        Err(error) => return Err(error.into()),
+        Ok(_) => return Err(invalid("Resolve the pending edit recovery before backing up or restoring your catalog. Reopen Spiteroom if the recovery file could not be removed.")),
     }
     Ok(())
 }
@@ -96,9 +97,13 @@ pub fn create(catalog: &Catalog, registry_path: &Path, before_restore: bool) -> 
     let parent = root(registry_path)?.join(BACKUPS);
     fs::create_dir_all(&parent)?;
     require_directory(&parent)?;
+    let preparing = root(registry_path)?.join(BACKUP_PREPARING);
+    remove_transient(&preparing)?;
+    use std::os::unix::fs::DirBuilderExt;
+    fs::DirBuilder::new().mode(0o700).create(&preparing)?;
     let directory = tempfile::Builder::new()
         .prefix("backup-")
-        .tempdir_in(&parent)?;
+        .tempdir_in(&preparing)?;
     let dir = directory.path();
     let database = portable_snapshot::export(catalog, &dir.join(SNAPSHOT))?;
     let registry_file = dir.join(REGISTRY);
@@ -117,9 +122,17 @@ pub fn create(catalog: &Catalog, registry_path: &Path, before_restore: bool) -> 
     write_new(&partial, &serde_json::to_vec(&backup)?)?;
     fs::rename(partial, dir.join(RECORD))?;
     sync_directory(dir)?;
-    let _ = directory.keep();
+    let completed = parent.join(&backup.name);
+    match fs::symlink_metadata(&completed) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => (),
+        Err(error) => return Err(error.into()),
+        Ok(_) => return Err(invalid("A backup with this storage name already exists.")),
+    }
+    fs::rename(dir, &completed)?;
+    sync_directory(&preparing)?;
     sync_directory(&parent)?;
     sync_directory(root(registry_path)?)?;
+    let _ = remove_transient(&preparing);
     Ok(backup)
 }
 
@@ -204,4 +217,18 @@ fn write_new(path: &Path, bytes: &[u8]) -> Result<()> {
 fn sync_directory(path: &Path) -> Result<()> {
     File::open(path)?.sync_all()?;
     Ok(())
+}
+
+/// Only called for fixed, app-owned transient directory names, never a
+/// published backup or an original. Symlinks are not eligible for cleanup.
+fn remove_transient(path: &Path) -> Result<()> {
+    match fs::symlink_metadata(path) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(error.into()),
+        Ok(metadata) if metadata.is_dir() => {
+            fs::remove_dir_all(path)?;
+            Ok(())
+        }
+        Ok(_) => Err(invalid("Expected an app-owned catalog staging folder.")),
+    }
 }
