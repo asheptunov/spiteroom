@@ -346,6 +346,8 @@ impl eframe::App for PreviewApp {
                 Err(error) => {
                     log(&format!("[ios-prototype] render failed: {error}"));
                     self.error = Some(error);
+                    self.photo = Photo::default();
+                    self.shown = None;
                     self.benchmark = None;
                 }
             }

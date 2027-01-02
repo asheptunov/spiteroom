@@ -15,6 +15,8 @@ use rpe_core::{
     CpuRenderer, DecodedRaw, DevelopSettings,
 };
 
+#[path = "render_denoise.rs"]
+mod denoise;
 #[path = "render_detail.rs"]
 mod detail;
 pub use detail::{Detail, DetailKey, DETAIL_TILE_SIDE};
@@ -467,9 +469,12 @@ fn run_worker(
     mailbox.bind_cancellation(&cold_cancel);
     let mut fit = BoundedPreview::new(MAX_PREVIEW_DIM, MAX_PREVIEW_PIXELS)
         .map_err(|error| error.to_string())?;
-    let mut head = fit
-        .prepare(&renderer, &raw, &settings, Some(&cold_cancel))
-        .ok_or("Could not construct the sensor preview")?;
+    let source = denoise::Source {
+        original: &path,
+        catalog: catalog.as_deref(),
+        frame: frame as u32,
+    };
+    let mut head = denoise::prepare(&source, &mut fit, &renderer, &raw, &settings, &cold_cancel)?;
     if benchmark {
         log_footprint("fit_head");
     }
@@ -512,6 +517,7 @@ fn run_worker(
                 native = viewport::NativeHeadCache::progressive_preview();
                 let profile_changed = settings.profile != request.settings.profile
                     || settings.creative_look != request.settings.creative_look;
+                let denoise_changed = denoise::identity_changed(&settings, &request.settings);
                 settings = request.settings.clone();
                 if profile_changed {
                     renderer =
@@ -523,16 +529,16 @@ fn run_worker(
                     settings.sharpen.amount = 0.0;
                 }
                 full_size = viewport::full_size(&raw, &settings);
-                if profile_changed || !head.matches_settings(&raw, &settings) {
+                if profile_changed || denoise_changed || !head.matches_settings(&raw, &settings) {
                     drop(reduced.take());
-                    let Some(next) = fit.prepare(&renderer, &raw, &settings, Some(&cold_cancel))
-                    else {
-                        if mailbox.cancelled() {
-                            return Ok(());
-                        }
-                        return Err("Could not rebuild the sensor preview".into());
-                    };
-                    head = next;
+                    head = denoise::prepare(
+                        &source,
+                        &mut fit,
+                        &renderer,
+                        &raw,
+                        &settings,
+                        &cold_cancel,
+                    )?;
                     reduced = fit.reduced(&renderer, &head, &raw, &settings, Some(&cold_cancel));
                 }
                 let working = reduced.as_ref().filter(|_| request.interactive);

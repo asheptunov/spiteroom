@@ -1,6 +1,7 @@
 //! One atomically replaced result per catalog, original, frame and lens preparation.
 //! Amount and manual adjustments are downstream of this camera RGB result.
 use super::{Input, Stamp};
+use rpe_core::denoise_codec as codec;
 use rpe_core::AiPlate;
 use sha2::{Digest, Sha256};
 use std::{
@@ -10,8 +11,6 @@ use std::{
     sync::{Arc, Mutex},
     time::Instant,
 };
-#[path = "denoise_codec.rs"]
-mod codec;
 #[path = "denoise_prune.rs"]
 mod prune;
 const GIB: u64 = 1 << 30;
@@ -66,7 +65,7 @@ fn target(root: &Path, i: &Input) -> Option<PathBuf> {
         u8::from(i.lens) | (u8::from(i.detail) << 1)
     )))
 }
-fn key(input: &Input, model: &[Stamp], size: (usize, usize)) -> Option<[u8; 32]> {
+fn key(input: &Input, model: &[Stamp], size: (usize, usize)) -> Option<([u8; 32], String)> {
     let mut file = fs::File::open(&input.path).ok()?;
     let matches = |m: fs::Metadata| (m.len(), m.modified().ok()) == input.stamp;
     if !matches(file.metadata().ok()?) {
@@ -77,9 +76,54 @@ fn key(input: &Input, model: &[Stamp], size: (usize, usize)) -> Option<[u8; 32]>
         .chain_update(
             serde_json::to_vec(&(input.stamp, input.frame, input.lens, model, size)).ok()?,
         );
-    io::copy(&mut file, &mut hash).ok()?;
-    matches(file.metadata().ok()?).then(|| hash.finalize().into())
+    let mut source_hash = Sha256::new();
+    let mut buf = [0u8; 64 * 1024];
+    loop {
+        let n = file.read(&mut buf).ok()?;
+        if n == 0 {
+            break;
+        }
+        hash.update(&buf[..n]);
+        source_hash.update(&buf[..n]);
+    }
+    matches(file.metadata().ok()?).then(|| {
+        (
+            hash.finalize().into(),
+            format!("{:x}", source_hash.finalize()),
+        )
+    })
 }
+/// A sibling directory is an explicit opt-in to carrying verified results.
+/// Ordinary cache maintenance does not prune the portable attachments.
+fn attach(input: &Input, source_hash: &str, plate: &AiPlate) {
+    use rpe_catalog::denoise_attachment as attachment;
+    let identity = attachment::Identity {
+        source_hash,
+        frame: input.frame,
+        lens: input.lens,
+        detail: input.detail,
+    };
+    let Some(path) = input
+        .catalog
+        .as_deref()
+        .and_then(|catalog| attachment::path(catalog, identity))
+    else {
+        return;
+    };
+    let Some(dir) = path.parent().filter(|dir| dir.is_dir()) else {
+        return;
+    };
+    let result = (|| -> io::Result<()> {
+        let mut tmp = tempfile::NamedTempFile::new_in(dir)?;
+        attachment::write(&mut tmp, identity, plate)?;
+        tmp.persist(path).map_err(|err| err.error)?;
+        Ok(())
+    })();
+    if let Err(error) = result {
+        log::warn!("Could not save portable AI denoise result: {error}");
+    }
+}
+
 impl Store {
     pub fn usage(&self) -> Usage {
         self.state.lock().unwrap().usage
@@ -135,16 +179,19 @@ impl Store {
         let mut file = fs::File::open(target(&self.root, i)?).ok()?;
         let mut stored = [0; 32];
         file.read_exact(&mut stored).ok()?;
-        if stored != key(i, model, size)? {
+        let (expected, source_hash) = key(i, model, size)?;
+        if stored != expected {
             return None;
         }
-        codec::read(&mut file, size).ok()
+        let plate = codec::read(&mut file, size).ok()?;
+        attach(i, &source_hash, &plate);
+        Some(plate)
     }
     pub(super) fn save(&self, i: &Input, model: &[Stamp], plate: &AiPlate) -> bool {
         let Some(catalog) = i.catalog.as_deref().filter(|p| p.is_file()) else {
             return false;
         };
-        let Some(k) = key(i, model, (plate.width, plate.height)) else {
+        let Some((k, source_hash)) = key(i, model, (plate.width, plate.height)) else {
             return false;
         };
         let result = (|| -> io::Result<bool> {
@@ -164,6 +211,7 @@ impl Store {
             let path = target(&self.root, i).unwrap();
             temp.persist(&path).map_err(|e| e.error)?;
             self.update(catalog)?;
+            attach(i, &source_hash, plate);
             Ok(path.is_file())
         })();
         result.unwrap_or_else(|_| {

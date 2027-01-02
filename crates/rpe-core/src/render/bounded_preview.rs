@@ -1,7 +1,7 @@
 //! Whole-photo fit rendering with limited output size and scratch concurrency.
 //! The decoded sensor mosaic is borrowed and can still supply native detail.
 use super::{is_cancelled, roi, CpuRenderer, RenderParams, RenderedImage, WorkingImage};
-use crate::{CoreError, DecodedRaw, DevelopSettings, Result};
+use crate::{AiPlate, CoreError, DecodedRaw, DevelopSettings, Result};
 use rayon::{ThreadPool, ThreadPoolBuilder};
 use std::sync::atomic::AtomicBool;
 
@@ -14,6 +14,11 @@ const WORKERS: usize = 4;
 pub struct PreviewHead(WorkingImage);
 
 impl PreviewHead {
+    /// Attach a result already reduced to this head's camera dimensions.
+    pub fn set_ai_plate(&mut self, renderer: &CpuRenderer, plate: AiPlate) -> bool {
+        renderer.set_ai_plate(&mut self.0, Some(plate))
+    }
+
     pub fn dimensions(&self) -> (usize, usize) {
         (self.0.width, self.0.height)
     }
@@ -101,7 +106,10 @@ impl BoundedPreview {
         settings: &DevelopSettings,
         cancel: Option<&AtomicBool>,
     ) -> Option<PreviewHead> {
-        if is_cancelled(cancel) || !head.0.matches_demosaic(raw, settings) {
+        if is_cancelled(cancel)
+            || settings.ai_denoise.requested()
+            || !head.0.matches_demosaic(raw, settings)
+        {
             return None;
         }
         let scale = head
@@ -144,6 +152,9 @@ impl BoundedPreview {
         let (width, height) = head.dimensions();
         if width.max(height) > self.max_dim || width.saturating_mul(height) > self.max_pixels {
             return Err(CoreError::Decode("Preview head exceeds size limits".into()));
+        }
+        if settings.ai_denoise.requested() && head.0.ai_plate.is_none() {
+            return Err(CoreError::Decode("AI denoise result is unavailable".into()));
         }
         if !head.0.matches_demosaic(raw, settings) {
             return Err(CoreError::Decode("Preview head needs to be rebuilt".into()));
