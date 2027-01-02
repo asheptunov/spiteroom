@@ -206,7 +206,11 @@ fn export_dialog_can_switch_from_a_saved_folder_to_originals() {
     .unwrap();
     h.state_mut().open_export_dialog_for(ids);
     settle(&mut h);
-    h.get_by_label("Selected folder");
+    let dropdown = h
+        .get_by_role_and_label(egui::accesskit::Role::ComboBox, "Export to")
+        .rect()
+        .center();
+    crate::a11y_harness::click_at(&mut h, dropdown);
     crate::a11y_harness::click(&mut h, "Beside each original");
     let dialog = h.state().export_flow.dialog.as_ref().unwrap();
     assert!(dialog.destination.location.folder.is_none());

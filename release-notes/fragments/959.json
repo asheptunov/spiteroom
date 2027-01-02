@@ -1,0 +1,1 @@
+{"schema_version":1,"id":"959","section":"Fixed","area":"Performance","surface":"app","platforms":["all"],"summary":"Keep Gallery scrolling responsive while imported photos are written to the catalog."}

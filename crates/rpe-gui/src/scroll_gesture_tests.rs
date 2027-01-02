@@ -223,13 +223,19 @@ fn alt_scrolling_changes_photos_on_either_axis() {
         assert_eq!(d.photo(), 2, "{ui}");
         d.swipe(vec2(30., 0.), ALT);
         assert_eq!(d.photo(), 1, "{ui}");
-        // A Windows precision touchpad reports fractions of a line.
-        for _ in 0..3 {
+        if cfg!(target_os = "macos") {
+            // A conventional wheel can send less than one line per notch.
             d.send(MouseWheelUnit::Line, vec2(0., -0.25), ALT);
+            assert_eq!(d.photo(), 2, "{ui}");
+        } else {
+            // Precision touchpads can report fractional lines elsewhere.
+            for _ in 0..3 {
+                d.send(MouseWheelUnit::Line, vec2(0., -0.25), ALT);
+            }
+            assert_eq!(d.photo(), 1, "{ui}");
+            d.send(MouseWheelUnit::Line, vec2(0., -0.25), ALT);
+            assert_eq!(d.photo(), 2, "{ui}");
         }
-        assert_eq!(d.photo(), 1, "{ui}");
-        d.send(MouseWheelUnit::Line, vec2(0., -0.25), ALT);
-        assert_eq!(d.photo(), 2, "{ui}");
         settle(&mut d.h);
         d.reverse(true, false);
         d.notch(vec2(0., -1.), ALT);

@@ -39,7 +39,11 @@ impl RpeApp {
         let window = egui::Window::new("Export")
             .min_width(width)
             .max_width(width)
-            .frame(v2::workspace_frame(ctx))
+            .frame(
+                v2::workspace_frame(ctx)
+                    .inner_margin(16)
+                    .corner_radius(v2::rounding(ctx, 16)),
+            )
             .title_bar(false)
             .collapsible(false)
             .resizable(false)
@@ -75,7 +79,7 @@ impl RpeApp {
                         v2::setting_row(ui, "Format", "Save full-resolution JPEGs.", |ui| {
                             ui.label("JPEG")
                         });
-                        dialog.destination.controls(ui);
+                        dialog.destination.controls(ui, platform::pick_folder);
                         let quality = egui::Slider::new(&mut dialog.quality, 1..=100);
                         if v2::enabled(ctx) {
                             crate::v2_develop::adjustment_row(ui, "Quality", quality);
@@ -89,7 +93,12 @@ impl RpeApp {
                             platform::pick_rgb_profile,
                         );
                         if let Some(e) = &dialog.destination.error {
-                            ui.colored_label(ui.visuals().error_fg_color, e);
+                            ui.add(
+                                egui::Label::new(
+                                    egui::RichText::new(e).color(ui.visuals().error_fg_color),
+                                )
+                                .wrap(),
+                            );
                         }
                     });
                 if !popup_open

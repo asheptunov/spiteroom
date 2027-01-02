@@ -109,10 +109,11 @@ fn control(
         }
     }
     draw(ui.painter(), rect, color);
-    response
-        .on_hover_cursor(egui::CursorIcon::PointingHand)
-        .on_hover_text(name)
-        .clicked()
+    crate::mouse_click::clicked(
+        &response
+            .on_hover_cursor(egui::CursorIcon::PointingHand)
+            .on_hover_text(name),
+    )
 }
 
 fn star(p: &egui::Painter, r: Rect, c: Color32, filled: bool) {
