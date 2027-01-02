@@ -152,6 +152,7 @@ impl TabletLayout {
         zoom: Zoom,
         scale: Option<f32>,
         can_go_back: bool,
+        back_to_compare: bool,
         masking: bool,
         can_export: bool,
         crop_active: bool,
@@ -174,7 +175,15 @@ impl TabletLayout {
             pos2(tools.left() - 8.0 - zoom_size, controls_y),
             vec2(zoom_size, CONTROL),
         );
-        let back_width = if can_go_back { 86.0 } else { 0.0 };
+        let back_width = if can_go_back {
+            if back_to_compare {
+                102.0
+            } else {
+                86.0
+            }
+        } else {
+            0.0
+        };
         let title = if stacked {
             Rect::from_min_max(
                 bar.min + vec2(2.0 + back_width, 2.0),
@@ -193,9 +202,14 @@ impl TabletLayout {
         if can_go_back {
             let back = Rect::from_min_size(
                 pos2(bar.left(), if stacked { bar.top() } else { selector.top() }),
-                vec2(78.0, CONTROL),
+                vec2(if back_to_compare { 94.0 } else { 78.0 }, CONTROL),
             );
-            if glass_button(ui, back, "‹ Photos", "Back to photos", false, false) {
+            let (label, help) = if back_to_compare {
+                ("‹ Compare", "Back to comparison")
+            } else {
+                ("‹ Photos", "Back to photos")
+            };
+            if glass_button(ui, back, label, help, false, false) {
                 action = Some(HeaderAction::Back);
             }
         }

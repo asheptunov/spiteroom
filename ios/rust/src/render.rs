@@ -15,8 +15,7 @@ use rpe_core::{
     CpuRenderer, DecodedRaw, DevelopSettings,
 };
 
-#[path = "render_denoise.rs"]
-mod denoise;
+use crate::render_denoise as denoise;
 #[path = "render_detail.rs"]
 mod detail;
 pub use detail::{Detail, DetailKey, DETAIL_TILE_SIDE};
@@ -440,6 +439,20 @@ impl Drop for RenderWorker {
     fn drop(&mut self) {
         self.shutdown();
     }
+}
+
+#[test]
+fn ai_export_refused_before_releasing_fit_head() {
+    let worker = RenderWorker {
+        mailbox: Arc::default(),
+        thread: None,
+    };
+    let mut settings = initial_settings();
+    settings.ai_denoise.enabled = true;
+    settings.ai_denoise.amount = 100.;
+    let job = worker.start_export(settings, "photo.raw".into(), 100);
+    assert!(matches!(job.poll(), Some(Err(error)) if error == export::AI_EXPORT_UNAVAILABLE));
+    assert!(worker.mailbox.queue.lock().unwrap().export.is_none());
 }
 
 #[cfg(test)]

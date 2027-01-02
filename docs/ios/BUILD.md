@@ -603,3 +603,28 @@ provider delivery and copying, folder and unsupported-format picker fallback,
 and drag-out, Save to Files and Share using a generated photo. Check output
 bytes and compare the original source paths and hashes before and after. Repeat
 with a disconnected or evicted provider, and with keyboard and VoiceOver.
+
+### Gallery comparison and review
+
+Select two photos and open Compare for Split, Wipe (matching image proportions)
+or Overlay. Select A or B and open its existing Develop editor to change the
+saved recipe. Back returns to the pair and refreshes the edited preview. Review
+starts with the selected photos or the current gallery order, with optional
+auto-advance, Previous/Next, and Undo decision. The order is captured when Review
+opens, so a rating or flag that changes filter membership cannot skip a photo.
+
+Both views use one serialized RAW decode lane with a two-texture cache and a
+1600-pixel maximum dimension. Gallery thumbnail and Develop workers drain
+before the next lane begins. Each inspection render reads the photo's active
+saved recipe, including the active version and a valid transferred AI Denoise
+result. Missing or invalid denoise results display “Preview unavailable”.
+Native-detail zoom is available
+through Develop. The comparison surface itself displays the bounded Fit render.
+
+The iPad A16 simulator on iPadOS 27.3 displayed populated Split and Review
+views with verified `DSC08132.ARW` and `DSC00121.ARW` fixtures. A temporary
+local startup hook opened each view for capture while the Mac was locked;
+the hook is absent from the source. Host tests exercise filtered queue order,
+marking and undo, failed writes, comparison geometry, and bounded edited RAW
+previews. Interactive layout switching, edit handoff, touch and keyboard
+workflows, and physical-device memory acceptance remain open.
