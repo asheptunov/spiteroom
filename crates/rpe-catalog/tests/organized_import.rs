@@ -91,6 +91,14 @@ fn upgrade_an_organized_trial_once_and_keep_decisions_and_identities() {
         .unwrap();
     drop(db);
     let c = Catalog::open(&path).unwrap();
+    assert_eq!(rpe_catalog::peek(&path).unwrap().schema_version, 10);
+    assert_eq!(c.get(a).unwrap().unwrap().cull.rating, 5);
+    Organization {
+        group: true,
+        ..Default::default()
+    }
+    .save(&c)
+    .unwrap();
     assert_eq!(rpe_catalog::peek(&path).unwrap().schema_version, 11);
     assert!(Organization::load(&c).unwrap().group);
     assert!(!compatibility::has_stored_v2(&c).unwrap());

@@ -29,6 +29,7 @@ image = { workspace = true, features = ["png"] }
 trash = { version = "5.2.6", default-features = false, features = ["coinit_apartmentthreaded"] }
 
 [dev-dependencies]
+rpe-catalog = { workspace = true, features = ["unreleased-catalog-testing"] }
 # Generate a small DNG and ICC profiles without installed camera or display data.
 rawler.workspace = true
 moxcms.workspace = true

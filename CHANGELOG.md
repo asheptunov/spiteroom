@@ -75,6 +75,7 @@ SemVer with `vX.Y.Z` Git tags.
 
 ### Fixed
 
+- Compatibility: Import photos into existing V2 catalogs without upgrading their format, preserving compatibility with earlier app versions.
 - Develop: Color noise reduction on photos switched to V2 in this version no longer bleeds a background’s color into an equally bright subject’s outline.
 - Develop: Switching from a zoomed-in photo to a smaller or cropped photo in Develop now keeps the view zoomed in instead of zooming out.
 - Develop: In the New UI, panels set to Keep open now reappear when you open another photo from the Library, and after a restart.

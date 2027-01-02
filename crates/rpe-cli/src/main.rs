@@ -911,8 +911,8 @@ fn cmd_develop(catalog: &Catalog, action: DevelopAction) -> Result<()> {
                 .get(id)?
                 .ok_or_else(|| anyhow!("asset {id} not found"))?;
             let mut d = a.develop;
-            if upgrade_v2 {
-                d.upgrade_process();
+            if upgrade_v2 && d.upgrade_process() {
+                d.v2_minor = rpe_catalog::compatibility::upgrade_minor(catalog)?;
             }
             if let Some(p) = profile {
                 d.set_profile(p);

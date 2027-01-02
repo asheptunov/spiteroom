@@ -109,7 +109,11 @@ fn panel(
         Side::Left => tree::folders(ui, ov, a, catalog),
         Side::Right => options(ui, ov),
         Side::Top => {
-            groups::controls(ui, ov);
+            groups::controls(
+                ui,
+                ov,
+                rpe_catalog::organization::available(catalog).unwrap_or(false),
+            );
             crate::v2_library::grid_keys::slider(ui, true);
             ui.horizontal_wrapped(|ui| {
                 for (label, value) in [("Check all", true), ("Uncheck all", false)] {

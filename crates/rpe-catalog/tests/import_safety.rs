@@ -490,19 +490,22 @@ fn only_unpacked_bursts_are_extracted() {
 #[test]
 fn new_photos_use_v2_once_the_catalog_does() {
     use rpe_catalog::v2_choice;
-    use rpe_core::ProcessVersion;
+    use rpe_core::{ProcessVersion, V2Minor};
     let dir = tempfile::tempdir().unwrap();
-    let cat = Catalog::open_in_memory().unwrap();
+    let path = dir.path().join("catalog.rpedb");
+    let cat = Catalog::open(&path).unwrap();
     let photo = |n: u8| {
         let path = write(dir.path().join(format!("{n}.arw")), &[n]);
         let report = import(&cat, &[path], plan(&cat, add(), FakeBackend::default()));
         cat.get(report.imported[0]).unwrap().unwrap()
     };
     assert_eq!(photo(1).develop.process_version, ProcessVersion::V1);
-    v2_choice::turn_on(&cat).unwrap();
+    v2_choice::turn_on_with_version(&cat, V2Minor::V2_1).unwrap();
     let new = photo(2);
     assert_eq!(new.develop.process_version, ProcessVersion::V2);
     assert!(!new.is_edited());
+    assert_eq!(new.develop.v2_minor, V2Minor::V2_1);
+    assert_eq!(rpe_catalog::peek(&path).unwrap().schema_version, 9);
     v2_choice::turn_off(&cat).unwrap();
     assert_eq!(photo(3).develop.process_version, ProcessVersion::V1);
 }
