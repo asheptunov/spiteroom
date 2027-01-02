@@ -77,3 +77,50 @@ for every V1 carryover ID and semantic action in `keymap.rs`. These checks
 detect inventory drift on those surfaces. New features without shortcuts
 also need the photographer-visible PR review above. The functional
 acceptance criteria remain separate from registry consistency.
+
+## Run functional checks
+
+Use the local evidence collector from the repository root. It runs existing
+Rust tests against generated temporary catalogs, file scope fixtures, preview
+and export inputs. The iOS bridge and app Rust manifests are independent of the
+desktop Cargo workspace, so the workspace CI result alone does not cover them.
+The managed-catalog roundtrip fixture explicitly enables the bridge
+`managed-catalog-test` feature to create temporary format 11 test data.
+An independent default-feature check verifies refusal of that format. The
+released-format app suite reopens a referenced catalog on desktop and
+compares pixels. Experimental managed-catalog evidence leaves released
+cross-platform drive handoff acceptance outstanding.
+
+```sh
+python3 scripts/ios/run_parity.py /tmp/ipad-parity-host
+python3 scripts/ios/run_parity.py /tmp/ipad-parity-export --capability EXP-01
+# Fetch/stage the authorized repository samples first, as in PORT.md.
+python3 scripts/ios/run_parity.py /tmp/ipad-parity-raw --fixtures
+# Optional: use the UDID of a booted simulator from `xcrun simctl list devices booted`.
+python3 scripts/ios/run_parity.py /tmp/ipad-parity-simulator --fixtures --simulator "$sim"
+```
+
+Run from a clean, committed source checkout and choose a new output directory
+outside it. Evidence is rejected if the source revision or working tree changes
+during collection. Each simulator UDID is locked for the dedicated test bundle
+through capture and replay. Each output directory must be new. It contains `report.json` with the source
+revision, working tree state, host, verified RAW checksum when requested,
+commands, individual results, and every registry capability. Test logs contain
+assertion failures, test counts and measured values printed by the tests. The
+simulator recipe check records the simulator UDID, copies the serialized edit
+and rendered image, and replays them on desktop with the existing 0.1 metric
+tolerances. It installs the dedicated Develop engine test app on the selected
+booted simulator and replaces only its previous test outputs. Allow time for
+Rust compilation; each command has a configurable `--timeout` in seconds.
+The runner exits nonzero for any failed requested check, including a missing
+fixture or zero tests run. A RAW check without `--fixtures` is skipped.
+
+A passing automated check contributes `partial` evidence for its mapped
+capabilities. Failures are recorded as `failed`, and capabilities without
+executed checks are `skipped`. The report retains each capability's current
+registry status and application acceptance criteria. To finish acceptance,
+exercise the listed actions in the running app and record the build revision,
+fixture, platform/model, OS version, observed outcomes and any limitations
+in a linked repository document. Use physical-device evidence for the
+hardware-dependent criteria described above. The collector does not change
+registry statuses or connect to a physical device.

@@ -34,6 +34,8 @@ pub mod originals;
 mod path_state;
 mod photo_summary;
 pub mod portable;
+pub mod portable_session;
+pub mod portable_snapshot;
 pub mod query;
 pub mod recycle_bin;
 pub mod relink;

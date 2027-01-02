@@ -21,6 +21,7 @@ fn settles_edits_and_renders_exact_native_tiles() {
     let cold = fit(&worker);
     assert_eq!(cold.id, 0);
     assert!(!cold.interactive);
+    assert!(cold.supports_reduced_detail);
     assert_eq!((cold.full_width, cold.full_height), (8640, 5760));
     assert_eq!((cold.width, cold.height), (2160, 1440));
     assert!(cold.timing.cold_ms.is_some());
@@ -211,4 +212,43 @@ fn shutdown_during_raw_open_retires_without_publishing() {
     poll(|| worker.finished().then_some(()));
     assert!(worker.try_recv().is_none());
     assert!(worker.try_recv_detail().is_none());
+}
+
+#[test]
+fn cropped_preview_reports_reduced_ineligible_but_renders_native_tile() {
+    let directory = tempfile::tempdir().unwrap();
+    let raw = directory.path().join("crop.dng");
+    std::fs::write(
+        &raw,
+        rpe_core::test_support::mosaic_dng(256, 192, &vec![8000; 256 * 192]),
+    )
+    .unwrap();
+    let worker = RenderWorker::spawn(raw, eframe::egui::Context::default());
+    assert!(fit(&worker).supports_reduced_detail);
+    let mut settings = edit(0., 0.);
+    settings.crop = Some(rpe_core::Crop {
+        x: 0.2,
+        y: 0.2,
+        width: 0.5,
+        height: 0.5,
+        angle: 8.0,
+    });
+    let id = worker.submit_final(settings);
+    let settled = fit(&worker);
+    assert_eq!(settled.id, id);
+    assert!(!settled.supports_reduced_detail);
+    let key = DetailKey {
+        window: (0, 0, settled.full_width, settled.full_height),
+        scale: 1,
+    };
+    worker.request_tiles(id, &[key]);
+    let tile = poll(|| worker.try_recv_detail());
+    assert!(
+        tile.has_pixels(),
+        "cropped recipe must still render native detail"
+    );
+    assert_eq!(
+        (tile.width, tile.height),
+        (settled.full_width, settled.full_height)
+    );
 }

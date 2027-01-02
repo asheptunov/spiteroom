@@ -1,11 +1,12 @@
 use eframe::egui::{self, Color32, Rect, TextureHandle, Vec2};
 
 use crate::{
-    gestures::{self, TrackpadGesture},
+    gestures::TrackpadGesture,
     render::{Detail, Preview, RenderWorker},
 };
 
 use super::{
+    canvas_input::{CanvasInput, Direction, ToolPointer},
     photo_texture::upload,
     photo_tiles::{target_scale, Coverage, Tiles},
     viewport::{Geometry, Viewport, Zoom},
@@ -32,12 +33,16 @@ pub(super) struct Photo {
     pub source: Option<[usize; 2]>,
     fit: Option<TextureHandle>,
     tiles: Tiles,
-    pinching: bool,
+    input: CanvasInput,
+    pub navigation: Option<Direction>,
+    pub crop_preview: bool,
+    supports_reduced_detail: bool,
 }
 
 impl Photo {
     pub fn set_fit(&mut self, ctx: &egui::Context, preview: &Preview) {
         self.source = Some([preview.full_width, preview.full_height]);
+        self.supports_reduced_detail = preview.supports_reduced_detail;
         self.fit = Some(upload(
             ctx,
             self.fit.take(),
@@ -56,7 +61,17 @@ impl Photo {
     }
 
     pub fn select_zoom(&mut self, zoom: Zoom) {
+        self.input.cancel_motion();
         self.viewport.select(zoom);
+    }
+
+    pub fn zoom_by(&mut self, area: Rect, ctx: &egui::Context, factor: f32) {
+        if let Some(view) = self.geometry(area, ctx) {
+            self.input.cancel_motion();
+            self.viewport
+                .magnify(view, area.center(), Vec2::ZERO, factor);
+            ctx.request_repaint();
+        }
     }
 
     pub fn pan(&mut self, area: Rect, ctx: &egui::Context, delta: Vec2) {
@@ -73,6 +88,26 @@ impl Photo {
         Some(Geometry::new(area, self.source?, ctx.pixels_per_point()))
     }
 
+    pub fn image_rect(&mut self, area: Rect, ctx: &egui::Context) -> Option<Rect> {
+        let geometry = self.geometry(area, ctx)?;
+        Some(self.viewport.image_rect(geometry))
+    }
+
+    pub fn take_tool_events(&mut self) -> Vec<ToolPointer> {
+        self.input.take_tool_events()
+    }
+
+    pub fn paint_crop(&self, ui: &egui::Ui, area: Rect, image: Rect, crop: rpe_core::Crop) {
+        if let Some(texture) = &self.fit {
+            super::crop_ui::paint_image(
+                &ui.painter().with_clip_rect(area),
+                texture.id(),
+                image,
+                crop,
+            );
+        }
+    }
+
     pub fn show(
         &mut self,
         ui: &mut egui::Ui,
@@ -80,19 +115,34 @@ impl Photo {
         worker: &RenderWorker,
         settled_edit: Option<u64>,
         overlay: Option<&TextureHandle>,
+        trackpad: Vec<TrackpadGesture>,
+        tool_active: bool,
     ) -> Option<ViewDetail> {
+        self.navigation = None;
         let ctx = ui.ctx();
-        let trackpad = gestures::drain(ctx);
         if !area.is_positive() {
             return None;
         }
         let source = self.source?;
         let geometry = self.geometry(area, ctx)?;
         let response = ui.interact(area, ui.id().with("photo"), egui::Sense::click_and_drag());
-        self.navigate(&response, area, geometry, trackpad);
+        self.navigation = self.input.navigate(
+            &response,
+            area,
+            geometry,
+            &mut self.viewport,
+            trackpad,
+            tool_active,
+        );
         let image = self.viewport.image_rect(geometry);
         let texture = self.fit.as_ref()?;
         let painter = ui.painter().with_clip_rect(area);
+        if self.crop_preview {
+            // Crop paints after consuming this frame's tool events, so the
+            // texture and guides always reflect the same geometry.
+            self.tiles.pause(worker);
+            return None;
+        }
         painter.image(texture.id(), image, UV, Color32::WHITE);
 
         let visible = geometry.visible_window(image);
@@ -101,7 +151,8 @@ impl Photo {
             texture.size()[0],
             geometry.scale(self.viewport.zoom),
             visible,
-        );
+        )
+        .filter(|&scale| scale == 1 || self.supports_reduced_detail);
         let coverage = match (scale, settled_edit) {
             (Some(scale), Some(edit)) => {
                 let coverage = self.tiles.update(worker, edit, visible, source, scale);
@@ -127,46 +178,5 @@ impl Photo {
             None => return None,
         };
         Some(ViewDetail { state, coverage })
-    }
-
-    fn navigate(
-        &mut self,
-        response: &egui::Response,
-        area: Rect,
-        geometry: Geometry,
-        trackpad: Vec<TrackpadGesture>,
-    ) {
-        for gesture in trackpad {
-            match gesture {
-                TrackpadGesture::Pan { anchor, delta } if area.contains(anchor) => {
-                    self.viewport.translate(geometry, delta);
-                }
-                TrackpadGesture::Pinch { anchor, scale } if area.contains(anchor) => {
-                    self.viewport.magnify(geometry, anchor, Vec2::ZERO, scale);
-                }
-                _ => {}
-            }
-        }
-        let touch = response.ctx.multi_touch();
-        let was_pinching = std::mem::replace(&mut self.pinching, touch.is_some());
-        if let Some(touch) = touch {
-            if area.contains(touch.start_pos) {
-                self.viewport.magnify(
-                    geometry,
-                    touch.center_pos,
-                    touch.translation_delta,
-                    touch.zoom_delta,
-                );
-            }
-        } else if response.double_clicked() {
-            if self.viewport.zoom == Zoom::Fit {
-                let anchor = response.interact_pointer_pos().unwrap_or(area.center());
-                self.viewport.zoom_to(geometry, anchor, Vec2::ZERO, 1.0);
-            } else {
-                self.viewport.select(Zoom::Fit);
-            }
-        } else if response.dragged() && !was_pinching && self.viewport.zoom != Zoom::Fit {
-            self.viewport.translate(geometry, response.drag_delta());
-        }
     }
 }
