@@ -409,6 +409,39 @@ with the navigation controls outside the photograph and adjustment panel.
 Actual Magic Keyboard trackpad pan/pinch, VoiceOver, Apple Pencil, and
 multi-touch gestures require the physical acceptance run.
 
+### Gallery library organization
+
+The Library scope picker switches between all photos, catalog folders,
+imports and albums. Folder scopes include subfolders. Import and album
+labels use catalog aliases and membership. Search, filters and sort apply
+within the selected scope, and Develop navigation follows the resulting
+photo order. The scope count includes visible photos before cull filtering.
+
+New album creates an empty album or includes the selected photos. Select
+photos to add them to an album, remove them from the open album or add and
+remove tags. Folder hide and restore require confirmation and have an undo
+action. Hidden photos and their edits remain in the catalog. These actions
+use the released collection and visibility schema. Shoot management still
+requires the separately gated organization workflow.
+
+Host tests use synthetic DNGs and verify recursive folders versus similarly
+named sibling folders, import aliases, combined scope and rating filters,
+empty albums, membership after renaming and moving originals, tag changes,
+hide/restore and reopened catalog format. The catalog projection matches
+the desktop folder tree for visible and hidden photos. Host egui tests
+exercise album creation with keyboard text entry and folder hiding with
+confirmation and undo, and render controls at 320, 768 and 1194 points.
+
+The app also launched in an isolated iPadOS 27.3 A16 simulator with a
+historical fixture migrated from format 7 to 8, containing two catalog
+photos, separate folders, an import and an album. The Gallery rendered the
+count and scope controls. The fixture originals were offline. Complete the
+hands-on Files-backed album, folder and import scope switching, editing and
+return navigation, hidden-folder restore, and touch/keyboard checks on iPad.
+Grouping and the shoot workflow remain open. Folder identity follows the
+stored catalog path. A Windows-style path without native parent components
+is shown under Unknown folder until the catalog path is relinked.
+
 ### Crop and straighten simulator evidence
 
 A unique Debug build ran on iPad (A16) with iPadOS 27.3, opening the

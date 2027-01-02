@@ -25,6 +25,10 @@ mod grid;
 mod library_import;
 #[path = "library_navigation.rs"]
 mod navigation;
+#[path = "gallery_organization.rs"]
+mod organization;
+#[path = "gallery_scopes.rs"]
+mod scopes;
 #[path = "gallery_selection.rs"]
 mod selection;
 use library_import::Imports;
@@ -48,7 +52,8 @@ pub struct EmptyApp {
     paste_history: Vec<edit_clipboard::Pasted>,
     paste_pending: bool,
     browse: filters::Browse,
-    total_assets: usize,
+    organization: organization::Organization,
+    scope_assets: usize,
 }
 
 impl EmptyApp {
@@ -97,7 +102,14 @@ impl EmptyApp {
             preview.can_go_back = true;
             preview
         });
-        let total_assets = assets.len();
+        let scope_assets = assets.len();
+        let mut organization = organization::Organization::default();
+        let mut error = error;
+        if let Some(catalog) = &catalog {
+            if let Err(problem) = organization.reload(catalog) {
+                error = Some(problem.to_string());
+            }
+        }
         Self {
             catalog,
             assets,
@@ -114,7 +126,8 @@ impl EmptyApp {
             paste_history: Vec::new(),
             paste_pending: false,
             browse: filters::Browse::default(),
-            total_assets,
+            organization,
+            scope_assets,
         }
     }
 
@@ -137,9 +150,8 @@ impl EmptyApp {
                 Ok(unresolved) => self.unresolved_legacy = unresolved,
                 Err(error) => self.error = Some(error),
             }
-            match catalog.visible_photo_count() {
-                Ok(count) => self.total_assets = count,
-                Err(error) => self.error = Some(error.to_string()),
+            if let Err(error) = self.organization.reload(catalog) {
+                self.error = Some(error.to_string());
             }
         }
         self.browse.invalidate();
@@ -153,7 +165,11 @@ impl EmptyApp {
                 .query(catalog, &self.registry)
                 .map_err(|error| error.to_string())
             {
-                Ok(assets) => {
+                Ok(mut assets) => {
+                    self.scope_assets = self
+                        .organization
+                        .index
+                        .filter(&self.organization.scope, &mut assets);
                     let visible = assets.iter().map(|photo| photo.id).collect::<HashSet<_>>();
                     self.selection.retain(|id| visible.contains(id));
                     self.assets = assets;
@@ -242,23 +258,43 @@ impl eframe::App for EmptyApp {
                 if let Some(error) = &self.error {
                     ui.label(error);
                 }
+                let organization_change = ui
+                    .add_enabled_ui(ready, |ui| {
+                        let Some(catalog) = self.catalog.as_ref() else {
+                            return organization::ScopeChange::default();
+                        };
+                        match self.organization.show(ui, catalog, &self.selection) {
+                            Ok(changed) => changed,
+                            Err(error) => {
+                                self.error = Some(error.to_string());
+                                organization::ScopeChange::default()
+                            }
+                        }
+                    })
+                    .inner;
+                let scope_changed = organization_change.scope;
+                if organization_change.contents {
+                    self.browse.invalidate();
+                }
                 let browse_changed = ui.add_enabled_ui(ready, |ui| self.browse.show(ui)).inner;
-                if browse_changed {
+                if browse_changed || scope_changed || organization_change.contents {
                     self.refresh_assets();
                 }
                 if self.assets.is_empty() && self.browse.is_filtered() {
                     ui.label("No photos match your filters.");
+                } else if self.assets.is_empty() && self.organization.scope != scopes::Scope::All {
+                    ui.label("No photos in this library view.");
                 }
                 if self.browse.is_filtered() {
                     ui.label(format!(
                         "{} of {} photos",
                         self.assets.len(),
-                        self.total_assets
+                        self.scope_assets
                     ));
                 } else {
                     ui.label(format!("{} photos", self.assets.len()));
                 }
-                self.show_assets(ui, ready, browse_changed);
+                self.show_assets(ui, ready, browse_changed || scope_changed);
             });
     }
 }

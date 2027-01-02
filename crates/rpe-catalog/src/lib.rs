@@ -24,6 +24,8 @@ pub mod file_ops;
 pub mod history;
 pub mod import;
 pub mod integrity;
+mod library_locations;
+pub use library_locations::{library_folder_tree, LibraryLocation};
 pub mod look;
 pub mod management;
 mod migration;
