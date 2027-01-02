@@ -45,7 +45,10 @@ pub fn pick(folders: bool, mode: Mode) {
     }
     PICKING.set(true);
     PENDING.with_borrow_mut(|pending| pending.mode = mode);
-    unsafe { spiteroom_pick_files(folders) }
+    unsafe {
+        spiteroom_drop_enabled(false);
+        spiteroom_pick_files(folders);
+    }
 }
 
 pub fn set_drop_enabled(enabled: bool) {

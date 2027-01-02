@@ -21,7 +21,6 @@ thread_local! {
 #[no_mangle]
 extern "C" fn spiteroom_pick_files(_: bool) {
     PICK_COUNT.set(PICK_COUNT.get() + 1);
-    DROP_ENABLED.set(false);
 }
 
 #[no_mangle]
@@ -45,6 +44,7 @@ fn picker_and_drop_hold_admission_until_the_result_is_consumed() {
     files::set_drop_enabled(true);
     assert!(DROP_ENABLED.get());
     files::pick(false, files::Mode::Open);
+    assert!(!DROP_ENABLED.get());
     files::pick(true, files::Mode::Copy);
     assert_eq!(PICK_COUNT.get(), 1);
     files::set_drop_enabled(true);
