@@ -48,7 +48,7 @@ fn import_headers_collapse_and_rename_without_changing_checks() {
             ui.set_width(760.);
             let sections = shots(ov, proposal());
             ov.gallery.visible = sections.iter().map(|s| s.collapse_key).collect();
-            controls(ui, ov);
+            controls(ui, ov, true);
             let (rect, _) = ui.allocate_exact_size(egui::vec2(750., 66.), egui::Sense::hover());
             header(ui, rect, &mut ov.gallery, &sections[0]);
         },
@@ -96,7 +96,7 @@ fn import_shoot_stays_collapsed_when_a_later_probe_adds_an_earlier_capture() {
             }
             let sections = shots(ov, summary);
             ov.gallery.visible = sections.iter().map(|s| s.collapse_key).collect();
-            controls(ui, ov);
+            controls(ui, ov, true);
         },
         (ov, false),
     );
@@ -148,7 +148,7 @@ fn import_rename_enter_confirms() {
             }
             ui.set_width(760.);
             let sections = shots(ov, proposal());
-            controls(ui, ov);
+            controls(ui, ov, true);
             let (rect, _) = ui.allocate_exact_size(egui::vec2(750., 66.), egui::Sense::hover());
             header(ui, rect, &mut ov.gallery, &sections[0]);
         },
@@ -252,7 +252,7 @@ fn import_merge_from_menu_requires_confirmation() {
                 ov,
             );
             let sections = shots(ov, summary);
-            controls(ui, ov);
+            controls(ui, ov, true);
             let (r, _) = ui.allocate_exact_size(egui::vec2(720., 40.), egui::Sense::hover());
             header(ui, r, &mut ov.gallery, &sections[0]);
             confirm(ui.ctx(), &mut ov.gallery);
@@ -273,4 +273,25 @@ fn import_merge_from_menu_requires_confirmation() {
     h.get_by_label("Reset grouping").click();
     h.run_steps(8);
     assert!(h.state().gallery.edits.groups.is_empty());
+}
+
+#[test]
+fn unavailable_organization_hides_shoot_grouping() {
+    for available in [false, true] {
+        let mut h = Harness::new_ui_state(
+            move |ui, ov: &mut ImportOverlay| {
+                if !v2::enabled(ui.ctx()) {
+                    v2::enable(ui.ctx(), true);
+                }
+                ui.set_width(760.);
+                controls(ui, ov, available);
+            },
+            sample(),
+        );
+        h.run_steps(5);
+        h.get_by_label("None").click();
+        h.run_steps(5);
+        assert_eq!(h.query_by_label("Shoots").is_some(), available);
+        assert!(h.query_by_label("Source folder").is_some());
+    }
 }
