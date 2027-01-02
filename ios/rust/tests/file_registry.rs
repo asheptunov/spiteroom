@@ -9,6 +9,7 @@ fn source(name: &str, bookmark: &[u8], hash: &str) -> PhotoSource {
             name: name.into(),
             bookmark: bookmark.to_vec(),
             folder: false,
+            managed: false,
         }),
         relative: Default::default(),
         hash: hash.into(),
@@ -50,6 +51,7 @@ fn shared_folder_grant_serializes_once_and_interrupted_import_does_not_replace_l
         name: "folder".into(),
         bookmark: b"shared grant".to_vec(),
         folder: true,
+        managed: false,
     });
     let original = PhotoSource {
         grant: grant.clone(),
@@ -100,4 +102,22 @@ fn rebind_keeps_previous_verified_grant_as_fallback() {
     let registry = Registry::load(&path).unwrap();
     assert_eq!(registry.len(), 1);
     assert!(registry.candidates("hash1") == vec![other, original]);
+}
+
+#[test]
+fn managed_binding_preferred_over_newer_external_grant() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("FilesLibrary.json");
+    let local = PhotoSource::managed("Originals/hash/local.arw".into(), "hash".into());
+    let registry = Registry::default()
+        .prepare(&path, vec![local.clone()])
+        .unwrap();
+    Registry::commit(&path).unwrap();
+    registry
+        .prepare(&path, vec![source("card.arw", b"external", "hash")])
+        .unwrap();
+    Registry::commit(&path).unwrap();
+    let registry = Registry::load(&path).unwrap();
+    assert!(registry.candidates("hash")[0] == local);
+    assert_eq!(registry.preferred_name("hash"), Some("local.arw"));
 }
