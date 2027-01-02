@@ -198,6 +198,7 @@ fn crop_and_export_are_independently_reachable_in_compact_header() {
                         None,
                         true,
                         false,
+                        false,
                         !cropping,
                         cropping,
                     );
