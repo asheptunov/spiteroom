@@ -1,6 +1,7 @@
 use crate::{
     catalog_session::{self, CatalogPhoto},
     file_registry::{PhotoSource, Registry},
+    gallery_thumbs::{self, Thumbnails},
     render::RenderWorker,
 };
 use std::{
@@ -19,6 +20,10 @@ use rpe_catalog::{AssetId, Catalog, PhotoSummary};
 
 #[path = "library_cull.rs"]
 mod cull;
+#[path = "gallery_grid.rs"]
+mod grid;
+#[path = "gallery_selection.rs"]
+mod selection;
 use spiteroom_ios_bridge::Request;
 
 use super::{edit_history::EditHistory, tablet, PreviewApp};
@@ -40,6 +45,8 @@ pub struct EmptyApp {
     error: Option<String>,
     preview: Option<PreviewApp>,
     retiring: Option<RenderWorker>,
+    thumbs: Thumbnails<CatalogPhoto>,
+    selection: selection::Selection<AssetId>,
 }
 
 impl EmptyApp {
@@ -96,6 +103,8 @@ impl EmptyApp {
             error,
             preview,
             retiring: None,
+            thumbs: Thumbnails::new(Arc::new(gallery_thumbs::decode)),
+            selection: selection::Selection::default(),
         }
     }
 
@@ -147,6 +156,7 @@ impl EmptyApp {
                 Err(error) => self.error = Some(error),
             }
         }
+        self.thumbs.reset();
         self.refresh_assets();
     }
 
@@ -241,8 +251,9 @@ impl eframe::App for EmptyApp {
         if self.retiring.as_ref().is_some_and(RenderWorker::finished) {
             self.retiring = None;
         }
-        if self.retiring.is_none() {
-            if let Some(preview) = &mut self.preview {
+        if let Some(preview) = &mut self.preview {
+            self.thumbs.update(ctx, None, &[], |_| None);
+            if self.retiring.is_none() && self.thumbs.idle() {
                 preview.logic(ctx, frame);
             }
         }
@@ -255,6 +266,9 @@ impl eframe::App for EmptyApp {
             if preview.go_back {
                 if let Some(mut preview) = self.preview.take() {
                     preview.edits.commit();
+                    if let Some(source) = &preview.source {
+                        self.thumbs.invalidate(source.asset.id);
+                    }
                     if let Some(error) = preview.edits.error() {
                         self.error = Some(error.into());
                     }
@@ -271,8 +285,8 @@ impl eframe::App for EmptyApp {
             .inner_margin(24)
             .show(ui, |ui| {
                 ui.set_min_size(ui.available_size());
-                ui.heading("Photos");
                 let ready = self.registry_path.is_some() && self.importing.is_none();
+                ui.add_enabled_ui(ready, |ui| self.gallery_header(ui));
                 ui.add_enabled_ui(ready, |ui| {
                     ui.horizontal(|ui| {
                         if ui
@@ -311,73 +325,92 @@ impl eframe::App for EmptyApp {
 }
 
 impl EmptyApp {
-    fn show_assets(&mut self, ui: &mut egui::Ui, ready: bool) {
-        let mut opened = None;
-        let mut changed = false;
-        let count = self.assets.len() + self.unresolved_legacy.len();
-        let compact = ui.available_width() < 360.0;
-        let row_height = if compact {
-            88.0 + ui.spacing().item_spacing.y
-        } else {
-            44.0
-        };
-        egui::ScrollArea::vertical().show_rows(ui, row_height, count, |ui, rows| {
-            for index in rows {
-                let Some(asset) = self.assets.get(index) else {
-                    let source = &self.unresolved_legacy[index - self.assets.len()];
+    fn gallery_header(&mut self, ui: &mut egui::Ui) {
+        let mut change = None;
+        let compact = ui.available_width() < 520.0;
+        ui.horizontal(|ui| {
+            ui.heading("Photos");
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if self.selection.active() {
                     if ui
-                        .add_enabled(
-                            ready,
-                            egui::Button::new(format!("Reconnect {}", source.name()))
-                                .min_size(egui::vec2(ui.available_width(), row_height)),
-                        )
+                        .add_sized([92.0, 44.0], egui::Button::new("Done"))
                         .clicked()
                     {
-                        files::pick(source.grant.folder);
+                        self.selection.done();
                     }
-                    continue;
-                };
-                ui.add_enabled_ui(ready, |ui| {
-                    let contents = |ui: &mut egui::Ui| {
-                        let name_width = if compact {
-                            ui.available_width()
-                        } else {
-                            ui.available_width() - 3.0 * (cull::WIDTH + ui.spacing().item_spacing.x)
-                        };
-                        let name = catalog_session::source_display_name(&self.registry, asset);
-                        if ui
-                            .add_sized([name_width.max(44.0), 44.0], egui::Button::new(name))
-                            .clicked()
-                        {
-                            opened = Some(asset.id);
-                        }
-                        let mut controls = |ui: &mut egui::Ui| {
-                            if let Some(catalog) = self.catalog.as_ref() {
-                                match cull::show(ui, catalog, asset) {
-                                    Ok(updated) => changed |= updated,
-                                    Err(error) => self.error = Some(error.to_string()),
-                                }
-                            }
-                        };
-                        if compact {
-                            ui.horizontal(controls);
-                        } else {
-                            controls(ui);
-                        }
-                    };
-                    if compact {
-                        ui.vertical(contents);
-                    } else {
-                        ui.horizontal(contents);
+                    if !compact {
+                        change = cull::controls(ui, self.selection.len());
                     }
-                });
-            }
+                    ui.label(format!("{} selected", self.selection.len()));
+                } else if ui
+                    .add_sized([92.0, 44.0], egui::Button::new("Select"))
+                    .clicked()
+                {
+                    self.selection.enter();
+                }
+            });
         });
-        if changed {
+        if compact && self.selection.active() {
+            ui.horizontal_wrapped(|ui| {
+                change = cull::controls(ui, self.selection.len());
+            });
+        }
+        if let (Some(change), Some(catalog)) = (change, self.catalog.as_ref()) {
+            if let Err(error) = cull::apply(catalog, &self.selection, change) {
+                self.error = Some(error.to_string());
+            }
             self.refresh_assets();
         }
-        if let Some(asset) = opened {
-            self.open_photo(asset);
+    }
+
+    fn show_assets(&mut self, ui: &mut egui::Ui, ready: bool) {
+        if !self.unresolved_legacy.is_empty() {
+            ui.collapsing("Reconnect photos", |ui| {
+                egui::ScrollArea::vertical()
+                    .id_salt("reconnect-photos")
+                    .max_height(150.0)
+                    .show_rows(ui, 44.0, self.unresolved_legacy.len(), |ui, rows| {
+                        for index in rows {
+                            let source = &self.unresolved_legacy[index];
+                            if ui
+                                .add_enabled(
+                                    ready,
+                                    egui::Button::new(format!("Reconnect {}", source.name()))
+                                        .min_size(egui::vec2(ui.available_width(), 44.0)),
+                                )
+                                .clicked()
+                            {
+                                files::pick(source.grant.folder);
+                            }
+                        }
+                    });
+            });
+        }
+        let (opened, wanted) = ui
+            .add_enabled_ui(ready, |ui| {
+                grid::show(
+                    ui,
+                    &self.assets,
+                    &self.registry,
+                    &mut self.thumbs,
+                    &mut self.selection,
+                )
+            })
+            .inner;
+        let request = if ready && opened.is_none() && self.retiring.is_none() {
+            crate::lifecycle::request()
+        } else {
+            None
+        };
+        let wanted_ids = wanted.iter().map(|photo| photo.id).collect::<Vec<_>>();
+        let catalog = self.catalog.as_deref();
+        let registry = &self.registry;
+        self.thumbs.update(ui.ctx(), request, &wanted_ids, |id| {
+            let photo = wanted.iter().find(|photo| photo.id == id)?;
+            CatalogPhoto::new(catalog?, (*photo).clone(), registry).ok()
+        });
+        if let Some(id) = opened {
+            self.open_photo(id);
         }
     }
 }

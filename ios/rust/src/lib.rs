@@ -11,6 +11,8 @@ mod file_registry;
 #[cfg(target_os = "ios")]
 mod files;
 #[cfg(target_os = "ios")]
+mod gallery_thumbs;
+#[cfg(target_os = "ios")]
 mod gestures;
 #[cfg(target_os = "ios")]
 mod lifecycle;

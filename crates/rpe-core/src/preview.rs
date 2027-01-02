@@ -73,6 +73,41 @@ pub fn embedded_preview(path: &Path) -> Result<Option<PreviewImage>> {
     }))
 }
 
+/// Produce an oriented, size-bounded gallery thumbnail. Prefer the camera's
+/// reduced preview where available, avoiding full-resolution decode in the
+/// usual case. A missing preview is left to the caller's render policy.
+pub fn embedded_thumbnail(path: &Path, max_dim: u32) -> Result<Option<PreviewImage>> {
+    if max_dim == 0 {
+        return Err(CoreError::Decode("Thumbnail size must be positive".into()));
+    }
+    let src = RawSource::new(path).map_err(|error| CoreError::Decode(error.to_string()))?;
+    let decoder = rawler::get_decoder(&src).map_err(|error| CoreError::Unsupported {
+        path: path.to_path_buf(),
+        reason: error.to_string(),
+    })?;
+    let params = RawDecodeParams::default();
+    let preview = decoder.preview_image(&src, &params).ok().flatten();
+    let image = preview
+        .or_else(|| decoder.full_image(&src, &params).ok().flatten())
+        .or_else(|| decoder.thumbnail_image(&src, &params).ok().flatten());
+    let orientation = decoder
+        .raw_metadata(&src, &params)
+        .ok()
+        .and_then(|md| md.exif.orientation)
+        .map(Orientation::from_exif)
+        .unwrap_or_default();
+    Ok(image.map(|image| {
+        let image = if image.width().max(image.height()) > max_dim {
+            image.thumbnail(max_dim, max_dim)
+        } else {
+            image
+        };
+        let rgba = image.to_rgba8();
+        let (width, height) = rgba.dimensions();
+        orient_preview(rgba.into_raw(), width, height, orientation)
+    }))
+}
+
 /// Render a preview straight from the RAW sensor data, for files that carry no
 /// embedded preview JPEG (e.g. burst frames extracted to DNG, which store only
 /// the mosaic — see [`crate::extract_frame_to_dng`]). Decodes the RAW and runs
