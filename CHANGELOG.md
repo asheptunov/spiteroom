@@ -78,6 +78,7 @@ SemVer with `vX.Y.Z` Git tags.
 - Develop: Change photos with smaller scroll movements and delete the final mask without accidentally creating a brush mask.
 - Develop: A discrete mouse wheel notch advances one photo when the photo navigation gesture is active on macOS.
 - Develop: Start geometric masks from the matte, preview linear coverage during placement, and create brush masks on the first stroke.
+- Develop: The radial mask rotation handle follows your drag and stays in place when you release it, including on wide images.
 - Export: Keep the full Export dialog visible when the app window is resized.
 - Import: Successful import notifications now disappear on their own, while import errors stay visible until dismissed.
 - Import: Keep shoot groups collapsed as photos arrive, accept small pointer movements on checkboxes, and update gallery order faster when importing older photos.
