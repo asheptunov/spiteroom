@@ -15,6 +15,7 @@ const SAMPLE_HISTORY_MASK_BYTES: usize = 16 * 1024 * 1024;
 /// history references do not hold onto copies of painted or AI raster masks.
 pub struct EditHistory {
     initial: DevelopSettings,
+    reference: Option<(String, DevelopSettings)>,
     working: DevelopSettings,
     past: Vec<Snapshot>,
     future: Vec<Snapshot>,
@@ -55,6 +56,7 @@ impl Snapshot {
 
 struct Binding {
     catalog: Rc<Catalog>,
+    asset: rpe_catalog::AssetId,
     version: DevelopVersionId,
     latest: Option<DevelopHistoryId>,
 }
@@ -64,6 +66,7 @@ impl EditHistory {
         Self {
             working: initial.clone(),
             initial,
+            reference: None,
             past: Vec::new(),
             future: Vec::new(),
             pending: None,
@@ -98,6 +101,7 @@ impl EditHistory {
         history.working = asset.develop.clone();
         history.binding = Some(Binding {
             catalog,
+            asset: asset.id,
             version,
             latest,
         });
@@ -334,3 +338,6 @@ fn sample_history_caps_large_masks() {
     assert!(history.undo());
     assert!(history.redo());
 }
+
+#[path = "version_history.rs"]
+pub(super) mod version_history;

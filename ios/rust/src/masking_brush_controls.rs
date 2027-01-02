@@ -13,9 +13,10 @@ impl Masking {
                 self.brush.erase = false;
             }
             if ui
-                .add_enabled_ui(self.brush_target != Some(BrushTarget::New), |ui| {
-                    ui.add_sized([half, 44.0], Button::selectable(self.brush.erase, "Erase"))
-                })
+                .add_enabled_ui(
+                    matches!(self.brush_target, Some(BrushTarget::Existing(..))),
+                    |ui| ui.add_sized([half, 44.0], Button::selectable(self.brush.erase, "Erase")),
+                )
                 .inner
                 .clicked()
             {

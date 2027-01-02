@@ -12,9 +12,14 @@ use crate::render::{RenderWorker, SelectionResult};
 mod brush;
 #[path = "masking_brush_controls.rs"]
 mod brush_controls;
+#[path = "masking_component_controls.rs"]
+mod component_controls;
 #[path = "masking_controls.rs"]
 mod controls;
+#[path = "masking_shape.rs"]
+mod shape;
 use brush::{BrushOptions, BrushTarget, Draft};
+use shape::{ShapeDraft, ShapeTarget};
 
 #[derive(Default)]
 pub(super) struct Masking {
@@ -29,11 +34,15 @@ pub(super) struct Masking {
     brush: BrushOptions,
     brush_target: Option<BrushTarget>,
     draft: Option<Draft>,
+    shape_target: Option<ShapeTarget>,
+    shape_draft: Option<ShapeDraft>,
+    selected_component: usize,
 }
 
 impl Masking {
     pub fn cancel(&mut self, worker: Option<&RenderWorker>) {
         self.cancel_brush();
+        self.cancel_shape();
         if self.pending.take().is_some() {
             if let Some(worker) = worker {
                 worker.cancel_selection();
@@ -47,7 +56,9 @@ impl Masking {
             return;
         }
         self.cancel_brush();
+        self.cancel_shape();
         self.brush_target = None;
+        self.shape_target = None;
         self.error = None;
         self.pending = Some((
             worker.request_selection(history.working().clone(), target),
@@ -75,7 +86,9 @@ impl Masking {
                     return false;
                 }
                 self.selected = Some(index);
+                self.selected_component = 0;
                 self.brush_target = None;
+                self.shape_target = None;
                 self.overlay = true;
                 self.invalidate_texture();
                 true
@@ -94,6 +107,7 @@ impl Masking {
 
     pub fn finish(&mut self, history: &mut EditHistory) -> bool {
         self.cancel_brush();
+        self.cancel_shape();
         self.texture = None;
         if std::mem::take(&mut self.dragging) {
             history.commit();
@@ -114,10 +128,14 @@ impl Masking {
         source: [usize; 2],
         oriented: (usize, usize),
     ) -> Option<&egui::TextureHandle> {
-        let mask = if let Some(draft) = &self.draft {
+        let mask = if let Some(draft) = &self.shape_draft {
+            &draft.mask
+        } else if let Some(draft) = &self.draft {
             &draft.mask
         } else {
-            if self.brush_target == Some(BrushTarget::New) {
+            if self.brush_target == Some(BrushTarget::New)
+                || matches!(self.shape_target, Some(ShapeTarget::New(_)))
+            {
                 return None;
             }
             edit.masks.get(self.selected?)?
@@ -126,7 +144,11 @@ impl Masking {
             return None;
         }
         if self.texture_dirty || self.texture.is_none() {
-            let resolution = if self.draft.is_some() { 256.0 } else { 768.0 };
+            let resolution = if self.draft.is_some() || self.shape_draft.is_some() {
+                256.0
+            } else {
+                768.0
+            };
             let scale = (resolution / source[0].max(source[1]) as f32).min(1.0);
             let width = (source[0] as f32 * scale).round().max(1.0) as usize;
             let height = (source[1] as f32 * scale).round().max(1.0) as usize;
