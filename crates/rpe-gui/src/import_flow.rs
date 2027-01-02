@@ -107,7 +107,10 @@ impl ImportOverlay {
     pub fn scan_progress(&self, ui: &mut egui::Ui) -> bool {
         if self.scanning() {
             ui.horizontal(|ui| {
-                ui.label(format!("Scanning… {} found", self.rows.len()));
+                if crate::v2::motion(ui.ctx()) {
+                    ui.add(egui::Spinner::new().size(16.));
+                }
+                crate::tasks::pending(ui, format!("Scanning… {} found", self.rows.len()));
                 crate::mouse_click::clicked(&ui.button("Cancel scan"))
             })
             .inner

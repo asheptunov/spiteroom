@@ -166,7 +166,9 @@ fn panel(
                     },
                 )
                 .clicked();
-            if let Some(reason) = wait {
+            if ov.scanning() {
+                crate::v2::note(ui, "Waiting for the scan to finish.");
+            } else if let Some(reason) = wait {
                 crate::v2::note(ui, reason);
             }
         }
@@ -213,7 +215,11 @@ pub(super) fn show(app: &mut RpeApp, ctx: &Context) {
             let mut viewport = inner;
             let mut pad = 0.;
             if !ov.rows.is_empty() && ov.scan_error().is_none() {
-                viewport.min.y = ui.max_rect().top();
+                viewport.min.y = if ov.scanning() {
+                    ui.next_widget_position().y
+                } else {
+                    ui.max_rect().top()
+                };
                 viewport.max.y = ui.max_rect().bottom();
                 pad = (inner.top() - viewport.top()).clamp(0., viewport.height().max(0.) * 0.3);
             }
@@ -228,7 +234,7 @@ pub(super) fn show(app: &mut RpeApp, ctx: &Context) {
                     grid.visuals().error_fg_color,
                     format!("Could not scan this folder. {e}"),
                 );
-            } else if ov.rows.is_empty() {
+            } else if ov.rows.is_empty() && !ov.scanning() {
                 grid.centered_and_justified(|ui| {
                     ui.label(if ov.scanned() {
                         "No supported photos found."
@@ -236,7 +242,7 @@ pub(super) fn show(app: &mut RpeApp, ctx: &Context) {
                         "Drop photos or folders here, or open Folders to choose a source."
                     })
                 });
-            } else {
+            } else if !ov.rows.is_empty() {
                 if let Some(message) = ov.gallery.instruction() {
                     grid.label(message);
                 }
