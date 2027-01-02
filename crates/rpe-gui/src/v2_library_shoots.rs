@@ -46,6 +46,9 @@ fn finish(app: &mut RpeApp, ui: &mut Ui, result: rpe_catalog::Result<String>) {
 }
 
 pub(crate) fn photos(app: &mut RpeApp, ui: &mut Ui, targets: &[AssetId]) {
+    if !rpe_catalog::organization::available(&app.session.catalog).unwrap_or(false) {
+        return;
+    }
     let group = if rpe_catalog::organization::needs_upgrade(&app.session.catalog).unwrap_or(true) {
         ui.menu_button("Group into shoots by capture time", |ui| {
             ui.set_max_width(260.);

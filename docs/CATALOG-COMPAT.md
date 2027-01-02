@@ -78,9 +78,10 @@ with only V2.0 and V2.1 edits use format 9.
 Enabling shoots or managed folders adds stable identities, shoot membership
 and managed file locations in format 11 (`MAX_READABLE_SCHEMA`). The first
 save or import backs up the catalog before upgrading it. The 0.7 trial also
-used format 10 for organization. On open, only format 10 catalogs with the
-trial's `import_defaults` table take the backed-up upgrade to 11. Subsequent
-edits and changes to import defaults preserve the higher format.
+used format 10 for organization. Opening trial catalogs preserves format 10
+and their existing data. Explicitly enabling organization in a compatible
+build takes the backed-up upgrade to 11. Subsequent edits preserve the higher
+format.
 
 The first save that needs a higher format takes a pre-migration backup of the on-disk catalog,
 then advances `user_version` and the reader requirement in the same
@@ -88,9 +89,18 @@ transaction as the new edit. Failure leaves both the old version and
 the old settings intact. Reverting an edit keeps the format because history,
 copies or snapshots may still contain V2. Opening a V1 catalog alone
 does not advance it. In-memory catalogs skip the file backup.
-All formats need their first public reader recorded in `compatibility.rs`
-before a tagged build. Close older applications before opting in, since
-the version check runs when a catalog opens.
+Only formats with deployed desktop and iPad readers can be activated in
+ordinary builds. Record the shared write ceiling and first public desktop
+reader in `compatibility.rs` when both platforms are ready. New readers can
+ship before writes to the new format are enabled. Opening and importing into
+an existing catalog preserve its format (except baseline historical SQL
+migrations); imports into format 9 use V2.1.
+
+For deliberate development and test work on unreleased formats, build with
+`cargo run -p rpe-gui --features rpe-catalog/unreleased-catalog-testing`.
+The feature is enabled automatically for catalog, desktop GUI and CLI tests,
+and is inactive in official or iOS builds. Close older applications before
+opting in, since the version check runs when a catalog opens.
 
 ### Working space on V2 Linear edits
 

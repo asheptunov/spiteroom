@@ -129,8 +129,10 @@ fn insert_frames(
             None => {
                 let mut new = new.clone();
                 new.import_id = import_id;
-                if v2 {
-                    new.develop.upgrade_process();
+                if let Some(minor) = v2 {
+                    if new.develop.upgrade_process() {
+                        new.develop.v2_minor = minor;
+                    }
                 }
                 let id = insert_asset_in(&tx, catalog, &new)?;
                 if let (Some(manual),Some(_))=(&file.manual,file.group) {
