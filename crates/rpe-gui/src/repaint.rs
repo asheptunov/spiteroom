@@ -36,7 +36,7 @@ pub(crate) fn pump(app: &mut RpeApp, ctx: &egui::Context, gallery: bool) {
     crate::rename_flow::pump(app);
     if let Some(outcome) = app.export_flow.exporter.poll() {
         export_destination::finished(app, &outcome);
-        app.status = outcome.summary();
+        crate::overlays::notices::export_finished(app, ctx, &outcome);
     }
     app.pump_update_check();
     app.pump_update_install(ctx);
