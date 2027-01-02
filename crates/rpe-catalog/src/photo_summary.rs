@@ -60,7 +60,7 @@ impl Catalog {
         // The remaining sort keys are supported by the projected columns or
         // metadata JSON, without materializing a Develop recipe.
         let filename_sort = matches!(spec.sort, Some((SortKey::Filename, _)));
-        let order = pushable_order(spec.sort).unwrap_or_else(|| match spec.sort {
+        let order = pushable_order(spec.sort).unwrap_or(match spec.sort {
             Some((SortKey::Iso, SortOrder::Asc)) => "json_extract(metadata_json, '$.iso') ASC, filename ASC",
             Some((SortKey::Iso, SortOrder::Desc)) => "json_extract(metadata_json, '$.iso') DESC, filename DESC",
             Some((SortKey::FocalLength, SortOrder::Asc)) => "json_extract(metadata_json, '$.focal_length') IS NULL, json_extract(metadata_json, '$.focal_length') ASC, filename ASC",
