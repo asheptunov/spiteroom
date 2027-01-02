@@ -238,3 +238,46 @@ fn original_hash_stops_between_chunks_and_matches_normal_import_hash() {
     assert_eq!(error.kind(), std::io::ErrorKind::Interrupted);
     assert_eq!(reads.load(Ordering::Relaxed), 2);
 }
+
+#[test]
+fn scoped_reference_import_checks_bytes_and_deduplicates_rebound_file() {
+    use rpe_catalog::import::{hash_file, import_referenced_file};
+    use std::sync::atomic::AtomicBool;
+
+    let temp = tempfile::tempdir().unwrap();
+    let original = temp.path().canonicalize().unwrap().join("fixture.dng");
+    fs::write(&original, raw()).unwrap();
+    let hash = hash_file(&original).unwrap();
+    let catalog = Catalog::open_in_memory().unwrap();
+    let import = catalog.begin_import(None).unwrap();
+    let cancel = AtomicBool::new(false);
+    let file = ResolvedFile::new(original.clone(), ());
+    assert!(import_referenced_file(
+        &catalog,
+        &file,
+        "wrong hash",
+        import,
+        RollPolicy::Unpack,
+        &cancel
+    )
+    .is_err());
+    assert_eq!(catalog.count().unwrap(), 0);
+    let report =
+        import_referenced_file(&catalog, &file, &hash, import, RollPolicy::Unpack, &cancel)
+            .unwrap();
+    let id = report.imported[0];
+    catalog.set_rating(id, 5).unwrap();
+    drop(file);
+    let renamed = original.with_file_name("renamed.dng");
+    fs::rename(&original, &renamed).unwrap();
+    let file = ResolvedFile::new(renamed, ());
+    let report =
+        import_referenced_file(&catalog, &file, &hash, import, RollPolicy::Unpack, &cancel)
+            .unwrap();
+    assert!(report.failed.is_empty());
+    assert_eq!(report.skipped_duplicates, 1);
+    let asset = catalog.get(id).unwrap().unwrap();
+    assert_eq!(asset.path, original);
+    assert_eq!(asset.cull.rating, 5);
+    assert_eq!(catalog.count().unwrap(), 1);
+}

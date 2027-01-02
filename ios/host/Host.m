@@ -297,7 +297,57 @@ const char *spiteroom_library_path(void) {
     if (path == nil) {
         NSURL *folder = [NSFileManager.defaultManager URLForDirectory:NSApplicationSupportDirectory
             inDomain:NSUserDomainMask appropriateForURL:nil create:YES error:NULL];
+#if DEBUG
+        if ([NSProcessInfo.processInfo.arguments containsObject:@"--catalog-fixture"]) {
+            folder = [folder URLByAppendingPathComponent:@"DebugCatalog" isDirectory:YES];
+            NSError *error = nil;
+            if (![NSFileManager.defaultManager createDirectoryAtURL:folder withIntermediateDirectories:YES attributes:nil error:&error]) {
+                NSLog(@"[spiteroom-ios] isolated fixture catalog storage failed: %@", error);
+                return NULL;
+            }
+        }
+#endif
         path = [folder URLByAppendingPathComponent:@"FilesLibrary.json"].path;
     }
     return path.fileSystemRepresentation;
+}
+
+static bool sharingExport;
+static CFAbsoluteTime shareDismissedAt;
+static NSString *shareError;
+static NSString *returnedShareError;
+const char *spiteroom_export_error(void) {
+    if (sharingExport || CFAbsoluteTimeGetCurrent() - shareDismissedAt < 0.25) return NULL;
+    returnedShareError = shareError;
+    shareError = nil;
+    return returnedShareError.UTF8String;
+}
+
+bool spiteroom_export_sharing(void) {
+    return sharingExport || CFAbsoluteTimeGetCurrent() - shareDismissedAt < 0.25;
+}
+
+bool spiteroom_share_export(const char *path) {
+    UIViewController *presenter = winitWindow.rootViewController;
+    if (sharingExport || presenter == nil || presenter.presentedViewController != nil ||
+        connectedScene.activationState != UISceneActivationStateForegroundActive) {
+        return false;
+    }
+    NSURL *url = [NSURL fileURLWithFileSystemRepresentation:path isDirectory:NO relativeToURL:nil];
+    UIView *view = presenter.view;
+    UIActivityViewController *controller = [[UIActivityViewController alloc] initWithActivityItems:@[url] applicationActivities:nil];
+    controller.popoverPresentationController.sourceView = view;
+    CGRect safe = UIEdgeInsetsInsetRect(view.bounds, view.safeAreaInsets);
+    controller.popoverPresentationController.sourceRect = CGRectMake(CGRectGetMaxX(safe) - 140, CGRectGetMinY(safe) + 34, 1, 1);
+    controller.completionWithItemsHandler = ^(UIActivityType activity, BOOL completed, NSArray *returnedItems, NSError *error) {
+        [NSFileManager.defaultManager removeItemAtURL:url.URLByDeletingLastPathComponent error:NULL];
+        sharingExport = false;
+        shareDismissedAt = CFAbsoluteTimeGetCurrent();
+        if (error != nil) {
+            shareError = error.localizedDescription;
+        }
+    };
+    sharingExport = true;
+    [presenter presentViewController:controller animated:YES completion:nil];
+    return true;
 }

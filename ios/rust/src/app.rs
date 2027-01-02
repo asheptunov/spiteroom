@@ -4,8 +4,12 @@ use eframe::egui;
 
 use crate::{
     log,
-    render::{Preview, RenderWorker},
+    render::{ExportTask, Preview, RenderWorker},
 };
+
+#[path = "app_export.rs"]
+mod export;
+use export::sharing_export;
 
 #[path = "bench.rs"]
 mod bench;
@@ -34,9 +38,13 @@ use viewport::Zoom;
 
 pub struct PreviewApp {
     worker: Option<RenderWorker>,
+    export: Option<ExportTask>,
+    export_options: bool,
+    export_quality: u8,
+    export_error: Option<String>,
     request: Option<spiteroom_ios_bridge::Request>,
     path: PathBuf,
-    source: Option<crate::file_registry::PhotoSource>,
+    source: Option<crate::catalog_session::CatalogPhoto>,
     go_back: bool,
     can_go_back: bool,
     photo: Photo,
@@ -60,6 +68,8 @@ pub struct PreviewApp {
 struct Shown {
     id: u64,
     interactive: bool,
+    oriented_size: (usize, usize),
+    orientation: Option<rpe_core::Orientation>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -101,6 +111,10 @@ impl PreviewApp {
         );
         Self {
             worker: None,
+            export: None,
+            export_options: false,
+            export_quality: rpe_core::export::DEFAULT_JPEG_QUALITY,
+            export_error: None,
             request: None,
             path,
             source: None,
@@ -124,9 +138,9 @@ impl PreviewApp {
         }
     }
 
-    fn from_source(source: crate::file_registry::PhotoSource, edits: EditHistory) -> Self {
+    fn from_source(source: crate::catalog_session::CatalogPhoto, edits: EditHistory) -> Self {
         let mut app = Self::from_path(PathBuf::new());
-        app.filename = source.name().to_owned();
+        app.filename = source.display_name();
         app.source = Some(source);
         app.can_go_back = true;
         app.edits = edits;
@@ -194,6 +208,8 @@ impl PreviewApp {
         self.shown = Some(Shown {
             id: preview.id,
             interactive: preview.interactive,
+            oriented_size: preview.oriented_size,
+            orientation: preview.orientation,
         });
         self.error = None;
 
@@ -258,11 +274,18 @@ impl PreviewApp {
 
 impl eframe::App for PreviewApp {
     fn logic(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
+        self.poll_export();
         if self
             .request
             .as_ref()
             .is_some_and(|request| request.cancelled())
         {
+            self.edits.commit();
+            self.active_control = None;
+            if self.export.take().is_some() {
+                self.export_error = Some("Export interrupted. Try again.".into());
+            }
+            self.export_options = false;
             let viewport = std::mem::take(&mut self.photo.viewport);
             self.photo = Photo::default();
             self.photo.viewport = viewport;
@@ -365,11 +388,18 @@ impl eframe::App for PreviewApp {
         egui::Frame::central_panel(ui.style())
             .inner_margin(0)
             .show(ui, |ui| {
+                if sharing_export() {
+                    ui.disable();
+                }
                 let content = ui.ctx().content_rect();
                 ui.set_min_size(content.size());
                 let layout = TabletLayout::new(content, self.panel != PanelMode::Closed);
                 self.advance_benchmark(ui.ctx(), layout.canvas);
-                let settled_edit = self.settled_edit();
+                let settled_edit = if self.export.is_some() {
+                    None
+                } else {
+                    self.settled_edit()
+                };
                 let overlay = if self.panel == PanelMode::Masking && !self.before {
                     self.photo.source.and_then(|source| {
                         self.masking.texture(ui.ctx(), self.edits.working(), source)
@@ -389,8 +419,15 @@ impl eframe::App for PreviewApp {
                 if self.before {
                     tablet::before_status(ui, layout.canvas);
                 }
-                if self.photo.source.is_none() || self.error.is_some() {
-                    tablet::empty_canvas(ui, layout.canvas, self.error.as_deref());
+                if self.photo.source.is_none()
+                    || self.error.is_some()
+                    || self.edits.error().is_some()
+                {
+                    tablet::empty_canvas(
+                        ui,
+                        layout.canvas,
+                        self.edits.error().or(self.error.as_deref()),
+                    );
                 }
                 let scale = self.photo.scale(layout.canvas, ui.ctx());
                 if let Some(action) = layout.header(
@@ -401,9 +438,11 @@ impl eframe::App for PreviewApp {
                     scale,
                     self.can_go_back,
                     self.panel == PanelMode::Masking,
+                    !self.before && self.settled_edit().is_some(),
                 ) {
                     match action {
                         HeaderAction::Back => self.go_back = true,
+                        HeaderAction::Export => self.export_options = true,
                         HeaderAction::Fit => self.photo.select_zoom(Zoom::Fit),
                         HeaderAction::Actual => self.photo.select_zoom(Zoom::Actual),
                         HeaderAction::ToggleAdjustments => self.toggle_panel(PanelMode::Adjust),
@@ -450,6 +489,7 @@ impl eframe::App for PreviewApp {
                     }
                 }
             });
+        self.export_dialog(ui.ctx());
     }
 }
 

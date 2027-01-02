@@ -2,12 +2,12 @@
 //! enumerates logical names and grants temporary access to their bytes.
 use super::{insert::insert_located, probe_file, ImportReport, ProbePlan, RollPolicy};
 use crate::organization::locations::{
-    first_readable, valid_relative, Location, Unavailable, UnavailableKind,
+    first_readable, valid_relative, Location, ResolvedFile, Unavailable, UnavailableKind,
 };
 use crate::{AssetId, Catalog, Result};
 use rusqlite::{params, Connection, OptionalExtension};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 pub(super) struct ManagedOriginal {
     root: String,
@@ -142,7 +142,14 @@ pub fn import_managed_dir(
                 candidate.new.path = managed.path.clone();
                 candidate.new.filename = super::file_name(relative);
             }
-            insert_located(catalog, probe, Some(import_id), &mut report, Some(&managed))?;
+            insert_located(
+                catalog,
+                probe,
+                Some(import_id),
+                &mut report,
+                Some(&managed),
+                false,
+            )?;
         }
     }
     Ok(report)
@@ -153,4 +160,56 @@ fn invalid_directory() -> Unavailable {
         UnavailableKind::Permission,
         "location is outside the selected managed folder",
     )
+}
+
+/// Add a real file accessed through a host-owned lease. The selected bytes
+/// must still have the expected identity when probed. Use the normal importer
+/// for metadata, frame handling, deduplication and transactional insertion.
+/// The file is never copied or altered and the lease lasts until insertion.
+pub fn import_referenced_file(
+    catalog: &Catalog,
+    file: &ResolvedFile,
+    expected_hash: &str,
+    import_id: crate::ImportId,
+    rolls: RollPolicy,
+    cancel: &AtomicBool,
+) -> Result<ImportReport> {
+    let path = file.path();
+    let mut report = ImportReport::default();
+    if !path.is_absolute() || !rpe_core::is_supported(path) {
+        return Err(Unavailable::new(UnavailableKind::Permission, "invalid original path").into());
+    }
+    let plan = ProbePlan::add(rolls);
+    let Some(probed) = probe_file(path, &plan, cancel) else {
+        return Ok(report);
+    };
+    if cancel.load(Ordering::Relaxed) {
+        return Ok(report);
+    }
+    if probed
+        .candidates
+        .iter()
+        .any(|candidate| candidate.new.content_hash != expected_hash)
+    {
+        return Err(Unavailable::new(
+            UnavailableKind::Damaged,
+            "original contents changed during import",
+        )
+        .into());
+    }
+    // A path may have been reused for different bytes. Keep its former photo
+    // and edits until the user has reconnected or explicitly relinked it.
+    if catalog
+        .find_by_path(path)?
+        .is_some_and(|asset| asset.content_hash != expected_hash)
+    {
+        return Err(Unavailable::new(
+            UnavailableKind::Damaged,
+            "A different photo uses this file path. Choose a different name or folder for the new file, then import it again.",
+        )
+        .into());
+    }
+    report.import_id = Some(import_id);
+    insert_located(catalog, probed, Some(import_id), &mut report, None, true)?;
+    Ok(report)
 }

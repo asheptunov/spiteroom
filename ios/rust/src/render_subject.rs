@@ -84,6 +84,7 @@ pub(super) fn run(
     raw: &DecodedRaw,
     model: &impl Foreground,
     request: &SelectionRequest,
+    frame: u32,
 ) -> SelectionResult {
     let started = std::time::Instant::now();
     let component = subject::render_input(renderer, raw, &request.settings, &request.cancel)
@@ -94,7 +95,7 @@ pub(super) fn run(
                 model,
                 &image,
                 &request.settings,
-                0,
+                frame,
                 request.target,
                 &request.cancel,
             );
