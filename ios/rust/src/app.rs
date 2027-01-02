@@ -482,10 +482,13 @@ impl eframe::App for PreviewApp {
                 .as_ref()
                 .and_then(RenderWorker::try_recv_selection)
             {
-                if !self.edits.save_failed() && self.masking.accept(result, &mut self.edits) {
+                if !self.edits.save_failed()
+                    && self.leave.is_none()
+                    && self.masking.accept(result, &mut self.edits)
+                {
                     self.before = false;
                     self.submit(true);
-                } else if self.edits.save_failed() {
+                } else if self.edits.save_failed() || self.leave.is_some() {
                     self.masking.cancel(self.worker.as_ref());
                     self.submit(true);
                 }

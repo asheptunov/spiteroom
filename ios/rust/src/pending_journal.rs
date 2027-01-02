@@ -171,6 +171,30 @@ fn send(path: PathBuf, candidate: Option<Arc<Candidate>>, background: usize) -> 
     result
 }
 
+/// Reuse the immutable mailbox when an input frame did not change its intent.
+pub fn already_published(
+    path: &Path,
+    identity: &Identity,
+    latest: Option<DevelopHistoryId>,
+    base: &DevelopSettings,
+    target: &DevelopSettings,
+    action: Action,
+) -> bool {
+    MAILBOX.with_borrow(|mailbox| {
+        mailbox
+            .current
+            .as_ref()
+            .is_some_and(|(existing_path, existing)| {
+                existing_path == path
+                    && &existing.identity == identity
+                    && existing.latest == latest
+                    && existing.action == action
+                    && &existing.base == base
+                    && &existing.target == target
+            })
+    })
+}
+
 /// Frames publish an immutable candidate; no disk work occurs during dragging.
 /// A checkpoint is cleared only through the same ordered writer, after a save
 /// or explicit discard. A newer checkpoint cannot be revived by an older job.
@@ -183,6 +207,14 @@ pub fn publish(candidate: Option<(PathBuf, Candidate)>, failed: bool) {
                 mailbox.result = Some(send(path, None, 0));
             }
         } else if failed && mailbox.current != mailbox.enqueued {
+            enqueue(mailbox, 0);
+        }
+    });
+}
+
+pub fn ensure_checkpoint() {
+    MAILBOX.with_borrow_mut(|mailbox| {
+        if mailbox.current.is_some() && mailbox.current != mailbox.enqueued {
             enqueue(mailbox, 0);
         }
     });

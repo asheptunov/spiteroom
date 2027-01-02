@@ -31,6 +31,7 @@ impl PreviewApp {
                 .as_ref()
                 .is_some_and(|entry| *entry != *self.edits.working());
         if dirty {
+            self.masking.cancel(self.worker.as_ref());
             self.leave = Some(action);
             false
         } else if self.resolve_leave(false) {
@@ -71,6 +72,7 @@ impl PreviewApp {
 
     pub(super) fn pending_edit_dialog(&mut self, ctx: &egui::Context) {
         if self.edits.save_failed() {
+            self.masking.cancel(self.worker.as_ref());
             let response = tablet::dialog("edit-save-failed", ctx).show(ctx, |ui| {
                 ui.set_width(340.0_f32.min((ctx.content_rect().width() - 48.0).max(200.0)));
                 ui.heading("Unsaved edit");

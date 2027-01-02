@@ -3,25 +3,49 @@ use crate::pending_journal::{self, Candidate};
 
 impl EditHistory {
     pub fn publish(&self, active_action: DevelopAction) {
-        let candidate = self.binding.as_ref().and_then(|binding| {
-            let base = self.pending.as_ref().unwrap_or(&self.working);
-            let target = self.failed_target.as_ref().unwrap_or(&self.working);
-            if base == target {
-                return None;
+        let Some(binding) = &self.binding else {
+            return;
+        };
+        let base = self.pending.as_ref().unwrap_or(&self.working);
+        let target = self.failed_target.as_ref().unwrap_or(&self.working);
+        if base == target {
+            pending_journal::publish(None, false);
+            return;
+        }
+        if let (Some(catalog_path), Some(identity)) =
+            (binding.catalog.path(), binding.identity.as_ref())
+        {
+            let path = pending_journal::path(catalog_path);
+            let action = self.failed.unwrap_or(active_action).into();
+            if pending_journal::already_published(
+                &path,
+                identity,
+                binding.latest,
+                base,
+                target,
+                action,
+            ) {
+                // A previously active gesture may have just become a failed save.
+                if self.save_failed() {
+                    pending_journal::ensure_checkpoint();
+                }
+                return;
             }
-            Some((
-                pending_journal::path(binding.catalog.path()?),
-                Candidate {
-                    format: 1,
-                    identity: binding.identity.clone()?,
-                    latest: binding.latest,
-                    base: base.clone(),
-                    target: target.clone(),
-                    action: self.failed.unwrap_or(active_action).into(),
-                },
-            ))
-        });
-        pending_journal::publish(candidate, self.save_failed());
+            pending_journal::publish(
+                Some((
+                    path,
+                    Candidate {
+                        format: 1,
+                        identity: identity.clone(),
+                        latest: binding.latest,
+                        base: base.clone(),
+                        target: target.clone(),
+                        action,
+                    },
+                )),
+                self.save_failed(),
+            );
+        }
     }
 
     /// The checkpoint is only usable for the unchanged photo/version/base.

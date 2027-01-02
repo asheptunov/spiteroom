@@ -93,6 +93,7 @@ CHECKS = (
            "failed_commit_preserves_working_recipe_and_retries_as_one_history_step",
            "failed_undo_retries_once_and_discard_restores_catalog_recipe",
            "scene_checkpoint_recovers_pending_edit_without_another_frame_and_clears_after_save",
+           "scene_resign_checkpoints_published_edit_without_egui_context",
            "checkpoint_rejects_different_catalog_and_changed_history_and_discard_clears",
            "unavailable_recovery_storage_reports_failure_and_can_retry"),
           "Generated catalogs, write-failure injection, host dialogs and scene recovery checkpoint."),
