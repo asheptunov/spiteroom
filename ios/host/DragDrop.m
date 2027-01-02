@@ -226,13 +226,15 @@ static __weak SpiteroomExportResult *visibleResult;
     [dragTile addInteraction:drag];
     UIButton *save = [self button:@"Save to Files" action:@selector(save:)];
     UIButton *share = [self button:@"Share" action:@selector(share:)];
-    UIButton *close = [self button:@"Close" action:@selector(close:)];
+    UIButton *close = [UIButton buttonWithType:UIButtonTypeSystem];
+    [close addTarget:self action:@selector(close:) forControlEvents:UIControlEventTouchUpInside];
     UIButtonConfiguration *closeConfiguration = UIButtonConfiguration.tintedButtonConfiguration;
     closeConfiguration.image = [UIImage systemImageNamed:@"xmark"];
     closeConfiguration.cornerStyle = UIButtonConfigurationCornerStyleCapsule;
     close.configuration = closeConfiguration;
     close.accessibilityLabel = @"Close";
     [close.widthAnchor constraintEqualToConstant:44].active = YES;
+    [close.heightAnchor constraintEqualToConstant:44].active = YES;
     UIStackView *header = [[UIStackView alloc] initWithArrangedSubviews:@[heading, close]];
     header.spacing = 12;
     header.alignment = UIStackViewAlignmentCenter;
@@ -248,7 +250,11 @@ static __weak SpiteroomExportResult *visibleResult;
     [self.view addSubview:actions];
     [scroll addSubview:stack];
     UILayoutGuide *safe = self.view.safeAreaLayoutGuide;
+    NSLayoutConstraint *bodyHeight = [scroll.contentLayoutGuide.heightAnchor constraintEqualToAnchor:scroll.frameLayoutGuide.heightAnchor];
+    bodyHeight.priority = UILayoutPriorityDefaultLow;
     [NSLayoutConstraint activateConstraints:@[
+        bodyHeight,
+        [scroll.contentLayoutGuide.heightAnchor constraintGreaterThanOrEqualToAnchor:scroll.frameLayoutGuide.heightAnchor],
         [header.leadingAnchor constraintEqualToAnchor:safe.leadingAnchor constant:20],
         [header.trailingAnchor constraintEqualToAnchor:safe.trailingAnchor constant:-20],
         [header.topAnchor constraintEqualToAnchor:safe.topAnchor constant:16],
@@ -261,8 +267,9 @@ static __weak SpiteroomExportResult *visibleResult;
         [scroll.bottomAnchor constraintEqualToAnchor:actions.topAnchor constant:-12],
         [stack.leadingAnchor constraintEqualToAnchor:scroll.contentLayoutGuide.leadingAnchor],
         [stack.trailingAnchor constraintEqualToAnchor:scroll.contentLayoutGuide.trailingAnchor],
-        [stack.topAnchor constraintEqualToAnchor:scroll.contentLayoutGuide.topAnchor],
-        [stack.bottomAnchor constraintEqualToAnchor:scroll.contentLayoutGuide.bottomAnchor],
+        [stack.topAnchor constraintGreaterThanOrEqualToAnchor:scroll.contentLayoutGuide.topAnchor],
+        [stack.bottomAnchor constraintLessThanOrEqualToAnchor:scroll.contentLayoutGuide.bottomAnchor],
+        [stack.centerYAnchor constraintEqualToAnchor:scroll.contentLayoutGuide.centerYAnchor],
         [stack.widthAnchor constraintEqualToAnchor:scroll.frameLayoutGuide.widthAnchor],
     ]];
     [self addKeyCommand:[UIKeyCommand keyCommandWithInput:UIKeyInputEscape modifierFlags:0 action:@selector(close:)]];

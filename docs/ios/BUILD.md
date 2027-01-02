@@ -552,7 +552,7 @@ the JPEG to a writable folder. The export is a copy of the rendered JPEG.
 Close the sheet to return to Develop. The native export file provider can
 serve the file after the drag ends, with expired files recovered on launch.
 
-Host tests use generated DNG files, not repository camera originals. The
+Host tests use generated DNG files. The
 staged drop adapter verifies that only regular RAW copies inside its private
 staging root are eligible, and that a provider lease keeps its file alive
 until released. The catalog test drops two identical staged files, imports
@@ -560,12 +560,16 @@ one verified local original, removes temporary copies, preserves the source
 bytes, and reopens its catalog. All 16 catalog session tests passed on the host. An
 unsigned Debug build launched in an isolated iPad Air 11-inch (M4) simulator
 with iPadOS 27.3. Photos showed Open folder, Open photos, Copy to library and
-the copy instructions with an empty catalog. Run `cargo test --manifest-path
+the copy instructions with an empty catalog. A separate native simulator probe
+using the same export sheet code and a generated JPEG verified the light and
+dark layouts. It invoked the drag delegate, dismissed the result sheet and
+received the exact JPEG bytes from the retained item provider.
+Run `cargo test --manifest-path
 ios/rust/Cargo.toml --test catalog_session`.
 
 Physical iPad acceptance remains outstanding. Verify single and multiple RAW
 file drags from Files across windows, duplicate detection, cancellation during
 provider delivery and copying, folder and unsupported-format picker fallback,
 and drag-out, Save to Files and Share using a generated photo. Check output
-bytes and confirm the external originals were not moved or deleted. Repeat
+bytes and compare the original source paths and hashes before and after. Repeat
 with a disconnected or evicted provider, and with keyboard and VoiceOver.

@@ -22,6 +22,8 @@ const char *spiteroom_library_path(void);
 void spiteroom_key_command(uint32_t code, uint32_t modifiers);
 // UIKit owns the isolated export directory on success, until activity completion.
 bool spiteroom_share_export(const char *path);
+// The native result sheet owns the isolated JPEG directory on success. A
+// promised drag file can outlive the sheet until export recovery expires it.
 bool spiteroom_show_export(const char *path);
 bool spiteroom_export_sharing(void);
 const char *spiteroom_export_error(void);
