@@ -66,6 +66,12 @@ impl CanvasInput {
         trackpad: Vec<TrackpadGesture>,
         tool_active: bool,
     ) -> Option<Direction> {
+        if !response.enabled() {
+            self.cancel_motion();
+            self.contacts.clear();
+            self.route = None;
+            return None;
+        }
         if self.tool_active != tool_active {
             self.cancel_motion();
             self.tool_active = tool_active;

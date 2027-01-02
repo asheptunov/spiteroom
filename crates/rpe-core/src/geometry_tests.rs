@@ -106,6 +106,21 @@ fn full_frame_crop_zero_angle_roundtrips() {
 }
 
 #[test]
+fn crop_output_size_uses_renderer_rounding() {
+    assert_eq!(crop_output_size(7, 5, None), (7, 5));
+    assert_eq!(crop_output_size(7, 5, Some(&Crop::default())), (7, 5));
+    let crop = Crop {
+        width: 0.5,
+        height: 0.1,
+        angle: 4.0,
+        ..Default::default()
+    };
+    let (_, width, height) = apply_crop_straighten(&ramp(7, 5), 7, 5, &crop);
+    assert_eq!((width, height), (4, 1));
+    assert_eq!(crop_output_size(7, 5, Some(&crop)), (width, height));
+}
+
+#[test]
 fn crop_clips_to_rect() {
     // Crop the right half of a 4x4: x=0.5, width=0.5 -> 2 wide, 4 tall.
     let src = ramp(4, 4);

@@ -44,6 +44,7 @@ pub unsafe extern "C" fn spiteroom_main(raw_path: *const std::ffi::c_char) {
     use std::{ffi::CStr, os::unix::ffi::OsStrExt, path::PathBuf};
 
     diagnostics::install();
+    render::recover_exports();
 
     let path = if raw_path.is_null() {
         None

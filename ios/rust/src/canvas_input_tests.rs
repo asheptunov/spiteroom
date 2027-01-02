@@ -366,3 +366,34 @@ fn tool_mouse_pointer_and_synthesized_touch_pointer_each_report_one_gesture() {
         );
     }
 }
+
+#[test]
+fn disabled_canvas_does_not_accept_trackpad_or_touch_commands() {
+    let ctx = egui::Context::default();
+    let mut canvas = Canvas::new();
+    let start = canvas.rect();
+    let area = canvas.area;
+    let _ = ctx.run_ui(egui::RawInput::default(), |ui| {
+        ui.disable();
+        let response = ui.interact(
+            area,
+            egui::Id::new("disabled-canvas"),
+            egui::Sense::click_and_drag(),
+        );
+        assert_eq!(
+            canvas.input.navigate(
+                &response,
+                area,
+                canvas.geometry,
+                &mut canvas.viewport,
+                vec![TrackpadGesture::Pinch {
+                    anchor: area.center(),
+                    scale: 2.0
+                }],
+                false,
+            ),
+            None
+        );
+    });
+    assert_eq!(canvas.rect(), start);
+}

@@ -50,6 +50,7 @@ pub(super) enum Lens {
 
 pub(super) enum HeaderAction {
     Back,
+    Export,
     Fit,
     Actual,
     ToggleAdjustments,
@@ -60,7 +61,7 @@ impl TabletLayout {
     pub fn new(content: Rect, adjustments_open: bool, navigate: bool) -> Self {
         let inset = if content.width() < 520.0 { 12.0 } else { 20.0 };
         let content = content.shrink2(vec2(inset, 10.0));
-        let header_height = if content.width() < 460.0 { 100.0 } else { 54.0 };
+        let header_height = if content.width() < 560.0 { 104.0 } else { 54.0 };
         let header = Rect::from_min_size(content.min, vec2(content.width(), header_height));
         let mut canvas = Rect::from_min_max(
             pos2(content.left(), header.bottom() + 12.0),
@@ -142,6 +143,7 @@ impl TabletLayout {
         scale: Option<f32>,
         can_go_back: bool,
         masking: bool,
+        can_export: bool,
     ) -> Option<HeaderAction> {
         let bar = self.header;
         let compact = bar.width() < 560.0;
@@ -162,8 +164,13 @@ impl TabletLayout {
             pos2(mask_lens.left() - 8.0 - lens_size, controls_y),
             vec2(lens_size, CONTROL),
         );
+        let export_width = if compact { 64.0 } else { 78.0 };
+        let export = Rect::from_min_size(
+            pos2(lens.left() - 8.0 - export_width, lens.top()),
+            vec2(export_width, CONTROL),
+        );
         let selector = Rect::from_min_size(
-            pos2(lens.left() - 8.0 - zoom_size, lens.top()),
+            pos2(export.left() - 8.0 - zoom_size, lens.top()),
             vec2(zoom_size, CONTROL),
         );
         let back_width = if can_go_back { 86.0 } else { 0.0 };
@@ -214,6 +221,19 @@ impl TabletLayout {
                 false,
             ) {
                 action = Some(HeaderAction::Actual);
+            }
+        });
+        ui.add_enabled_ui(can_export, |ui| {
+            glass(ui.painter(), export, 22);
+            if glass_button(
+                ui,
+                export,
+                "Export",
+                "Export edited photo as JPEG",
+                false,
+                false,
+            ) {
+                action = Some(HeaderAction::Export);
             }
         });
         ui.add_enabled_ui(size.is_some(), |ui| {
@@ -461,6 +481,15 @@ pub(super) fn style(ctx: &egui::Context) {
         style.visuals.widgets.hovered.corner_radius = 12.into();
         style.visuals.widgets.active.corner_radius = 12.into();
     });
+}
+
+pub(super) fn dialog(id: &'static str, ctx: &egui::Context) -> egui::Modal {
+    let frame = egui::Frame::window(&ctx.global_style())
+        .fill(GLASS)
+        .stroke(Stroke::new(1.0, RIM))
+        .inner_margin(20)
+        .corner_radius(22);
+    egui::Modal::new(egui::Id::new(id)).frame(frame)
 }
 
 pub(super) fn before_status(ui: &Ui, area: Rect) {

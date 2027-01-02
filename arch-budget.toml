@@ -144,11 +144,6 @@ issue = 400
 note = "768 production lines / 400"
 
 [[debt]]
-id = "file-production-lines:crates/rpe-gui/src/crop.rs"
-issue = 400
-note = "750 production lines / 400"
-
-[[debt]]
 id = "file-production-lines:crates/rpe-gui/src/develop_preview.rs"
 issue = 400
 note = "704 production lines / 400"
