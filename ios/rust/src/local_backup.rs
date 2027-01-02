@@ -1,0 +1,195 @@
+//! Private, device-local catalog snapshots. Files grants are captured only in
+//! Application Support; the shared portable SQLite package carries no grants.
+use crate::{card_copy, catalog_session, file_registry::Registry};
+use rpe_catalog::{
+    compatibility::SHARED_WRITE_SCHEMA, import::hash_file, portable_snapshot, Catalog,
+};
+use serde::{Deserialize, Serialize};
+use std::{
+    fs::{self, File},
+    io::{self, Write},
+    path::Path,
+};
+
+#[path = "local_restore.rs"]
+mod restore;
+pub use restore::{restore, resume_restore};
+
+pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
+const BACKUPS: &str = "CatalogBackups";
+const RECORD: &str = "local-backup.json";
+const REGISTRY: &str = "registry.json";
+const SNAPSHOT: &str = "catalog";
+const DATABASE: &str = "Library.rpedb";
+const FORMAT: u32 = 1;
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Backup {
+    format: u32,
+    pub name: String,
+    pub created: i64,
+    pub photos: i64,
+    pub before_restore: bool,
+    snapshot_hash: String,
+    database_hash: String,
+    registry_hash: String,
+}
+
+fn invalid(message: &str) -> Box<dyn std::error::Error + Send + Sync> {
+    io::Error::new(io::ErrorKind::InvalidData, message).into()
+}
+
+fn root(path: &Path) -> Result<&Path> {
+    path.parent()
+        .ok_or_else(|| invalid("Photo library storage is unavailable."))
+}
+
+fn check_catalog(catalog: &Catalog, registry: &Registry, path: &Path) -> Result<()> {
+    let database = catalog
+        .path()
+        .ok_or_else(|| invalid("Photo library storage is unavailable."))?;
+    if database != catalog_session::catalog_path(path) {
+        return Err(invalid("Choose the local photo library."));
+    }
+    check_format(database)?;
+    let hashes = catalog.hash_index()?;
+    if (0..registry.len()).any(|i| !hashes.contains_key(&registry.photo(i).hash))
+        || card_copy::has_pending_published(root(path)?).map_err(|error| error.to_string())?
+    {
+        return Err(invalid(
+            "Finish or retry interrupted imports before backing up or restoring your catalog.",
+        ));
+    }
+    // A recovery candidate belongs to the old database inode. Never capture
+    // or replace a catalog while its pending edit awaits a decision.
+    if root(path)?.join("pending-develop.json").try_exists()? {
+        return Err(invalid(
+            "Resolve the unsaved edit before backing up or restoring your catalog.",
+        ));
+    }
+    Ok(())
+}
+
+fn check_format(path: &Path) -> Result<i64> {
+    let info = rpe_catalog::peek(path)?;
+    if !(rpe_catalog::SCHEMA_VERSION..=SHARED_WRITE_SCHEMA).contains(&info.schema_version) {
+        return Err(invalid(
+            "This catalog format is unavailable in the current iPad release.",
+        ));
+    }
+    info.asset_count
+        .ok_or_else(|| invalid("The catalog's photos could not be counted."))
+}
+
+pub fn create(catalog: &Catalog, registry_path: &Path, before_restore: bool) -> Result<Backup> {
+    let registry = Registry::load(registry_path)?;
+    check_catalog(catalog, &registry, registry_path)?;
+    let parent = root(registry_path)?.join(BACKUPS);
+    fs::create_dir_all(&parent)?;
+    require_directory(&parent)?;
+    let directory = tempfile::Builder::new()
+        .prefix("backup-")
+        .tempdir_in(&parent)?;
+    let dir = directory.path();
+    let database = portable_snapshot::export(catalog, &dir.join(SNAPSHOT))?;
+    let registry_file = dir.join(REGISTRY);
+    write_new(&registry_file, &serde_json::to_vec(&registry)?)?;
+    let backup = Backup {
+        format: FORMAT,
+        name: dir.file_name().unwrap().to_str().unwrap().to_owned(),
+        created: chrono::Local::now().timestamp_millis(),
+        photos: check_format(&database)?,
+        before_restore,
+        snapshot_hash: digest(&dir.join(SNAPSHOT).join("snapshot.json"))?,
+        database_hash: digest(&database)?,
+        registry_hash: digest(&registry_file)?,
+    };
+    let partial = dir.join("local-backup.partial");
+    write_new(&partial, &serde_json::to_vec(&backup)?)?;
+    fs::rename(partial, dir.join(RECORD))?;
+    sync_directory(dir)?;
+    let _ = directory.keep();
+    sync_directory(&parent)?;
+    sync_directory(root(registry_path)?)?;
+    Ok(backup)
+}
+
+pub fn list(path: &Path) -> Result<Vec<Backup>> {
+    let parent = root(path)?.join(BACKUPS);
+    let entries = match fs::read_dir(&parent) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(error) => return Err(error.into()),
+    };
+    require_directory(&parent)?;
+    let mut output = Vec::new();
+    for entry in entries {
+        let entry = entry?;
+        if !entry.file_type()?.is_dir() {
+            continue;
+        }
+        if let Ok(backup) = read_record(&entry.path()) {
+            output.push(backup);
+        }
+    }
+    output.sort_by(|a, b| b.created.cmp(&a.created).then_with(|| b.name.cmp(&a.name)));
+    Ok(output)
+}
+
+fn read_record(directory: &Path) -> Result<Backup> {
+    require_directory(directory)?;
+    let record = directory.join(RECORD);
+    require_file(&record)?;
+    let backup: Backup = serde_json::from_reader(File::open(record)?)?;
+    if backup.format != FORMAT
+        || directory.file_name().and_then(|name| name.to_str()) != Some(&backup.name)
+        || !valid_backup_name(&backup.name)
+    {
+        return Err(invalid("The local backup is incomplete or unsupported."));
+    }
+    Ok(backup)
+}
+
+fn valid_backup_name(name: &str) -> bool {
+    name.strip_prefix("backup-").is_some_and(|suffix| {
+        !suffix.is_empty() && suffix.bytes().all(|b| b.is_ascii_alphanumeric())
+    })
+}
+
+fn verify(path: &Path, expected: &str) -> Result<()> {
+    if digest(path)? != expected {
+        return Err(invalid("The local backup failed its integrity check."));
+    }
+    Ok(())
+}
+
+fn digest(path: &Path) -> Result<String> {
+    require_file(path)?;
+    Ok(hash_file(path)?)
+}
+
+fn require_file(path: &Path) -> Result<()> {
+    if !fs::symlink_metadata(path)?.is_file() {
+        return Err(invalid("Expected a regular backup file."));
+    }
+    Ok(())
+}
+
+fn require_directory(path: &Path) -> Result<()> {
+    if !fs::symlink_metadata(path)?.is_dir() {
+        return Err(invalid("Expected a regular backup folder."));
+    }
+    Ok(())
+}
+
+fn write_new(path: &Path, bytes: &[u8]) -> Result<()> {
+    let mut file = File::create_new(path)?;
+    file.write_all(bytes)?;
+    file.sync_all()?;
+    Ok(())
+}
+
+fn sync_directory(path: &Path) -> Result<()> {
+    File::open(path)?.sync_all()?;
+    Ok(())
+}

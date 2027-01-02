@@ -2794,6 +2794,7 @@ dependencies = [
 name = "spiteroom-ios"
 version = "0.1.0"
 dependencies = [
+ "chrono",
  "eframe",
  "image",
  "libc",

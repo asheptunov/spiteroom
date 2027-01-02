@@ -8,8 +8,12 @@ mod catalog_session;
 mod edit_history;
 #[path = "../src/file_registry.rs"]
 mod file_registry;
+#[path = "../src/library_backup.rs"]
+mod library_backup;
 #[path = "../src/library_import_status.rs"]
 mod library_import_status;
+#[path = "../src/local_backup.rs"]
+mod local_backup;
 #[path = "../src/pending_journal.rs"]
 mod pending_journal;
 #[path = "../src/source_scan.rs"]

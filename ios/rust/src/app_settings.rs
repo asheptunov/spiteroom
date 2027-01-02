@@ -61,7 +61,12 @@ impl Settings {
         }
     }
 
-    pub fn show(&mut self, ctx: &egui::Context, library_ready: bool) {
+    pub fn show(
+        &mut self,
+        ctx: &egui::Context,
+        library_ready: bool,
+        mut catalog: impl FnMut(&mut egui::Ui),
+    ) {
         let report = format!(
             "Spiteroom {}\nRenderer: Metal\nLibrary: {}\nPeak memory: {}",
             self.version,
@@ -105,6 +110,7 @@ impl Settings {
                                 });
                         });
                     });
+                    catalog(ui);
                     ui.separator();
                     ui.heading("Help");
                     ui.label("Select a photo to edit it. Pinch to zoom and drag to pan a zoomed photo. Tap Previous or Next to move through the library.");
@@ -197,7 +203,7 @@ mod tests {
                     ..Default::default()
                 },
                 |_| {
-                    settings.show(&ctx, true);
+                    settings.show(&ctx, true, |_| {});
                 },
             );
             settings.open

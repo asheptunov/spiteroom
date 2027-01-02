@@ -878,3 +878,35 @@ or disposal if a disconnected recipient may still hold their URLs. The normal
 launch recovery grace period applies. Native and Rust regression probes cover
 refused presentation, disconnect with a pending activity, stale completion after
 reconnect, and marker and byte retention after retry or report disposal.
+
+### Local catalog backups
+
+Open **Settings → Catalog backups** in the Gallery. Create a backup and select
+Restore beside its date to return the local catalog and Files grants to that
+point. Restore confirmation creates a verified backup of the current catalog
+first, which is also listed. Backups are private to the app's Application
+Support directory. They include the database, device-local grant registry,
+and verified camera profiles and creative looks. Keep separate backups of
+original photo files. The local original store and denoise attachments are
+outside the catalog snapshot. Reopened grants still require ordinary original
+verification.
+
+Host tests exercise an online SQLite snapshot containing saved versions,
+History and named snapshots, a changed catalog and managed copies, restoration
+at each of three interrupted publication boundaries, and restoration of the
+safety backup. Other tests reject a damaged backup, block unresolved imports,
+allow an empty copy marker, merge verified editing resources, and confirm
+that a completed copy outside the restored catalog is kept out of automatic
+import. Offscreen interaction exercises Create, Restore and Cancel at 300- and
+820-point widths, including disabled actions. The iPad simulator-target app
+type-check passed. A temporary Debug startup probe on a dedicated iPad Air
+11-inch (M4) simulator running iPadOS 27.3 displayed the backup list and restore
+confirmation with two empty, synthetic catalog backups. The probe was removed
+from the source before delivery. Native taps and keyboard input were not
+exercised on that simulator.
+
+Restoration requires a healthy current catalog that can produce a verified
+safety backup. Rescue of a catalog that cannot open or pass integrity checks
+requires a separate recovery design. Physical iPad termination, storage-full,
+permissions, touch, keyboard and relaunch acceptance remains outstanding.
+This feature uses the existing local catalog only, within shared formats 8/9.

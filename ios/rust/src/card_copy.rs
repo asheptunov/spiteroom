@@ -281,6 +281,20 @@ fn recover_checked(
         if !directory.file_type().map_err(storage_error)?.is_dir() {
             continue;
         }
+        if !pending_import(root, hash) {
+            // A process can terminate before publishing the import marker.
+            // Reclaim only unfinished staging files, never completed copies.
+            for entry in fs::read_dir(directory.path()).map_err(storage_error)? {
+                check_cancelled(cancelled)?;
+                let entry = entry.map_err(storage_error)?;
+                if entry.file_type().map_err(storage_error)?.is_file()
+                    && rpe_catalog::file_ops::is_partial_name(&entry.file_name())
+                {
+                    fs::remove_file(entry.path()).map_err(storage_error)?;
+                }
+            }
+            continue;
+        }
         let relative = PathBuf::from(ORIGINALS).join(hash);
         let found = find_verified(&directory.path(), hash, cancelled, |name| {
             registered(hash, &relative.join(name))
@@ -290,7 +304,6 @@ fn recover_checked(
                 check_cancelled(cancelled)?;
                 continue;
             }
-            mark_pending(&directory.path())?;
             sync_directory(root)?;
             sync_directory(&originals)?;
             sync_directory(&directory.path())?;
@@ -298,6 +311,40 @@ fn recover_checked(
         }
     }
     Ok(recovered)
+}
+
+/// A completed copy without a registry binding is deliberately outside the
+/// catalog after a restore. Only a published file with an import marker
+/// represents unresolved work. An empty marker can follow a failed copy.
+pub fn has_pending_published(root: &Path) -> Result<bool, CopyError> {
+    let originals = root.join(ORIGINALS);
+    match fs::symlink_metadata(&originals) {
+        Ok(metadata) if metadata.is_dir() => (),
+        Ok(_) => return Err("Invalid original location.".into()),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
+        Err(error) => return Err(storage_error(error)),
+    }
+    let entries = fs::read_dir(&originals).map_err(storage_error)?;
+    for directory in entries {
+        let directory = directory.map_err(storage_error)?;
+        if !directory.file_type().map_err(storage_error)?.is_dir() {
+            continue;
+        }
+        let name = directory.file_name();
+        if !name.to_str().is_some_and(|hash| pending_import(root, hash)) {
+            continue;
+        }
+        for file in fs::read_dir(directory.path()).map_err(storage_error)? {
+            let file = file.map_err(storage_error)?;
+            if file.file_type().map_err(storage_error)?.is_file()
+                && rpe_core::is_supported(&file.path())
+                && !rpe_catalog::file_ops::is_partial_name(&file.file_name())
+            {
+                return Ok(true);
+            }
+        }
+    }
+    Ok(false)
 }
 
 fn mark_pending(directory: &Path) -> Result<(), CopyError> {
@@ -313,7 +360,8 @@ pub fn pending_import(root: &Path, hash: &str) -> bool {
             .join(ORIGINALS)
             .join(hash)
             .join(PENDING_IMPORT)
-            .is_file()
+            .symlink_metadata()
+            .is_ok_and(|metadata| metadata.is_file())
 }
 
 pub fn finish_import(root: &Path, hash: &str) -> Result<(), CopyError> {

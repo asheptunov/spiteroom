@@ -1,0 +1,99 @@
+use super::*;
+use egui::{epaint::Shape, Event, Modifiers, PointerButton, Pos2, RawInput, Rect};
+
+struct Harness {
+    context: egui::Context,
+    size: egui::Vec2,
+    path: std::path::PathBuf,
+    ready: bool,
+    backups: CatalogBackups,
+}
+
+impl Harness {
+    fn frame(&mut self, events: Vec<Event>) -> egui::FullOutput {
+        let context = self.context.clone();
+        context.run_ui(
+            RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, self.size)),
+                events,
+                ..Default::default()
+            },
+            |ui| {
+                egui::CentralPanel::default()
+                    .show_inside(ui, |ui| self.backups.show(ui, Some(&self.path), self.ready));
+                self.backups.show_confirmation(
+                    &context,
+                    self.ready,
+                    egui::Modal::new(egui::Id::new("catalog-confirm-test")),
+                );
+            },
+        )
+    }
+
+    fn click(&mut self, label: &str) {
+        self.frame(vec![]);
+        let point = self
+            .frame(vec![])
+            .shapes
+            .iter()
+            .rev()
+            .find_map(|shape| text_point(&shape.shape, shape.clip_rect, label))
+            .unwrap_or_else(|| panic!("{label} not visible at {:?}", self.size));
+        let event = |pressed| Event::PointerButton {
+            pos: point,
+            button: PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        };
+        self.frame(vec![Event::PointerMoved(point), event(true)]);
+        self.frame(vec![event(false)]);
+        self.frame(vec![]);
+    }
+}
+
+fn text_point(shape: &Shape, clip: Rect, label: &str) -> Option<Pos2> {
+    match shape {
+        Shape::Text(text) if text.galley.text() == label => {
+            let point = text.visual_bounding_rect().center();
+            clip.contains(point).then_some(point)
+        }
+        Shape::Vec(shapes) => shapes
+            .iter()
+            .find_map(|shape| text_point(shape, clip, label)),
+        _ => None,
+    }
+}
+
+#[test]
+fn catalog_backup_and_restore_controls_confirm_and_cancel_at_compact_and_wide_sizes() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("FilesLibrary.json");
+    let catalog = crate::catalog_session::open_local(&path).unwrap();
+    let entry = local_backup::create(&catalog, &path, false).unwrap();
+    for width in [300.0, 820.0] {
+        let mut app = Harness {
+            context: Default::default(),
+            size: egui::vec2(width, 600.0),
+            path: path.clone(),
+            ready: true,
+            backups: Default::default(),
+        };
+        app.click("Restore…");
+        assert!(app.backups.confirming());
+        assert!(!app.backups.active());
+        app.click("Cancel");
+        assert!(!app.backups.confirming());
+        assert!(!app.backups.active());
+        app.ready = false;
+        app.click("Create backup");
+        assert!(!app.backups.active());
+        app.ready = true;
+        app.click("Restore…");
+        app.click("Restore catalog");
+        assert!(
+            matches!(app.backups.pending.take(), Some(Action::Restore(name)) if name == entry.name)
+        );
+        app.click("Create backup");
+        assert!(matches!(app.backups.pending.take(), Some(Action::Create)));
+    }
+}
