@@ -143,12 +143,17 @@ Run the independent desktop bridge suite with:
 ```sh
 cargo test --locked --manifest-path ios/bridge/Cargo.toml
 cargo clippy --locked --manifest-path ios/bridge/Cargo.toml --all-targets -- -D warnings
+# Explicit desktop-only test of experimental managed catalog format 11.
+cargo test --locked --manifest-path ios/bridge/Cargo.toml --features managed-catalog-test \
+  --test catalog_roundtrip -- --ignored
 ```
 
 It covers successful reads and lease release, stale and denied grants,
-interruption during an outstanding read, invalidated completion and a generated
-DNG fixture imported, queried, edited and rendered through the bridge resolver
-before reopening on desktop and comparing pixels. Additional resolver tests
+interruption during an outstanding read, invalidated completion and the
+released schema writer guard. The explicit experimental test imports, queries,
+edits and renders a generated DNG through the bridge resolver before reopening
+on desktop and comparing pixels. The app host catalog tests cover a shared
+released-format referenced catalog and exact pixel comparison. Additional resolver tests
 cover path escape, missing originals, hidden imports, multi-grant deduplication
 and cancellation during candidate acquisition.
 
