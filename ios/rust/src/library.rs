@@ -46,6 +46,7 @@ pub struct EmptyApp {
     selection: selection::Selection<AssetId>,
     browse: filters::Browse,
     total_assets: usize,
+    settings: super::app_settings::Settings,
 }
 
 impl EmptyApp {
@@ -109,6 +110,7 @@ impl EmptyApp {
             selection: selection::Selection::default(),
             browse: filters::Browse::default(),
             total_assets,
+            settings: super::app_settings::Settings::new(&context.egui_ctx),
         }
     }
 
@@ -231,7 +233,7 @@ impl eframe::App for EmptyApp {
             .show(ui, |ui| {
                 ui.set_min_size(ui.available_size());
                 let ready = self.registry_path.is_some() && self.imports.ready();
-                ui.add_enabled_ui(ready, |ui| self.gallery_header(ui));
+                self.gallery_header(ui, ready);
                 self.imports.show(ui, ready);
                 if let Some(error) = &self.error {
                     ui.label(error);
@@ -254,16 +256,25 @@ impl eframe::App for EmptyApp {
                 }
                 self.show_assets(ui, ready, browse_changed);
             });
+        if self.settings.open {
+            self.settings.show(ui.ctx(), self.registry_path.is_some());
+        }
     }
 }
 
 impl EmptyApp {
-    fn gallery_header(&mut self, ui: &mut egui::Ui) {
+    fn gallery_header(&mut self, ui: &mut egui::Ui, ready: bool) {
         let mut change = None;
         let compact = ui.available_width() < 520.0;
         ui.horizontal(|ui| {
             ui.heading("Photos");
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if ui
+                    .add_sized([100.0, 44.0], egui::Button::new("Settings"))
+                    .clicked()
+                {
+                    self.settings.open = true;
+                }
                 if self.selection.active() {
                     if ui
                         .add_sized([92.0, 44.0], egui::Button::new("Done"))
@@ -276,7 +287,10 @@ impl EmptyApp {
                     }
                     ui.label(format!("{} selected", self.selection.len()));
                 } else if ui
-                    .add_sized([92.0, 44.0], egui::Button::new("Select"))
+                    .add_enabled(
+                        ready,
+                        egui::Button::new("Select").min_size(egui::vec2(92.0, 44.0)),
+                    )
                     .clicked()
                 {
                     self.selection.enter();

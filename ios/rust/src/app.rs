@@ -660,6 +660,9 @@ fn memory_label(mib: Option<f64>) -> String {
 }
 
 #[cfg(target_os = "ios")]
+#[path = "app_settings.rs"]
+mod app_settings;
+#[cfg(target_os = "ios")]
 #[path = "library.rs"]
 mod library;
 #[cfg(target_os = "ios")]
