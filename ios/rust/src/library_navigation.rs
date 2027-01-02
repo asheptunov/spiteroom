@@ -36,6 +36,10 @@ impl EmptyApp {
                 return;
             }
         };
+        next.back_to_compare = matches!(
+            self.inspection,
+            Some(super::inspection::Inspection::Compare(_))
+        );
         if !self.commit_current_photo() {
             return;
         }
@@ -51,6 +55,9 @@ impl EmptyApp {
             next.canvas_surface = previous.canvas_surface;
         }
         self.retire_current_photo();
+        if let Some(super::inspection::Inspection::Compare(pair)) = &mut self.inspection {
+            pair.select(id);
+        }
         next.scopes.restore_options(self.scope_options);
         self.preview = Some(next);
     }
@@ -84,6 +91,7 @@ impl EmptyApp {
         self.scope_options = preview.scopes.options();
         if let Some(source) = &preview.source {
             self.thumbs.invalidate(source.asset.id);
+            self.inspection_thumbs.invalidate(source.asset.id);
         }
         if let Some(error) = preview.edits.error() {
             self.error = Some(error.into());

@@ -171,6 +171,7 @@ fn tools_menu_reaches_each_action_in_compact_header() {
                         None,
                         true,
                         false,
+                        false,
                         !cropping,
                         cropping,
                     );
