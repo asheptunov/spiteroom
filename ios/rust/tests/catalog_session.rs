@@ -1,9 +1,15 @@
+#[path = "../src/card_copy.rs"]
+mod card_copy;
+#[path = "../src/card_import.rs"]
+mod card_import;
 #[path = "../src/catalog_session.rs"]
 mod catalog_session;
 #[path = "../src/edit_history.rs"]
 mod edit_history;
 #[path = "../src/file_registry.rs"]
 mod file_registry;
+#[path = "../src/source_scan.rs"]
+mod source_scan;
 
 use catalog_session::{assets, catalog_path, reconcile, CatalogPhoto};
 use edit_history::EditHistory;
@@ -54,6 +60,7 @@ fn source(name: &str, bookmark: &[u8], hash: &str) -> PhotoSource {
             name: name.into(),
             bookmark: bookmark.to_vec(),
             folder: true,
+            managed: false,
         }),
         relative: "fixture.dng".into(),
         hash: hash.into(),
@@ -452,4 +459,241 @@ fn launch_reconciliation_preserves_hidden_photos_and_explicit_import_restores() 
     .unwrap()
     .is_empty());
     assert_eq!(assets(&catalog).unwrap()[0].id, id);
+}
+
+fn card_grant() -> Grant {
+    Grant {
+        name: "Card".into(),
+        bookmark: b"card".to_vec(),
+        folder: true,
+        managed: false,
+    }
+}
+
+#[test]
+fn interrupted_card_batch_resumes_with_verified_local_originals_and_existing_edits() {
+    let app = tempfile::tempdir().unwrap();
+    let root = app.path().join("old-container");
+    std::fs::create_dir(&root).unwrap();
+    let registry_path = root.join("FilesLibrary.json");
+    let card = tempfile::tempdir().unwrap();
+    let first = card.path().join("DSC001.dng");
+    let second = card.path().join("DSC002.dng");
+    write_original(&first, 9000);
+    write_original(&second, 11000);
+    let first_hash = rpe_catalog::import::hash_file(&first).unwrap();
+    let second_hash = rpe_catalog::import::hash_file(&second).unwrap();
+    let provider = FakeProvider(BTreeMap::from([(b"card".to_vec(), card.path().to_owned())]));
+    let catalog = catalog_session::open_local(&registry_path).unwrap();
+    let lifecycle = Lifecycle::default();
+    lifecycle.set_attached(true);
+    lifecycle.set_active(true);
+    let cancelled = card_import::run(
+        &registry_path,
+        Registry::default(),
+        vec![card_grant()],
+        &provider,
+        &lifecycle.request().unwrap(),
+        |progress| {
+            if matches!(
+                progress,
+                card_import::Progress::Copying { completed: 1, .. }
+            ) {
+                lifecycle.cancel();
+            }
+        },
+    );
+    assert!(cancelled.is_err());
+    let first_asset = assets(&catalog).unwrap();
+    assert_eq!(first_asset.len(), 1);
+    let first_id = first_asset[0].id;
+    assert_eq!(first_asset[0].content_hash, first_hash);
+    catalog.set_rating(first_id, 4).unwrap();
+    let first_photo = catalog.get(first_id).unwrap().unwrap();
+    let mut develop = first_photo.develop.clone();
+    develop.exposure = 0.65;
+    catalog
+        .commit_develop(
+            first_photo.versions.active_version_id,
+            &develop,
+            DevelopAction::Auto,
+        )
+        .unwrap();
+    let registry = Registry::load(&registry_path).unwrap();
+    let local = registry.photo(0);
+    assert!(local.grant.managed);
+    assert!(local.grant.bookmark.is_empty());
+    assert!(card_import::run(
+        &registry_path,
+        registry,
+        vec![card_grant()],
+        &provider,
+        &request(),
+        |_| {}
+    )
+    .unwrap()
+    .is_empty());
+    assert_eq!(assets(&catalog).unwrap().len(), 2);
+    assert_eq!(catalog.get(first_id).unwrap().unwrap().cull.rating, 4);
+    assert_eq!(
+        catalog.get(first_id).unwrap().unwrap().develop.exposure,
+        0.65
+    );
+    // Reopening the in-place card cannot replace a verified managed binding.
+    let registry = Registry::load(&registry_path).unwrap();
+    let external = PhotoSource {
+        grant: Arc::new(card_grant()),
+        relative: "DSC001.dng".into(),
+        hash: first_hash.clone(),
+    };
+    registry.prepare(&registry_path, vec![external]).unwrap();
+    Registry::commit(&registry_path).unwrap();
+    assert_eq!(rpe_catalog::import::hash_file(&first).unwrap(), first_hash);
+    assert_eq!(
+        rpe_catalog::import::hash_file(&second).unwrap(),
+        second_hash
+    );
+    drop(card);
+    drop(catalog);
+    // Reinstall/sandbox relocation invalidates the database's old absolute
+    // referenced paths, but the local source grants use the current container.
+    let new_root = app.path().join("new-container");
+    std::fs::rename(root, &new_root).unwrap();
+    let registry_path = new_root.join("FilesLibrary.json");
+    let catalog = catalog_session::open_local(&registry_path).unwrap();
+    let registry = Registry::load(&registry_path).unwrap();
+    assert!(registry.candidates(&first_hash)[0] == local);
+    for summary in assets(&catalog).unwrap() {
+        let hash = summary.content_hash.clone();
+        let photo = CatalogPhoto::new(&catalog, summary, &registry).unwrap();
+        let original = photo.resolve(FakeProvider::default(), request()).unwrap();
+        assert!(original.path().starts_with(&new_root));
+        assert_eq!(
+            rpe_catalog::import::hash_file(original.path()).unwrap(),
+            hash
+        );
+        assert!(photo.display_name().starts_with("DSC"));
+    }
+}
+
+#[test]
+fn published_original_recovers_without_card_before_registry_or_catalog_commit() {
+    let app = tempfile::tempdir().unwrap();
+    let registry_path = app.path().join("FilesLibrary.json");
+    let card = tempfile::tempdir().unwrap();
+    let file = card.path().join("DSC001.dng");
+    write_original(&file, 9000);
+    let hash = rpe_catalog::import::hash_file(&file).unwrap();
+    let relative = card_copy::copy_to_library(app.path(), &file, &hash, || false).unwrap();
+    // Crash before registry commit: the verified file is the only durable state.
+    drop(card);
+    let empty = Registry::load(&registry_path).unwrap();
+    let recovered = card_import::recover_published(&registry_path, &empty, &request()).unwrap();
+    assert_eq!(recovered.len(), 1);
+    assert!(recovered[0] == PhotoSource::managed(relative, hash.clone()));
+    empty.prepare(&registry_path, recovered).unwrap();
+    Registry::commit(&registry_path).unwrap();
+    let registry = Registry::load(&registry_path).unwrap();
+    // A second crash after registry commit also needs no source card.
+    assert!(
+        card_import::recover_published(&registry_path, &registry, &request())
+            .unwrap()
+            .is_empty()
+    );
+    let catalog = catalog_session::open_local(&registry_path).unwrap();
+    assert!(assets(&catalog).unwrap().is_empty());
+    assert!(reconcile(
+        &catalog,
+        &registry,
+        &FakeProvider::default(),
+        &request(),
+        &HashSet::new()
+    )
+    .unwrap()
+    .is_empty());
+    let photos = assets(&catalog).unwrap();
+    assert_eq!(photos.len(), 1);
+    assert_eq!(photos[0].content_hash, hash);
+    assert!(!card_copy::pending_import(app.path(), &hash));
+    // Simulate a second interrupted import with a catalogued but hidden frame.
+    // Startup recovery completes pending imports without undoing later culling.
+    catalog.hide_assets(&[photos[0].id]).unwrap();
+    let local = registry.photo(0);
+    let managed = card_copy::managed_path(app.path(), &local.relative, &hash).unwrap();
+    card_copy::copy_to_library(app.path(), &managed, &hash, || false).unwrap();
+    assert!(card_copy::pending_import(app.path(), &hash));
+    assert!(reconcile(
+        &catalog,
+        &registry,
+        &FakeProvider::default(),
+        &request(),
+        &HashSet::new()
+    )
+    .unwrap()
+    .is_empty());
+    assert!(assets(&catalog).unwrap().is_empty());
+    assert!(!card_copy::pending_import(app.path(), &hash));
+}
+
+#[test]
+fn pending_roll_recovers_missing_frames_without_restoring_hidden_frame() {
+    let Some(mut fixtures) = rpe_core::test_support::fixtures_or_skip(&["canon_r6ii_roll.CR3"])
+    else {
+        return;
+    };
+    let source = fixtures.remove(0);
+    let frame_count = rpe_core::frame_count(&source).unwrap();
+    assert!(frame_count > 1);
+    let app = tempfile::tempdir().unwrap();
+    let registry_path = app.path().join("FilesLibrary.json");
+    let hash = rpe_catalog::import::hash_file(&source).unwrap();
+    let relative = card_copy::copy_to_library(app.path(), &source, &hash, || false).unwrap();
+    let registry = Registry::default()
+        .prepare(
+            &registry_path,
+            vec![PhotoSource::managed(relative.clone(), hash.clone())],
+        )
+        .unwrap();
+    Registry::commit(&registry_path).unwrap();
+    let catalog = catalog_session::open_local(&registry_path).unwrap();
+    let file =
+        rpe_catalog::organization::locations::ResolvedFile::new(app.path().join(relative), ());
+    let report = rpe_catalog::import::import_referenced_file(
+        &catalog,
+        &file,
+        &hash,
+        catalog.begin_import(None).unwrap(),
+        rpe_catalog::RollPolicy::First,
+        &std::sync::atomic::AtomicBool::new(false),
+    )
+    .unwrap();
+    assert_eq!(report.imported.len(), 1);
+    let first = report.imported[0];
+    catalog.set_rating(first, 4).unwrap();
+    catalog.hide_assets(&[first]).unwrap();
+    assert!(card_copy::pending_import(app.path(), &hash));
+    assert!(reconcile(
+        &catalog,
+        &registry,
+        &FakeProvider::default(),
+        &request(),
+        &HashSet::new()
+    )
+    .unwrap()
+    .is_empty());
+    assert_eq!(assets(&catalog).unwrap().len(), frame_count - 1);
+    let hidden = catalog.get(first).unwrap().unwrap();
+    assert!(hidden.hidden);
+    assert_eq!(hidden.cull.rating, 4);
+    assert!(!card_copy::pending_import(app.path(), &hash));
+    assert!(reconcile(
+        &catalog,
+        &registry,
+        &FakeProvider::default(),
+        &request(),
+        &HashSet::new()
+    )
+    .unwrap()
+    .is_empty());
+    assert_eq!(assets(&catalog).unwrap().len(), frame_count - 1);
 }
