@@ -45,6 +45,7 @@ pub struct Preview {
     pub full_width: usize,
     pub full_height: usize,
     pub oriented_size: (usize, usize),
+    pub crop: Option<rpe_core::Crop>,
     pub orientation: Option<rpe_core::Orientation>,
     pub interactive: bool,
     pub supports_reduced_detail: bool,
@@ -695,6 +696,7 @@ fn render_fit(
                 ..Default::default()
             },
         ),
+        crop: settings.crop,
         orientation: settings.orientation,
         interactive: request.interactive,
         supports_reduced_detail: viewport::supports_reduced(settings),
