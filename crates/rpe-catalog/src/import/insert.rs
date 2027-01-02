@@ -27,7 +27,7 @@ pub fn insert_probed(
     import_id: Option<ImportId>,
     report: &mut ImportReport,
 ) -> Result<()> {
-    insert_located(catalog, file, import_id, report, None)
+    insert_located(catalog, file, import_id, report, None, false)
 }
 
 pub(super) fn insert_located(
@@ -36,12 +36,13 @@ pub(super) fn insert_located(
     import_id: Option<ImportId>,
     report: &mut ImportReport,
     managed: Option<&ManagedOriginal>,
+    incoming_is_bound: bool,
 ) -> Result<()> {
     report.rolls_detected += usize::from(file.frames > 1);
     report.failed.append(&mut file.failed);
     report.not_extracted.append(&mut file.not_extracted);
 
-    let landed = match insert_frames(catalog, &file, import_id, managed) {
+    let landed = match insert_frames(catalog, &file, import_id, managed, incoming_is_bound) {
         Ok(landed) => landed,
         Err(e) => {
             let reason = format!("could not be added to the catalog: {e}");
@@ -85,6 +86,7 @@ fn insert_frames(
     file: &ProbedFile,
     import_id: Option<ImportId>,
     managed: Option<&ManagedOriginal>,
+    incoming_is_bound: bool,
 ) -> Result<Frames> {
     let v2 = crate::v2_choice::ready_for_import(catalog)?;
     let tx = Transaction::new_unchecked(&catalog.conn, TransactionBehavior::Immediate)?;
@@ -117,8 +119,9 @@ fn insert_frames(
                 frames.restored += 1;
             }
             // Calling this a duplicate would suggest that the photo is safely
-            // in the library.
-            Some(existing) if !existing_available(catalog, &existing) => frames.unavailable = Some((
+            // in the library. A host that has already bound this exact input
+            // can resolve the existing photo through its new local grant.
+            Some(existing) if !incoming_is_bound && !existing_available(catalog, &existing) => frames.unavailable = Some((
                 file.path.clone(),
                 format!(
                     "already in the catalog, but {} is unavailable. Reconnect its drive or locate the photo",
@@ -129,8 +132,10 @@ fn insert_frames(
             None => {
                 let mut new = new.clone();
                 new.import_id = import_id;
-                if v2 {
-                    new.develop.upgrade_process();
+                if let Some(minor) = v2 {
+                    if new.develop.upgrade_process() {
+                        new.develop.v2_minor = minor;
+                    }
                 }
                 let id = insert_asset_in(&tx, catalog, &new)?;
                 if let (Some(manual),Some(_))=(&file.manual,file.group) {

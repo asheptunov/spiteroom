@@ -9,6 +9,8 @@ use crate::{
 
 #[path = "bench.rs"]
 mod bench;
+#[path = "bench_subject.rs"]
+mod bench_subject;
 #[path = "photo.rs"]
 mod photo;
 #[path = "photo_texture.rs"]
@@ -22,30 +24,59 @@ mod viewport;
 
 use bench::{Benchmark, Command};
 use photo::Photo;
-use tablet::{Edits, HeaderAction, Knob, TabletLayout};
+use tablet::{HeaderAction, Knob, Lens, TabletLayout};
+#[path = "edit_history.rs"]
+mod edit_history;
+#[path = "masking.rs"]
+mod masking;
+use edit_history::EditHistory;
 use viewport::Zoom;
 
 pub struct PreviewApp {
     worker: Option<RenderWorker>,
     request: Option<spiteroom_ios_bridge::Request>,
     path: PathBuf,
-    source: Option<crate::file_registry::PhotoSource>,
+    source: Option<crate::catalog_session::CatalogPhoto>,
     go_back: bool,
+    can_go_back: bool,
     photo: Photo,
     filename: String,
-    edits: Edits,
+    edits: EditHistory,
+    lens: Lens,
+    masking: masking::Masking,
+    before: bool,
+    as_shot: (f32, f32),
     latest_id: u64,
+    require_latest: bool,
     shown: Option<Shown>,
     error: Option<String>,
-    adjustments_open: bool,
+    panel: PanelMode,
     active_control: Option<Knob>,
     benchmark: Option<Benchmark>,
+    subject_benchmark: Option<bench_subject::SubjectBenchmark>,
 }
 
 #[derive(Clone, Copy)]
 struct Shown {
     id: u64,
     interactive: bool,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PanelMode {
+    Closed,
+    Adjust,
+    Masking,
+}
+
+impl PanelMode {
+    fn toggle(self, target: Self) -> Self {
+        if self == target {
+            Self::Closed
+        } else {
+            target
+        }
+    }
 }
 
 impl PreviewApp {
@@ -74,22 +105,31 @@ impl PreviewApp {
             path,
             source: None,
             go_back: false,
+            can_go_back: false,
             photo: Photo::default(),
             filename,
-            edits: Edits::default(),
+            edits: EditHistory::default(),
+            lens: Lens::default(),
+            masking: Default::default(),
+            before: false,
+            as_shot: (5500.0, 0.0),
             latest_id: 0,
+            require_latest: false,
             shown: None,
             error: None,
-            adjustments_open: true,
+            panel: PanelMode::Adjust,
             active_control: None,
             benchmark: Benchmark::from_arguments(),
+            subject_benchmark: bench_subject::SubjectBenchmark::new(),
         }
     }
 
-    fn from_source(source: crate::file_registry::PhotoSource) -> Self {
+    fn from_source(source: crate::catalog_session::CatalogPhoto, edits: EditHistory) -> Self {
         let mut app = Self::from_path(PathBuf::new());
-        app.filename = source.name().to_owned();
+        app.filename = source.display_name();
         app.source = Some(source);
+        app.can_go_back = true;
+        app.edits = edits;
         app.benchmark = None;
         app
     }
@@ -97,12 +137,39 @@ impl PreviewApp {
     fn submit(&mut self, exact: bool) {
         let Some(worker) = &self.worker else { return };
         self.photo.clear_detail(worker);
-        let Edits { exposure, contrast } = self.edits;
-        self.latest_id = if exact {
-            worker.submit_final(exposure, contrast)
+        let settings = if self.before {
+            self.edits.initial()
         } else {
-            worker.submit(exposure, contrast)
+            self.edits.working()
+        }
+        .clone();
+        self.require_latest = exact;
+        self.latest_id = if exact {
+            worker.submit_final(settings)
+        } else {
+            worker.submit(settings)
         };
+    }
+
+    fn toggle_panel(&mut self, target: PanelMode) {
+        let next = self.panel.toggle(target);
+        let finished = if self.panel == PanelMode::Masking {
+            self.masking.cancel(self.worker.as_ref());
+            self.masking.finish(&mut self.edits)
+        } else {
+            self.active_control.take().is_some()
+        };
+        let leave_before = next == PanelMode::Masking && self.before;
+        if next == PanelMode::Masking {
+            self.subject_benchmark = None;
+            self.benchmark = None;
+            self.before = false;
+        }
+        if finished || leave_before {
+            self.edits.commit();
+            self.submit(true);
+        }
+        self.panel = next;
     }
 
     fn settled_edit(&self) -> Option<u64> {
@@ -112,12 +179,17 @@ impl PreviewApp {
     }
 
     fn accept(&mut self, ctx: &egui::Context, preview: Preview) {
+        if self.require_latest && preview.id != self.latest_id {
+            return;
+        }
         if self.shown.is_some_and(|shown| {
             preview.id < shown.id
                 || (preview.id == shown.id && (!shown.interactive || preview.interactive))
         }) {
             return;
         }
+        self.require_latest = false;
+        self.as_shot = preview.as_shot;
         self.photo.set_fit(ctx, &preview);
         self.shown = Some(Shown {
             id: preview.id,
@@ -164,14 +236,18 @@ impl PreviewApp {
         };
         match benchmark.step(ctx, settled) {
             Some(Command::Edit { edits, exact }) => {
-                self.edits = edits;
+                self.edits.working_mut().exposure = edits.exposure;
+                self.edits.working_mut().contrast = edits.contrast;
+                if exact {
+                    self.edits.commit();
+                }
                 self.submit(exact);
             }
             Some(Command::Zoom(zoom)) => self.photo.select_zoom(zoom),
             Some(Command::Pan(delta)) => self.photo.pan(canvas, ctx, delta),
             Some(Command::Reset) => {
                 self.photo.select_zoom(Zoom::Fit);
-                self.edits = Edits::default();
+                self.edits.reset();
                 self.submit(true);
             }
             Some(Command::Complete) => self.benchmark = None,
@@ -187,12 +263,18 @@ impl eframe::App for PreviewApp {
             .as_ref()
             .is_some_and(|request| request.cancelled())
         {
+            self.edits.commit();
+            self.active_control = None;
             let viewport = std::mem::take(&mut self.photo.viewport);
             self.photo = Photo::default();
             self.photo.viewport = viewport;
             self.shown = None;
             self.latest_id = 0;
+            self.require_latest = false;
             self.error = None;
+            self.subject_benchmark = None;
+            self.masking.cancel(self.worker.as_ref());
+            self.masking.finish(&mut self.edits);
             // The old decode may still be inside an uninterruptible library call.
             // Retain its handle until it exits, without waiting on the UI thread.
             if self
@@ -210,19 +292,32 @@ impl eframe::App for PreviewApp {
             let Some(request) = crate::lifecycle::request() else {
                 return;
             };
-            let worker =
-                || RenderWorker::spawn_scoped(self.path.clone(), ctx.clone(), request.clone());
+            let settings = if self.before {
+                self.edits.initial()
+            } else {
+                self.edits.working()
+            };
+            let worker = || {
+                RenderWorker::spawn_scoped_with_settings(
+                    self.path.clone(),
+                    ctx.clone(),
+                    request.clone(),
+                    settings.clone(),
+                )
+            };
             #[cfg(target_os = "ios")]
             let worker = self.source.as_ref().map_or_else(worker, |source| {
-                RenderWorker::spawn_file(source.clone(), ctx.clone(), request.clone())
+                RenderWorker::spawn_file(
+                    source.clone(),
+                    ctx.clone(),
+                    request.clone(),
+                    settings.clone(),
+                )
             });
             #[cfg(not(target_os = "ios"))]
             let worker = worker();
             self.worker = Some(worker);
             self.request = Some(request);
-            if self.edits.exposure != 0.0 || self.edits.contrast != 0.0 {
-                self.submit(true);
-            }
         }
         while let Some(result) = self.worker.as_ref().and_then(RenderWorker::try_recv) {
             match result {
@@ -231,6 +326,25 @@ impl eframe::App for PreviewApp {
                     log(&format!("[ios-prototype] render failed: {error}"));
                     self.error = Some(error);
                     self.benchmark = None;
+                }
+            }
+        }
+        if let Some(benchmark) = &mut self.subject_benchmark {
+            if let Some(worker) = &self.worker {
+                if self.shown.is_some() {
+                    benchmark.step(worker);
+                }
+            }
+        }
+        if self.subject_benchmark.is_none() {
+            if let Some(result) = self
+                .worker
+                .as_ref()
+                .and_then(RenderWorker::try_recv_selection)
+            {
+                if self.masking.accept(result, &mut self.edits) {
+                    self.before = false;
+                    self.submit(true);
                 }
             }
         }
@@ -255,21 +369,37 @@ impl eframe::App for PreviewApp {
             .show(ui, |ui| {
                 let content = ui.ctx().content_rect();
                 ui.set_min_size(content.size());
-                let layout = TabletLayout::new(content, self.adjustments_open);
+                let layout = TabletLayout::new(content, self.panel != PanelMode::Closed);
                 self.advance_benchmark(ui.ctx(), layout.canvas);
                 let settled_edit = self.settled_edit();
-                if let Some(detail) = self
-                    .worker
-                    .as_ref()
-                    .and_then(|worker| self.photo.show(ui, layout.canvas, worker, settled_edit))
-                {
+                let overlay = if self.panel == PanelMode::Masking && !self.before {
+                    self.photo.source.and_then(|source| {
+                        self.masking.texture(ui.ctx(), self.edits.working(), source)
+                    })
+                } else {
+                    None
+                };
+                if let Some(detail) = self.worker.as_ref().and_then(|worker| {
+                    self.photo
+                        .show(ui, layout.canvas, worker, settled_edit, overlay)
+                }) {
                     if let Some(benchmark) = &mut self.benchmark {
                         benchmark.record_view(detail.coverage, ui.ctx());
                     }
                     tablet::detail_status(ui, layout.canvas, detail.state);
                 }
-                if self.photo.source.is_none() || self.error.is_some() {
-                    tablet::empty_canvas(ui, layout.canvas, self.error.as_deref());
+                if self.before {
+                    tablet::before_status(ui, layout.canvas);
+                }
+                if self.photo.source.is_none()
+                    || self.error.is_some()
+                    || self.edits.error().is_some()
+                {
+                    tablet::empty_canvas(
+                        ui,
+                        layout.canvas,
+                        self.edits.error().or(self.error.as_deref()),
+                    );
                 }
                 let scale = self.photo.scale(layout.canvas, ui.ctx());
                 if let Some(action) = layout.header(
@@ -278,25 +408,52 @@ impl eframe::App for PreviewApp {
                     self.photo.source,
                     self.photo.viewport.zoom,
                     scale,
-                    self.source.is_some(),
+                    self.can_go_back,
+                    self.panel == PanelMode::Masking,
                 ) {
                     match action {
                         HeaderAction::Back => self.go_back = true,
                         HeaderAction::Fit => self.photo.select_zoom(Zoom::Fit),
                         HeaderAction::Actual => self.photo.select_zoom(Zoom::Actual),
-                        HeaderAction::ToggleAdjustments => {
-                            self.adjustments_open = !self.adjustments_open
-                        }
+                        HeaderAction::ToggleAdjustments => self.toggle_panel(PanelMode::Adjust),
+                        HeaderAction::ToggleMasking => self.toggle_panel(PanelMode::Masking),
                     }
                     ui.ctx().request_repaint();
                 }
-                if let Some(panel) = layout.panel {
+                if let Some(panel) = layout.panel.filter(|_| self.panel != PanelMode::Closed) {
+                    if self.panel == PanelMode::Masking {
+                        let was_active = self.masking.dragging();
+                        let changed = ui
+                            .add_enabled_ui(self.photo.source.is_some(), |ui| {
+                                panel.show_masking(
+                                    ui,
+                                    &mut self.masking,
+                                    &mut self.edits,
+                                    self.worker.as_ref(),
+                                )
+                            })
+                            .inner;
+                        if changed || (was_active && !self.masking.dragging()) {
+                            self.before = false;
+                            self.benchmark = None;
+                            self.submit(!self.masking.dragging());
+                        }
+                        return;
+                    }
+                    let was_active = self.active_control.is_some();
                     let changed = ui
                         .add_enabled_ui(self.photo.source.is_some(), |ui| {
-                            panel.show(ui, &mut self.edits, &mut self.active_control)
+                            panel.show(
+                                ui,
+                                &mut self.edits,
+                                &mut self.active_control,
+                                &mut self.lens,
+                                &mut self.before,
+                                self.as_shot,
+                            )
                         })
                         .inner;
-                    if changed {
+                    if changed || (was_active && self.active_control.is_none()) {
                         self.benchmark = None;
                         self.submit(self.active_control.is_none());
                     }

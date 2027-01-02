@@ -7,6 +7,9 @@ authors.workspace = true
 description = "Catalog, persistence, import, culling and querying for Spiteroom."
 autotests = false
 
+[features]
+unreleased-catalog-testing = []
+
 [dependencies]
 rpe-core.workspace = true
 rusqlite.workspace = true
@@ -19,6 +22,7 @@ sha2.workspace = true
 thiserror.workspace = true
 
 [dev-dependencies]
+rpe-catalog = { workspace = true, features = ["unreleased-catalog-testing"] }
 tempfile = "3"
 sha2.workspace = true
 

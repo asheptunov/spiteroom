@@ -104,6 +104,9 @@ fn interval(ui: &mut Ui, gap: &mut u16, p: &mut Prefs) {
     }
 }
 pub(super) fn show(ui: &mut Ui, ov: &mut ImportOverlay, catalog: &Catalog) -> bool {
+    if !rpe_catalog::organization::available(catalog).unwrap_or(false) {
+        return false;
+    }
     let settings = &mut ov.organization;
     if preview::toggle(ui, &mut settings.group, "Group into shoots", Feature::Shoots,
         "Start a shoot after a gap in capture times. Group photos without a time zone separately by camera time.")

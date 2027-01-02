@@ -17,6 +17,6 @@ CLANG_ENABLE_OBJC_ARC = YES
 ALWAYS_SEARCH_USER_PATHS = NO
 ENABLE_USER_SCRIPT_SANDBOXING = NO
 SPITEROOM_DEBUG_FIXTURE = NO
-OTHER_LDFLAGS = $(inherited) "$(DERIVED_FILE_DIR)/rust/libspiteroom_ios.a" -framework Foundation -framework UIKit -framework UniformTypeIdentifiers -framework CoreFoundation -framework CoreGraphics -framework QuartzCore -framework Metal -lobjc -liconv
+OTHER_LDFLAGS = $(inherited) "$(DERIVED_FILE_DIR)/rust/libspiteroom_ios.a" -framework Foundation -framework UIKit -framework UniformTypeIdentifiers -framework CoreFoundation -framework CoreGraphics -framework CoreVideo -framework Vision -framework QuartzCore -framework Metal -lobjc -liconv
 #include? "Local/Signing.xcconfig"
 #include? "Local/Debug.xcconfig"

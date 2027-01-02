@@ -28,7 +28,7 @@ mod extract;
 mod insert;
 #[path = "import/located.rs"]
 mod located;
-pub use located::import_managed_dir;
+pub use located::{import_managed_dir, import_referenced_file};
 mod landing;
 pub use backend::{ImportBackend, SystemBackend};
 use copy::{stage_copy, Known};

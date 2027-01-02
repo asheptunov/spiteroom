@@ -22,7 +22,13 @@ impl RpeApp {
             let brush = &mut self.mask_edit_mut().expect("masking").brush;
             let mut adjusting = false;
             for (label, value, low, high, default) in [
-                ("Size", &mut brush.size, 0.005, 0.5, bd.size),
+                (
+                    "Size",
+                    &mut brush.size,
+                    crate::app_mask::MIN_BRUSH_SIZE,
+                    crate::app_mask::MAX_BRUSH_SIZE,
+                    bd.size,
+                ),
                 ("Feather", &mut brush.feather, 0., 1., bd.feather),
                 ("Flow", &mut brush.flow, 0., 1., bd.flow),
                 ("Density", &mut brush.density, 0., 1., bd.density),

@@ -1,0 +1,1 @@
+{"schema_version":1,"id":"964","section":"Changed","area":"Import","surface":"app","platforms":["all"],"summary":"See the photo count as Import scans, with an activity indicator and a message explaining when confirmation is waiting."}

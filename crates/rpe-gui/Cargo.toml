@@ -61,6 +61,7 @@ rpe-touchpad.workspace = true
 rustix = { version = "1", features = ["fs"] }
 
 [dev-dependencies]
+rpe-catalog = { workspace = true, features = ["unreleased-catalog-testing"] }
 # Headless wgpu exposure probe, using the same executor as eframe.
 pollster = "0.4"
 moxcms.workspace = true

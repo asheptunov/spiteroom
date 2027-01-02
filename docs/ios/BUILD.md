@@ -164,9 +164,122 @@ Terminate and relaunch, select the saved photo and verify its dimensions and
 preview. Rename the test original in Files, relaunch and open the original.
 Select the renamed file through Open photos and verify one library entry.
 
-The simulator exercised a 54.2 MB Sony ARW (8640 × 5760 pixels), selected from
-Downloads as a folder and individual file; the hash-based registry retained
-one identity and the renamed file rendered. Physical external drives, card
-ingest and iCloud eviction remain outstanding. The device-local Files registry
-is a preliminary source registry; shared catalog integration belongs to the
-location-model decision in #361.
+The app creates a shared SQLite catalog (`Library.rpedb`) in Application
+Support. New libraries use format 9 and V2.1, the released desktop baseline.
+Existing libraries keep their catalog format and saved rendering process.
+`FilesLibrary.json` stores device-local access grants separately, including
+older successful bindings as fallbacks. The catalog owns photo identity,
+metadata, culling and Develop History. The first launch of an earlier build's
+registry imports accessible originals into the catalog. Unavailable legacy
+entries offer a reconnect action and can be retried by selecting the source.
+Each new binding is checked against the original's recorded hash before use.
+If different bytes appear at an existing referenced path, import stops with
+instructions to choose a different name or folder. Explicit relinking of all
+frames at that path is future work.
+
+The iPadOS 27.3 simulator (11-inch iPad Air M4) imported a 54.2 MB Sony ARW
+(8640 × 5760 pixels) from an On My iPad folder selected through the Files
+picker. After choosing 3 stars, Pick, Green, Exposure +1.25 and Contrast
+−45, terminating the app during Develop and reopening preserved the photo,
+culling and edits. Undo restored Contrast 0 and retained Exposure +1.25.
+Terminating a second time preserved the undo cursor and Redo restored
+Contrast −45. Read-only SQLite inspection confirmed format 9 and V2.1, with
+separate Import, Exposure, Contrast, Undo and Redo history entries. The
+installed desktop 0.6.1 MCP reader opened a copy of the actual simulator
+catalog and returned the same Exposure, Contrast, rating, Pick flag and
+photo identity. Host
+integration tests verify source rename/rebind, fallback grants, stale and
+changed originals, legacy migration, and the same catalog raster mask
+rendered by the desktop engine. A separate test accepts a Subject result
+through the Masking application state, commits its local adjustment, reopens
+the catalog and tests Undo and Redo. The integrated simulator Masking view
+loaded the saved recipe, but native Vision reported a selection failure on that simulator. Physical
+11-inch iPad Pro M4 (iPadOS 27.2.1) verification used the signed Debug build
+and an isolated fixture catalog. Native Subject selection covered the bird;
+a +1.57 EV local adjustment rendered the brighter bird. Cold relaunch and
+reopening Masking restored Subject and +1.57 EV. Two Undo actions restored
+local exposure to zero and removed Subject; two Redo actions restored the
+same raster and edit. The saved database reported format 9, V2.1 and one
+Subject raster anchored to frame zero. The installed desktop 0.6.1 reader
+reopened a copy with the verified matching RAW and read Subject and +1.57
+EV. During physical relaunch the 2160 × 1440 preview rendered in 4079 ms
+(4085 ms through texture enqueue), with a sampled process peak of 558.8 MiB
+and settled undo/redo frames at 86–151 ms through texture. Physical external
+drives, card ingest and iCloud eviction remain outstanding.
+
+### Isolated physical fixture catalog
+
+For this opt-in Debug workflow, stage the private RAW as described above.
+Create an ignored `ios/app/Local/DebugFixtureInfo.plist` from the standard
+app Info.plist and add `UIFileSharingEnabled` and
+`LSSupportsOpeningDocumentsInPlace` Boolean keys, both true. Build Debug
+with `SPITEROOM_DEBUG_FIXTURE=YES` and
+`INFOPLIST_FILE=Local/DebugFixtureInfo.plist` and the existing development
+signing configuration. Launch the installed development app using
+`xcrun devicectl device process launch --device DEVICE_ID --terminate-existing
+ dev.spiteroom.ios -- --catalog-fixture` (one command). Open the folder
+On My iPad → Spiteroom → Spiteroom Debug Fixture through the system picker.
+The Debug launch argument uses a distinct `DebugCatalog` directory in
+Application Support. Subsequent launches with the same argument reopen that
+catalog, including after app upgrades that preserve the app container. The
+fixture staging never overwrites an existing copy. Release builds have no
+fixture setup or alternate test catalog launch mode.
+
+## Develop recipe parity
+
+The simulator packages a verified RAW fixture and the tablet's shared
+Develop-setting operations. It writes its settled preview and serialized
+recipe in the test app's `Documents` directory. Replay both on the Mac:
+
+```sh
+export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer
+app=$(scripts/ios/simulator-app.sh develop)
+xcrun simctl install booted "$app"
+xcrun simctl launch booted com.spiteroom.simulator-tests.develop
+result=$(xcrun simctl get_app_container booted com.spiteroom.simulator-tests.develop data)/Documents
+# After engine-tests.log reports success:
+RPE_IOS_PARITY_RESULT="$result" cargo test -p rpe-core --release \
+  --test develop_recipe_parity -- --ignored --nocapture
+```
+
+The replay uses the parity suite's 0.1 tolerance for mean ΔE, luma RMS and
+chroma RMS. A replay from the iPadOS 27.3 simulator to macOS yielded
+0.0 for all three metrics (512 × 341 comparison pixels). The image and
+recipe are local test artifacts.
+
+### Develop application checks (#368)
+
+On the iPadOS 27.3 simulator (11-inch M4), the Debug build opened the
+54.2 MB `DSC00121.ARW` from Files. An exposure scrub reached +0.95 EV, a
+Fine increment reached +0.96 EV, and reopening from Photos retained that
+edit and its previous undo step. Undo restored +0.95 EV. Other simulator
+checks exercised exact numeric Tint entry, camera As shot mode, Custom
+white balance, undo/redo, and Before comparison. The host worker suite
+verified a serialized multi-control recipe and byte-identical native and
+reduced tile references.
+
+On an 11-inch M4 running iPadOS 27.2.1, a signed Debug build at `415250c6`
+launched the opt-in 50 MP fixture at fit scale with the Light and Color
+controls and Photos navigation. Physical Pencil, Magic Keyboard, sustained
+scrub and 10-minute editing checks remain open, along with clipping
+diagnostics, wipe/split comparison and other desktop
+Develop controls tracked in the parity inventory.
+
+## Verify the Gallery grid
+
+On the iPadOS 27.3 simulator (11-inch iPad Pro M4), four RAW originals
+from the Files registry migrated to six catalog assets, including three
+frames of a Canon CR3 roll. The thumbnails appeared in the default catalog
+order. Select mode applied four stars and a Pick flag to two distinct
+photos. After Done and a cold relaunch, both photos retained their culling
+values and the other four were unchanged. A thumbnail opened Develop and
+Back returned to the Photos grid in the preceding simulator build.
+
+Host tests cover visible-range work for 500 assets, focused-cell Space
+activation, selection toggles, cancellation on viewport changes, bounded
+cache entries and an actual roll thumbnail with a saved exposure adjustment.
+The cache holds at most 64 textures, each at most 384 pixels per side, and
+one decode at a time. The tests exercise the iPad grid and renderer but do
+not measure physical-device scroll frame rate. Hardware Magic Keyboard,
+trackpad scrolling, large-catalog Instruments verification and persistent
+thumbnail storage remain separate parity checks.

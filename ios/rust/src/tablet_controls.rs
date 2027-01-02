@@ -4,6 +4,7 @@ use eframe::egui::{
 };
 
 use super::{glass, Knob, CONTROL, INK, RIM, SECONDARY};
+use std::ops::RangeInclusive;
 
 pub(super) fn glass_button(
     ui: &Ui,
@@ -83,19 +84,112 @@ pub(super) fn adjustment(
     kind: Knob,
     value: &mut f32,
     active: Option<Knob>,
+    fine: bool,
 ) -> bool {
-    let (title, range, decimals, speed) = match kind {
-        Knob::Exposure => ("Exposure", -3.0..=3.0, 2, 0.05),
-        Knob::Contrast => ("Contrast", -100.0..=100.0, 0, 1.0),
+    let format = match kind {
+        Knob::Exposure => ValueFormat::Exposure,
+        Knob::Temperature => ValueFormat::Kelvin,
+        _ => ValueFormat::Relative,
     };
+    draw_adjustment(
+        ui,
+        row,
+        value,
+        SliderSpec {
+            title: kind.label(),
+            range: kind.range(),
+            format,
+            description: kind.description(),
+            center_tick: !matches!(kind, Knob::Temperature | Knob::Tint),
+        },
+        active.is_some_and(|active| active != kind),
+        fine,
+    )
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ValueFormat {
+    Exposure,
+    Kelvin,
+    Relative,
+}
+
+struct SliderSpec {
+    title: &'static str,
+    range: RangeInclusive<f32>,
+    format: ValueFormat,
+    description: &'static str,
+    center_tick: bool,
+}
+
+pub(in crate::app) fn local_adjustment(
+    ui: &mut Ui,
+    row: Rect,
+    title: &'static str,
+    value: &mut f32,
+    range: RangeInclusive<f32>,
+    description: &'static str,
+    fine: bool,
+) -> bool {
+    let center_tick = *range.start() < 0.0;
+    let format = if title == "Exposure" {
+        ValueFormat::Exposure
+    } else {
+        ValueFormat::Relative
+    };
+    draw_adjustment(
+        ui,
+        row,
+        value,
+        SliderSpec {
+            title,
+            range,
+            format,
+            description,
+            center_tick,
+        },
+        false,
+        fine,
+    )
+}
+
+fn draw_adjustment(
+    ui: &mut Ui,
+    row: Rect,
+    value: &mut f32,
+    spec: SliderSpec,
+    dimmed: bool,
+    fine: bool,
+) -> bool {
+    let SliderSpec {
+        title,
+        range,
+        format,
+        description,
+        center_tick,
+    } = spec;
+    let (decimals, speed, step) = match format {
+        ValueFormat::Exposure => (2, 0.01, 0.01),
+        ValueFormat::Kelvin => (0, 10.0, 10.0),
+        ValueFormat::Relative => (0, 0.3, 1.0),
+    };
+    // Display rounding is not an edit. In particular, merely opening Color
+    // while as-shot is selected must preserve the camera's exact estimate.
+    let factor = 10_f32.powi(decimals as i32);
+    let mut display = ((*value * factor).round() / factor).clamp(*range.start(), *range.end());
+    let original = display;
     let mut child = ui.new_child(UiBuilder::new().id_salt(title).max_rect(row));
-    if active.is_some_and(|active| active != kind) {
+    if dimmed {
         child.set_opacity(0.48);
     }
-    let value_width = if kind == Knob::Exposure { 71.0 } else { 54.0 };
+    let value_width = if format != ValueFormat::Relative {
+        80.0
+    } else {
+        54.0
+    };
     let field = Rect::from_min_size(
         pos2(row.right() - value_width, row.top()),
-        vec2(value_width, 32.0),
+        vec2(value_width, CONTROL),
     );
     let rail = Rect::from_min_size(pos2(row.left(), field.bottom()), vec2(row.width(), CONTROL));
     child.painter().text(
@@ -106,10 +200,12 @@ pub(super) fn adjustment(
         INK,
     );
     let tick = rail.center();
-    child.painter().line_segment(
-        [tick - vec2(0.0, 5.0), tick + vec2(0.0, 5.0)],
-        Stroke::new(1.0, SECONDARY.gamma_multiply(0.55)),
-    );
+    if !fine && center_tick {
+        child.painter().line_segment(
+            [tick - vec2(0.0, 5.0), tick + vec2(0.0, 5.0)],
+            Stroke::new(1.0, SECONDARY.gamma_multiply(0.55)),
+        );
+    }
     let mut slider = child.new_child(UiBuilder::new().id_salt("rail").max_rect(rail));
     slider.spacing_mut().slider_width = rail.width();
     let widgets = &mut slider.visuals_mut().widgets;
@@ -121,27 +217,86 @@ pub(super) fn adjustment(
         widget.bg_fill = Color32::from_gray(fill);
         widget.fg_stroke = Stroke::new(1.0, Color32::from_white_alpha(174));
     }
-    let control = slider.add(
-        egui::Slider::new(value, range.clone())
-            .show_value(false)
-            .fixed_decimals(decimals)
-            .trailing_fill(false),
-    );
-    control.widget_info(|| WidgetInfo::slider(ui.is_enabled(), *value as f64, title));
+    let control = if fine {
+        let mut active = false;
+        slider.horizontal(|ui| {
+            for (glyph, direction, accessible) in [("−", -1.0, "Decrease"), ("+", 1.0, "Increase")]
+            {
+                let response = ui.add_sized(
+                    [(rail.width() - ui.spacing().item_spacing.x) / 2.0, CONTROL],
+                    egui::Button::new(glyph),
+                );
+                response.widget_info(|| {
+                    WidgetInfo::labeled(
+                        WidgetType::Button,
+                        ui.is_enabled(),
+                        format!("{accessible} {title}"),
+                    )
+                });
+                if response.clicked() {
+                    display = (display + direction * step).clamp(*range.start(), *range.end());
+                }
+                active |= response.is_pointer_button_down_on();
+            }
+        });
+        active
+    } else {
+        let response = slider.add(
+            egui::Slider::new(&mut display, range.clone())
+                .show_value(false)
+                .fixed_decimals(decimals)
+                .logarithmic(format == ValueFormat::Kelvin)
+                .trailing_fill(false),
+        );
+        response.widget_info(|| WidgetInfo::slider(ui.is_enabled(), display as f64, title));
+        response
+            .on_hover_text(description)
+            .is_pointer_button_down_on()
+    };
     let mut numeric = child.new_child(UiBuilder::new().id_salt("value").max_rect(field));
     numeric.spacing_mut().interact_size.y = field.height();
-    let number = egui::DragValue::new(value)
+    let number = egui::DragValue::new(&mut display)
         .range(range)
         .speed(speed)
         .fixed_decimals(decimals)
         .custom_formatter(move |value, _| {
-            if kind == Knob::Exposure {
+            if format == ValueFormat::Exposure {
                 format!("{value:+.2} EV")
+            } else if format == ValueFormat::Kelvin {
+                format!("{value:.0}")
             } else {
                 format!("{value:+.0}")
             }
         })
         .custom_parser(|text| text.trim().trim_end_matches("EV").trim().parse().ok());
     let numeric = numeric.add_sized(field.size(), number);
-    control.dragged() || numeric.dragged()
+    if original != display {
+        *value = display;
+    }
+    let help = format!("{} Tap the number to enter a value.", description);
+    let numeric = numeric.on_hover_text(help);
+    control || numeric.is_pointer_button_down_on() || numeric.has_focus()
+}
+
+#[test]
+fn displaying_a_fractional_as_shot_value_does_not_edit_it() {
+    let ctx = egui::Context::default();
+    let mut temperature = 5489.25;
+    let mut tint = 7.63;
+    let _ = ctx.run_ui(egui::RawInput::default(), |ui| {
+        egui::CentralPanel::default().show_inside(ui, |ui| {
+            let row = Rect::from_min_size(ui.min_rect().min, vec2(250.0, 88.0));
+            adjustment(ui, row, Knob::Temperature, &mut temperature, None, false);
+            adjustment(
+                ui,
+                row.translate(vec2(0.0, 88.0)),
+                Knob::Tint,
+                &mut tint,
+                None,
+                false,
+            );
+        });
+    });
+    assert_eq!(temperature, 5489.25);
+    assert_eq!(tint, 7.63);
 }

@@ -1,0 +1,329 @@
+use rpe_catalog::{
+    history_develop, history_steps, Asset, Catalog, DevelopAction, DevelopHistoryId,
+    DevelopVersionId,
+};
+use rpe_core::{
+    develop::{BrushStroke, MaskGeometry, StrokePoint},
+    DevelopSettings,
+};
+use std::rc::Rc;
+
+const SAMPLE_HISTORY_STEPS: usize = 32;
+const SAMPLE_HISTORY_MASK_BYTES: usize = 16 * 1024 * 1024;
+
+/// A working recipe, with one history step per completed gesture. Stored
+/// history references do not hold onto copies of painted or AI raster masks.
+pub struct EditHistory {
+    initial: DevelopSettings,
+    working: DevelopSettings,
+    past: Vec<Snapshot>,
+    future: Vec<Snapshot>,
+    pending: Option<DevelopSettings>,
+    binding: Option<Binding>,
+    error: Option<String>,
+}
+
+#[derive(Clone)]
+enum Snapshot {
+    Stored(DevelopHistoryId),
+    Sample(Box<DevelopSettings>),
+}
+
+impl Snapshot {
+    fn mask_bytes(&self) -> usize {
+        let Self::Sample(settings) = self else {
+            return 0;
+        };
+        settings
+            .masks
+            .iter()
+            .flat_map(|mask| &mask.components)
+            .map(|component| match &component.geometry {
+                MaskGeometry::Raster { data, .. } => data.len(),
+                MaskGeometry::Brush { strokes } => strokes
+                    .iter()
+                    .map(|stroke| {
+                        std::mem::size_of::<BrushStroke>()
+                            + stroke.points.len() * std::mem::size_of::<StrokePoint>()
+                    })
+                    .sum(),
+                _ => 0,
+            })
+            .sum()
+    }
+}
+
+struct Binding {
+    catalog: Rc<Catalog>,
+    version: DevelopVersionId,
+    latest: Option<DevelopHistoryId>,
+}
+
+impl EditHistory {
+    pub fn new(initial: DevelopSettings) -> Self {
+        Self {
+            working: initial.clone(),
+            initial,
+            past: Vec::new(),
+            future: Vec::new(),
+            pending: None,
+            binding: None,
+            error: None,
+        }
+    }
+
+    /// Load the selected version and rebuild the cursor using the same compact
+    /// History metadata the desktop uses. Only the currently selected recipe
+    /// is loaded when opening an edited photo.
+    pub fn from_catalog(catalog: Rc<Catalog>, asset: &Asset) -> rpe_catalog::Result<Self> {
+        let version = asset.versions.active_version_id;
+        let steps = history_steps(&catalog, version)?;
+        let mut initial = asset.develop.clone();
+        initial.reset();
+        let mut history = Self::new(initial);
+        let mut latest = None;
+        for step in steps.into_iter().rev() {
+            if let Some(previous) = latest.map(Snapshot::Stored) {
+                match step.action_key.as_str() {
+                    "undo" if history.past.pop().is_some() => history.future.push(previous),
+                    "redo" if history.future.pop().is_some() => history.past.push(previous),
+                    _ => {
+                        history.past.push(previous);
+                        history.future.clear();
+                    }
+                }
+            }
+            latest = Some(step.id);
+        }
+        history.working = asset.develop.clone();
+        history.binding = Some(Binding {
+            catalog,
+            version,
+            latest,
+        });
+        Ok(history)
+    }
+
+    pub fn error(&self) -> Option<&str> {
+        self.error.as_deref()
+    }
+
+    fn persist(&mut self, settings: &DevelopSettings, action: DevelopAction) -> bool {
+        let Some(binding) = &mut self.binding else {
+            return true;
+        };
+        match binding
+            .catalog
+            .commit_develop(binding.version, settings, action)
+        {
+            Ok(entry) => {
+                if let Some(entry) = entry {
+                    binding.latest = Some(entry.id);
+                }
+                self.error = None;
+                true
+            }
+            Err(error) => {
+                self.error = Some(format!("Could not save edit: {error}"));
+                false
+            }
+        }
+    }
+
+    fn snapshot(&self, sample: &DevelopSettings) -> Snapshot {
+        self.binding
+            .as_ref()
+            .and_then(|binding| binding.latest)
+            .map_or_else(
+                || Snapshot::Sample(Box::new(sample.clone())),
+                Snapshot::Stored,
+            )
+    }
+
+    fn load(&mut self, snapshot: &Snapshot) -> Option<DevelopSettings> {
+        match snapshot {
+            Snapshot::Sample(settings) => Some((**settings).clone()),
+            Snapshot::Stored(id) => {
+                let binding = self.binding.as_ref()?;
+                match history_develop(&binding.catalog, binding.version, *id) {
+                    Ok(settings) => Some(settings),
+                    Err(error) => {
+                        self.error = Some(format!("Could not read edit history: {error}"));
+                        None
+                    }
+                }
+            }
+        }
+    }
+
+    fn trim_sample_history(&mut self) {
+        if self.binding.is_some() {
+            return;
+        }
+        while self.past.len() + self.future.len() > SAMPLE_HISTORY_STEPS
+            || self
+                .past
+                .iter()
+                .chain(&self.future)
+                .map(Snapshot::mask_bytes)
+                .sum::<usize>()
+                > SAMPLE_HISTORY_MASK_BYTES
+        {
+            if self.past.is_empty() {
+                self.future.remove(0);
+            } else {
+                self.past.remove(0);
+            }
+        }
+    }
+
+    pub fn working(&self) -> &DevelopSettings {
+        &self.working
+    }
+    pub fn initial(&self) -> &DevelopSettings {
+        &self.initial
+    }
+    pub fn working_mut(&mut self) -> &mut DevelopSettings {
+        self.pending.get_or_insert_with(|| self.working.clone());
+        &mut self.working
+    }
+    pub fn commit(&mut self) -> bool {
+        self.commit_as(DevelopAction::Auto)
+    }
+
+    fn commit_as(&mut self, action: DevelopAction) -> bool {
+        if let Some(before) = self.pending.take() {
+            if before != self.working {
+                let previous = self.snapshot(&before);
+                let settings = self.working.clone();
+                if !self.persist(&settings, action) {
+                    self.working = before;
+                    return false;
+                }
+                self.past.push(previous);
+                self.future.clear();
+                self.trim_sample_history();
+            }
+        }
+        true
+    }
+
+    pub fn can_undo(&self) -> bool {
+        !self.past.is_empty()
+            || self
+                .pending
+                .as_ref()
+                .is_some_and(|before| *before != self.working)
+    }
+    pub fn can_redo(&self) -> bool {
+        !self.future.is_empty()
+            && self
+                .pending
+                .as_ref()
+                .is_none_or(|before| *before == self.working)
+    }
+
+    pub fn undo(&mut self) -> bool {
+        if !self.commit() {
+            return false;
+        }
+        let Some(previous) = self
+            .past
+            .last()
+            .cloned()
+            .and_then(|snapshot| self.load(&snapshot))
+        else {
+            return false;
+        };
+        let current = self.snapshot(&self.working);
+        if !self.persist(&previous, DevelopAction::Undo) {
+            return false;
+        }
+        self.past.pop();
+        self.future.push(current);
+        self.working = previous;
+        self.trim_sample_history();
+        true
+    }
+
+    pub fn redo(&mut self) -> bool {
+        if !self.commit() {
+            return false;
+        }
+        let Some(next) = self
+            .future
+            .last()
+            .cloned()
+            .and_then(|snapshot| self.load(&snapshot))
+        else {
+            return false;
+        };
+        let current = self.snapshot(&self.working);
+        if !self.persist(&next, DevelopAction::Redo) {
+            return false;
+        }
+        self.future.pop();
+        self.past.push(current);
+        self.working = next;
+        self.trim_sample_history();
+        true
+    }
+
+    pub fn reset(&mut self) -> bool {
+        if self.working == self.initial {
+            return false;
+        }
+        *self.working_mut() = self.initial.clone();
+        self.commit_as(DevelopAction::Reset)
+    }
+}
+
+impl Default for EditHistory {
+    fn default() -> Self {
+        let mut initial = DevelopSettings::default();
+        initial.upgrade_process();
+        Self::new(initial)
+    }
+}
+
+#[test]
+fn gestures_reset_and_branching() {
+    let mut h = EditHistory::default();
+    h.working_mut().exposure = 0.1;
+    h.working_mut().exposure = 1.0;
+    h.commit();
+    assert!(h.undo());
+    assert_eq!(h.working(), h.initial());
+    assert!(h.redo());
+    assert_eq!(h.working().exposure, 1.0);
+    assert!(h.reset());
+    assert!(h.undo());
+    h.working_mut().contrast = 20.0;
+    h.commit();
+    assert!(!h.can_redo());
+    assert!(h.undo());
+    assert_eq!(h.working().contrast, 0.0);
+}
+
+#[test]
+fn sample_history_caps_large_masks() {
+    use rpe_core::develop::Mask;
+    let mut history = EditHistory::default();
+    let side = 1024;
+    history
+        .working_mut()
+        .masks
+        .push(Mask::from_geometry(MaskGeometry::raster_from_coverage(
+            side,
+            side,
+            &vec![1.0; (side * side) as usize],
+        )));
+    assert!(history.commit());
+    for step in 1..100 {
+        history.working_mut().exposure = step as f32 / 10.0;
+        assert!(history.commit());
+    }
+    assert!(history.past.len() <= SAMPLE_HISTORY_MASK_BYTES / (side * side) as usize);
+    assert!(history.undo());
+    assert!(history.redo());
+}

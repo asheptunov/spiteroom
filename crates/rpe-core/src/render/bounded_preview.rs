@@ -17,6 +17,10 @@ impl PreviewHead {
     pub fn dimensions(&self) -> (usize, usize) {
         (self.0.width, self.0.height)
     }
+
+    pub fn matches_settings(&self, raw: &DecodedRaw, settings: &DevelopSettings) -> bool {
+        self.0.matches_demosaic(raw, settings)
+    }
 }
 
 /// Whole-photo preview with hard caps on the working dimensions, and a

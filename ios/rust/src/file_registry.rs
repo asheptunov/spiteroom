@@ -1,6 +1,7 @@
 //! Device-local identities and opaque Files grants.
 use std::{
     collections::{BTreeMap, HashMap},
+    io::Write,
     path::{Path, PathBuf},
     sync::Arc,
 };
@@ -39,21 +40,30 @@ struct Entry {
 pub struct Registry {
     sources: Vec<Arc<Grant>>,
     photos: Vec<Entry>,
+    #[serde(default)]
+    alternatives: Vec<Entry>,
 }
 
 impl Registry {
     pub fn load(path: &Path) -> Result<Self, String> {
         match std::fs::read(path) {
             Ok(bytes) => {
-                let registry: Self =
+                let mut registry: Self =
                     serde_json::from_slice(&bytes).map_err(|error| error.to_string())?;
                 if registry
                     .photos
                     .iter()
+                    .chain(&registry.alternatives)
                     .any(|entry| entry.source >= registry.sources.len())
                 {
                     return Err("Invalid source in photo library".into());
                 }
+                registry
+                    .photos
+                    .sort_by(|left, right| left.hash.cmp(&right.hash));
+                registry
+                    .alternatives
+                    .sort_by(|left, right| left.hash.cmp(&right.hash));
                 Ok(registry)
             }
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Self::default()),
@@ -62,31 +72,50 @@ impl Registry {
     }
 
     pub fn prepare(&self, path: &Path, photos: Vec<PhotoSource>) -> Result<Self, String> {
-        let mut updated: BTreeMap<_, _> = self
-            .photos
-            .iter()
-            .map(|entry| (entry.hash.clone(), self.source(entry)))
-            .collect();
+        let mut updated: BTreeMap<String, Vec<PhotoSource>> = BTreeMap::new();
+        // Keep older grants as fallbacks when a source is renamed or a second
+        // drive holds identical bytes. The newest verified selection is tried first.
+        for entry in self.alternatives.iter().rev().chain(&self.photos) {
+            let photo = self.source(entry);
+            updated
+                .entry(photo.hash.clone())
+                .or_default()
+                .insert(0, photo);
+        }
         for photo in photos {
-            updated.insert(photo.hash.clone(), photo);
+            let bindings = updated.entry(photo.hash.clone()).or_default();
+            bindings.retain(|existing| existing != &photo);
+            bindings.insert(0, photo);
         }
         let mut registry = Self::default();
         let mut source_indices = HashMap::new();
-        for (_, photo) in updated {
-            let source = *source_indices
-                .entry(photo.grant.clone())
-                .or_insert_with(|| {
-                    registry.sources.push(photo.grant);
-                    registry.sources.len() - 1
-                });
-            registry.photos.push(Entry {
-                hash: photo.hash,
-                source,
-                relative: photo.relative,
-            });
+        for (_, bindings) in updated {
+            for (index, photo) in bindings.into_iter().enumerate() {
+                let source = *source_indices
+                    .entry(photo.grant.clone())
+                    .or_insert_with(|| {
+                        registry.sources.push(photo.grant);
+                        registry.sources.len() - 1
+                    });
+                let entry = Entry {
+                    hash: photo.hash,
+                    source,
+                    relative: photo.relative,
+                };
+                if index == 0 {
+                    registry.photos.push(entry);
+                } else {
+                    registry.alternatives.push(entry);
+                }
+            }
         }
         let bytes = serde_json::to_vec(&registry).map_err(|error| error.to_string())?;
-        std::fs::write(path.with_extension("tmp"), bytes).map_err(|error| error.to_string())?;
+        let mut temporary =
+            std::fs::File::create(path.with_extension("tmp")).map_err(|error| error.to_string())?;
+        temporary
+            .write_all(&bytes)
+            .and_then(|_| temporary.sync_all())
+            .map_err(|error| error.to_string())?;
         Ok(registry)
     }
 
@@ -100,6 +129,33 @@ impl Registry {
             grant: self.sources[entry.source].clone(),
             relative: entry.relative.clone(),
         }
+    }
+
+    pub fn preferred_name(&self, hash: &str) -> Option<&str> {
+        let index = self
+            .photos
+            .partition_point(|entry| entry.hash.as_str() < hash);
+        let entry = self.photos.get(index).filter(|entry| entry.hash == hash)?;
+        Some(
+            entry
+                .relative
+                .file_name()
+                .and_then(|name| name.to_str())
+                .unwrap_or(&self.sources[entry.source].name),
+        )
+    }
+
+    pub fn candidates(&self, hash: &str) -> Vec<PhotoSource> {
+        fn matching<'a>(entries: &'a [Entry], hash: &'a str) -> impl Iterator<Item = &'a Entry> {
+            let start = entries.partition_point(|entry| entry.hash.as_str() < hash);
+            entries[start..]
+                .iter()
+                .take_while(move |entry| entry.hash == hash)
+        }
+        matching(&self.photos, hash)
+            .chain(matching(&self.alternatives, hash))
+            .map(|entry| self.source(entry))
+            .collect()
     }
 
     pub fn len(&self) -> usize {

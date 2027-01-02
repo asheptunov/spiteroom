@@ -392,7 +392,6 @@ impl Catalog {
 
         crate::schema::index_links(&self.conn)?;
         crate::compatibility::attach(&self.conn, version)?;
-        crate::organization::upgrade_trial(self, version)?;
         report.renames = crate::rename::recover(self);
         report.scheduled_backup = interval.and_then(|age| self.maybe_scheduled_backup(age));
         Ok(report)
@@ -560,7 +559,7 @@ impl Catalog {
     pub fn all_assets(&self) -> Result<Vec<Asset>> {
         let mut stmt = self.conn.prepare(&format!(
             "SELECT {COLS} FROM {ASSET_FROM} WHERE assets.hidden = 0 \
-             ORDER BY captured_at IS NULL, captured_at, filename"
+             ORDER BY {DEFAULT_ASSET_ORDER}"
         ))?;
         let rows = stmt.query_map([], |r| self.row_to_asset(r))?;
         let mut out = Vec::new();
@@ -579,7 +578,7 @@ impl Catalog {
     pub fn hidden_assets(&self) -> Result<Vec<Asset>> {
         let mut stmt = self.conn.prepare(&format!(
             "SELECT {COLS} FROM {ASSET_FROM} WHERE assets.hidden = 1 \
-             ORDER BY captured_at IS NULL, captured_at, filename"
+             ORDER BY {DEFAULT_ASSET_ORDER}"
         ))?;
         let rows = stmt.query_map([], |r| self.row_to_asset(r))?;
         let mut out = Vec::new();
@@ -1011,6 +1010,7 @@ impl Catalog {
         if !settings.upgrade_process() {
             return Ok(None);
         }
+        settings.v2_minor = crate::compatibility::upgrade_minor(self)?;
         crate::compatibility::require_process(&tx, self.path(), &settings)?;
         let entry = append_history_and_commit(
             &tx,
@@ -1550,6 +1550,7 @@ impl Catalog {
 /// [`crate::integrity::check_deep`]'s `asset_active_versions` validation.
 /// `version_count` is a scalar subquery so every asset SELECT can populate
 /// [`crate::model::VersionSummary`] without a second round-trip per asset.
+pub(crate) const DEFAULT_ASSET_ORDER: &str = "captured_at IS NULL, captured_at, filename";
 const ASSET_FROM: &str = "assets \
     JOIN asset_active_versions AS active_mapping ON active_mapping.asset_id = assets.id \
     JOIN develop_versions AS active_version ON active_version.id = active_mapping.version_id";
@@ -1643,7 +1644,7 @@ fn pushable_order(
     use crate::query::SortKey::*;
     use crate::query::SortOrder::{Asc, Desc};
     Some(match sort {
-        None => "captured_at IS NULL, captured_at, filename",
+        None => DEFAULT_ASSET_ORDER,
         Some((CaptureTime, Asc)) => "captured_at ASC, filename ASC",
         Some((CaptureTime, Desc)) => "captured_at DESC, filename DESC",
         Some((ImportTime, Asc)) => "imported_at ASC, filename ASC",

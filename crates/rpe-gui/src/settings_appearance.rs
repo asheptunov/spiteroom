@@ -42,7 +42,7 @@ impl Appearance {
             Some("light") => ThemePreference::Light,
             _ => ThemePreference::Dark,
         };
-        ctx.set_theme(theme);
+        set_theme(ctx, theme);
         v2::lenses::restore(
             ctx,
             serde_json::from_value(data["lenses"].clone()).unwrap_or_default(),
@@ -98,6 +98,21 @@ impl Appearance {
         }
         true
     }
+}
+
+pub(crate) fn set_theme(ctx: &Context, preference: ThemePreference) {
+    ctx.set_theme(preference);
+    #[cfg(target_os = "macos")]
+    ctx.send_viewport_cmd(egui::ViewportCommand::SetTheme(match preference {
+        ThemePreference::Dark => egui::SystemTheme::Dark,
+        ThemePreference::Light => egui::SystemTheme::Light,
+        ThemePreference::System => egui::SystemTheme::SystemDefault,
+    }));
+}
+
+#[cfg(target_os = "macos")]
+pub(crate) fn sync_native_theme(ctx: &Context) {
+    set_theme(ctx, ctx.options(|options| options.theme_preference));
 }
 
 pub(crate) fn restore_startup(ctx: &Context, data: &Value) {
@@ -174,6 +189,24 @@ mod tests {
             known,
             json!({"version":1,"theme":"new","extra":99,"percent":9999,"blur":false})
         );
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn saved_appearance_updates_the_native_title_bar() {
+        for (name, native) in [
+            ("dark", egui::SystemTheme::Dark),
+            ("light", egui::SystemTheme::Light),
+            ("system", egui::SystemTheme::SystemDefault),
+        ] {
+            let ctx = Context::default();
+            let data = json!({"version":1, "theme":name});
+            let out = ctx.run_ui(Default::default(), |ui| restore_startup(ui.ctx(), &data));
+            assert!(out.viewport_output[&egui::ViewportId::ROOT]
+                .commands
+                .iter()
+                .any(|command| matches!(command, egui::ViewportCommand::SetTheme(actual) if *actual == native)));
+        }
     }
 
     #[test]
