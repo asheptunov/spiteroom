@@ -35,11 +35,14 @@ pub(super) struct Photo {
     tiles: Tiles,
     input: CanvasInput,
     pub navigation: Option<Direction>,
+    pub crop_preview: bool,
+    supports_reduced_detail: bool,
 }
 
 impl Photo {
     pub fn set_fit(&mut self, ctx: &egui::Context, preview: &Preview) {
         self.source = Some([preview.full_width, preview.full_height]);
+        self.supports_reduced_detail = preview.supports_reduced_detail;
         self.fit = Some(upload(
             ctx,
             self.fit.take(),
@@ -94,6 +97,17 @@ impl Photo {
         self.input.take_tool_events()
     }
 
+    pub fn paint_crop(&self, ui: &egui::Ui, area: Rect, image: Rect, crop: rpe_core::Crop) {
+        if let Some(texture) = &self.fit {
+            super::crop_ui::paint_image(
+                &ui.painter().with_clip_rect(area),
+                texture.id(),
+                image,
+                crop,
+            );
+        }
+    }
+
     pub fn show(
         &mut self,
         ui: &mut egui::Ui,
@@ -123,6 +137,12 @@ impl Photo {
         let image = self.viewport.image_rect(geometry);
         let texture = self.fit.as_ref()?;
         let painter = ui.painter().with_clip_rect(area);
+        if self.crop_preview {
+            // Crop paints after consuming this frame's tool events, so the
+            // texture and guides always reflect the same geometry.
+            self.tiles.pause(worker);
+            return None;
+        }
         painter.image(texture.id(), image, UV, Color32::WHITE);
 
         let visible = geometry.visible_window(image);
@@ -131,7 +151,8 @@ impl Photo {
             texture.size()[0],
             geometry.scale(self.viewport.zoom),
             visible,
-        );
+        )
+        .filter(|&scale| scale == 1 || self.supports_reduced_detail);
         let coverage = match (scale, settled_edit) {
             (Some(scale), Some(edit)) => {
                 let coverage = self.tiles.update(worker, edit, visible, source, scale);

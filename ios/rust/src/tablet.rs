@@ -58,13 +58,14 @@ pub(super) enum HeaderAction {
     Actual,
     ToggleAdjustments,
     ToggleMasking,
+    ToggleCrop,
 }
 
 impl TabletLayout {
     pub fn new(content: Rect, adjustments_open: bool, navigate: bool) -> Self {
         let inset = if content.width() < 520.0 { 12.0 } else { 20.0 };
         let content = content.shrink2(vec2(inset, 10.0));
-        let header_height = if content.width() < 560.0 { 104.0 } else { 54.0 };
+        let header_height = if content.width() < 660.0 { 104.0 } else { 54.0 };
         let header = Rect::from_min_size(content.min, vec2(content.width(), header_height));
         let mut canvas = Rect::from_min_max(
             pos2(content.left(), header.bottom() + 12.0),
@@ -147,33 +148,59 @@ impl TabletLayout {
         can_go_back: bool,
         masking: bool,
         can_export: bool,
+        crop_active: bool,
     ) -> Option<HeaderAction> {
         let bar = self.header;
-        let compact = bar.width() < 560.0;
+        let compact = bar.width() < 660.0;
         let stacked = bar.height() > 54.0;
         let controls_y = if stacked {
             bar.bottom() - CONTROL
         } else {
             bar.center().y - CONTROL * 0.5
         };
+        let narrow = bar.width() < 336.0;
+        let gap = if narrow { 4.0 } else { 8.0 };
         let lens_size = if compact { CONTROL } else { 101.0 };
         let mask_size = if compact { CONTROL } else { 90.0 };
         let mask_lens = Rect::from_min_size(
             pos2(bar.right() - mask_size, controls_y),
             vec2(mask_size, CONTROL),
         );
-        let zoom_size = if compact { 100.0 } else { 120.0 };
+        let zoom_size = if narrow {
+            88.0
+        } else if compact {
+            100.0
+        } else {
+            120.0
+        };
+        let crop_size = if narrow {
+            CONTROL
+        } else if compact {
+            52.0
+        } else {
+            76.0
+        };
+        let crop_lens = Rect::from_min_size(
+            pos2(mask_lens.left() - gap - crop_size, controls_y),
+            vec2(crop_size, CONTROL),
+        );
         let lens = Rect::from_min_size(
-            pos2(mask_lens.left() - 8.0 - lens_size, controls_y),
+            pos2(crop_lens.left() - gap - lens_size, controls_y),
             vec2(lens_size, CONTROL),
         );
-        let export_width = if compact { 64.0 } else { 78.0 };
+        let export_width = if narrow {
+            CONTROL
+        } else if compact {
+            52.0
+        } else {
+            78.0
+        };
         let export = Rect::from_min_size(
-            pos2(lens.left() - 8.0 - export_width, lens.top()),
+            pos2(lens.left() - gap - export_width, lens.top()),
             vec2(export_width, CONTROL),
         );
         let selector = Rect::from_min_size(
-            pos2(export.left() - 8.0 - zoom_size, lens.top()),
+            pos2(export.left() - gap - zoom_size, lens.top()),
             vec2(zoom_size, CONTROL),
         );
         let back_width = if can_go_back { 86.0 } else { 0.0 };
@@ -240,25 +267,46 @@ impl TabletLayout {
             }
         });
         ui.add_enabled_ui(size.is_some(), |ui| {
-            if glass_button(
-                ui,
-                lens,
-                if compact { "" } else { "Adjust" },
-                "Adjust",
-                self.panel.is_some() && !masking,
-                true,
-            ) {
+            if ui
+                .add_enabled_ui(!crop_active, |ui| {
+                    glass_button(
+                        ui,
+                        lens,
+                        if compact { "" } else { "Adjust" },
+                        "Adjust",
+                        self.panel.is_some() && !crop_active && !masking,
+                        true,
+                    )
+                })
+                .inner
+            {
                 action = Some(HeaderAction::ToggleAdjustments);
             }
-            glass(ui.painter(), mask_lens, 22);
+            glass(ui.painter(), crop_lens, 22);
             if glass_button(
                 ui,
-                mask_lens,
-                if compact { "◉" } else { "Masking" },
-                "Masking",
-                self.panel.is_some() && masking,
+                crop_lens,
+                "Crop",
+                "Crop and straighten",
+                crop_active,
                 false,
             ) {
+                action = Some(HeaderAction::ToggleCrop);
+            }
+            glass(ui.painter(), mask_lens, 22);
+            if ui
+                .add_enabled_ui(!crop_active, |ui| {
+                    glass_button(
+                        ui,
+                        mask_lens,
+                        if compact { "◉" } else { "Masking" },
+                        "Masking",
+                        self.panel.is_some() && masking,
+                        false,
+                    )
+                })
+                .inner
+            {
                 action = Some(HeaderAction::ToggleMasking);
             }
         });
@@ -283,6 +331,21 @@ impl LightPanel {
         );
         panel.set_clip_rect(content);
         state.show(&mut panel, history, worker, self.side_by_side)
+    }
+
+    pub fn show_crop(
+        &self,
+        ui: &mut Ui,
+        edit: &mut super::crop_edit::CropEdit,
+        history: &mut EditHistory,
+        aspect: f32,
+        ready: bool,
+    ) -> super::crop_ui::Command {
+        glass(ui.painter(), self.rect, 22);
+        let content = self.rect.shrink2(vec2(13.0, 7.0));
+        let mut panel = ui.new_child(UiBuilder::new().id_salt("crop-controls").max_rect(content));
+        panel.set_clip_rect(content);
+        super::crop_ui::controls(&mut panel, edit, history, aspect, ready)
     }
 
     pub fn show(
@@ -519,6 +582,18 @@ pub(super) fn detail_status(ui: &Ui, area: Rect, state: DetailState) {
     );
     glass(painter, rect, 14);
     painter.galley(rect.min + vec2(11.0, 6.0), galley, INK);
+}
+
+pub(super) fn preparing_crop(ui: &Ui, area: Rect) {
+    let rect = Rect::from_center_size(area.center(), vec2(174.0, 44.0));
+    glass(ui.painter(), rect, 20);
+    ui.painter().text(
+        rect.center(),
+        egui::Align2::CENTER_CENTER,
+        "Preparing crop…",
+        FontId::proportional(15.0),
+        INK,
+    );
 }
 
 pub(super) fn empty_canvas(ui: &mut Ui, rect: Rect, error: Option<&str>) {

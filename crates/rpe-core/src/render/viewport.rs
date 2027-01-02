@@ -13,7 +13,7 @@ use crate::{
 };
 pub use cache::NativeHeadCache;
 pub use mask::render_mask_checked;
-pub use reduced::render_reduced;
+pub use reduced::{render_reduced, supports_reduced};
 
 /// (x, y, width, height), in pixels with an inclusive origin.
 pub type Window = (usize, usize, usize, usize);
