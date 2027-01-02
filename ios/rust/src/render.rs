@@ -18,6 +18,11 @@ use rpe_core::{
 #[path = "render_detail.rs"]
 mod detail;
 pub use detail::{Detail, DetailKey, DETAIL_TILE_SIDE};
+#[path = "render_subject.rs"]
+mod selection;
+pub use selection::enabled_benchmark as subject_benchmark_enabled;
+pub use selection::SelectionResult;
+use spiteroom_ios_bridge::subject::Target;
 
 const MAX_PREVIEW_DIM: usize = 2_160;
 const MAX_PREVIEW_PIXELS: usize = 2_160 * 1_440;
@@ -59,6 +64,7 @@ struct FitRequest {
 enum Work {
     Fit(FitRequest),
     Detail(detail::Request),
+    Selection(selection::SelectionRequest),
 }
 
 #[derive(Default)]
@@ -70,6 +76,7 @@ struct Queue {
     first: Option<Preview>,
     complete: Option<Result<Preview, String>>,
     detail: detail::Queue,
+    selection: selection::SelectionQueue,
     closed: bool,
 }
 
@@ -105,6 +112,9 @@ impl Mailbox {
             if let Some(request) = queue.pending.take() {
                 *refine = None;
                 return Some(Work::Fit(request));
+            }
+            if let Some(request) = queue.selection.take() {
+                return Some(Work::Selection(request));
             }
             if let Some(request) = refine {
                 let deadline = request.issued_at + SETTLE_DELAY;
@@ -249,6 +259,7 @@ impl RenderWorker {
         queue.first = None;
         queue.complete = None;
         queue.detail.clear();
+        queue.selection.clear();
         self.mailbox.ready.notify_one();
     }
 
@@ -305,6 +316,28 @@ impl RenderWorker {
         let id = queue.detail.request(edit_id, keys);
         self.mailbox.ready.notify_one();
         id
+    }
+
+    /// The settings are captured by the caller at the selection click.
+    /// A newer request supersedes any in-flight selection for this photo.
+    pub fn request_selection(&self, settings: DevelopSettings, target: Target) -> u64 {
+        let cancel = Arc::new(AtomicBool::new(false));
+        self.mailbox.bind_cancellation(&cancel);
+        let mut queue = self.mailbox.queue.lock().unwrap();
+        let id = queue.selection.submit(settings, target, cancel);
+        self.mailbox.ready.notify_one();
+        id
+    }
+
+    pub fn try_recv_selection(&self) -> Option<SelectionResult> {
+        if self.mailbox.cancelled() {
+            return None;
+        }
+        self.mailbox.queue.lock().unwrap().selection.poll()
+    }
+
+    pub fn cancel_selection(&self) {
+        self.mailbox.queue.lock().unwrap().selection.clear();
     }
 
     pub fn clear_detail(&self) {
@@ -442,6 +475,26 @@ fn run_worker(
                 if request.interactive {
                     request.interactive = false;
                     refine = Some(request);
+                }
+            }
+            Work::Selection(request) => {
+                // Reclaim the native-window guide before allocating the
+                // selection render's bounded scratch.
+                native = viewport::NativeHeadCache::progressive_preview();
+                #[cfg(target_os = "ios")]
+                let result = selection::run(
+                    &renderer,
+                    &raw,
+                    &spiteroom_ios_bridge::subject::Vision,
+                    &request,
+                );
+                #[cfg(not(target_os = "ios"))]
+                let result = SelectionResult {
+                    id: request.id,
+                    component: Err(spiteroom_ios_bridge::subject::SelectionError::Vision),
+                };
+                if !mailbox.cancelled() && mailbox.queue.lock().unwrap().selection.publish(result) {
+                    repaint.request_repaint();
                 }
             }
             Work::Detail(request) => {

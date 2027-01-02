@@ -14,5 +14,5 @@ CURRENT_PROJECT_VERSION = 1
 CLANG_ENABLE_OBJC_ARC = YES
 ALWAYS_SEARCH_USER_PATHS = NO
 LIBRARY_SEARCH_PATHS = $(inherited) "$(SRCROOT)/Local"
-OTHER_LDFLAGS = $(inherited) -framework Foundation -framework UIKit -framework UniformTypeIdentifiers -framework CoreFoundation -framework CoreGraphics -framework QuartzCore -framework Metal -lobjc -liconv
+OTHER_LDFLAGS = $(inherited) -framework Foundation -framework UIKit -framework UniformTypeIdentifiers -framework CoreFoundation -framework CoreGraphics -framework CoreVideo -framework Vision -framework QuartzCore -framework Metal -lobjc -liconv
 #include? "Local/Signing.xcconfig"
