@@ -334,3 +334,92 @@ fn duplicate_folder_suffixes_distinguish_visible_and_hidden_paths() {
     assert!(index.has_writable_album());
     assert_eq!(index.album_count(album), 1);
 }
+
+#[test]
+fn catalog_tag_management_confirms_global_rename_merge_and_delete() {
+    use eframe::egui::{self, Event, Key, Modifiers, PointerButton, Pos2, RawInput};
+    let temp = tempfile::tempdir().unwrap();
+    let db = temp.path().join("library.rpedb");
+    let catalog = Catalog::open(&db).unwrap();
+    let (a, _) = import(&catalog, &temp.path().join("a.dng"), 7000);
+    let (b, _) = import(&catalog, &temp.path().join("b.dng"), 8000);
+    catalog.add_tag(a, "Old").unwrap();
+    catalog.add_tag(b, "Old").unwrap();
+    catalog.add_tag(b, "Target").unwrap();
+    let mut org = organization::Organization::default();
+    org.reload(&catalog).unwrap();
+    let selection = selection::Selection::default();
+    let ctx = egui::Context::default();
+    let mut draw = |events: Vec<Event>| {
+        ctx.run_ui(
+            RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    Pos2::ZERO,
+                    egui::vec2(390., 760.),
+                )),
+                events,
+                ..Default::default()
+            },
+            |ui| {
+                egui::CentralPanel::default().show_inside(ui, |ui| {
+                    org.show(ui, &catalog, &selection).unwrap();
+                });
+            },
+        )
+    };
+    fn tap(draw: &mut impl FnMut(Vec<Event>) -> egui::FullOutput, label: &str) {
+        draw(vec![]);
+        let output = draw(vec![]);
+        let pos = output
+            .shapes
+            .iter()
+            .find_map(|shape| match &shape.shape {
+                egui::Shape::Text(text) if text.galley.text() == label => {
+                    let center = text.visual_bounding_rect().center();
+                    shape.clip_rect.contains(center).then_some(center)
+                }
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("Missing {label}"));
+        let event = |pressed| Event::PointerButton {
+            pos,
+            button: PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        };
+        draw(vec![Event::PointerMoved(pos), event(true)]);
+        draw(vec![event(false)]);
+        draw(vec![]);
+    }
+    tap(&mut draw, "Manage tags");
+    tap(&mut draw, "Rename");
+    tap(&mut draw, "Cancel");
+    assert_eq!(catalog.tags_for(a).unwrap(), ["Old"]);
+    tap(&mut draw, "Rename");
+    draw(vec![
+        Event::Key {
+            key: Key::A,
+            physical_key: Some(Key::A),
+            pressed: true,
+            repeat: false,
+            modifiers: Modifiers::COMMAND,
+        },
+        Event::Text("Target".into()),
+    ]);
+    tap(&mut draw, "Rename");
+    assert_eq!(catalog.tags_for(a).unwrap(), ["Target"]);
+    assert_eq!(catalog.tags_for(b).unwrap(), ["Target"]);
+    tap(&mut draw, "Delete");
+    tap(&mut draw, "Cancel");
+    assert_eq!(catalog.tags_for(a).unwrap(), ["Target"]);
+    tap(&mut draw, "Delete");
+    tap(&mut draw, "Delete tag");
+    assert!(catalog.list_tags().unwrap().is_empty());
+    drop(draw);
+    drop(catalog);
+    let reopened = Catalog::open(&db).unwrap();
+    assert!(reopened.tags_for(a).unwrap().is_empty());
+    assert!(reopened.tags_for(b).unwrap().is_empty());
+    assert!(temp.path().join("a.dng").exists());
+    assert!(temp.path().join("b.dng").exists());
+}

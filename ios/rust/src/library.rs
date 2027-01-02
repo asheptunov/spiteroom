@@ -15,8 +15,7 @@ use std::{
 use eframe::egui;
 use rpe_catalog::{AssetId, Catalog, PhotoSummary};
 
-#[path = "library_cull.rs"]
-mod cull;
+use super::cull;
 #[path = "gallery_filters.rs"]
 mod filters;
 #[path = "gallery_grid.rs"]
@@ -27,6 +26,8 @@ mod library_import;
 mod navigation;
 #[path = "gallery_organization.rs"]
 mod organization;
+#[path = "library_info.rs"]
+mod photo_info;
 #[path = "gallery_scopes.rs"]
 mod scopes;
 #[path = "gallery_selection.rs"]
@@ -46,6 +47,7 @@ pub struct EmptyApp {
     error: Option<String>,
     preview: Option<PreviewApp>,
     scope_options: super::scopes::Options,
+    info: super::photo_info::InfoDialog,
     retiring: Option<RenderWorker>,
     thumbs: Thumbnails<CatalogPhoto>,
     selection: selection::Selection<AssetId>,
@@ -120,6 +122,7 @@ impl EmptyApp {
             error,
             preview,
             scope_options: Default::default(),
+            info: Default::default(),
             retiring: None,
             thumbs: Thumbnails::new(Arc::new(gallery_thumbs::decode)),
             selection: selection::Selection::default(),
@@ -252,6 +255,9 @@ impl eframe::App for EmptyApp {
             .inner_margin(24)
             .show(ui, |ui| {
                 ui.set_min_size(ui.available_size());
+                if self.info.is_open() {
+                    ui.disable();
+                }
                 let ready = self.registry_path.is_some() && self.imports.ready();
                 ui.add_enabled_ui(ready, |ui| self.gallery_header(ui));
                 self.imports.show(ui, ready);
@@ -296,6 +302,10 @@ impl eframe::App for EmptyApp {
                 }
                 self.show_assets(ui, ready, browse_changed || scope_changed);
             });
+        if self.info.show(ui.ctx()) {
+            self.browse.invalidate();
+            self.refresh_assets();
+        }
     }
 }
 
@@ -330,9 +340,10 @@ impl EmptyApp {
                 change = cull::controls(ui, self.selection.len());
             });
         }
+        self.info_controls(ui);
         self.paste_controls(ui);
         if let (Some(change), Some(catalog)) = (change, self.catalog.as_ref()) {
-            if let Err(error) = cull::apply(catalog, &self.selection, change) {
+            if let Err(error) = cull::apply(catalog, self.selection.ids().copied(), change) {
                 self.error = Some(error.to_string());
             }
             self.browse.invalidate();
@@ -371,8 +382,9 @@ impl EmptyApp {
                     });
             });
         }
-        let (opened, wanted) = ui
-            .add_enabled_ui(ready, |ui| {
+        let enabled = ready && !self.info.is_open() && !self.organization.modal_open();
+        let (opened, wanted, changes) = ui
+            .add_enabled_ui(enabled, |ui| {
                 grid::show(
                     ui,
                     &self.assets,
@@ -395,6 +407,22 @@ impl EmptyApp {
             let photo = wanted.iter().find(|photo| photo.id == id)?;
             CatalogPhoto::new(catalog?, (*photo).clone(), registry).ok()
         });
+        if !changes.is_empty() {
+            if let Some(catalog) = &self.catalog {
+                for (focused, change) in changes {
+                    let result = if self.selection.active() && self.selection.len() > 0 {
+                        cull::apply(catalog, self.selection.ids().copied(), change)
+                    } else {
+                        cull::apply_one(catalog, focused, change)
+                    };
+                    if let Err(error) = result {
+                        self.error = Some(error.to_string());
+                    }
+                }
+            }
+            self.browse.invalidate();
+            self.refresh_assets();
+        }
         if let Some(id) = opened {
             self.open_photo(id);
         }

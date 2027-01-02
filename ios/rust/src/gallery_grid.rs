@@ -1,6 +1,6 @@
 use eframe::egui::{self, pos2, vec2, Align2, Color32, Rect, StrokeKind};
 
-use super::selection::Selection;
+use super::{cull, selection::Selection};
 use crate::{
     catalog_session::{self, CatalogPhoto},
     file_registry::Registry,
@@ -17,7 +17,11 @@ pub(super) fn show<'a>(
     thumbs: &mut Thumbnails<CatalogPhoto>,
     selection: &mut Selection<AssetId>,
     reset_scroll: bool,
-) -> (Option<AssetId>, Vec<&'a PhotoSummary>) {
+) -> (
+    Option<AssetId>,
+    Vec<&'a PhotoSummary>,
+    Vec<(AssetId, cull::Cull)>,
+) {
     let spacing = 10.0;
     let width = (ui.available_width() - 12.0).max(1.0);
     let columns = ((width + spacing) / (180.0 + spacing)).floor().max(1.0) as usize;
@@ -27,6 +31,7 @@ pub(super) fn show<'a>(
     let mut wanted = Vec::new();
     let mut prefetch = Vec::new();
     let mut opened = None;
+    let mut changes = Vec::new();
     ui.spacing_mut().item_spacing = vec2(spacing, spacing);
     let mut scroll = egui::ScrollArea::vertical().id_salt("photos-grid");
     if reset_scroll {
@@ -45,6 +50,13 @@ pub(super) fn show<'a>(
                         selection.active().then(|| selection.contains(&photo.id)),
                         vec2(cell_width, cell_height),
                     );
+                    if response.enabled() && response.has_focus() {
+                        changes.extend(
+                            cull::gallery_shortcuts(ui)
+                                .into_iter()
+                                .map(|change| (photo.id, change)),
+                        );
+                    }
                     if response.clicked() {
                         if selection.active() {
                             selection.toggle(photo.id);
@@ -67,7 +79,7 @@ pub(super) fn show<'a>(
         }
     });
     wanted.extend(prefetch);
-    (opened, wanted)
+    (opened, wanted, changes)
 }
 
 fn cell(
@@ -162,7 +174,16 @@ fn cell(
                 rpe_catalog::ColorLabel::Purple => Color32::from_rgb(206, 148, 255),
                 rpe_catalog::ColorLabel::None => Color32::TRANSPARENT,
             };
-            painter.circle_filled(pos2(rect.left() + 12.0, rect.bottom() - 13.0), 4.0, color);
+            let center = pos2(rect.left() + 12.0, rect.bottom() - 13.0);
+            painter.circle_filled(center, 8.0, color);
+            let initial = photo.label.as_str()[..1].to_ascii_uppercase();
+            painter.text(
+                center,
+                Align2::CENTER_CENTER,
+                initial,
+                egui::FontId::proportional(12.0),
+                Color32::BLACK,
+            );
         }
         painter.text(
             pos2(rect.center().x, rect.bottom() - 13.0),
@@ -231,7 +252,8 @@ mod tests {
         let mut selection = Selection::default();
         let _ = ctx.run_ui(input(), |ui| {
             egui::CentralPanel::default().show_inside(ui, |ui| {
-                let (_, wanted) = show(ui, &photos, &registry, &mut thumbs, &mut selection, false);
+                let (_, wanted, _) =
+                    show(ui, &photos, &registry, &mut thumbs, &mut selection, false);
                 assert!(!wanted.is_empty());
                 assert!(wanted.len() < 32, "requested {} thumbnails", wanted.len());
             });

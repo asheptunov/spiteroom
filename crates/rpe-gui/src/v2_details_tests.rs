@@ -1,8 +1,8 @@
 use super::*;
-use rpe_core::metadata::{ImageMetadata, Orientation};
 use crate::smoke_helpers::fake_asset;
 use crate::v2_glass::Side;
 use egui_kittest::{kittest::Queryable, Harness};
+use rpe_core::metadata::{GpsCoord, ImageMetadata, Orientation};
 
 fn full() -> ImageMetadata {
     ImageMetadata {
@@ -107,7 +107,10 @@ fn values_read_the_way_cameras_show_them() {
         (2.5, "2.5 s"),
         (30., "30 s"),
     ] {
-        let m = ImageMetadata { shutter_speed: Some(seconds), ..full() };
+        let m = ImageMetadata {
+            shutter_speed: Some(seconds),
+            ..full()
+        };
         assert_eq!(value(&m, "Shutter").unwrap(), text);
     }
     let nikon = ImageMetadata {
@@ -116,7 +119,10 @@ fn values_read_the_way_cameras_show_them() {
         ..full()
     };
     assert_eq!(value(&nikon, "Camera").unwrap(), "NIKON D850");
-    assert_eq!(value(&fake_asset().metadata, "Camera").unwrap(), "Sony ILCE-1M2");
+    assert_eq!(
+        value(&fake_asset().metadata, "Camera").unwrap(),
+        "Sony ILCE-1M2"
+    );
 }
 
 #[test]
@@ -140,7 +146,7 @@ fn impossible_positions_count_as_no_location() {
         assert!(place(&ImageMetadata { gps, ..full() }).is_none());
     }
     assert_eq!(
-        link(full().gps.unwrap()),
+        map::openstreetmap_url(full().gps.unwrap()),
         "https://www.openstreetmap.org/?mlat=47.60620&mlon=-122.33210#map=13/47.60620/-122.33210"
     );
 }

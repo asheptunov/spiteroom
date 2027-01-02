@@ -39,6 +39,12 @@ pub(super) fn show(ui: &mut Ui, at: GpsCoord, label: &str, light: bool) {
     p.add(marker(tip, Color32::from_rgb(235, 87, 80), ink));
 }
 
+/// Browser destination, used only by the explicit external navigation action.
+pub(super) fn openstreetmap_url(at: GpsCoord) -> String {
+    let (lat, lon) = (at.latitude, at.longitude);
+    format!("https://www.openstreetmap.org/?mlat={lat:.5}&mlon={lon:.5}#map=13/{lat:.5}/{lon:.5}")
+}
+
 /// The part of the map to show, centered on the photo, and where in it the
 /// pin goes. Longitude wraps. Latitude stops at the poles, so there the pin
 /// moves off center instead.

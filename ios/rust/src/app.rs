@@ -27,8 +27,12 @@ use crop_edit::CropEdit;
 #[path = "develop_navigation.rs"]
 mod develop_navigation;
 use develop_navigation::{Command as DevelopCommand, Navigation};
+#[path = "library_cull.rs"]
+mod cull;
 #[path = "photo.rs"]
 mod photo;
+#[path = "photo_info.rs"]
+mod photo_info;
 #[path = "photo_texture.rs"]
 mod photo_texture;
 #[path = "photo_tiles.rs"]
@@ -63,6 +67,7 @@ pub struct PreviewApp {
     request: Option<spiteroom_ios_bridge::Request>,
     path: PathBuf,
     source: Option<crate::catalog_session::CatalogPhoto>,
+    info: photo_info::InfoDialog,
     go_back: bool,
     can_go_back: bool,
     navigation: Option<Navigation>,
@@ -148,6 +153,7 @@ impl PreviewApp {
             request: None,
             path,
             source: None,
+            info: Default::default(),
             go_back: false,
             can_go_back: false,
             navigation: None,
@@ -201,7 +207,7 @@ impl PreviewApp {
     }
 
     fn modal_open(&self) -> bool {
-        self.export_modal_open() || self.versions.is_open()
+        self.export_modal_open() || self.versions.is_open() || self.info.is_open()
     }
 
     fn toggle_panel(&mut self, target: PanelMode) {
@@ -582,6 +588,7 @@ impl eframe::App for PreviewApp {
                     self.panel == PanelMode::Masking,
                     !cropping && !self.before && self.settled_edit().is_some(),
                     cropping,
+                    self.info.available(),
                 ) {
                     match action {
                         HeaderAction::Export => {
@@ -616,6 +623,10 @@ impl eframe::App for PreviewApp {
                             if !cropping {
                                 self.toggle_panel(PanelMode::Masking);
                             }
+                        }
+                        HeaderAction::Info => {
+                            self.masking.cancel_brush();
+                            self.info.open();
                         }
                         HeaderAction::Versions => {
                             if cropping {
@@ -704,6 +715,11 @@ impl eframe::App for PreviewApp {
                         DevelopCommand::ZoomOut => {
                             self.photo.zoom_by(layout.canvas, ui.ctx(), 1.0 / 1.25)
                         }
+                        DevelopCommand::Cull(change) if !cropping => {
+                            if let Err(error) = self.info.apply_cull(change) {
+                                self.error = Some(error.to_string());
+                            }
+                        }
                         DevelopCommand::BrushSmaller => self.masking.step_brush(1.0 / 1.15),
                         DevelopCommand::BrushLarger => self.masking.step_brush(1.15),
                         _ => {}
@@ -720,6 +736,7 @@ impl eframe::App for PreviewApp {
             self.benchmark = None;
             self.submit(true);
         }
+        self.info.show(ui.ctx());
         self.export_dialog(ui.ctx());
     }
 }

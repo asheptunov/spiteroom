@@ -1,4 +1,5 @@
 //! Catalog-backed photo details are available even if the original is offline.
+use super::cull::{self, label_name, Cull};
 use eframe::egui::{self, Ui};
 use rpe_catalog::{Asset, AssetId, Catalog, ColorLabel, CullState, Flag};
 use rpe_core::{
@@ -15,6 +16,7 @@ pub(super) struct InfoDialog {
     photo: Option<PhotoInfo>,
     open: bool,
     error: Option<String>,
+    organize: bool,
 }
 
 struct PhotoInfo {
@@ -51,8 +53,20 @@ impl InfoDialog {
         self.open
     }
 
+    pub fn apply_cull(&mut self, change: Cull) -> rpe_catalog::Result<()> {
+        if let Some(photo) = &mut self.photo {
+            photo.apply(match change {
+                Cull::Rating(stars) => Change::Rating(stars),
+                Cull::Flag(flag) => Change::Flag(flag),
+                Cull::Label(label) => Change::Label(label),
+            })?;
+        }
+        Ok(())
+    }
+
     pub fn open(&mut self) {
         self.open = self.available();
+        self.organize = false;
     }
 
     /// Returns whether the catalog changed so the caller can refresh filters.
@@ -68,16 +82,36 @@ impl InfoDialog {
         let mut close = false;
         let modal = super::tablet::dialog("photo-info", ctx).show(ctx, |ui| {
             ui.set_width((ctx.content_rect().width() - 72.0).clamp(180.0, 440.0));
+            let preferred_height = if self.organize { 480.0 } else { 760.0 };
+            ui.set_height((ctx.content_rect().height() - 80.0).clamp(200.0, preferred_height));
             ui.horizontal(|ui| {
                 ui.heading("Photo info");
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     close = ui.button("Close").clicked();
                 });
             });
+            ui.horizontal(|ui| {
+                if ui.selectable_label(!self.organize, "Details").clicked() {
+                    self.organize = false;
+                }
+                if ui
+                    .selectable_label(self.organize, "Rating & tags")
+                    .clicked()
+                {
+                    self.organize = true;
+                }
+            });
+            ui.label(&photo.filename);
+            ui.separator();
             egui::ScrollArea::vertical()
-                .max_height((ctx.content_rect().height() - 152.0).max(90.0))
+                .id_salt(if self.organize { "organize" } else { "details" })
+                .max_height(ui.available_height())
+                .auto_shrink([false, false])
                 .show(ui, |ui| {
-                    ui.label(&photo.filename);
+                    if !self.organize {
+                        details(ui, &photo.metadata, photo.file_size);
+                        return;
+                    }
                     if let Some(change) = photo.controls(ui) {
                         match photo.apply(change) {
                             Ok(()) => {
@@ -90,8 +124,6 @@ impl InfoDialog {
                     if let Some(error) = &self.error {
                         ui.colored_label(egui::Color32::LIGHT_RED, error);
                     }
-                    ui.separator();
-                    details(ui, &photo.metadata, photo.file_size);
                 });
         });
         if close || modal.should_close() {
@@ -113,21 +145,22 @@ impl PhotoInfo {
     fn controls(&mut self, ui: &mut Ui) -> Option<Change> {
         let mut change = None;
         row_control(ui, "Rating", |ui| {
-            ui.horizontal_wrapped(|ui| {
-                for stars in 0..=5 {
-                    let text = if stars == 0 {
-                        "Clear".into()
-                    } else {
-                        format!("{stars}★")
-                    };
-                    if ui
-                        .selectable_label(self.cull.rating == stars, text)
-                        .clicked()
-                    {
-                        change = Some(Change::Rating(stars));
-                    }
+            for stars in 0..=5 {
+                let text = if stars == 0 {
+                    "Clear".into()
+                } else {
+                    format!("{stars}★")
+                };
+                if ui
+                    .add_sized(
+                        [44.0, 44.0],
+                        egui::Button::selectable(self.cull.rating == stars, text),
+                    )
+                    .clicked()
+                {
+                    change = Some(Change::Rating(stars));
                 }
-            });
+            }
         });
         row_control(ui, "Flag", |ui| {
             for (flag, label) in [
@@ -135,13 +168,21 @@ impl PhotoInfo {
                 (Flag::Pick, "Pick"),
                 (Flag::Reject, "Reject"),
             ] {
-                if ui.selectable_label(self.cull.flag == flag, label).clicked() {
+                if ui
+                    .add_sized(
+                        [60.0, 44.0],
+                        egui::Button::selectable(self.cull.flag == flag, label),
+                    )
+                    .clicked()
+                {
                     change = Some(Change::Flag(flag));
                 }
             }
         });
         row_control(ui, "Label", |ui| {
             egui::ComboBox::from_id_salt("photo-info-color")
+                .width(ui.available_width().min(170.0))
+                .height(300.0)
                 .selected_text(label_name(self.cull.label))
                 .show_ui(ui, |ui| {
                     for label in [
@@ -166,7 +207,16 @@ impl PhotoInfo {
             ui.weak("No tags");
         }
         for tag in &self.cull.tags {
-            row_control(ui, tag, |ui| {
+            ui.horizontal(|ui| {
+                let width = (ui.available_width() - 90.0).max(40.0);
+                ui.allocate_ui_with_layout(
+                    egui::vec2(width, 44.0),
+                    egui::Layout::left_to_right(egui::Align::Center),
+                    |ui| {
+                        ui.set_min_width(width);
+                        ui.add(egui::Label::new(tag).truncate()).on_hover_text(tag);
+                    },
+                );
                 if ui
                     .button("Remove")
                     .on_hover_text(format!("Remove {tag} from this photo"))
@@ -178,9 +228,12 @@ impl PhotoInfo {
         }
         ui.horizontal(|ui| {
             let width = (ui.available_width() - 72.0).max(40.0);
-            let field = ui.add(
+            let field = ui.add_sized(
+                [width, 44.0],
                 egui::TextEdit::singleline(&mut self.tag_input)
                     .desired_width(width)
+                    .vertical_align(egui::Align::Center)
+                    .margin(egui::Margin::symmetric(8, 4))
                     .hint_text("Tag name"),
             );
             let enter = field.lost_focus() && ui.input(|input| input.key_pressed(egui::Key::Enter));
@@ -199,15 +252,15 @@ impl PhotoInfo {
     fn apply(&mut self, change: Change) -> rpe_catalog::Result<()> {
         match change {
             Change::Rating(stars) => {
-                self.catalog.set_rating(self.id, stars)?;
+                cull::apply_one(&self.catalog, self.id, Cull::Rating(stars))?;
                 self.cull.rating = stars;
             }
             Change::Flag(flag) => {
-                self.catalog.set_flag(self.id, flag)?;
+                cull::apply_one(&self.catalog, self.id, Cull::Flag(flag))?;
                 self.cull.flag = flag;
             }
             Change::Label(label) => {
-                self.catalog.set_label(self.id, label)?;
+                cull::apply_one(&self.catalog, self.id, Cull::Label(label))?;
                 self.cull.label = label;
             }
             Change::Tag(tag, add) => {
@@ -222,28 +275,36 @@ impl PhotoInfo {
     }
 }
 
-fn label_name(label: ColorLabel) -> &'static str {
-    match label {
-        ColorLabel::None => "No label",
-        ColorLabel::Red => "Red",
-        ColorLabel::Yellow => "Yellow",
-        ColorLabel::Green => "Green",
-        ColorLabel::Blue => "Blue",
-        ColorLabel::Purple => "Purple",
-    }
-}
-
 fn row_control(ui: &mut Ui, name: &str, content: impl FnOnce(&mut Ui)) {
     ui.horizontal_top(|ui| {
-        let label = ui.add_sized([84.0, 44.0], egui::Label::new(name).wrap());
-        let _ = label;
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), content);
+        ui.allocate_ui_with_layout(
+            egui::vec2(84.0, 44.0),
+            egui::Layout::left_to_right(egui::Align::Center),
+            |ui| {
+                ui.set_min_width(84.0);
+                ui.add(egui::Label::new(name).wrap());
+            },
+        );
+        ui.allocate_ui_with_layout(
+            egui::vec2(ui.available_width(), 44.0),
+            egui::Layout::left_to_right(egui::Align::Min).with_main_wrap(true),
+            content,
+        );
     });
 }
 
 fn detail_row(ui: &mut Ui, name: &str, value: &str) {
     ui.horizontal_top(|ui| {
-        let label = ui.add_sized([100.0, 22.0], egui::Label::new(name).wrap());
+        let label = ui
+            .allocate_ui_with_layout(
+                egui::vec2(100.0, 22.0),
+                egui::Layout::left_to_right(egui::Align::Center),
+                |ui| {
+                    ui.set_min_width(100.0);
+                    ui.add(egui::Label::new(name).wrap())
+                },
+            )
+            .inner;
         ui.add(egui::Label::new(value).wrap().selectable(true))
             .labelled_by(label.id);
     });
@@ -262,6 +323,16 @@ fn details(ui: &mut Ui, metadata: &ImageMetadata, file_size: u64) {
     if let Some(location) = location {
         let text = coordinates(location);
         detail_row(ui, "Location", &text);
-        map::show(ui, location, &text, !ui.visuals().dark_mode);
+        let light = !ui.visuals().dark_mode;
+        map::show(ui, location, &text, light);
+        ui.weak("Opening OpenStreetMap sends this location to openstreetmap.org.");
+        if ui.button("Open in OpenStreetMap").clicked() {
+            ui.ctx()
+                .open_url(egui::OpenUrl::new_tab(map::openstreetmap_url(location)));
+        }
     }
 }
+
+#[cfg(test)]
+#[path = "photo_info_tests.rs"]
+mod tests;

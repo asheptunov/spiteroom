@@ -173,6 +173,7 @@ fn tools_menu_reaches_each_action_in_compact_header() {
                         false,
                         !cropping,
                         cropping,
+                        true,
                     );
                 },
             );
@@ -207,6 +208,7 @@ fn tools_menu_reaches_each_action_in_compact_header() {
             ("Masking", HeaderAction::ToggleMasking),
             ("Crop", HeaderAction::ToggleCrop),
             ("Versions", HeaderAction::Versions),
+            ("Info", HeaderAction::Info),
             ("Export", HeaderAction::Export),
         ] {
             frame(vec![], false);

@@ -2,10 +2,7 @@
 //! gallery's Properties. Anything the file doesn't say is left out.
 use crate::*;
 use egui::{self, Ui};
-use rpe_core::{
-    metadata::GpsCoord,
-    metadata_display::{coordinates, place, rows},
-};
+use rpe_core::metadata_display::{coordinates, place, rows};
 
 #[path = "../../../shared/ui/photo_location_map.rs"]
 mod map;
@@ -32,12 +29,13 @@ pub(crate) fn show(app: &mut RpeApp, ui: &mut Ui, id: AssetId) {
     let text = coordinates(at);
     row(ui, "Location", &text);
     ui.add_space(4.);
-    map::show(ui, at, &text, crate::v2::light(ui.ctx()));
+    let light = crate::v2::light(ui.ctx());
+    map::show(ui, at, &text, light);
     let open = ui
         .button("Open in OpenStreetMap")
         .on_hover_text("Opens your browser and sends this location to openstreetmap.org.");
     if open.clicked() {
-        if let Err(e) = platform::open_url(&link(at)) {
+        if let Err(e) = platform::open_url(&map::openstreetmap_url(at)) {
             app.status = e;
         }
     }
@@ -58,11 +56,6 @@ fn row(ui: &mut Ui, name: &str, value: &str) {
             .inner;
         ui.add(egui::Label::new(value).wrap()).labelled_by(name.id);
     });
-}
-
-fn link(at: GpsCoord) -> String {
-    let (lat, lon) = (at.latitude, at.longitude);
-    format!("https://www.openstreetmap.org/?mlat={lat:.5}&mlon={lon:.5}#map=13/{lat:.5}/{lon:.5}")
 }
 
 #[cfg(test)]
