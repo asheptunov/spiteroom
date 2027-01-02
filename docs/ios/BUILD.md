@@ -1031,16 +1031,20 @@ with import, export, catalog backups and removal.
 
 The private rename intent stores names and verified file identities in the
 registered hash directory. It completes on startup after an interruption,
-even if the app's private storage root moved. A conflicting or unverified
-recovery closes access to the library until it can be resolved. Restoring a
+even if the app's private storage root moved or was copied with new file
+identifiers. Each file must have one exact recorded name and matching size and SHA-256.
+The synced completion receipt acknowledges the three durable stores before
+optional cleanup, so a final cleanup interruption cannot misreport success.
+A conflicting or unverified recovery closes access to the library until it
+can be resolved. Restoring a
 catalog backup taken before the rename repairs existing local bindings in the
 restore stage using a unique verified file in the same hash directory. The
 archived backup is retained byte-for-byte.
 
 Generated host fixtures exercise interrupted publication and replay, roll
 catalog rows, both XMP conventions, the original hash, external grant
-retention, collisions, changed and linked files, backup recovery and
-confirmation at compact and wide widths:
+retention, collisions, changed and linked files, backup recovery, confirmation
+and the local-copy prerequisite at compact and wide widths:
 
 ```sh
 cargo test --locked --manifest-path ios/rust/Cargo.toml --test catalog_session

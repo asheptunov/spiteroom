@@ -141,20 +141,7 @@ impl EmptyApp {
                         message: "Original renamed.".into(),
                         status: ChangeStatus::Changed,
                     },
-                    Err(error) => match crate::local_rename::resume(&path) {
-                        Ok(true) => Completion {
-                            message: "Original renamed after an interruption.".into(),
-                            status: ChangeStatus::Changed,
-                        },
-                        Ok(false) => Completion {
-                            message: format!("Could not rename original. {error}"),
-                            status: ChangeStatus::Unchanged,
-                        },
-                        Err(recovery) => Completion {
-                            message: format!("Could not finish renaming. {recovery}"),
-                            status: ChangeStatus::Unresolved,
-                        },
-                    },
+                    Err(failure) => Completion::rename_failed(&path, failure),
                 };
                 let _ = sender.send(completion);
                 repaint.request_repaint();

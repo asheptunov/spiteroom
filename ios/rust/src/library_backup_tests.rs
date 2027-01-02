@@ -8,6 +8,7 @@ struct Harness {
     ready: bool,
     backups: CatalogBackups,
     selected: Vec<AssetId>,
+    local_available: bool,
 }
 
 impl Harness {
@@ -24,7 +25,7 @@ impl Harness {
                     self.backups.show(ui, Some(&self.path), self.ready);
                     self.backups.remove_button(ui, &self.selected, self.ready);
                     let local = if let [id] = self.selected.as_slice() {
-                        Some((*id, "card.dng"))
+                        self.local_available.then_some((*id, "card.dng"))
                     } else {
                         None
                     };
@@ -94,6 +95,7 @@ fn catalog_backup_and_restore_controls_confirm_and_cancel_at_compact_and_wide_si
             ready: true,
             backups: Default::default(),
             selected: Vec::new(),
+            local_available: true,
         };
         app.backups.entries = Some(vec![entry.clone()]);
         app.frame(vec![]);
@@ -150,6 +152,7 @@ fn remove_confirmation_cancels_and_captures_selected_ids_at_compact_and_wide_siz
             ready: true,
             backups: Default::default(),
             selected: Vec::new(),
+            local_available: true,
         };
         app.context.set_visuals(style);
         app.click("Remove from catalog…");
@@ -201,6 +204,7 @@ fn single_photo_confirmation_has_reachable_footer_and_keyboard_cancel_in_short_l
             ready: true,
             backups: Default::default(),
             selected: vec![1],
+            local_available: true,
         };
         // Open the same modal state directly because the Gallery's background
         // content intentionally scrolls independently of the confirmation.
@@ -275,17 +279,39 @@ fn rename_requires_one_local_original_and_explicit_confirmation() {
             ready: true,
             backups: Default::default(),
             selected: vec![1, 2],
+            local_available: true,
         };
         app.context.set_visuals(visuals);
         app.click("Rename original…");
         assert!(!app.backups.confirming());
         app.selected = vec![2];
+        app.local_available = false;
+        let explanation = "Select one photo copied to this iPad to rename it.";
+        assert!(app.frame(vec![]).shapes.iter().any(|shape| text_point(
+            &shape.shape,
+            shape.clip_rect,
+            explanation
+        )
+        .is_some()));
+        app.click("Rename original…");
+        assert!(!app.backups.confirming());
+        app.local_available = true;
         app.click("Rename original…");
         assert!(app.backups.confirming());
         app.click("Rename original");
         assert!(!app.backups.active()); // The unchanged filename cannot be confirmed.
         app.click("Cancel");
         assert!(!app.backups.confirming());
+        app.click("Rename original…");
+        app.frame(vec![Event::Key {
+            key: egui::Key::Escape,
+            physical_key: Some(egui::Key::Escape),
+            pressed: true,
+            repeat: false,
+            modifiers: Modifiers::NONE,
+        }]);
+        assert!(!app.backups.confirming());
+        assert!(!app.backups.active());
         app.click("Rename original…");
         // Simulate a name entered in the confirmation. The modal keeps the
         // original selection and filename even if gallery selection changes.
@@ -296,4 +322,19 @@ fn rename_requires_one_local_original_and_explicit_confirmation() {
             matches!(app.backups.pending.take(), Some(Action::Rename(2, old, stem)) if old == "card.dng" && stem == "Beach")
         );
     }
+}
+
+#[test]
+fn rename_failure_without_publication_is_refused_and_lost_receipt_blocks_library() {
+    use crate::local_rename::RenameFailure;
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("FilesLibrary.json");
+    let refused =
+        Completion::rename_failed(&path, RenameFailure::Refused("invalid filename".into()));
+    assert_eq!(refused.status, ChangeStatus::Unchanged);
+    let lost = Completion::rename_failed(
+        &path,
+        RenameFailure::Published("lost completion receipt".into()),
+    );
+    assert_eq!(lost.status, ChangeStatus::Unresolved);
 }

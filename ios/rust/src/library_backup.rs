@@ -32,6 +32,30 @@ struct Completion {
 }
 
 impl Completion {
+    fn rename_failed(path: &Path, failure: crate::local_rename::RenameFailure) -> Self {
+        use crate::local_rename::RenameFailure;
+        match failure {
+            RenameFailure::Refused(error) => Self {
+                message: format!("Could not rename original. {error}"),
+                status: ChangeStatus::Unchanged,
+            },
+            RenameFailure::Published(error) => match crate::local_rename::resume(path) {
+                Ok(true) => Self {
+                    message: "Original renamed after an interruption.".into(),
+                    status: ChangeStatus::Changed,
+                },
+                Ok(false) => Self {
+                    message: format!("Could not verify the original rename. {error}"),
+                    status: ChangeStatus::Unresolved,
+                },
+                Err(recovery) => Self {
+                    message: format!("Could not finish renaming. {recovery}"),
+                    status: ChangeStatus::Unresolved,
+                },
+            },
+        }
+    }
+
     fn replacement_failed(
         path: &Path,
         error: &(dyn std::error::Error + 'static),
@@ -214,7 +238,6 @@ impl CatalogBackups {
                 ready && local.is_some(),
                 egui::Button::new("Rename original…").min_size(egui::vec2(120.0, 44.0)),
             )
-            .on_disabled_hover_text("Select one photo copied to this iPad.")
             .clicked()
         {
             if let Some((id, filename)) = local {
@@ -227,6 +250,9 @@ impl CatalogBackups {
                 self.focus_confirmation = true;
                 self.message = None;
             }
+        }
+        if ready && local.is_none() {
+            ui.label("Select one photo copied to this iPad to rename it.");
         }
     }
 

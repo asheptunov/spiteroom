@@ -10,30 +10,19 @@ use rpe_catalog::{
     rename::private_copy,
     AssetId, Catalog,
 };
-use serde::{Deserialize, Serialize};
 use std::{
-    collections::HashSet,
     fs::{self, File},
     io::{self, Write},
     path::{Component, Path, PathBuf},
 };
 
+#[path = "local_rename_family.rs"]
+mod family;
+use family::{Intent, Member};
+
 const INTENT: &str = "OriginalRename.json";
+const COMPLETED: &str = "OriginalRenameCompleted.json";
 type Result<T> = std::result::Result<T, String>;
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-struct Member {
-    old: String,
-    new: String,
-    identity: FileIdentity,
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-struct Intent {
-    version: u32,
-    hash: String,
-    members: Vec<Member>,
-}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Boundary {
@@ -41,6 +30,8 @@ enum Boundary {
     File,
     Catalog,
     Registry,
+    Acknowledged,
+    AcknowledgementSynced,
 }
 
 fn message(error: impl std::fmt::Display) -> String {
@@ -97,108 +88,10 @@ fn name(path: &Path) -> Result<String> {
         .ok_or_else(|| "Invalid filename.".into())
 }
 
-fn fold(name: &str) -> String {
-    name.chars().flat_map(char::to_uppercase).collect()
-}
-
-impl Intent {
-    fn directory(&self, root: &Path) -> Result<PathBuf> {
-        if self.version != 1 || self.members.is_empty() || self.members.len() > 3 {
-            return Err("The unfinished rename cannot be verified.".into());
-        }
-        let primary = &self.members[0];
-        if primary.identity.sha256() != Some(&self.hash)
-            || !rpe_core::is_supported(Path::new(&primary.old))
-        {
-            return Err("The unfinished rename has an invalid original identity.".into());
-        }
-        let stem = Path::new(&primary.new)
-            .file_stem()
-            .and_then(|s| s.to_str())
-            .ok_or("Invalid new filename.")?;
-        if private_copy::filename(Path::new(&primary.old), stem).map_err(message)? != primary.new {
-            return Err("The new filename does not match the original's extension.".into());
-        }
-        let old_stem = Path::new(&primary.old)
-            .file_stem()
-            .and_then(|s| s.to_str())
-            .ok_or("Invalid original filename.")?;
-        let mut names = HashSet::new();
-        for (index, file) in self.members.iter().enumerate() {
-            for n in [&file.old, &file.new] {
-                relative(&self.hash, n)?;
-                if !names.insert(fold(n)) {
-                    return Err("Choose a different filename.".into());
-                }
-            }
-            if file.identity.sha256().is_none() {
-                return Err("The unfinished rename lacks a file checksum.".into());
-            }
-            if index > 0 {
-                let path = Path::new(&file.old);
-                let extension = path
-                    .extension()
-                    .and_then(|s| s.to_str())
-                    .ok_or("Invalid sidecar.")?;
-                let base = path
-                    .file_stem()
-                    .and_then(|s| s.to_str())
-                    .ok_or("Invalid sidecar.")?;
-                let target = if fold(base) == fold(old_stem) {
-                    stem
-                } else if fold(base) == fold(&primary.old) {
-                    &primary.new
-                } else {
-                    return Err("Invalid sidecar.".into());
-                };
-                if !extension.eq_ignore_ascii_case("xmp")
-                    || file.new != format!("{target}.{extension}")
-                {
-                    return Err("Invalid sidecar.".into());
-                }
-            }
-        }
-        let path =
-            card_copy::managed_location(root, &relative(&self.hash, &primary.old)?, &self.hash)
-                .map_err(message)?;
-        Ok(path.parent().unwrap().to_owned())
-    }
-
-    /// Verify every file before moving any. Only exact directory entries can
-    /// identify a file; aliases, unexpected companions and collisions fail closed.
-    fn locations(&self, directory: &Path) -> Result<Vec<bool>> {
-        let mut listed = HashSet::new();
-        for entry in fs::read_dir(directory).map_err(message)? {
-            let entry = entry.map_err(message)?;
-            let filename = name(&entry.path())?;
-            if !self
-                .members
-                .iter()
-                .any(|f| f.old == filename || f.new == filename)
-            {
-                return Err(format!(
-                    "Check the companion file {filename} before renaming this original."
-                ));
-            }
-            listed.insert(filename);
-        }
-        self.members
-            .iter()
-            .map(|file| {
-                let old = directory.join(&file.old);
-                let new = directory.join(&file.new);
-                let at_new = listed.contains(&file.new);
-                if listed.contains(&file.old) == at_new || exists(&old)? == exists(&new)? {
-                    return Err(format!("Could not verify the names for {}.", file.old));
-                }
-                let found = identity(if at_new { &new } else { &old })?;
-                if file.identity.compare(&found) != IdentityMatch::Same {
-                    return Err(format!("{} changed during the rename.", file.old));
-                }
-                Ok(at_new)
-            })
-            .collect()
-    }
+#[derive(Debug)]
+pub enum RenameFailure {
+    Refused(String),
+    Published(String),
 }
 
 pub fn rename(
@@ -207,7 +100,7 @@ pub fn rename(
     selected: AssetId,
     expected_name: &str,
     stem: &str,
-) -> Result<()> {
+) -> std::result::Result<(), RenameFailure> {
     rename_with(catalog, path, selected, expected_name, stem, |_| Ok(()))
 }
 
@@ -218,10 +111,35 @@ fn rename_with(
     expected_name: &str,
     stem: &str,
     checkpoint: impl Fn(Boundary) -> Result<()>,
-) -> Result<()> {
+) -> std::result::Result<(), RenameFailure> {
+    let intent =
+        prepare(catalog, path, selected, expected_name, stem).map_err(RenameFailure::Refused)?;
+    let directory = root(path).map_err(RenameFailure::Refused)?;
+    let published = publish(directory, &intent);
+    if let Err(error) = published {
+        return Err(if pending(path).unwrap_or(true) {
+            RenameFailure::Published(error)
+        } else {
+            RenameFailure::Refused(error)
+        });
+    }
+    sync(directory)
+        .and_then(|_| checkpoint(Boundary::Intent))
+        .and_then(|_| complete(catalog, path, &intent, &checkpoint))
+        .map_err(RenameFailure::Published)
+}
+
+fn prepare(
+    catalog: &Catalog,
+    path: &Path,
+    selected: AssetId,
+    expected_name: &str,
+    stem: &str,
+) -> Result<Intent> {
     if pending(path)? || crate::local_backup::replacement_pending(path)? {
         return Err("Finish the interrupted library task first.".into());
     }
+    discard_completion(root(path)?)?;
     let asset = catalog
         .get(selected)
         .map_err(message)?
@@ -261,7 +179,11 @@ fn rename_with(
         members,
     };
     let directory = intent.directory(root)?;
-    if intent.locations(&directory)?.iter().any(|at_new| *at_new) {
+    if intent
+        .locations(&directory)?
+        .iter()
+        .any(|location| location.at_new)
+    {
         return Err("The new filename already exists.".into());
     }
     let primary = &intent.members[0];
@@ -272,14 +194,40 @@ fn rename_with(
         &relative(&intent.hash, &primary.new)?,
         root,
     )?;
+    Ok(intent)
+}
+
+fn publish(root: &Path, intent: &Intent) -> Result<()> {
     let mut file = tempfile::NamedTempFile::new_in(root).map_err(message)?;
-    file.write_all(&serde_json::to_vec(&intent).map_err(message)?)
+    file.write_all(&serde_json::to_vec(intent).map_err(message)?)
         .and_then(|_| file.as_file().sync_all())
         .map_err(message)?;
     file.persist_noclobber(root.join(INTENT)).map_err(message)?;
+    Ok(())
+}
+
+/// A previous completion may retain its receipt after cleanup fails; remove it
+/// and durably sync the directory before publishing another intent. Even a
+/// receipt that appears absent can reappear after an unsynced removal.
+fn discard_completion(root: &Path) -> Result<()> {
+    let completed = root.join(COMPLETED);
+    if exists(&completed)? {
+        read_record(&completed)?;
+        fs::remove_file(completed).map_err(message)?;
+    }
+    sync(root)
+}
+
+/// The synced rename of the intent to the completion receipt acknowledges all
+/// three previously durable stores. Deleting an acknowledged receipt is optional
+/// and may be retried on startup or before the next rename.
+fn acknowledge(root: &Path, checkpoint: &impl Fn(Boundary) -> Result<()>) -> Result<()> {
+    rename_noreplace(&root.join(INTENT), &root.join(COMPLETED)).map_err(message)?;
+    checkpoint(Boundary::Acknowledged)?;
     sync(root)?;
-    checkpoint(Boundary::Intent)?;
-    complete(catalog, path, &intent, &checkpoint)
+    checkpoint(Boundary::AcknowledgementSynced)?;
+    let _ = discard_completion(root);
+    Ok(())
 }
 
 fn check_catalog(
@@ -329,16 +277,16 @@ fn complete(
     }
     let stored = check_catalog(catalog, &record.hash, &old, &new, root)?;
     let locations = record.locations(&directory)?;
-    for (member, at_new) in record.members.iter().zip(locations) {
-        if !at_new {
+    for (member, location) in record.members.iter().zip(&locations) {
+        if !location.at_new {
             let from = directory.join(&member.old);
             let to = directory.join(&member.new);
-            if member.identity.compare(&identity(&from)?) != IdentityMatch::Same {
+            if location.identity.compare(&identity(&from)?) != IdentityMatch::Same {
                 return Err("A file changed during the rename.".into());
             }
             rename_noreplace(&from, &to).map_err(message)?;
             if !identity(&to)
-                .is_ok_and(|actual| member.identity.compare(&actual) == IdentityMatch::Same)
+                .is_ok_and(|actual| location.identity.compare(&actual) == IdentityMatch::Same)
             {
                 // Never leave an unexpectedly replaced file under a new name.
                 rename_noreplace(&to, &from).map_err(message)?;
@@ -349,7 +297,14 @@ fn complete(
             checkpoint(Boundary::File)?;
         }
     }
-    if record.locations(&directory)?.iter().any(|at_new| !at_new) {
+    if record
+        .locations(&directory)?
+        .iter()
+        .zip(&locations)
+        .any(|(current, before)| {
+            !current.at_new || before.identity.compare(&current.identity) != IdentityMatch::Same
+        })
+    {
         return Err("Could not verify the renamed files.".into());
     }
     sync(&directory)?;
@@ -363,25 +318,45 @@ fn complete(
     })?;
     registry.save_durable(path)?;
     checkpoint(Boundary::Registry)?;
-    fs::remove_file(root.join(INTENT)).map_err(message)?;
-    sync(root)
+    acknowledge(root, checkpoint)
+}
+
+fn read_record(path: &Path) -> Result<Intent> {
+    if fs::metadata(path).map_err(message)?.len() > 64 * 1024 {
+        return Err("The unfinished rename record is too large.".into());
+    }
+    let record: Intent =
+        serde_json::from_reader(File::open(path).map_err(message)?).map_err(message)?;
+    if record.version != 1 || record.members.is_empty() || record.members.len() > 3 {
+        return Err("The unfinished rename cannot be verified.".into());
+    }
+    Ok(record)
 }
 
 /// Complete a previously confirmed operation before normal library access.
 pub fn resume(path: &Path) -> Result<bool> {
+    let directory = root(path)?;
+    let completed = exists(&directory.join(COMPLETED))?;
     if !pending(path)? {
-        sync(root(path)?)?;
-        return Ok(false);
+        // A receipt proves catalog, registry and family were durably committed
+        // before the intent was retired. Sync its name before allowing the
+        // ordinary Gallery path, even if its optional cleanup cannot finish.
+        if completed {
+            read_record(&directory.join(COMPLETED))?;
+        }
+        sync(directory)?;
+        if completed {
+            let _ = discard_completion(directory);
+        }
+        return Ok(completed);
+    }
+    if completed {
+        return Err("Conflicting original rename records require recovery.".into());
     }
     if crate::local_backup::replacement_pending(path)? {
         return Err("Conflicting interrupted library tasks require recovery.".into());
     }
-    let intent = root(path)?.join(INTENT);
-    if fs::metadata(&intent).map_err(message)?.len() > 64 * 1024 {
-        return Err("The unfinished rename record is too large.".into());
-    }
-    let record: Intent =
-        serde_json::from_reader(File::open(intent).map_err(message)?).map_err(message)?;
+    let record = read_record(&directory.join(INTENT))?;
     let catalog =
         rpe_catalog::management::connect(&catalog_session::catalog_path(path)).map_err(message)?;
     complete(&catalog, path, &record, &|_| Ok(()))?;
