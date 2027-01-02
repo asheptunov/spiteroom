@@ -572,6 +572,17 @@ fn rotate_is_one_undo_step_atomic_with_crop() {
         height: 1.0,
         angle: 0.0,
     });
+    let anchor = app.develop.working().crop.unwrap();
+    let raster = MaskGeometry::Raster {
+        width: 3,
+        height: 2,
+        data: vec![0, 1, 2, 3, 4, 5],
+        source: None,
+        frame: None,
+    };
+    let mut mask = Mask::from_geometry(raster.clone());
+    mask.components[0].anchor = Some(anchor);
+    app.develop.working_mut().masks.push(mask);
     app.stage_working(DevelopAction::Auto);
     app.commit_edit();
     let steps_before = app.develop.history.undo.len();
@@ -598,7 +609,28 @@ fn rotate_is_one_undo_step_atomic_with_crop() {
         })
     );
 
+    let component = &app.develop.working().masks[0].components[0];
+    assert_eq!(component.anchor, app.develop.working().crop);
+    assert_eq!(
+        component.geometry,
+        MaskGeometry::Raster {
+            width: 2,
+            height: 3,
+            data: vec![3, 0, 4, 1, 5, 2],
+            source: None,
+            frame: None
+        }
+    );
+
     app.undo();
+    assert_eq!(
+        app.develop.working().masks[0].components[0].geometry,
+        raster
+    );
+    assert_eq!(
+        app.develop.working().masks[0].components[0].anchor,
+        Some(anchor)
+    );
     assert_eq!(app.develop.working().orientation, None);
     assert_eq!(app.develop.working().crop.unwrap().width, 0.5);
 
