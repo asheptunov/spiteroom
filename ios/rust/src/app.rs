@@ -9,7 +9,8 @@ use crate::{
 
 #[path = "app_export.rs"]
 mod export;
-
+#[path = "app_brush.rs"]
+mod app_brush;
 #[path = "app_crop.rs"]
 mod app_crop;
 #[path = "bench.rs"]
@@ -455,12 +456,10 @@ impl eframe::App for PreviewApp {
                 let trackpad = std::mem::take(&mut self.trackpad);
                 self.photo.navigation = None;
                 self.advance_benchmark(ui.ctx(), layout.canvas);
-                let settled_edit = if self.export_modal_open() {
-                    None
-                } else {
-                    self.settled_edit()
-                };
-                let overlay = if self.panel == PanelMode::Masking && !self.before {
+                let settled_edit = if self.export_modal_open() { None } else { self.settled_edit() };
+                let brushing = self.panel == PanelMode::Masking && self.masking.brush_active() && !self.export_modal_open();
+                let brush_ready = brushing && self.photo.source.is_some() && self.error.is_none();
+                let overlay = if self.panel == PanelMode::Masking && !self.before && !brushing {
                     self.photo.source.and_then(|source| {
                         self.masking.texture(ui.ctx(), self.edits.working(), source)
                     })
@@ -478,7 +477,7 @@ impl eframe::App for PreviewApp {
                         if cropping { None } else { settled_edit },
                         overlay,
                         trackpad,
-                        cropping,
+                        cropping || brushing,
                     )
                 }) {
                     if let Some(benchmark) = &mut self.benchmark {
@@ -488,6 +487,8 @@ impl eframe::App for PreviewApp {
                 }
                 if cropping {
                     self.crop_overlay(ui, layout.canvas, crop_ready);
+                } else {
+                    self.brush_overlay(ui, layout.canvas, brush_ready);
                 }
                 if self.before {
                     tablet::before_status(ui, layout.canvas);

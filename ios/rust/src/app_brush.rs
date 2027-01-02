@@ -1,0 +1,34 @@
+use super::PreviewApp;
+use eframe::egui::{self, Color32, Rect};
+
+impl PreviewApp {
+    pub(super) fn brush_overlay(&mut self, ui: &egui::Ui, area: Rect, ready: bool) {
+        let events = self.photo.take_tool_events();
+        if !ready {
+            self.masking.cancel_brush();
+            return;
+        }
+        let Some(image) = self.photo.image_rect(area, ui.ctx()) else {
+            return;
+        };
+        if !events.is_empty() {
+            if self.masking.brush_events(&mut self.edits, image, events) {
+                self.submit(true);
+            }
+            ui.ctx().request_repaint();
+        }
+        if let Some(texture) = self
+            .photo
+            .source
+            .and_then(|source| self.masking.texture(ui.ctx(), self.edits.working(), source))
+        {
+            ui.painter().with_clip_rect(area).image(
+                texture.id(),
+                image,
+                Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0)),
+                Color32::WHITE,
+            );
+        }
+        self.masking.brush_cursor(ui, area, image);
+    }
+}

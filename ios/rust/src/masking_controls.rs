@@ -14,21 +14,52 @@ impl Masking {
         side_by_side: bool,
     ) -> bool {
         let Some(worker) = worker else { return false };
+        if self.draft.is_some() {
+            return ui
+                .add_enabled_ui(false, |ui| {
+                    self.show_controls(ui, history, worker, side_by_side)
+                })
+                .inner;
+        }
+        self.show_controls(ui, history, worker, side_by_side)
+    }
+
+    fn show_controls(
+        &mut self,
+        ui: &mut Ui,
+        history: &mut EditHistory,
+        worker: &RenderWorker,
+        side_by_side: bool,
+    ) -> bool {
         let mut changed = false;
         let mut dragging = false;
         ui.horizontal(|ui| {
-            for (label, target) in [
-                ("+ Subject", Target::Subject),
-                ("+ Background", Target::Background),
+            let width = ui.available_width() - 2.0 * ui.spacing().item_spacing.x;
+            if ui
+                .add_enabled_ui(self.pending.is_none(), |ui| {
+                    ui.add_sized(
+                        [width * 0.26, TOUCH],
+                        Button::selectable(self.brush_target == Some(BrushTarget::New), "Brush"),
+                    )
+                })
+                .inner
+                .on_hover_text("Create a brush mask")
+                .clicked()
+            {
+                self.cancel_brush();
+                self.selected = None;
+                self.brush_target = Some(BrushTarget::New);
+                self.brush.erase = false;
+                self.invalidate_texture();
+                self.overlay = true;
+            }
+            for (label, target, fraction) in [
+                ("Subject", Target::Subject, 0.31),
+                ("Background", Target::Background, 0.43),
             ] {
-                let width = if target == Target::Subject {
-                    (ui.available_width() - ui.spacing().item_spacing.x) / 2.0
-                } else {
-                    ui.available_width()
-                };
                 let response = ui
                     .add_enabled_ui(self.pending.is_none(), |ui| {
-                        ui.add_sized([width, TOUCH], Button::new(label))
+                        ui.add_sized([width * fraction, TOUCH], Button::new(label).truncate())
                     })
                     .inner;
                 let description = if target == Target::Subject {
@@ -78,9 +109,10 @@ impl Masking {
                     .inner
                     .clicked()
                 {
+                    self.cancel_brush();
                     changed |= history.undo();
-                    self.texture = None;
-                    self.overlay = false;
+                    self.sync_brush_selection(history.working());
+                    self.invalidate_texture();
                 }
                 if ui
                     .add_enabled_ui(history.can_redo(), |ui| {
@@ -89,9 +121,10 @@ impl Masking {
                     .inner
                     .clicked()
                 {
+                    self.cancel_brush();
                     changed |= history.redo();
-                    self.texture = None;
-                    self.overlay = false;
+                    self.sync_brush_selection(history.working());
+                    self.invalidate_texture();
                 }
                 if ui
                     .add_sized([44.0, TOUCH], Button::selectable(self.fine, "Fine"))
@@ -111,9 +144,11 @@ impl Masking {
                 .auto_shrink([false, false])
                 .show(ui, |ui| {
                     let count = history.working().masks.len();
-                    if self.selected.is_none_or(|index| index >= count) {
+                    if self.brush_target != Some(BrushTarget::New)
+                        && self.selected.is_none_or(|index| index >= count)
+                    {
                         self.selected = count.checked_sub(1);
-                        self.texture = None;
+                        self.invalidate_texture();
                     }
                     for (index, mask) in history.working().masks.iter().enumerate() {
                         let title = format!("{} · {}", index + 1, super::mask_label(mask));
@@ -125,9 +160,13 @@ impl Masking {
                             .clicked()
                         {
                             self.selected = Some(index);
+                            self.select_brush(history.working(), index);
                             self.overlay = true;
-                            self.texture = None;
+                            self.invalidate_texture();
                         }
+                    }
+                    if self.brush_active() {
+                        self.brush_controls(ui, side_by_side);
                     }
                     let Some(index) = self.selected else { return };
                     let mask = &history.working().masks[index];
@@ -161,6 +200,8 @@ impl Masking {
                             .on_hover_text("Delete mask and its adjustments. Undo to restore it.")
                             .clicked()
                         {
+                            self.cancel_brush();
+                            self.brush_target = None;
                             history.working_mut().masks.remove(index);
                             history.commit();
                             self.selected = history
@@ -169,7 +210,7 @@ impl Masking {
                                 .len()
                                 .checked_sub(1)
                                 .map(|last| index.min(last));
-                            self.texture = None;
+                            self.invalidate_texture();
                             changed = true;
                         }
                     });
