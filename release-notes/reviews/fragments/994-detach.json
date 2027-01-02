@@ -1,0 +1,15 @@
+{
+  "schema_version": 1,
+  "rubric_version": 1,
+  "subject": {
+    "kind": "fragment",
+    "id": "994-detach",
+    "sha256": "545ba21dcdae3dfddde87fd59bef59f3fc85125520701be3d59ecd6155324b8d",
+    "context_sha256": "e64c6d1a45dd38d3d1be47c436276464ed645905631af23fe3e920acdb45d7f2"
+  },
+  "reviewed_entries": [
+    "994-detach"
+  ],
+  "verdict": "pass",
+  "findings": []
+}
