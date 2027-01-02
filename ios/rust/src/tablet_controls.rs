@@ -78,6 +78,36 @@ pub(super) fn glass_button(
         .clicked()
 }
 
+/// Standard close control for glass dialogs, with a full-size touch target.
+pub(in crate::app) fn dialog_close(ui: &mut Ui, enabled: bool) -> bool {
+    ui.add_enabled_ui(enabled, |ui| {
+        let (rect, response) = ui.allocate_exact_size(vec2(CONTROL, CONTROL), Sense::click());
+        response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, ui.is_enabled(), "Close"));
+        let visuals = ui.style().interact(&response);
+        let ink = visuals.fg_stroke.color;
+        let rim = if response.has_focus() {
+            Stroke::new(2.0, ink)
+        } else {
+            visuals.bg_stroke
+        };
+        let center = rect.center();
+        let painter = ui.painter();
+        painter.circle(center, CONTROL / 2.0 - 2.0, visuals.bg_fill, rim);
+        for direction in [1.0, -1.0] {
+            let arm = vec2(6.0, 6.0 * direction);
+            painter.line_segment([center - arm, center + arm], Stroke::new(1.75, ink));
+        }
+        if response.has_focus() {
+            response.show_tooltip_text("Close");
+        }
+        response
+            .on_hover_text("Close")
+            .on_hover_cursor(egui::CursorIcon::PointingHand)
+            .clicked()
+    })
+    .inner
+}
+
 pub(super) fn adjustment(
     ui: &mut Ui,
     row: Rect,
