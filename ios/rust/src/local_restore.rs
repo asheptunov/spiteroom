@@ -1,11 +1,24 @@
 //! Fixed-path restore with a durable intent. Neither store may open until
-//! the intent has completed. The staged inputs survive every replacement,
-//! allowing recovery to replay an interruption without trusting live files.
+//! the intent has completed. Fully prepared files are installed by rename.
+//! Recovery verifies the digest of whichever name holds each prepared file.
 use super::*;
 
 const INTENT: &str = "CatalogRestore";
+const PREPARING: &str = "CatalogRestorePreparing";
+const COMPLETE: &str = "CatalogRestoreCompleted";
 const TRANSACTION: &str = "transaction.json";
 const STORES: [(&str, &str); 2] = [("dcp-profiles", ".dcp"), ("xmp-looks", ".xmp")];
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Boundary {
+    Prepared,
+    ResourceLinked,
+    ResourcesSynced,
+    DatabaseRenamed,
+    DatabaseSynced,
+    RegistryRenamed,
+    RegistrySynced,
+}
 
 #[derive(Serialize, Deserialize)]
 struct Transaction {
@@ -26,7 +39,7 @@ fn restore_with(
     catalog: Catalog,
     path: &Path,
     selected: &str,
-    checkpoint: impl Fn(u8) -> Result<()>,
+    checkpoint: impl Fn(Boundary) -> Result<()>,
 ) -> Result<Backup> {
     let directory = root(path)?;
     if !valid_backup_name(selected) || directory.join(INTENT).try_exists()? {
@@ -39,19 +52,25 @@ fn restore_with(
     let chosen = parent.join(selected);
     let backup = read_record(&chosen)?;
     verify_backup(&chosen, &backup)?;
-    let staged = tempfile::Builder::new()
-        .prefix("restore-")
-        .tempdir_in(directory)?;
-    let database =
-        portable_snapshot::import(&chosen.join(SNAPSHOT), &staged.path().join(SNAPSHOT))?;
+    let staged = directory.join(PREPARING);
+    remove_transient(&staged)?;
+    use std::os::unix::fs::DirBuilderExt;
+    fs::DirBuilder::new().mode(0o700).create(&staged)?;
+    let database = portable_snapshot::import(&chosen.join(SNAPSHOT), &staged.join(SNAPSHOT))?;
     verify(&database, &backup.database_hash)?;
     check_format(&database)?;
-    let registry = staged.path().join(REGISTRY);
+    let registry = staged.join(REGISTRY);
     copy_new(&chosen.join(REGISTRY), &registry)?;
     verify(&registry, &backup.registry_hash)?;
     Registry::load(&registry)?;
-    let resources = inventory(&staged.path().join(SNAPSHOT))?;
-    merge_resources(directory, &staged.path().join(SNAPSHOT), &resources, false)?;
+    let resources = inventory(&staged.join(SNAPSHOT))?;
+    merge_resources(
+        directory,
+        &staged.join(SNAPSHOT),
+        &resources,
+        false,
+        &checkpoint,
+    )?;
 
     let rollback = create(&catalog, path, true)?;
     let transaction = Transaction {
@@ -62,15 +81,16 @@ fn restore_with(
         resources,
     };
     write_new(
-        &staged.path().join(TRANSACTION),
+        &staged.join(TRANSACTION),
         &serde_json::to_vec(&transaction)?,
     )?;
-    sync_directory(staged.path())?;
+    sync_directory(&staged)?;
+    checkpoint(Boundary::Prepared)?;
     drop(catalog);
     // SQLite's last connection has closed. Refuse any remaining sidecars,
     // since their contents must never be applied to another catalog.
     reject_sidecars(&catalog_session::catalog_path(path))?;
-    fs::rename(staged.path(), directory.join(INTENT))?;
+    fs::rename(&staged, directory.join(INTENT))?;
     sync_directory(directory)?;
     resume_with(path, checkpoint)?;
     Ok(rollback)
@@ -82,9 +102,14 @@ pub fn resume_restore(path: &Path) -> Result<bool> {
     resume_with(path, |_| Ok(()))
 }
 
-fn resume_with(path: &Path, checkpoint: impl Fn(u8) -> Result<()>) -> Result<bool> {
+fn resume_with(path: &Path, checkpoint: impl Fn(Boundary) -> Result<()>) -> Result<bool> {
     let directory = root(path)?;
     let intent = directory.join(INTENT);
+    // Only the fixed, app-owned names are abandoned work. Never inspect or
+    // delete an original, completed backup, or unrelated file during cleanup.
+    let _ = remove_transient(&directory.join(PREPARING));
+    let _ = remove_transient(&directory.join(COMPLETE));
+    cleanup_incomplete_backups(directory);
     match fs::symlink_metadata(&intent) {
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
         Err(error) => return Err(error.into()),
@@ -105,37 +130,75 @@ fn resume_with(path: &Path, checkpoint: impl Fn(u8) -> Result<()>) -> Result<boo
     require_directory(&snapshot)?;
     let database = snapshot.join(DATABASE);
     let registry = intent.join(REGISTRY);
-    verify(&database, &txn.database_hash)?;
-    verify(&registry, &txn.registry_hash)?;
-    check_format(&database)?;
-    Registry::load(&registry)?;
+    let target = catalog_session::catalog_path(path);
+    reject_sidecars(&target)?;
+    check_format(prepared_or_installed(
+        &database,
+        &target,
+        &txn.database_hash,
+    )?)?;
+    Registry::load(prepared_or_installed(&registry, path, &txn.registry_hash)?)?;
     if inventory(&snapshot)? != txn.resources {
         return Err(invalid(
             "The interrupted restore's editing resources failed verification.",
         ));
     }
-    let target = catalog_session::catalog_path(path);
-    reject_sidecars(&target)?;
-    merge_resources(directory, &snapshot, &txn.resources, true)?;
-    checkpoint(1)?;
-    replace_verified(&database, &target, &txn.database_hash)?;
-    checkpoint(2)?;
-    replace_verified(&registry, path, &txn.registry_hash)?;
-    checkpoint(3)?;
+    merge_resources(directory, &snapshot, &txn.resources, true, &checkpoint)?;
+    checkpoint(Boundary::ResourcesSynced)?;
+    install_prepared(&database, &target, &txn.database_hash, || {
+        checkpoint(Boundary::DatabaseRenamed)
+    })?;
+    checkpoint(Boundary::DatabaseSynced)?;
+    install_prepared(&registry, path, &txn.registry_hash, || {
+        checkpoint(Boundary::RegistryRenamed)
+    })?;
+    checkpoint(Boundary::RegistrySynced)?;
     verify(&target, &txn.database_hash)?;
     verify(path, &txn.registry_hash)?;
     sync_directory(directory)?;
-    // Retire the whole intent atomically. Failure before this point leaves
-    // the inputs available for another idempotent startup recovery.
-    let completed = tempfile::Builder::new()
-        .prefix("restore-completed-")
-        .tempdir_in(directory)?;
-    let completed_path = completed.keep();
-    fs::remove_dir(&completed_path)?;
-    fs::rename(intent, &completed_path)?;
+    // Retire the whole intent atomically. No additional full catalog copy or
+    // allocation is required after publishing the intent.
+    let completed = directory.join(COMPLETE);
+    remove_transient(&completed)?;
+    fs::rename(intent, &completed)?;
     sync_directory(directory)?;
-    let _ = fs::remove_dir_all(completed_path);
+    let _ = remove_transient(&completed);
     Ok(true)
+}
+
+fn remove_transient(path: &Path) -> Result<()> {
+    match fs::symlink_metadata(path) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(error.into()),
+        Ok(metadata) if metadata.is_dir() => {
+            fs::remove_dir_all(path)?;
+            Ok(())
+        }
+        Ok(_) => Err(invalid("Expected an app-owned restore folder.")),
+    }
+}
+
+fn cleanup_incomplete_backups(directory: &Path) {
+    let parent = directory.join(BACKUPS);
+    if require_directory(&parent).is_err() {
+        return;
+    }
+    let Ok(entries) = fs::read_dir(parent) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        if !entry.file_name().to_str().is_some_and(valid_backup_name)
+            || !entry.file_type().is_ok_and(|kind| kind.is_dir())
+        {
+            continue;
+        }
+        let path = entry.path();
+        if fs::symlink_metadata(path.join(RECORD))
+            .is_err_and(|error| error.kind() == io::ErrorKind::NotFound)
+        {
+            let _ = remove_transient(&path);
+        }
+    }
 }
 
 fn verify_backup(directory: &Path, backup: &Backup) -> Result<()> {
@@ -156,20 +219,41 @@ fn copy_new(source: &Path, destination: &Path) -> Result<()> {
     Ok(())
 }
 
-fn replace_verified(source: &Path, target: &Path, expected: &str) -> Result<()> {
-    if target.try_exists()? {
-        require_file(target)?;
-        if digest(target)? == expected {
-            return Ok(());
+/// The rename can have happened before an interruption. Verify the stage if
+/// present, or the installed file if the stage name has already disappeared.
+fn prepared_or_installed<'a>(
+    source: &'a Path,
+    target: &'a Path,
+    expected: &str,
+) -> Result<&'a Path> {
+    let path = match fs::symlink_metadata(source) {
+        Ok(_) => source,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => target,
+        Err(error) => return Err(error.into()),
+    };
+    verify(path, expected)?;
+    Ok(path)
+}
+
+fn install_prepared(
+    source: &Path,
+    target: &Path,
+    expected: &str,
+    renamed: impl FnOnce() -> Result<()>,
+) -> Result<()> {
+    if prepared_or_installed(source, target, expected)? == source {
+        match fs::symlink_metadata(target) {
+            Ok(_) => require_file(target)?,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => (),
+            Err(error) => return Err(error.into()),
         }
+        fs::rename(source, target)?;
+        renamed()?;
     }
-    let parent = root(target)?;
-    let mut staged = tempfile::NamedTempFile::new_in(parent)?;
-    io::copy(&mut File::open(source)?, staged.as_file_mut())?;
-    staged.as_file().sync_all()?;
-    verify(staged.path(), expected)?;
-    staged.persist(target)?;
-    sync_directory(parent)?;
+    // Both directories may need to persist the rename even if it happened
+    // during an earlier run. The staged file itself was synced pre-intent.
+    sync_directory(root(source)?)?;
+    sync_directory(root(target)?)?;
     Ok(())
 }
 
@@ -232,6 +316,7 @@ fn merge_resources(
     snapshot: &Path,
     resources: &[Vec<String>],
     publish: bool,
+    checkpoint: &impl Fn(Boundary) -> Result<()>,
 ) -> Result<()> {
     for ((folder, extension), names) in STORES.iter().zip(resources) {
         if names.is_empty() {
@@ -250,16 +335,17 @@ fn merge_resources(
             if target.try_exists()? {
                 verify(&target, hash)?;
             } else if publish {
-                let mut partial = tempfile::NamedTempFile::new_in(&destination)?;
-                io::copy(
-                    &mut File::open(snapshot.join(folder).join(name))?,
-                    partial.as_file_mut(),
-                )?;
-                partial.as_file().sync_all()?;
-                verify(partial.path(), hash)?;
-                partial.persist_noclobber(&target)?;
-                sync_directory(&destination)?;
+                // The verified resource is immutable and already durable in
+                // the staged snapshot on this filesystem. No byte copy is
+                // needed to install it, and a collision never overwrites data.
+                fs::hard_link(snapshot.join(folder).join(name), &target)?;
+                checkpoint(Boundary::ResourceLinked)?;
             }
+        }
+        if publish {
+            // On replay, a verified file may be linked just before a crash
+            // but its parent entry not yet durable. Sync even on reuse.
+            sync_directory(&destination)?;
         }
     }
     if publish {

@@ -53,9 +53,13 @@ fn check_catalog(catalog: &Catalog, registry: &Registry, path: &Path) -> Result<
     }
     check_format(database)?;
     let hashes = catalog.hash_index()?;
-    if (0..registry.len()).any(|i| !hashes.contains_key(&registry.photo(i).hash))
-        || card_copy::has_pending_published(root(path)?).map_err(|error| error.to_string())?
-    {
+    if !hashes.is_empty() && registry.len() == 0 {
+        return Err(invalid("Photo source access is missing. Reconnect your library photos before creating a catalog backup."));
+    }
+    if (0..registry.len()).any(|i| !hashes.contains_key(&registry.photo(i).hash)) {
+        return Err(invalid("Some selected photos haven't been imported. Reconnect these photos in the library before backing up or restoring."));
+    }
+    if card_copy::has_pending_published(root(path)?).map_err(|error| error.to_string())? {
         return Err(invalid(
             "Finish or retry interrupted imports before backing up or restoring your catalog.",
         ));
@@ -82,6 +86,11 @@ fn check_format(path: &Path) -> Result<i64> {
 }
 
 pub fn create(catalog: &Catalog, registry_path: &Path, before_restore: bool) -> Result<Backup> {
+    match fs::symlink_metadata(registry_path) {
+        Ok(_) => require_file(registry_path)?,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => (),
+        Err(error) => return Err(error.into()),
+    }
     let registry = Registry::load(registry_path)?;
     check_catalog(catalog, &registry, registry_path)?;
     let parent = root(registry_path)?.join(BACKUPS);
@@ -140,6 +149,9 @@ fn read_record(directory: &Path) -> Result<Backup> {
     require_directory(directory)?;
     let record = directory.join(RECORD);
     require_file(&record)?;
+    if fs::metadata(&record)?.len() > 64 * 1024 {
+        return Err(invalid("The local backup record is too large."));
+    }
     let backup: Backup = serde_json::from_reader(File::open(record)?)?;
     if backup.format != FORMAT
         || directory.file_name().and_then(|name| name.to_str()) != Some(&backup.name)

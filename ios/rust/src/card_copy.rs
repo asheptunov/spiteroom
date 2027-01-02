@@ -314,8 +314,9 @@ fn recover_checked(
 }
 
 /// A completed copy without a registry binding is deliberately outside the
-/// catalog after a restore. Only a published file with an import marker
-/// represents unresolved work. An empty marker can follow a failed copy.
+/// catalog after a restore. Only a readable, verified RAW with an import
+/// marker represents recoverable work. Empty or damaged remnants stay on
+/// disk, but cannot introduce photos on startup.
 pub fn has_pending_published(root: &Path) -> Result<bool, CopyError> {
     let originals = root.join(ORIGINALS);
     match fs::symlink_metadata(&originals) {
@@ -331,14 +332,16 @@ pub fn has_pending_published(root: &Path) -> Result<bool, CopyError> {
             continue;
         }
         let name = directory.file_name();
-        if !name.to_str().is_some_and(|hash| pending_import(root, hash)) {
+        let Some(hash) = name.to_str().filter(|hash| pending_import(root, hash)) else {
             continue;
-        }
+        };
         for file in fs::read_dir(directory.path()).map_err(storage_error)? {
             let file = file.map_err(storage_error)?;
             if file.file_type().map_err(storage_error)?.is_file()
                 && rpe_core::is_supported(&file.path())
                 && !rpe_catalog::file_ops::is_partial_name(&file.file_name())
+                && verified_hash(&file.path(), hash, &|| false)?
+                && validate_raw(&file.path(), &file.path(), &|| false).is_ok()
             {
                 return Ok(true);
             }
@@ -401,13 +404,21 @@ fn find_verified(
         {
             continue;
         }
-        let before = FileIdentity::read(&entry.path()).map_err(storage_error)?;
-        let actual = hash_file_until(&entry.path(), cancelled).map_err(storage_error)?;
-        if actual == hash && FileIdentity::read(&entry.path()).map_err(storage_error)? == before {
+        if verified_hash(&entry.path(), hash, cancelled)? {
             verified = Some(entry.file_name().into());
         }
     }
     Ok(verified)
+}
+
+fn verified_hash(
+    path: &Path,
+    hash: &str,
+    cancelled: &impl Fn() -> bool,
+) -> Result<bool, CopyError> {
+    let before = FileIdentity::read(path).map_err(storage_error)?;
+    let actual = hash_file_until(path, cancelled).map_err(storage_error)?;
+    Ok(actual == hash && FileIdentity::read(path).map_err(storage_error)? == before)
 }
 
 struct Cancellable<'a, R, F> {

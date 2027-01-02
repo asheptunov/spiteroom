@@ -883,8 +883,9 @@ reconnect, and marker and byte retention after retry or report disposal.
 
 Open **Settings → Catalog backups** in the Gallery. Create a backup and select
 Restore beside its date to return the local catalog and Files grants to that
-point. Restore confirmation creates a verified backup of the current catalog
-first, which is also listed. Backups are private to the app's Application
+point. Photos added and edits made since the chosen backup are removed from
+the restored catalog. Restore confirmation creates a verified backup of the
+current catalog first, which is also listed. Backups are private to the app's Application
 Support directory. They include the database, device-local grant registry,
 and verified camera profiles and creative looks. Keep separate backups of
 original photo files. The local original store and denoise attachments are
@@ -892,12 +893,16 @@ outside the catalog snapshot. Reopened grants still require ordinary original
 verification.
 
 Host tests exercise an online SQLite snapshot containing saved versions,
-History and named snapshots, a changed catalog and managed copies, restoration
-at each of three interrupted publication boundaries, and restoration of the
-safety backup. Other tests reject a damaged backup, block unresolved imports,
-allow an empty copy marker, merge verified editing resources, and confirm
-that a completed copy outside the restored catalog is kept out of automatic
-import. Offscreen interaction exercises Create, Restore and Cancel at 300- and
+History and named snapshots, a changed catalog and managed copies, interrupted
+publication before and after each prepared database/registry rename, and
+restoration of the safety backup. Tests simulate storage-full errors before
+the restore intent and after installing a resource, reject a damaged backup
+or missing source registry, block recoverable unresolved imports, allow
+empty or damaged copy remnants, merge verified immutable editing resources,
+and confirm that a completed copy outside the restored catalog is kept out
+of automatic import. Unmatched registry entries require successful source
+reconnection before backup or restore, since they represent imports that have
+not committed. Offscreen interaction exercises Create, Restore and Cancel at 300- and
 820-point widths, including disabled actions. The iPad simulator-target app
 type-check passed. A temporary Debug startup probe on a dedicated iPad Air
 11-inch (M4) simulator running iPadOS 27.3 displayed the backup list and restore

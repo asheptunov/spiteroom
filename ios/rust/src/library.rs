@@ -334,8 +334,12 @@ impl eframe::App for EmptyApp {
                 let ready = self.gallery_ready();
                 self.gallery_header(ui, ready);
                 self.imports.show(ui, ready);
-                if self.backups.active() && !self.settings.open {
-                    self.backups.show_progress(ui);
+                if !self.settings.open {
+                    if self.backups.active() {
+                        self.backups.show_progress(ui);
+                    } else {
+                        self.backups.show_notice(ui);
+                    }
                 }
                 if let Some(error) = &self.error {
                     ui.label(error);

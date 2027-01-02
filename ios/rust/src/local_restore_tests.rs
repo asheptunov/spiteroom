@@ -43,7 +43,14 @@ fn add(catalog: &Catalog, path: &Path, name: &str, bytes: &[u8]) -> (i64, String
 
 #[test]
 fn restore_preserves_versions_history_registry_and_newer_originals_at_every_commit_boundary() {
-    for interruption in [None, Some(1), Some(2), Some(3)] {
+    for interruption in [
+        None,
+        Some(Boundary::ResourcesSynced),
+        Some(Boundary::DatabaseRenamed),
+        Some(Boundary::DatabaseSynced),
+        Some(Boundary::RegistryRenamed),
+        Some(Boundary::RegistrySynced),
+    ] {
         let temp = tempfile::tempdir().unwrap();
         let path = temp.path().join("FilesLibrary.json");
         let catalog = catalog_session::open_local(&path).unwrap();
@@ -76,6 +83,24 @@ fn restore_preserves_versions_history_registry_and_newer_originals_at_every_comm
         if interruption.is_some() {
             assert!(result.is_err());
             assert!(temp.path().join(INTENT).is_dir());
+            let stage = temp.path().join(INTENT);
+            if matches!(
+                interruption,
+                Some(
+                    Boundary::DatabaseRenamed
+                        | Boundary::DatabaseSynced
+                        | Boundary::RegistryRenamed
+                        | Boundary::RegistrySynced
+                )
+            ) {
+                assert!(!stage.join(SNAPSHOT).join(DATABASE).exists());
+            }
+            if matches!(
+                interruption,
+                Some(Boundary::RegistryRenamed | Boundary::RegistrySynced)
+            ) {
+                assert!(!stage.join(REGISTRY).exists());
+            }
         } else {
             result.unwrap();
         }
@@ -155,7 +180,8 @@ fn pending_publication_or_unmatched_registry_blocks_backup_but_empty_marker_does
     let path = temp.path().join("FilesLibrary.json");
     let catalog = catalog_session::open_local(&path).unwrap();
     let original = temp.path().join("copy.dng");
-    fs::write(&original, b"synthetic photo").unwrap();
+    let raw = rpe_core::test_support::mosaic_dng(32, 16, &vec![8000; 32 * 16]);
+    fs::write(&original, &raw).unwrap();
     let hash = hash_file(&original).unwrap();
     let relative =
         card_copy::copy_bytes_to_library(temp.path(), &original, &hash, || false).unwrap();
@@ -163,9 +189,14 @@ fn pending_publication_or_unmatched_registry_blocks_backup_but_empty_marker_does
         .unwrap_err()
         .to_string()
         .contains("interrupted imports"));
-    fs::remove_file(temp.path().join(&relative)).unwrap();
+    let copied = temp.path().join(&relative);
+    fs::write(&copied, b"damaged original").unwrap();
     let before = create(&catalog, &path, false).unwrap();
     assert_eq!(before.photos, 0);
+    assert_eq!(fs::read(&copied).unwrap(), b"damaged original");
+    assert!(card_copy::pending_import(temp.path(), &hash));
+    fs::remove_file(&copied).unwrap();
+    assert!(create(&catalog, &path, false).is_ok());
     Registry::load(&path)
         .unwrap()
         .prepare(&path, vec![PhotoSource::managed(relative, hash)])
@@ -174,7 +205,7 @@ fn pending_publication_or_unmatched_registry_blocks_backup_but_empty_marker_does
     assert!(create(&catalog, &path, false)
         .unwrap_err()
         .to_string()
-        .contains("interrupted imports"));
+        .contains("haven't been imported"));
 }
 
 #[allow(dead_code)]
@@ -207,7 +238,62 @@ fn restored_resource_is_verified_and_merged_with_newer_resources() {
     fs::write(&selected, dcp_fixture::with_curve("Test Camera")).unwrap();
     let second = store.bind(&mut edit, &camera, &selected).unwrap();
     assert_ne!(first, second);
-    restore(catalog, &path, &backup.name).unwrap();
+    let interrupted = restore_with(catalog, &path, &backup.name, |point| {
+        if point == Boundary::ResourceLinked {
+            return Err(io::Error::from(io::ErrorKind::StorageFull).into());
+        }
+        Ok(())
+    });
+    assert!(interrupted.is_err());
+    assert!(temp.path().join(INTENT).is_dir());
+    assert!(store.name(first).is_ok());
+    assert!(resume_restore(&path).unwrap());
     assert!(store.name(first).is_ok());
     assert!(store.name(second).is_ok());
+}
+
+#[test]
+fn storage_full_before_intent_preserves_current_catalog_and_cleans_only_owned_work() {
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("FilesLibrary.json");
+    let catalog = catalog_session::open_local(&path).unwrap();
+    let chosen = create(&catalog, &path, false).unwrap();
+    let (id, _, _) = add(&catalog, &path, "current.dng", b"current photo");
+    let backup_root = temp.path().join(BACKUPS);
+    let abandoned = backup_root.join("backup-Abandoned");
+    fs::create_dir(&abandoned).unwrap();
+    fs::write(abandoned.join("unfinished"), b"partial").unwrap();
+    let unrelated = temp.path().join("unrelated");
+    fs::create_dir(&unrelated).unwrap();
+    let result = restore_with(catalog, &path, &chosen.name, |point| {
+        if point == Boundary::Prepared {
+            return Err(io::Error::from(io::ErrorKind::StorageFull).into());
+        }
+        Ok(())
+    });
+    assert!(result.is_err());
+    assert!(temp.path().join(PREPARING).exists());
+    assert!(!temp.path().join(INTENT).exists());
+    assert!(!resume_restore(&path).unwrap());
+    assert!(!temp.path().join(PREPARING).exists());
+    assert!(!abandoned.exists());
+    assert!(unrelated.is_dir());
+    assert_eq!(list(&path).unwrap().len(), 2);
+    let catalog = catalog_session::open_local(&path).unwrap();
+    assert!(catalog.get(id).unwrap().is_some());
+    assert_eq!(Registry::load(&path).unwrap().len(), 1);
+}
+
+#[test]
+fn nonempty_catalog_with_missing_registry_cannot_be_backed_up() {
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("FilesLibrary.json");
+    let catalog = catalog_session::open_local(&path).unwrap();
+    add(&catalog, &path, "current.dng", b"current photo");
+    fs::remove_file(&path).unwrap();
+    assert!(create(&catalog, &path, false)
+        .unwrap_err()
+        .to_string()
+        .contains("source access is missing"));
+    assert!(list(&path).unwrap().is_empty());
 }

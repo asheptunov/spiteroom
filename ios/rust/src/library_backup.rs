@@ -13,12 +13,17 @@ enum Action {
     Restore(String),
 }
 
+struct Flight {
+    receive: mpsc::Receiver<Result<String, String>>,
+    label: &'static str,
+}
+
 #[derive(Default)]
 pub(super) struct CatalogBackups {
     entries: Option<Vec<Backup>>,
     confirm: Option<Backup>,
     pending: Option<Action>,
-    flight: Option<mpsc::Receiver<Result<String, String>>>,
+    flight: Option<Flight>,
     message: Option<String>,
 }
 
@@ -48,7 +53,9 @@ impl CatalogBackups {
             ui.label(if self.pending.is_some() {
                 "Waiting for library tasks…"
             } else {
-                "Saving catalog…"
+                self.flight
+                    .as_ref()
+                    .map_or("Working…", |flight| flight.label)
             });
         });
     }
@@ -63,6 +70,7 @@ impl CatalogBackups {
         }
         let Some(path) = path else {
             ui.label("Photo library is unavailable.");
+            self.show_notice(ui);
             return;
         };
         if self.entries.is_none() {
@@ -87,6 +95,7 @@ impl CatalogBackups {
         if !ready {
             ui.label("Finish the current library task to back up or restore.");
         }
+        self.show_notice(ui);
         if let Some(entries) = &self.entries {
             if entries.is_empty() {
                 ui.label("No catalog backups yet.");
@@ -118,10 +127,14 @@ impl CatalogBackups {
                 });
             }
         }
+    }
+
+    pub(super) fn show_notice(&self, ui: &mut egui::Ui) {
         if let Some(message) = &self.message {
             ui.label(message);
         }
     }
+
     pub(super) fn show_confirmation(
         &mut self,
         ctx: &egui::Context,
@@ -140,7 +153,7 @@ impl CatalogBackups {
                 });
             });
             ui.label(format!("{} · {} photos", backup_date(&entry), entry.photos));
-            ui.label("Revert your library and saved edits to this backup. A backup of your current catalog will be created first. Original photo files are excluded from catalog backups.");
+            ui.label("Photos added and edits made after this backup will disappear from the catalog. A backup of your current catalog will be created first.");
             ui.separator();
             ui.horizontal(|ui| {
                 if ui.add_sized([76.0, 44.0], egui::Button::new("Cancel")).clicked() { self.confirm = None; }
@@ -182,7 +195,7 @@ impl EmptyApp {
 
     pub(super) fn poll_backups(&mut self, ctx: &egui::Context) {
         if let Some(worker) = &self.backups.flight {
-            let result = match worker.try_recv() {
+            let result = match worker.receive.try_recv() {
                 Ok(result) => result,
                 Err(mpsc::TryRecvError::Empty) => return,
                 Err(_) => Err("Catalog task interrupted. Reopen the library to retry.".into()),
@@ -224,6 +237,10 @@ impl EmptyApp {
                 return;
             }
         };
+        let label = match &action {
+            Action::Create => "Creating catalog backup…",
+            Action::Restore(_) => "Restoring catalog…",
+        };
         let (sender, receive) = mpsc::channel();
         let repaint = ctx.clone();
         std::thread::spawn(move || {
@@ -252,7 +269,7 @@ impl EmptyApp {
             let _ = sender.send(result);
             repaint.request_repaint();
         });
-        self.backups.flight = Some(receive);
+        self.backups.flight = Some(Flight { receive, label });
     }
 
     fn reload_after_backup(&mut self) {
@@ -288,6 +305,7 @@ impl EmptyApp {
             }
             Err(error) => {
                 self.registry_path = None;
+                self.backups.message = None;
                 self.error = Some(format!(
                     "Could not reopen the photo library after the catalog task. {error}"
                 ));

@@ -68,6 +68,8 @@ CHECKS = (
            "damaged_backup_is_refused_before_creating_restore_intent",
            "pending_publication_or_unmatched_registry_blocks_backup_but_empty_marker_does_not",
            "restored_resource_is_verified_and_merged_with_newer_resources",
+           "storage_full_before_intent_preserves_current_catalog_and_cleans_only_owned_work",
+           "nonempty_catalog_with_missing_registry_cannot_be_backed_up",
            "catalog_backup_and_restore_controls_confirm_and_cancel_at_compact_and_wide_sizes"),
           "Local synthetic SQLite snapshots, private registry, restore commit interruptions, rollback, immutable resources and confirmation controls."),
     Check("completed-copy-recovery", ("CAT-04", "IMP-03"), TABLET, "card_copy",
