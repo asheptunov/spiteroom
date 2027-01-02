@@ -12,6 +12,10 @@ pub(super) fn menu(
         *action = Some(MaskAction::Select(index));
         ui.close();
     }
+    if ui.button("Duplicate mask").clicked() {
+        *action = Some(MaskAction::Duplicate(index));
+        ui.close();
+    }
     if ui.button("Rename mask").clicked() {
         start_rename(app, index);
         ui.close();

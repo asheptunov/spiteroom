@@ -560,3 +560,32 @@ fn brush_size_shortcuts_resize_without_adding_a_mask() {
         assert!(h.state().develop.working().masks.is_empty());
     }
 }
+
+#[test]
+fn duplicate_composite_mask_is_independent_and_undoable() {
+    let (mut app, _) = crate::smoke_helpers::app_in_develop();
+    let ctx = egui::Context::default();
+    app.enter_mask_mode();
+    app.add_geometry_mask(default_radial_geometry());
+    app.add_component(default_linear_geometry(), CombineOp::Subtract);
+    let original = &mut app.develop.working_mut().masks[0];
+    original.name = Some("Foreground".into());
+    original.adjustments.exposure = 0.75;
+    original.components[1].invert = true;
+    app.stage_working(DevelopAction::Mask);
+    app.record_history(&ctx);
+    let original = app.develop.working().masks[0].clone();
+
+    app.duplicate_mask(0);
+    app.record_history(&ctx);
+    assert_eq!(app.develop.working().masks, vec![original.clone(); 2]);
+    assert_eq!(app.mask_edit().unwrap().active, Some(1));
+    app.undo();
+    assert_eq!(app.develop.working().masks, vec![original.clone()]);
+    app.redo();
+
+    let copy = &mut app.develop.working_mut().masks[1];
+    copy.adjustments.exposure = 0.;
+    copy.components.remove(1);
+    assert_eq!(app.develop.working().masks[0], original);
+}

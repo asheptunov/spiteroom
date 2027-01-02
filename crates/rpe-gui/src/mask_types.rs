@@ -241,6 +241,7 @@ pub(crate) struct ClipOverlayCache {
 /// applied after the layout closure so the widgets needn't borrow `self`.
 pub(crate) enum MaskAction {
     Select(usize),
+    Duplicate(usize),
     Add,
     AddGeometry(MaskGeometry),
     Delete,
