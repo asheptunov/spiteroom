@@ -54,7 +54,7 @@ impl TabletLayout {
     pub fn new(content: Rect, adjustments_open: bool) -> Self {
         let inset = if content.width() < 520.0 { 12.0 } else { 20.0 };
         let content = content.shrink2(vec2(inset, 10.0));
-        let header_height = if content.width() < 350.0 { 100.0 } else { 54.0 };
+        let header_height = if content.width() < 460.0 { 100.0 } else { 54.0 };
         let header = Rect::from_min_size(content.min, vec2(content.width(), header_height));
         let mut canvas = Rect::from_min_max(
             pos2(content.left(), header.bottom() + 12.0),
@@ -129,11 +129,7 @@ impl TabletLayout {
         let back_width = if can_go_back { 86.0 } else { 0.0 };
         let title = if stacked {
             Rect::from_min_max(
-                bar.min
-                    + vec2(
-                        2.0 + if bar.width() < 280.0 { back_width } else { 0.0 },
-                        2.0,
-                    ),
+                bar.min + vec2(2.0 + back_width, 2.0),
                 pos2(bar.right(), controls_y),
             )
         } else {
@@ -148,14 +144,7 @@ impl TabletLayout {
         let mut action = None;
         if can_go_back {
             let back = Rect::from_min_size(
-                pos2(
-                    bar.left(),
-                    if stacked && bar.width() < 280.0 {
-                        bar.top()
-                    } else {
-                        selector.top()
-                    },
-                ),
+                pos2(bar.left(), if stacked { bar.top() } else { selector.top() }),
                 vec2(78.0, CONTROL),
             );
             if glass_button(ui, back, "‹ Photos", "Back to photos", false, false) {
