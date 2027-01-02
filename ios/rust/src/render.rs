@@ -157,7 +157,7 @@ pub struct RenderWorker {
 impl RenderWorker {
     #[cfg(test)]
     pub fn spawn(path: PathBuf, repaint: egui::Context) -> Self {
-        Self::spawn_inner(path, repaint, None)
+        Self::spawn_inner(move || Ok((path, ())), repaint, None)
     }
 
     pub fn spawn_scoped(
@@ -165,11 +165,29 @@ impl RenderWorker {
         repaint: egui::Context,
         request: spiteroom_ios_bridge::Request,
     ) -> Self {
-        Self::spawn_inner(path, repaint, Some(request))
+        Self::spawn_inner(move || Ok((path, ())), repaint, Some(request))
     }
 
-    fn spawn_inner(
-        path: PathBuf,
+    #[cfg(target_os = "ios")]
+    pub fn spawn_file(
+        source: crate::files::PhotoSource,
+        repaint: egui::Context,
+        request: spiteroom_ios_bridge::Request,
+    ) -> Self {
+        use spiteroom_ios_bridge::resolver::ReadableLease;
+        let access = request.clone();
+        Self::spawn_inner(
+            move || {
+                let lease = source.acquire(&access)?;
+                Ok((lease.path().to_path_buf(), lease))
+            },
+            repaint,
+            Some(request),
+        )
+    }
+
+    fn spawn_inner<L: Send + 'static>(
+        open: impl FnOnce() -> Result<(PathBuf, L), String> + Send + 'static,
         repaint: egui::Context,
         lifecycle: Option<spiteroom_ios_bridge::Request>,
     ) -> Self {
@@ -182,7 +200,12 @@ impl RenderWorker {
         let thread = match std::thread::Builder::new()
             .name("raw-preview".into())
             .spawn(move || {
-                if let Err(error) = run_worker(path, started, &worker, &repaint) {
+                let result = open().and_then(|(path, lease)| {
+                    let result = run_worker(path, started, &worker, &repaint);
+                    drop(lease);
+                    result
+                });
+                if let Err(error) = result {
                     if !worker.cancelled() {
                         worker.queue.lock().unwrap().complete = Some(Err(error));
                     }
