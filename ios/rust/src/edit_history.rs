@@ -1,5 +1,6 @@
+use rpe_catalog::{Asset, Catalog, DevelopAction, DevelopVersionId};
 use rpe_core::DevelopSettings;
-use std::collections::HashMap;
+use std::rc::Rc;
 
 /// A working recipe, with one history step per completed gesture.
 pub struct EditHistory {
@@ -8,6 +9,13 @@ pub struct EditHistory {
     past: Vec<DevelopSettings>,
     future: Vec<DevelopSettings>,
     pending: Option<DevelopSettings>,
+    binding: Option<Binding>,
+    error: Option<String>,
+}
+
+struct Binding {
+    catalog: Rc<Catalog>,
+    version: DevelopVersionId,
 }
 
 impl EditHistory {
@@ -18,8 +26,63 @@ impl EditHistory {
             past: Vec::new(),
             future: Vec::new(),
             pending: None,
+            binding: None,
+            error: None,
         }
     }
+    /// Open the selected catalog version and rebuild gesture undo/redo from
+    /// its durable history. A desktop edit uses the same snapshots.
+    pub fn from_catalog(catalog: Rc<Catalog>, asset: &Asset) -> rpe_catalog::Result<Self> {
+        let version = asset.versions.active_version_id;
+        let mut entries = catalog.develop_history(version)?;
+        entries.reverse();
+        let mut initial = asset.develop.clone();
+        initial.reset();
+        let mut history = Self::new(initial);
+        if let Some(first) = entries.first() {
+            history.working = first.develop.clone();
+        }
+        for entry in entries.into_iter().skip(1) {
+            if entry.action_key == "undo" && history.past.last() == Some(&entry.develop) {
+                history.undo();
+            } else if entry.action_key == "redo" && history.future.last() == Some(&entry.develop) {
+                history.redo();
+            } else {
+                *history.working_mut() = entry.develop;
+                history.commit();
+            }
+        }
+        if history.working != asset.develop {
+            *history.working_mut() = asset.develop.clone();
+            history.commit();
+        }
+        history.binding = Some(Binding { catalog, version });
+        Ok(history)
+    }
+
+    pub fn error(&self) -> Option<&str> {
+        self.error.as_deref()
+    }
+
+    fn persist(&mut self, settings: &DevelopSettings, action: DevelopAction) -> bool {
+        let Some(binding) = &self.binding else {
+            return true;
+        };
+        match binding
+            .catalog
+            .commit_develop(binding.version, settings, action)
+        {
+            Ok(_) => {
+                self.error = None;
+                true
+            }
+            Err(error) => {
+                self.error = Some(format!("Could not save edit: {error}"));
+                false
+            }
+        }
+    }
+
     pub fn working(&self) -> &DevelopSettings {
         &self.working
     }
@@ -30,13 +93,22 @@ impl EditHistory {
         self.pending.get_or_insert_with(|| self.working.clone());
         &mut self.working
     }
-    pub fn commit(&mut self) {
+    pub fn commit(&mut self) -> bool {
+        self.commit_as(DevelopAction::Auto)
+    }
+    fn commit_as(&mut self, action: DevelopAction) -> bool {
         if let Some(before) = self.pending.take() {
             if before != self.working {
+                let settings = self.working.clone();
+                if !self.persist(&settings, action) {
+                    self.working = before;
+                    return false;
+                }
                 self.past.push(before);
                 self.future.clear();
             }
         }
+        true
     }
     pub fn can_undo(&self) -> bool {
         !self.past.is_empty()
@@ -53,19 +125,31 @@ impl EditHistory {
                 .is_none_or(|before| *before == self.working)
     }
     pub fn undo(&mut self) -> bool {
-        self.commit();
-        let Some(previous) = self.past.pop() else {
+        if !self.commit() {
+            return false;
+        }
+        let Some(previous) = self.past.last().cloned() else {
             return false;
         };
+        if !self.persist(&previous, DevelopAction::Undo) {
+            return false;
+        }
+        self.past.pop();
         self.future
             .push(std::mem::replace(&mut self.working, previous));
         true
     }
     pub fn redo(&mut self) -> bool {
-        self.commit();
-        let Some(next) = self.future.pop() else {
+        if !self.commit() {
+            return false;
+        }
+        let Some(next) = self.future.last().cloned() else {
             return false;
         };
+        if !self.persist(&next, DevelopAction::Redo) {
+            return false;
+        }
+        self.future.pop();
         self.past.push(std::mem::replace(&mut self.working, next));
         true
     }
@@ -74,8 +158,7 @@ impl EditHistory {
             return false;
         }
         *self.working_mut() = self.initial.clone();
-        self.commit();
-        true
+        self.commit_as(DevelopAction::Reset)
     }
 }
 
@@ -104,38 +187,4 @@ fn gestures_reset_and_branching() {
     assert!(!h.can_redo());
     assert!(h.undo());
     assert_eq!(h.working().contrast, 0.0);
-}
-
-/// Session-local edit state follows the content identity rather than a Files
-/// bookmark, filename, or transient grid index.
-#[derive(Default)]
-pub struct EditSessions(HashMap<String, EditHistory>);
-
-impl EditSessions {
-    pub fn open(&mut self, hash: &str) -> EditHistory {
-        self.0.remove(hash).unwrap_or_default()
-    }
-
-    pub fn close(&mut self, hash: String, mut history: EditHistory) {
-        history.commit();
-        self.0.insert(hash, history);
-    }
-}
-
-#[test]
-fn photo_identity_owns_working_recipe_and_undo_state() {
-    let mut sessions = EditSessions::default();
-    let mut first = sessions.open("first");
-    first.working_mut().exposure = 1.25;
-    sessions.close("first".into(), first);
-    let mut other = sessions.open("other");
-    assert_eq!(other.working().exposure, 0.0);
-    other.working_mut().saturation = -30.0;
-    sessions.close("other".into(), other);
-    let mut first = sessions.open("first");
-    assert_eq!(first.working().exposure, 1.25);
-    assert_eq!(first.working().saturation, 0.0);
-    assert!(first.undo());
-    assert_eq!(first.working().exposure, 0.0);
-    assert_eq!(sessions.open("other").working().saturation, -30.0);
 }

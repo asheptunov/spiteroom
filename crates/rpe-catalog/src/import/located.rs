@@ -163,6 +163,7 @@ pub fn import_referenced_file(
     catalog: &Catalog,
     file: &ResolvedFile,
     expected_hash: &str,
+    import_id: crate::ImportId,
     rolls: RollPolicy,
     cancel: &AtomicBool,
 ) -> Result<ImportReport> {
@@ -201,7 +202,6 @@ pub fn import_referenced_file(
         )
         .into());
     }
-    let import_id = catalog.begin_import(None)?;
     report.import_id = Some(import_id);
     insert_located(catalog, probed, Some(import_id), &mut report, None)?;
     Ok(report)

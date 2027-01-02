@@ -1,7 +1,12 @@
-use crate::{file_registry::Registry, render::RenderWorker};
+use crate::{
+    catalog_session::{self, CatalogPhoto},
+    file_registry::Registry,
+    render::RenderWorker,
+};
 use std::{
     ffi::{c_char, CStr},
     path::PathBuf,
+    rc::Rc,
     sync::{
         mpsc::{self, Receiver},
         Arc,
@@ -9,24 +14,26 @@ use std::{
 };
 
 use eframe::egui;
+use rpe_catalog::{Asset, Catalog, Flag};
 use spiteroom_ios_bridge::Request;
 
-use super::{edit_history::EditSessions, tablet, PreviewApp};
+use super::{edit_history::EditHistory, tablet, PreviewApp};
 use crate::files::{self, Grant};
 
 struct Import {
-    request: Request,
-    result: Receiver<Result<Registry, String>>,
+    result: Receiver<Result<Vec<String>, String>>,
 }
 
 pub struct EmptyApp {
+    catalog: Option<Rc<Catalog>>,
+    assets: Vec<Asset>,
     registry: Arc<Registry>,
     registry_path: Option<PathBuf>,
     pending: Vec<Grant>,
+    needs_reconcile: bool,
     importing: Option<Import>,
     error: Option<String>,
     preview: Option<PreviewApp>,
-    edits: EditSessions,
     retiring: Option<RenderWorker>,
 }
 
@@ -44,24 +51,36 @@ impl EmptyApp {
                     .into_owned(),
             )
         });
-        let result = path
-            .as_ref()
-            .ok_or_else(|| "Photo library storage is unavailable.".to_owned())
-            .and_then(|path| Registry::load(path));
-        let error = result.as_ref().err().cloned();
+        let result = (|| {
+            let path = path
+                .as_ref()
+                .ok_or("Photo library storage is unavailable.")?;
+            let registry = Registry::load(path)?;
+            let catalog = Catalog::open(catalog_session::catalog_path(path))
+                .map_err(|error| error.to_string())?;
+            let assets = catalog_session::assets(&catalog)?;
+            Ok::<_, String>((registry, Rc::new(catalog), assets))
+        })();
+        let (registry, catalog, assets, error) = match result {
+            Ok((registry, catalog, assets)) => (registry, Some(catalog), assets, None),
+            Err(error) => (Registry::default(), None, Vec::new(), Some(error)),
+        };
+        let needs_reconcile = registry.len() > 0;
         let preview = sample.map(|path| {
             let mut preview = PreviewApp::new(path, context);
             preview.can_go_back = true;
             preview
         });
         Self {
-            registry: Arc::new(result.unwrap_or_default()),
+            catalog,
+            assets,
+            registry: Arc::new(registry),
             registry_path: if error.is_none() { path } else { None },
             pending: Vec::new(),
+            needs_reconcile,
             importing: None,
             error,
             preview,
-            edits: EditSessions::default(),
             retiring: None,
         }
     }
@@ -71,29 +90,20 @@ impl EmptyApp {
         else {
             return;
         };
-        if self.pending.is_empty() {
+        if self.pending.is_empty() && !self.needs_reconcile {
             return;
         }
+        self.needs_reconcile = false;
         let grants = std::mem::take(&mut self.pending);
         let registry = Arc::clone(&self.registry);
-        let worker_request = request.clone();
         let (sender, result) = mpsc::channel();
         let repaint = ctx.clone();
         std::thread::spawn(move || {
-            let result = (|| {
-                let mut photos = Vec::new();
-                for grant in grants {
-                    photos.extend(files::enumerate(grant, &worker_request)?);
-                }
-                if worker_request.cancelled() {
-                    return Err("Import interrupted".into());
-                }
-                registry.prepare(&path, photos)
-            })();
+            let result = run_import(&path, &registry, grants, &request);
             let _ = sender.send(result);
             repaint.request_repaint();
         });
-        self.importing = Some(Import { request, result });
+        self.importing = Some(Import { result });
     }
 
     fn finish_import(&mut self) {
@@ -105,21 +115,84 @@ impl EmptyApp {
             Err(mpsc::TryRecvError::Empty) => return,
             Err(mpsc::TryRecvError::Disconnected) => Err("Import interrupted".into()),
         };
-        let import = self.importing.take().unwrap();
+        self.importing = None;
+        self.error = match result {
+            Ok(failures) if failures.is_empty() => None,
+            Ok(failures) => Some(format!(
+                "{} photo sources need attention. {}",
+                failures.len(),
+                failures[0]
+            )),
+            Err(error) => Some(error),
+        };
+        // Even a cancelled import may have committed earlier complete files.
+        // Reload both stores, without rolling back their durable state.
         if let Some(path) = &self.registry_path {
-            let committed = import.request.complete(result, |result| match result {
-                Ok(registry) => match Registry::commit(path) {
-                    Ok(()) => self.registry = Arc::new(registry),
-                    Err(error) => self.error = Some(error),
-                },
+            match Registry::load(path) {
+                Ok(registry) => self.registry = Arc::new(registry),
                 Err(error) => self.error = Some(error),
-            });
-            if !committed {
-                let _ = std::fs::remove_file(path.with_extension("tmp"));
-                self.error = Some("Import interrupted. Open the photos again.".into());
+            }
+        }
+        self.refresh_assets();
+    }
+
+    fn refresh_assets(&mut self) {
+        if let Some(catalog) = &self.catalog {
+            match catalog_session::assets(catalog) {
+                Ok(assets) => self.assets = assets,
+                Err(error) => self.error = Some(error),
             }
         }
     }
+
+    fn open_photo(&mut self, asset: Asset) {
+        let Some(catalog) = self.catalog.as_ref().map(Rc::clone) else {
+            return;
+        };
+        let photo = CatalogPhoto::new(&catalog, asset.clone(), &self.registry);
+        let result = photo.and_then(|photo| {
+            let edits =
+                EditHistory::from_catalog(catalog, &asset).map_err(|error| error.to_string())?;
+            Ok(PreviewApp::from_source(photo, edits))
+        });
+        match result {
+            Ok(preview) => self.preview = Some(preview),
+            Err(error) => self.error = Some(error),
+        }
+    }
+}
+
+fn run_import(
+    path: &std::path::Path,
+    registry: &Registry,
+    grants: Vec<Grant>,
+    request: &Request,
+) -> Result<Vec<String>, String> {
+    let mut photos = Vec::new();
+    for grant in grants {
+        photos.extend(files::enumerate(grant, request)?);
+    }
+    let updated;
+    let registry = if photos.is_empty() {
+        registry
+    } else {
+        updated = registry.prepare(path, photos)?;
+        let mut result = Ok(());
+        if !request.complete((), |_| result = Registry::commit(path)) {
+            let _ = std::fs::remove_file(path.with_extension("tmp"));
+            return Err("Import interrupted. Open the photos again.".into());
+        }
+        result?;
+        &updated
+    };
+    let catalog = rpe_catalog::v2_choice::connect(&catalog_session::catalog_path(path))
+        .map_err(|error| error.to_string())?;
+    catalog_session::reconcile(
+        &catalog,
+        registry,
+        &spiteroom_ios_bridge::native::NativeProvider,
+        request,
+    )
 }
 
 impl eframe::App for EmptyApp {
@@ -129,7 +202,7 @@ impl eframe::App for EmptyApp {
             self.error = selection.error;
         }
         self.finish_import();
-        if self.importing.is_none() {
+        if self.importing.is_none() && self.preview.is_none() {
             self.start_import(ctx);
         }
         if self.retiring.as_ref().is_some_and(RenderWorker::finished) {
@@ -148,14 +221,15 @@ impl eframe::App for EmptyApp {
             preview.ui(ui, frame);
             if preview.go_back {
                 if let Some(mut preview) = self.preview.take() {
+                    preview.edits.commit();
+                    if let Some(error) = preview.edits.error() {
+                        self.error = Some(error.into());
+                    }
                     if let Some(worker) = preview.worker.take() {
                         worker.shutdown();
                         self.retiring = Some(worker);
                     }
-                    if let Some(source) = preview.source.take() {
-                        self.edits
-                            .close(source.hash, std::mem::take(&mut preview.edits));
-                    }
+                    self.refresh_assets();
                 }
             }
             return;
@@ -186,7 +260,7 @@ impl eframe::App for EmptyApp {
                 if self.importing.is_some() || !self.pending.is_empty() {
                     ui.horizontal(|ui| {
                         ui.spinner();
-                        ui.label("Finding photos…");
+                        ui.label("Importing photos…");
                         let cancel = egui::Button::new("Cancel")
                             .stroke(egui::Stroke::new(1.0, egui::Color32::LIGHT_RED));
                         if ui.add_sized([82.0, 44.0], cancel).clicked() {
@@ -198,28 +272,80 @@ impl eframe::App for EmptyApp {
                 if let Some(error) = &self.error {
                     ui.label(error);
                 }
-                egui::ScrollArea::vertical().show_rows(
-                    ui,
-                    44.0,
-                    self.registry.len(),
-                    |ui, rows| {
-                        for index in rows {
-                            let photo = self.registry.photo(index);
-                            let label = if photo.grant.folder {
-                                format!("{} · {}", photo.grant.name, photo.relative.display())
-                            } else {
-                                photo.name().to_owned()
-                            };
-                            if ui
-                                .add_sized([ui.available_width(), 44.0], egui::Button::new(label))
-                                .clicked()
-                            {
-                                let edits = self.edits.open(&photo.hash);
-                                self.preview = Some(PreviewApp::from_source(photo, edits));
-                            }
-                        }
-                    },
-                );
+                self.show_assets(ui, ready);
             });
     }
+}
+
+impl EmptyApp {
+    fn show_assets(&mut self, ui: &mut egui::Ui, ready: bool) {
+        let mut opened = None;
+        let mut changed = false;
+        egui::ScrollArea::vertical().show_rows(ui, 44.0, self.assets.len(), |ui, rows| {
+            for index in rows {
+                let asset = &self.assets[index];
+                ui.add_enabled_ui(ready, |ui| {
+                    ui.horizontal(|ui| {
+                        let name_width = (ui.available_width() - 152.0).max(44.0);
+                        if ui
+                            .add_sized([name_width, 44.0], egui::Button::new(asset.display_name()))
+                            .clicked()
+                        {
+                            opened = Some(asset.clone());
+                        }
+                        if let Some(catalog) = self.catalog.as_ref() {
+                            match cull(ui, catalog, asset) {
+                                Ok(updated) => changed |= updated,
+                                Err(error) => self.error = Some(error.to_string()),
+                            }
+                        }
+                    });
+                });
+            }
+        });
+        if changed {
+            self.refresh_assets();
+        }
+        if let Some(asset) = opened {
+            self.open_photo(asset);
+        }
+    }
+}
+
+fn cull(ui: &mut egui::Ui, catalog: &Catalog, asset: &Asset) -> rpe_catalog::Result<bool> {
+    let mut rating = asset.cull.rating;
+    let mut flag = asset.cull.flag;
+    ui.push_id(asset.id, |ui| {
+        egui::ComboBox::from_id_salt("rating")
+            .width(64.0)
+            .selected_text(format!("{} ★", rating))
+            .show_ui(ui, |ui| {
+                for value in 0..=5 {
+                    ui.selectable_value(&mut rating, value, format!("{value} stars"));
+                }
+            })
+            .response
+            .on_hover_text("Star rating");
+        egui::ComboBox::from_id_salt("flag")
+            .width(64.0)
+            .selected_text(match flag {
+                Flag::Unflagged => "No flag",
+                Flag::Pick => "Pick",
+                Flag::Reject => "Reject",
+            })
+            .show_ui(ui, |ui| {
+                ui.selectable_value(&mut flag, Flag::Unflagged, "No flag");
+                ui.selectable_value(&mut flag, Flag::Pick, "Pick");
+                ui.selectable_value(&mut flag, Flag::Reject, "Reject");
+            })
+            .response
+            .on_hover_text("Photo flag");
+    });
+    if rating != asset.cull.rating {
+        catalog.set_rating(asset.id, rating)?;
+    }
+    if flag != asset.cull.flag {
+        catalog.set_flag(asset.id, flag)?;
+    }
+    Ok(rating != asset.cull.rating || flag != asset.cull.flag)
 }

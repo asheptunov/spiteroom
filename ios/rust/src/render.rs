@@ -170,7 +170,7 @@ pub struct RenderWorker {
 impl RenderWorker {
     #[cfg(test)]
     pub fn spawn(path: PathBuf, repaint: egui::Context) -> Self {
-        Self::spawn_inner(move || Ok((path, ())), repaint, None, initial_settings())
+        Self::spawn_inner(move || Ok((path, ())), repaint, None, initial_settings(), 0)
     }
 
     #[cfg(test)]
@@ -188,26 +188,27 @@ impl RenderWorker {
         request: spiteroom_ios_bridge::Request,
         settings: DevelopSettings,
     ) -> Self {
-        Self::spawn_inner(move || Ok((path, ())), repaint, Some(request), settings)
+        Self::spawn_inner(move || Ok((path, ())), repaint, Some(request), settings, 0)
     }
 
     #[cfg(target_os = "ios")]
     pub fn spawn_file(
-        source: crate::files::PhotoSource,
+        source: crate::catalog_session::CatalogPhoto,
         repaint: egui::Context,
         request: spiteroom_ios_bridge::Request,
         settings: DevelopSettings,
     ) -> Self {
-        use spiteroom_ios_bridge::resolver::ReadableLease;
         let access = request.clone();
+        let frame = source.asset.frame_index as usize;
         Self::spawn_inner(
             move || {
-                let lease = source.acquire(&access)?;
+                let lease = source.resolve(spiteroom_ios_bridge::native::NativeProvider, access)?;
                 Ok((lease.path().to_path_buf(), lease))
             },
             repaint,
             Some(request),
             settings,
+            frame,
         )
     }
 
@@ -216,6 +217,7 @@ impl RenderWorker {
         repaint: egui::Context,
         lifecycle: Option<spiteroom_ios_bridge::Request>,
         settings: DevelopSettings,
+        frame: usize,
     ) -> Self {
         let started = Instant::now();
         let mailbox = Arc::new(Mailbox {
@@ -227,7 +229,7 @@ impl RenderWorker {
             .name("raw-preview".into())
             .spawn(move || {
                 let result = open().and_then(|(path, lease)| {
-                    let result = run_worker(path, started, &worker, &repaint, settings);
+                    let result = run_worker(path, started, &worker, &repaint, settings, frame);
                     drop(lease);
                     result
                 });
@@ -375,12 +377,13 @@ fn run_worker(
     mailbox: &Mailbox,
     repaint: &egui::Context,
     mut settings: DevelopSettings,
+    frame: usize,
 ) -> Result<(), String> {
     if mailbox.cancelled() {
         return Ok(());
     }
     let benchmark = std::env::args_os().any(|arg| arg == "--bench-interactive");
-    let raw = Arc::new(decode_editable(&path, 0).map_err(|error| error.to_string())?);
+    let raw = Arc::new(decode_editable(&path, frame).map_err(|error| error.to_string())?);
     if mailbox.cancelled() {
         return Ok(());
     }

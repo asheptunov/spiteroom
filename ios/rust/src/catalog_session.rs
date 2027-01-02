@@ -40,6 +40,7 @@ where
     let cancel = Arc::new(AtomicBool::new(false));
     request.bind_cancellation(&cancel);
     let mut failures = Vec::new();
+    let mut import_id = None;
     for index in 0..registry.len() {
         if request.cancelled() {
             return Err("Import interrupted. Open the photos again to retry.".into());
@@ -48,10 +49,20 @@ where
         if catalog
             .find_by_hash(&photo.hash)
             .map_err(|error| error.to_string())?
-            .is_some()
+            .is_some_and(|asset| !asset.hidden)
         {
             continue;
         }
+        let import_id = match import_id {
+            Some(id) => id,
+            None => {
+                let id = catalog
+                    .begin_import(None)
+                    .map_err(|error| error.to_string())?;
+                import_id = Some(id);
+                id
+            }
+        };
         let mut failure = "No readable source".to_owned();
         for source in registry.candidates(&photo.hash) {
             match acquire(provider, &source, request) {
@@ -59,10 +70,15 @@ where
                     catalog,
                     &file,
                     &photo.hash,
+                    import_id,
                     RollPolicy::Unpack,
                     &cancel,
                 ) {
-                    Ok(report) if !report.imported.is_empty() || report.skipped_duplicates > 0 => {
+                    Ok(report)
+                        if !report.imported.is_empty()
+                            || report.skipped_duplicates > 0
+                            || report.restored > 0 =>
+                    {
                         failures.extend(report.failed.into_iter().map(|(_, reason)| reason));
                         failure.clear();
                         break;

@@ -1,15 +1,19 @@
 #[path = "../src/catalog_session.rs"]
 mod catalog_session;
+#[path = "../src/edit_history.rs"]
+mod edit_history;
 #[path = "../src/file_registry.rs"]
 mod file_registry;
 
 use catalog_session::{assets, catalog_path, reconcile, CatalogPhoto};
+use edit_history::EditHistory;
 use file_registry::{Grant, PhotoSource, Registry};
 use rpe_catalog::{Catalog, DevelopAction, Flag};
 use spiteroom_ios_bridge::{resolver::ReadableLease, AccessError, Lifecycle, Provider, Request};
 use std::{
     collections::BTreeMap,
     path::{Path, PathBuf},
+    rc::Rc,
     sync::Arc,
 };
 
@@ -166,4 +170,45 @@ fn stale_grant_fails_migration_without_deleting_legacy_binding() {
         .unwrap()
         .is_empty());
     assert_eq!(assets(&catalog).unwrap().len(), 1);
+}
+
+#[test]
+fn durable_edit_history_reconstructs_undo_redo_and_preserves_other_controls() {
+    let dir = tempfile::tempdir().unwrap();
+    let db_path = dir.path().join("shared.rpedb");
+    let original = dir.path().join("image/fixture.dng");
+    write_original(&original, 8000);
+    let catalog = Rc::new(Catalog::open(&db_path).unwrap());
+    let imported =
+        rpe_catalog::import::import_files(&catalog, &[original], rpe_catalog::RollPolicy::First)
+            .unwrap();
+    let id = imported.imported[0];
+    let asset = catalog.get(id).unwrap().unwrap();
+    let imported_recipe = asset.develop.clone();
+    let mut history = EditHistory::from_catalog(catalog.clone(), &asset).unwrap();
+    history.working_mut().exposure = 0.8;
+    history.working_mut().saturation = 5.0;
+    assert!(history.commit());
+    history.working_mut().contrast = 12.0;
+    assert!(history.commit());
+    assert!(history.undo());
+    let expected = history.working().clone();
+    assert_eq!(expected.exposure, 0.8);
+    assert_eq!(expected.contrast, 0.0);
+    drop(history);
+    drop(catalog);
+    let catalog = Rc::new(Catalog::open(&db_path).unwrap());
+    let asset = catalog.get(id).unwrap().unwrap();
+    assert_eq!(asset.develop, expected);
+    let mut history = EditHistory::from_catalog(catalog.clone(), &asset).unwrap();
+    assert!(history.can_redo());
+    assert!(history.redo());
+    assert_eq!(history.working().contrast, 12.0);
+    assert!(history.undo());
+    assert!(history.undo());
+    assert_eq!(history.working(), &imported_recipe);
+    assert!(history.redo());
+    assert_eq!(history.working(), &expected);
+    drop(history);
+    assert_eq!(catalog.get(id).unwrap().unwrap().develop, expected);
 }
