@@ -155,29 +155,49 @@ impl TabletLayout {
         } else {
             bar.center().y - CONTROL * 0.5
         };
+        let narrow = bar.width() < 336.0;
+        let gap = if narrow { 4.0 } else { 8.0 };
         let lens_size = if compact { CONTROL } else { 101.0 };
         let mask_size = if compact { CONTROL } else { 90.0 };
         let mask_lens = Rect::from_min_size(
             pos2(bar.right() - mask_size, controls_y),
             vec2(mask_size, CONTROL),
         );
-        let zoom_size = if compact { 100.0 } else { 120.0 };
-        let crop_size = if compact { 52.0 } else { 76.0 };
+        let zoom_size = if narrow {
+            88.0
+        } else if compact {
+            100.0
+        } else {
+            120.0
+        };
+        let crop_size = if narrow {
+            CONTROL
+        } else if compact {
+            52.0
+        } else {
+            76.0
+        };
         let crop_lens = Rect::from_min_size(
-            pos2(mask_lens.left() - 8.0 - crop_size, controls_y),
+            pos2(mask_lens.left() - gap - crop_size, controls_y),
             vec2(crop_size, CONTROL),
         );
         let lens = Rect::from_min_size(
-            pos2(crop_lens.left() - 8.0 - lens_size, controls_y),
+            pos2(crop_lens.left() - gap - lens_size, controls_y),
             vec2(lens_size, CONTROL),
         );
-        let export_width = if compact { 64.0 } else { 78.0 };
+        let export_width = if narrow {
+            CONTROL
+        } else if compact {
+            52.0
+        } else {
+            78.0
+        };
         let export = Rect::from_min_size(
-            pos2(lens.left() - 8.0 - export_width, lens.top()),
+            pos2(lens.left() - gap - export_width, lens.top()),
             vec2(export_width, CONTROL),
         );
         let selector = Rect::from_min_size(
-            pos2(export.left() - 8.0 - zoom_size, lens.top()),
+            pos2(export.left() - gap - zoom_size, lens.top()),
             vec2(zoom_size, CONTROL),
         );
         let back_width = if can_go_back { 86.0 } else { 0.0 };
