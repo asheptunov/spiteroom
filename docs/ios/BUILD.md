@@ -502,3 +502,26 @@ ellipse boundaries, and three handles rendered at fit scale. The offscreen
 egui interaction test exercises component selection, both inversion controls,
 component reordering and undo at 270- and 620-point panel widths. Physical
 Pencil interaction and simulator touch placement still require acceptance.
+
+### Range mask refinement
+
+The iPad Masking panel offers Luma, Red, Green and Blue channel gates and
+percentage controls for the low and high cutoffs and range feather. Reset
+removes the selected component's range gate. Color-dependent overlays use the
+shared renderer's bounded Fit mask coverage so the gate has the same source
+pixels and final crop as the displayed preview.
+
+Host interaction tests exercise the range controls at 270- and 620-point
+panel widths, including channel changes, cutoff and feather edits, reset,
+undo, redo, selected-component isolation and catalog reopening. A synthetic
+RAW worker test verifies exact coverage geometry and image identity with
+and without coverage requested. The bounded core test verifies the
+coverage uses the same image and stays within the Fit pixel budget.
+
+A local iPad Pro 11-inch (M5) simulator running iPadOS 27.3 displayed the
+verified DSC00121.ARW repository fixture with a preselected full-frame
+rectangle and Green refinement (25–75%, 25% feather), using temporary startup
+and scroll-state injection for visual review. The red overlay followed
+actual image intensity, including branches and background detail. The
+temporary fixture and startup code were removed. Touch, Pencil,
+VoiceOver and sustained physical-device behavior await acceptance.

@@ -252,3 +252,52 @@ fn cropped_preview_reports_reduced_ineligible_but_renders_native_tile() {
         (settled.full_width, settled.full_height)
     );
 }
+
+#[test]
+fn selected_range_coverage_is_paired_with_the_latest_fit_and_crop() {
+    use rpe_core::develop::{Mask, MaskGeometry, RangeMask};
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("range.dng");
+    let pixels: Vec<u16> = (0..256 * 192)
+        .map(|i| ((i % 256) * 200 + 500) as u16)
+        .collect();
+    std::fs::write(&path, rpe_core::test_support::mosaic_dng(256, 192, &pixels)).unwrap();
+    let worker = RenderWorker::spawn(path, eframe::egui::Context::default());
+    assert!(fit(&worker).mask_coverage.is_none());
+    let mut settings = edit(0., 0.);
+    let mut mask = Mask::from_geometry(MaskGeometry::Rect {
+        min: [0., 0.],
+        max: [1., 1.],
+        feather: 0.,
+    });
+    mask.components[0].range = Some(RangeMask {
+        low: 0.4,
+        high: 0.7,
+        feather: 0.,
+        ..Default::default()
+    });
+    settings.masks.push(mask);
+    settings.crop = Some(rpe_core::Crop {
+        x: 0.1,
+        y: 0.1,
+        width: 0.8,
+        height: 0.8,
+        angle: 7.,
+    });
+    let id = worker.submit_fit(settings.clone(), false, Some(0));
+    let shown = fit(&worker);
+    assert_eq!(shown.id, id);
+    let (index, coverage) = shown.mask_coverage.unwrap();
+    assert_eq!(index, 0);
+    assert_eq!(
+        (coverage.width, coverage.height),
+        (shown.width, shown.height)
+    );
+    assert!(coverage.coverage.iter().any(|&x| x > 0.9));
+    assert!(coverage.coverage.iter().any(|&x| x < 0.1));
+    let id = worker.submit_final(settings);
+    let shown_without = fit(&worker);
+    assert_eq!(shown_without.id, id);
+    assert_eq!(shown.rgba, shown_without.rgba);
+    assert!(shown_without.mask_coverage.is_none());
+}

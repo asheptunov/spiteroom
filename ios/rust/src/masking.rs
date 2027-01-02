@@ -16,6 +16,8 @@ mod brush_controls;
 mod component_controls;
 #[path = "masking_controls.rs"]
 mod controls;
+#[path = "masking_range.rs"]
+mod range;
 #[path = "masking_shape.rs"]
 mod shape;
 use brush::{BrushOptions, BrushTarget, Draft};
@@ -37,6 +39,7 @@ pub(super) struct Masking {
     shape_target: Option<ShapeTarget>,
     shape_draft: Option<ShapeDraft>,
     selected_component: usize,
+    pixel_overlay: Option<(u64, usize, egui::TextureHandle)>,
 }
 
 impl Masking {
@@ -101,6 +104,45 @@ impl Masking {
         }
     }
 
+    pub fn pixel_overlay_request(&self, edit: &DevelopSettings) -> Option<usize> {
+        if !self.overlay {
+            return None;
+        }
+        self.selected.filter(|&index| {
+            edit.masks
+                .get(index)
+                .is_some_and(|mask| !coverage_available(mask))
+        })
+    }
+
+    pub fn accept_pixel_overlay(
+        &mut self,
+        ctx: &egui::Context,
+        id: u64,
+        result: Option<(usize, rpe_core::render::RenderedMaskCoverage)>,
+    ) {
+        self.pixel_overlay = result.map(|(index, coverage)| {
+            let pixels = coverage
+                .coverage
+                .into_iter()
+                .map(|value| {
+                    egui::Color32::from_rgba_unmultiplied(
+                        255,
+                        0,
+                        0,
+                        (127.5 * value).clamp(0., 255.) as u8,
+                    )
+                })
+                .collect();
+            let image = egui::ColorImage::new([coverage.width, coverage.height], pixels);
+            (
+                id,
+                index,
+                ctx.load_texture("Range mask coverage", image, egui::TextureOptions::LINEAR),
+            )
+        });
+    }
+
     pub fn dragging(&self) -> bool {
         self.dragging
     }
@@ -109,6 +151,7 @@ impl Masking {
         self.cancel_brush();
         self.cancel_shape();
         self.texture = None;
+        self.pixel_overlay = None;
         if std::mem::take(&mut self.dragging) {
             history.commit();
             true
@@ -127,6 +170,8 @@ impl Masking {
         edit: &DevelopSettings,
         source: [usize; 2],
         oriented: (usize, usize),
+        shown_id: u64,
+        latest_id: u64,
     ) -> Option<&egui::TextureHandle> {
         let mask = if let Some(draft) = &self.shape_draft {
             &draft.mask
@@ -140,8 +185,16 @@ impl Masking {
             }
             edit.masks.get(self.selected?)?
         };
-        if !self.overlay || !coverage_available(mask) {
+        if !self.overlay {
             return None;
+        }
+        if !coverage_available(mask) {
+            if self.draft.is_some() || self.shape_draft.is_some() {
+                return None;
+            }
+            let (id, index, texture) = self.pixel_overlay.as_ref()?;
+            return (*id == shown_id && shown_id == latest_id && Some(*index) == self.selected)
+                .then_some(texture);
         }
         if self.texture_dirty || self.texture.is_none() {
             let resolution = if self.draft.is_some() || self.shape_draft.is_some() {

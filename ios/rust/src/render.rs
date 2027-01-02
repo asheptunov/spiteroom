@@ -52,6 +52,7 @@ pub struct Preview {
     pub interactive: bool,
     pub supports_reduced_detail: bool,
     pub rgba: Vec<u8>,
+    pub mask_coverage: Option<(usize, rpe_core::render::RenderedMaskCoverage)>,
     pub timing: Timing,
 }
 
@@ -67,6 +68,7 @@ pub struct Timing {
 }
 
 struct FitRequest {
+    mask: Option<usize>,
     id: u64,
     settings: DevelopSettings,
     issued_at: Instant,
@@ -313,14 +315,19 @@ impl RenderWorker {
     }
 
     pub fn submit(&self, settings: DevelopSettings) -> u64 {
-        self.submit_fit(settings, true)
+        self.submit_fit(settings, true, None)
     }
 
     pub fn submit_final(&self, settings: DevelopSettings) -> u64 {
-        self.submit_fit(settings, false)
+        self.submit_fit(settings, false, None)
     }
 
-    fn submit_fit(&self, settings: DevelopSettings, interactive: bool) -> u64 {
+    pub fn submit_fit(
+        &self,
+        settings: DevelopSettings,
+        interactive: bool,
+        mask: Option<usize>,
+    ) -> u64 {
         let issued_at = Instant::now();
         let mut queue = self.mailbox.queue.lock().unwrap();
         let cancel = Arc::new(AtomicBool::new(false));
@@ -333,6 +340,7 @@ impl RenderWorker {
         queue.newest_id += 1;
         let id = queue.newest_id;
         queue.pending = Some(FitRequest {
+            mask,
             id,
             settings,
             issued_at,
@@ -491,6 +499,7 @@ fn run_worker(
     }
     let mut full_size = viewport::full_size(&raw, &settings);
     let cold = FitRequest {
+        mask: None,
         id: 0,
         settings: settings.clone(),
         issued_at: started,
@@ -685,9 +694,21 @@ fn render_fit(
     } else {
         request.cancel.as_ref()
     });
-    let image = fit
-        .render(renderer, head, raw, settings, cancel)
-        .map_err(|error| error.to_string())?;
+    let (image, mask_coverage) = if let Some(index) = request.mask {
+        match fit
+            .render_with_mask(renderer, head, raw, settings, index, cancel)
+            .map_err(|error| error.to_string())?
+        {
+            Some(preview) => (Some(preview.image), Some((index, preview.coverage))),
+            None => (None, None),
+        }
+    } else {
+        (
+            fit.render(renderer, head, raw, settings, cancel)
+                .map_err(|error| error.to_string())?,
+            None,
+        )
+    };
     if image.is_none() && !cancel.is_some_and(|flag| flag.load(Ordering::Relaxed)) {
         return Err("Could not develop the sensor preview".into());
     }
@@ -714,6 +735,7 @@ fn render_fit(
         interactive: request.interactive,
         supports_reduced_detail: viewport::supports_reduced(settings),
         rgba: image.rgba,
+        mask_coverage,
         timing: Timing {
             cold_ms: (request.id == 0).then_some(elapsed_ms),
             slider_ms: (request.id != 0).then_some(elapsed_ms),

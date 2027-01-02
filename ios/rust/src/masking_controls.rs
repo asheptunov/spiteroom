@@ -190,7 +190,7 @@ impl Masking {
                         return;
                     }
                     let mask = &history.working().masks[index];
-                    let has_overlay = super::coverage_available(mask);
+
                     let mut values = mask.adjustments;
                     let previous = values;
                     let reset = LocalAdjustments {
@@ -201,14 +201,7 @@ impl Masking {
                     };
                     ui.horizontal(|ui| {
                         if ui
-                            .add_enabled_ui(has_overlay, |ui| {
-                                ui.add_sized(
-                                    [88.0, TOUCH],
-                                    Button::selectable(self.overlay && has_overlay, "Overlay"),
-                                )
-                            })
-                            .inner
-                            .on_disabled_hover_text("Coverage preview unavailable for this mask")
+                            .add_sized([88.0, TOUCH], Button::selectable(self.overlay, "Overlay"))
                             .clicked()
                         {
                             self.overlay = !self.overlay;
@@ -243,6 +236,9 @@ impl Masking {
                     if history.working().masks.len() != count {
                         return;
                     }
+                    let (range_changed, range_dragging) = self.range_controls(ui, history, index);
+                    changed |= range_changed;
+                    dragging |= range_dragging;
                     ui.separator();
                     ui.horizontal(|ui| {
                         ui.strong("Adjustments");
