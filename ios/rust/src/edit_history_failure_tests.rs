@@ -224,7 +224,7 @@ fn retry_read_failure_retains_undo_action_and_newer_catalog_edits_are_not_overwr
         catalog.get(asset.id).unwrap().unwrap().develop.exposure,
         3.0
     );
-    assert!(edits.discard_failed().unwrap());
+    assert_eq!(edits.discard_failed().unwrap(), DiscardOutcome::Reloaded);
     assert_eq!(edits.working().exposure, 3.0);
 }
 
@@ -289,4 +289,42 @@ fn recovered_undo_requires_matching_latest_history_action() {
     edits.publish(DevelopAction::Auto);
     journal::await_write();
     assert!(!path.exists());
+}
+
+#[test]
+fn discard_retires_catalog_if_file_identity_changed() {
+    let (dir, catalog, asset) = fixture();
+    let path = catalog.path().unwrap().to_owned();
+    let mut edits = EditHistory::from_catalog(catalog, &asset).unwrap();
+    let db = rusqlite::Connection::open(&path).unwrap();
+    db.execute_batch("CREATE TRIGGER refuse_history BEFORE INSERT ON develop_history BEGIN SELECT RAISE(ABORT, 'disk full'); END;").unwrap();
+    edits.working_mut().exposure = 2.0;
+    assert!(!edits.commit());
+    drop(db);
+    std::fs::rename(&path, dir.path().join("moved.rpedb")).unwrap();
+    std::fs::write(&path, b"replacement file").unwrap();
+    assert!(!edits.retry_failed());
+    assert_eq!(
+        edits.discard_failed().unwrap(),
+        DiscardOutcome::RetireCatalog
+    );
+    assert_eq!(std::fs::read(&path).unwrap(), b"replacement file");
+}
+
+#[test]
+fn discard_retires_photo_if_frame_identity_changed() {
+    let (_dir, catalog, asset) = fixture();
+    let mut edits = EditHistory::from_catalog(catalog.clone(), &asset).unwrap();
+    let db = rusqlite::Connection::open(catalog.path().unwrap()).unwrap();
+    db.execute_batch("CREATE TRIGGER refuse_history BEFORE INSERT ON develop_history BEGIN SELECT RAISE(ABORT, 'disk full'); END;").unwrap();
+    edits.working_mut().exposure = 2.0;
+    assert!(!edits.commit());
+    db.execute("UPDATE assets SET frame_index = 1 WHERE id = ?", [asset.id])
+        .unwrap();
+    assert!(!edits.retry_failed());
+    assert_eq!(edits.discard_failed().unwrap(), DiscardOutcome::RetirePhoto);
+    let changed = catalog.get(asset.id).unwrap().unwrap();
+    assert_eq!(changed.content_hash, asset.content_hash);
+    assert_eq!(changed.frame_index, 1);
+    assert_eq!(changed.develop, asset.develop);
 }

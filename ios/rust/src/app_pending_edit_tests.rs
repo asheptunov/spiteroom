@@ -256,3 +256,57 @@ fn escape_cancels_dirty_crop_dialog_without_editing_recipe() {
     assert!(app.crop_edit.is_some());
     assert_eq!(app.edits.working(), &edited);
 }
+
+#[test]
+fn discard_after_photo_rowid_reuse_retires_old_editor_without_rebinding() {
+    use std::rc::Rc;
+    let dir = tempfile::tempdir().unwrap();
+    let photo = dir.path().join("first.dng");
+    std::fs::write(
+        &photo,
+        rpe_core::test_support::mosaic_dng(32, 16, &vec![8000; 512]),
+    )
+    .unwrap();
+    let path = dir.path().join("catalog.rpedb");
+    let catalog = Rc::new(rpe_catalog::Catalog::open(&path).unwrap());
+    let id = rpe_catalog::import::import_files(&catalog, &[photo], rpe_catalog::RollPolicy::First)
+        .unwrap()
+        .imported[0];
+    let asset = catalog.get(id).unwrap().unwrap();
+    let mut app = PreviewApp::from_path(Default::default());
+    app.edits =
+        crate::app::edit_history::EditHistory::from_catalog(catalog.clone(), &asset).unwrap();
+    let db = rusqlite::Connection::open(&path).unwrap();
+    db.execute_batch("CREATE TRIGGER refuse_history BEFORE INSERT ON develop_history BEGIN SELECT RAISE(ABORT, 'disk full'); END;").unwrap();
+    app.edits.working_mut().exposure = 2.5;
+    assert!(!app.edits.commit());
+    db.execute_batch("DROP TRIGGER refuse_history;").unwrap();
+    catalog.remove_asset(id).unwrap();
+    let second = dir.path().join("second.dng");
+    std::fs::write(
+        &second,
+        rpe_core::test_support::mosaic_dng(32, 16, &vec![9000; 512]),
+    )
+    .unwrap();
+    let replacement =
+        rpe_catalog::import::import_files(&catalog, &[second], rpe_catalog::RollPolicy::First)
+            .unwrap()
+            .imported[0];
+    assert_eq!(
+        replacement, id,
+        "fixture must reuse the original SQLite row ID"
+    );
+    let new_asset = catalog.get(id).unwrap().unwrap();
+    assert_ne!(new_asset.content_hash, asset.content_hash);
+    assert!(!app.edits.retry_failed());
+    assert_eq!(catalog.get(id).unwrap().unwrap().develop, new_asset.develop);
+    click(&mut app, "Discard edit", 390.);
+    assert!(matches!(
+        app.ready_leave,
+        Some(Leave::Invalidated {
+            catalog_changed: false
+        })
+    ));
+    assert!(app.modal_open());
+    assert_eq!(catalog.get(id).unwrap().unwrap().develop, new_asset.develop);
+}

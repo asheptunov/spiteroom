@@ -1,5 +1,5 @@
 //! Resolve dirty editing modes and failed catalog writes before navigation.
-use super::{tablet, PanelMode, PreviewApp};
+use super::{edit_history::DiscardOutcome, tablet, PanelMode, PreviewApp};
 use eframe::egui;
 use rpe_catalog::{AssetId, DevelopAction};
 
@@ -7,6 +7,7 @@ use rpe_catalog::{AssetId, DevelopAction};
 pub(super) enum Leave {
     Gallery,
     Photo(AssetId),
+    Invalidated { catalog_changed: bool },
 }
 
 impl PreviewApp {
@@ -92,10 +93,24 @@ impl PreviewApp {
             self.edits.retry_failed()
         } else {
             match self.edits.discard_failed() {
-                Ok(reloaded) => {
+                Ok(outcome) => {
                     self.leave = None;
                     self.leave_choice = None;
-                    if reloaded {
+                    if matches!(
+                        outcome,
+                        DiscardOutcome::RetirePhoto | DiscardOutcome::RetireCatalog
+                    ) {
+                        self.ready_leave = Some(Leave::Invalidated {
+                            catalog_changed: outcome == DiscardOutcome::RetireCatalog,
+                        });
+                        self.masking.cancel(self.worker.as_ref());
+                        if let Some(worker) = &self.worker {
+                            worker.shutdown();
+                        }
+                        self.publish_edit();
+                        return;
+                    }
+                    if outcome == DiscardOutcome::Reloaded {
                         self.crop_edit = None;
                         if self.panel == PanelMode::Crop {
                             self.panel = PanelMode::Adjust;

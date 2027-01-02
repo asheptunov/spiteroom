@@ -112,8 +112,37 @@ impl EmptyApp {
         match action {
             Leave::Gallery => self.close_resolved_photo(),
             Leave::Photo(id) => self.open_resolved_photo(id),
+            Leave::Invalidated { catalog_changed } => self.retire_invalidated(catalog_changed),
         }
         true
+    }
+
+    fn retire_invalidated(&mut self, catalog_changed: bool) {
+        self.inspection = None;
+        self.selection.done();
+        self.paste_history.clear();
+        self.thumbs.reset();
+        self.inspection_thumbs.reset();
+        if catalog_changed {
+            self.catalog = None;
+            self.registry_path = None;
+            self.assets.clear();
+            self.scope_assets = 0;
+            self.unresolved_legacy.clear();
+        } else if let Some(catalog) = &self.catalog {
+            if let Err(error) = self.organization.reload(catalog) {
+                crate::log(&format!(
+                    "[ipad] refresh after invalidated photo failed: {error}"
+                ));
+            }
+        }
+        // The old preview must never commit against a replacement row or file.
+        self.retire_current_photo();
+        self.error = Some(if catalog_changed {
+            "The photo library changed. Reopen Spiteroom to continue editing.".into()
+        } else {
+            "The original photo changed. Select a photo to open its current edits.".into()
+        });
     }
 
     fn commit_current_photo(&mut self) -> bool {

@@ -697,7 +697,9 @@ identity, photo/frame, version and History base before prompting to retry or
 discard. A changed or unreadable checkpoint offers Retry or explicit discard.
 Checkpoint reads and cleanup run off the UI thread; failed cleanup after a
 confirmed catalog save permits continued editing. Discarding unsaved edits
-requires durable cleanup.
+requires durable cleanup. If the catalog or photo identity changes during a
+failed save, Discard closes the old editor. A replaced catalog requires reopening
+the app before editing.
 Catalog format and Develop process compatibility are unchanged.
 
 Host tests inject failed History writes in generated catalogs, exercise exact

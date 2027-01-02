@@ -56,6 +56,14 @@ impl Snapshot {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DiscardOutcome {
+    Continued,
+    Reloaded,
+    RetirePhoto,
+    RetireCatalog,
+}
+
 struct Binding {
     catalog: Rc<Catalog>,
     asset: rpe_catalog::AssetId,
@@ -236,6 +244,14 @@ impl EditHistory {
         let Some(binding) = &self.binding else {
             return Ok(None);
         };
+        if binding.catalog.path().is_some()
+            && !binding
+                .identity
+                .as_ref()
+                .is_some_and(|identity| identity.matches_file(&binding.catalog))
+        {
+            return Err("The photo library changed after the failed save. Discard the unsaved edit to close the old editor.".into());
+        }
         let asset = binding
             .catalog
             .get(binding.asset)
@@ -298,37 +314,42 @@ impl EditHistory {
         success
     }
 
-    /// Returns true if resolving the failure required a fresh catalog recipe.
-    pub fn discard_failed(&mut self) -> Result<bool, String> {
+    /// Resolve a failed intent without rebinding the current preview to a
+    /// different original. A replaced file or reused photo ID retires the editor.
+    pub fn discard_failed(&mut self) -> Result<DiscardOutcome, String> {
         if self.failed.is_none() {
-            return Ok(false);
+            return Ok(DiscardOutcome::Continued);
         }
         crate::pending_journal::mark_discarded();
+        let mut outcome = DiscardOutcome::Continued;
         if self.retry_base().is_err() {
             if let Some(binding) = &self.binding {
-                let asset = binding
-                    .catalog
-                    .get(binding.asset)
-                    .map_err(|error| error.to_string())?
-                    .ok_or("The photo is unavailable.")?;
-                if let Some(identity) = &binding.identity {
-                    if !crate::pending_journal::Identity::new(&binding.catalog, &asset)
-                        .as_ref()
-                        .is_some_and(|current| identity.same_file(current))
-                    {
-                        return Err("The catalog file changed. Reopen the library before resolving this edit.".into());
+                let identity = binding.identity.as_ref();
+                if binding.catalog.path().is_some()
+                    && !identity.is_some_and(|identity| identity.matches_file(&binding.catalog))
+                {
+                    outcome = DiscardOutcome::RetireCatalog;
+                } else {
+                    let asset = binding
+                        .catalog
+                        .get(binding.asset)
+                        .map_err(|error| error.to_string())?;
+                    if let Some(asset) = asset.filter(|asset| {
+                        identity.is_some_and(|identity| identity.matches_photo(asset))
+                    }) {
+                        *self = Self::from_catalog(Rc::clone(&binding.catalog), &asset)
+                            .map_err(|error| error.to_string())?;
+                        return Ok(DiscardOutcome::Reloaded);
                     }
+                    outcome = DiscardOutcome::RetirePhoto;
                 }
-                *self = Self::from_catalog(Rc::clone(&binding.catalog), &asset)
-                    .map_err(|error| error.to_string())?;
-                return Ok(true);
             }
         }
         self.failed = None;
         self.failed_target = None;
         self.cancel_pending();
         self.error = None;
-        Ok(false)
+        Ok(outcome)
     }
 
     pub fn freeze_failed(&mut self) {

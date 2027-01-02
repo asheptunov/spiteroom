@@ -35,8 +35,14 @@ impl Identity {
             ordinal: asset.versions.active_ordinal,
         })
     }
-    pub fn same_file(&self, other: &Self) -> bool {
-        self.device == other.device && self.inode == other.inode
+    pub fn matches_file(&self, catalog: &Catalog) -> bool {
+        catalog
+            .path()
+            .and_then(|path| fs::metadata(path).ok())
+            .is_some_and(|file| file.dev() == self.device && file.ino() == self.inode)
+    }
+    pub fn matches_photo(&self, asset: &Asset) -> bool {
+        self.asset == asset.id && self.hash == asset.content_hash && self.frame == asset.frame_index
     }
     pub fn asset(&self) -> i64 {
         self.asset
@@ -149,6 +155,14 @@ pub fn read_async(path: PathBuf) -> mpsc::Receiver<ReadResult> {
 }
 
 fn write(path: &Path, candidate: Option<&Candidate>) -> io::Result<()> {
+    write_with_parent_sync(path, candidate, |parent| fs::File::open(parent)?.sync_all())
+}
+
+fn write_with_parent_sync(
+    path: &Path,
+    candidate: Option<&Candidate>,
+    sync_parent: impl FnOnce(&Path) -> io::Result<()>,
+) -> io::Result<()> {
     let parent = path.parent().ok_or(io::ErrorKind::InvalidInput)?;
     if let Some(candidate) = candidate {
         let mut temporary = tempfile::NamedTempFile::new_in(parent)?;
@@ -156,12 +170,13 @@ fn write(path: &Path, candidate: Option<&Candidate>) -> io::Result<()> {
         temporary.as_file().sync_all()?;
         temporary.persist(path)?;
     } else if let Err(error) = fs::remove_file(path) {
-        if error.kind() == io::ErrorKind::NotFound {
-            return Ok(());
+        if error.kind() != io::ErrorKind::NotFound {
+            return Err(error);
         }
-        return Err(error);
     }
-    fs::File::open(parent)?.sync_all()
+    // A prior unlink may have succeeded before directory fsync failed. Even
+    // when a retry sees NotFound, make that removal durable before reporting success.
+    sync_parent(parent)
 }
 
 #[derive(Default)]
@@ -404,4 +419,28 @@ pub fn await_write() {
         std::thread::sleep(std::time::Duration::from_millis(10));
     }
     panic!("checkpoint timed out");
+}
+
+#[cfg(test)]
+#[test]
+fn discard_retry_syncs_parent_after_previous_unlink() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("pending-develop.json");
+    fs::write(&path, b"checkpoint").unwrap();
+    let failure = write_with_parent_sync(&path, None, |_| {
+        Err(io::Error::other("simulated directory sync failure"))
+    });
+    assert!(failure.is_err());
+    assert!(!path.exists());
+    let mut synced = false;
+    write_with_parent_sync(&path, None, |parent| {
+        assert_eq!(parent, directory.path());
+        synced = true;
+        fs::File::open(parent)?.sync_all()
+    })
+    .unwrap();
+    assert!(
+        synced,
+        "a retry must sync the directory even after the file is absent"
+    );
 }
