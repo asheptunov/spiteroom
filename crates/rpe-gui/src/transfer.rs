@@ -151,6 +151,21 @@ pub(crate) fn run(app: &mut RpeApp, ctx: &Context, id: AssetId, copy: bool) {
             return;
         }
         let targets = app.context_menu_targets(id);
+        if app.session.module() == Module::Develop
+            && targets.len() > 1
+            && app
+                .develop
+                .working_id
+                .is_some_and(|active| targets.contains(&active))
+            && app.develop.working() != &app.develop.history.settled
+        {
+            // A pending slider change needs its own saved state before the
+            // batch takes a before snapshot of the active destination.
+            app.commit_edit();
+            if app.develop.working() != &app.develop.history.settled {
+                return;
+            }
+        }
         let mut changed = 0;
         let mut skipped = 0;
         let mut pasted = Vec::new();

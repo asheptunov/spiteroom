@@ -9,11 +9,19 @@ mod apply;
 pub(crate) use apply::Edit;
 
 type Culls = Vec<(AssetId, CullState, CullState)>;
+// The position travels with the edit when a retry splits a step in two.
+type EditBatch = Vec<(usize, Edit)>;
 
 enum Step {
     Cull(Culls),
-    Collection { id: i64, added: Vec<AssetId> },
-    Edits(Vec<Edit>),
+    Collection {
+        id: i64,
+        added: Vec<AssetId>,
+    },
+    Edits {
+        edits: EditBatch,
+        from_develop: bool,
+    },
     Rename(Vec<Renamed>),
 }
 
@@ -38,8 +46,8 @@ impl History {
                     added.retain(|&id| present(id));
                     !added.is_empty()
                 }
-                Step::Edits(edits) => {
-                    edits.retain(|edit| present(edit.asset));
+                Step::Edits { edits, .. } => {
+                    edits.retain(|(_, edit)| present(edit.asset));
                     !edits.is_empty()
                 }
                 Step::Rename(_) => true,
@@ -82,19 +90,26 @@ pub(crate) fn stamp_edit(app: &mut RpeApp) -> u64 {
     app.review.changes.tick()
 }
 
-/// The latest rating, flag, label or tag change on one side of the history, as
-/// (position, time). Other entries change things the editor does not show.
-pub(crate) fn newest_mark(app: &RpeApp, undo: bool) -> Option<(usize, u64)> {
+/// The latest cull mark or grouped Develop paste on this side of the history.
+/// Other Library entries do not participate in the editor's timeline.
+pub(crate) fn newest_editor_action(app: &RpeApp, undo: bool) -> Option<(usize, u64)> {
     let history = &app.review.changes;
     let stack = if undo { &history.undo } else { &history.redo };
-    let at = stack
-        .iter()
-        .rposition(|(_, s)| matches!(s, Step::Cull(_)))?;
+    let at = stack.iter().rposition(|(_, step)| {
+        matches!(
+            step,
+            Step::Cull(_)
+                | Step::Edits {
+                    from_develop: true,
+                    ..
+                }
+        )
+    })?;
     Some((at, stack[at].0))
 }
 
-/// Undo or redo the entry that [`newest_mark`] found, from the editor.
-pub(crate) fn travel_mark(app: &mut RpeApp, undo: bool, at: usize) {
+/// Undo or redo the history entry selected by the editor's timeline.
+pub(crate) fn travel_editor_action(app: &mut RpeApp, undo: bool, at: usize) {
     travel_at(app, undo, at);
 }
 
@@ -235,9 +250,37 @@ pub(super) fn record_collection(app: &mut RpeApp, id: i64, added: Vec<AssetId>) 
 
 /// A paste in the editor onto one photo belongs to that photo's own undo.
 pub(crate) fn record_edits(app: &mut RpeApp, edits: Vec<Edit>) {
-    if edits.len() > 1 || (app.session.module() == Module::Library && !edits.is_empty()) {
-        push(app, Step::Edits(edits));
+    let from_develop = app.session.module() == Module::Develop;
+    let local_single = matches!(edits.as_slice(), [edit]
+        if app.develop.working_id == Some(edit.asset)
+            && app.develop.working_version == Some(edit.version));
+    if edits.is_empty() || (from_develop && local_single) {
+        return;
     }
+    if from_develop {
+        // The active destination commits through normal per-photo history.
+        // Promote precisely that newest entry to the grouped paste, so its
+        // local snapshot cannot appear as a second Undo or Redo.
+        if let Some(edit) = edits.iter().find(|edit| {
+            Some(edit.asset) == app.develop.working_id
+                && Some(edit.version) == app.develop.working_version
+                && *edit.after == *app.develop.working()
+        }) {
+            let undo = &mut app.develop.history.undo;
+            if undo.last().is_some_and(|(seq, before)| {
+                *seq == app.review.changes.clock && before == edit.before.as_ref()
+            }) {
+                undo.pop();
+            }
+        }
+    }
+    push(
+        app,
+        Step::Edits {
+            edits: edits.into_iter().enumerate().collect(),
+            from_develop,
+        },
+    );
 }
 
 pub(crate) fn clear_redo(app: &mut RpeApp) {
@@ -291,6 +334,7 @@ fn travel_at(app: &mut RpeApp, undo: bool, at: usize) {
     let (seq, step) = stack.remove(at);
     let editing = app.session.module() == Module::Develop;
     let mut kept = Vec::new();
+    let mut retry_status = None;
     let applied = match step {
         Step::Cull(batch) => {
             let again = batch.clone();
@@ -308,9 +352,36 @@ fn travel_at(app: &mut RpeApp, undo: bool, at: usize) {
         }
         Step::Collection { id, added } => apply::collection(app, id, &added, undo, &mut kept)
             .then_some(Step::Collection { id, added }),
-        Step::Edits(edits) => Some(apply::edits(app, edits, undo, &mut kept))
-            .filter(|e| !e.is_empty())
-            .map(Step::Edits),
+        Step::Edits {
+            edits,
+            from_develop,
+        } => {
+            let (applied, retry, reason) = apply::edits(app, edits, undo, &mut kept);
+            if let Some(reason) = reason {
+                let count = retry.len();
+                let verb = if undo { "undo" } else { "redo" };
+                let photos = if count == 1 { "photo" } else { "photos" };
+                retry_status = Some(format!(
+                    "Could not {verb} edits for {count} {photos}. Try again. {reason}"
+                ));
+                let h = &mut app.review.changes;
+                let stack = if undo { &mut h.undo } else { &mut h.redo };
+                stack.insert(
+                    at,
+                    (
+                        seq,
+                        Step::Edits {
+                            edits: retry,
+                            from_develop,
+                        },
+                    ),
+                );
+            }
+            (!applied.is_empty()).then_some(Step::Edits {
+                edits: applied,
+                from_develop,
+            })
+        }
         // Finishes in the background and records itself.
         Step::Rename(renamed) => {
             if let Err(problem) = crate::rename_flow::travel(app, renamed, undo) {
@@ -321,24 +392,25 @@ fn travel_at(app: &mut RpeApp, undo: bool, at: usize) {
     };
     let mut done = None;
     if let Some(step) = applied {
-        if editing {
+        if editing || matches!(&step, Step::Edits { .. }) {
             done = apply::summary(app, &step, undo);
         }
         let h = &mut app.review.changes;
-        if undo {
-            h.redo.push((seq, step))
-        } else {
-            h.undo.push((seq, step))
-        }
+        let stack = if undo { &mut h.redo } else { &mut h.undo };
+        apply::add_traveled_step(stack, seq, step);
         // In the editor the open photo must stay open.
         if !editing {
             keep_visible(app);
         }
     }
     if !kept.is_empty() {
-        app.status = apply::report(app, &kept, undo);
-    } else if let Some(done) = done {
-        app.status = done;
+        let report = apply::report(app, &kept, undo);
+        app.status = match retry_status {
+            Some(retry) => format!("{retry} {report}"),
+            None => report,
+        };
+    } else if let Some(status) = retry_status.or(done) {
+        app.status = status;
     }
 }
 
