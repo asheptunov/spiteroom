@@ -17,6 +17,9 @@ pub(in crate::denoise) fn filter_banded(
     let mut mixed = Vec::with_capacity(rows * width);
     // Keep at most 128 useful rows plus the exact filter halo live per band.
     for top in (0..rows).step_by(128) {
+        if is_cancelled(cancel) {
+            return None;
+        }
         let bottom = (top + 128).min(rows);
         let start = top.saturating_sub(support);
         let offset = start * width;

@@ -135,7 +135,7 @@ fn fifty_megapixel_preview_has_a_bounded_allocation_high_water() {
             "native 512: head {head_peak} bytes, tail {tail_peak} bytes above RAW, elapsed {:?}",
             started.elapsed()
         );
-        (image, tail_peak)
+        (image, head_peak.max(tail_peak))
     };
     let (whole, whole_peak) = measure(viewport::NativeHeadCache::default());
     let (bounded, bounded_peak) = measure(viewport::NativeHeadCache::progressive_preview());
