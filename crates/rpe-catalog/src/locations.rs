@@ -5,6 +5,11 @@ use crate::{AssetId, Catalog, Result};
 use rusqlite::OptionalExtension;
 use std::path::{Component, Path, PathBuf};
 
+#[path = "location_access.rs"]
+mod access;
+pub(crate) use access::first_readable;
+pub use access::*;
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Location {
     Managed { root: String, relative: PathBuf },
@@ -33,11 +38,7 @@ pub fn location(c: &Catalog, id: AssetId) -> Result<Location> {
             )
             .optional()?
         {
-            if relative.as_os_str().is_empty()
-                || relative
-                    .components()
-                    .any(|p| !matches!(p, Component::Normal(_)))
-            {
+            if !valid_relative(&relative, false) {
                 return Err(invalid("Invalid managed file path.").into());
             }
             return Ok(Location::Managed { root, relative });
@@ -49,6 +50,11 @@ pub fn location(c: &Catalog, id: AssetId) -> Result<Location> {
             r.get::<_, String>(0)
         })?;
     Ok(Location::Referenced(path.into()))
+}
+
+pub(crate) fn valid_relative(path: &Path, allow_empty: bool) -> bool {
+    (allow_empty || !path.as_os_str().is_empty())
+        && path.components().all(|p| matches!(p, Component::Normal(_)))
 }
 
 pub fn resolve(c: &Catalog, id: AssetId, source: &dyn Locator) -> Result<Option<PathBuf>> {
@@ -84,7 +90,10 @@ impl Locator for Mount<'_> {
             .canonicalize()?
             .starts_with(dest.home.join("Originals"))
         {
-            return Err(invalid("Photo is outside the library."));
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::PermissionDenied,
+                "Photo is outside the library.",
+            ));
         }
         Ok(Some(file))
     }
