@@ -7,6 +7,7 @@ struct Harness {
     path: std::path::PathBuf,
     ready: bool,
     backups: CatalogBackups,
+    selected: Vec<AssetId>,
 }
 
 impl Harness {
@@ -19,12 +20,18 @@ impl Harness {
                 ..Default::default()
             },
             |ui| {
-                egui::CentralPanel::default()
-                    .show_inside(ui, |ui| self.backups.show(ui, Some(&self.path), self.ready));
+                egui::CentralPanel::default().show_inside(ui, |ui| {
+                    self.backups.show(ui, Some(&self.path), self.ready);
+                    self.backups.remove_button(ui, &self.selected, self.ready);
+                });
                 self.backups.show_confirmation(
                     &context,
                     self.ready,
-                    egui::Modal::new(egui::Id::new("catalog-confirm-test")),
+                    egui::Modal::new(egui::Id::new("catalog-confirm-test")).frame(
+                        egui::Frame::window(&context.global_style())
+                            .inner_margin(20)
+                            .corner_radius(22),
+                    ),
                 );
             },
         )
@@ -72,6 +79,7 @@ fn catalog_backup_and_restore_controls_confirm_and_cancel_at_compact_and_wide_si
     let mut entry = local_backup::create(&catalog, &path, false).unwrap();
     entry.photos = 2;
     entry.missing_sources = 1;
+    entry.before_removal = true;
     for width in [300.0, 820.0] {
         let mut app = Harness {
             context: Default::default(),
@@ -79,6 +87,7 @@ fn catalog_backup_and_restore_controls_confirm_and_cancel_at_compact_and_wide_si
             path: path.clone(),
             ready: true,
             backups: Default::default(),
+            selected: Vec::new(),
         };
         app.backups.entries = Some(vec![entry.clone()]);
         app.frame(vec![]);
@@ -86,6 +95,12 @@ fn catalog_backup_and_restore_controls_confirm_and_cancel_at_compact_and_wide_si
             &shape.shape,
             shape.clip_rect,
             "1 photo source needs reconnecting"
+        )
+        .is_some()));
+        assert!(app.frame(vec![]).shapes.iter().any(|shape| text_point(
+            &shape.shape,
+            shape.clip_rect,
+            "Before removal"
         )
         .is_some()));
         app.click("Restore…");
@@ -112,4 +127,130 @@ fn catalog_backup_and_restore_controls_confirm_and_cancel_at_compact_and_wide_si
         app.click("Create backup");
         assert!(matches!(app.backups.pending.take(), Some(Action::Create)));
     }
+}
+
+#[test]
+fn remove_confirmation_cancels_and_captures_selected_ids_at_compact_and_wide_sizes() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("FilesLibrary.json");
+    for (width, style) in [
+        (300.0, egui::Visuals::dark()),
+        (820.0, egui::Visuals::light()),
+    ] {
+        let mut app = Harness {
+            context: Default::default(),
+            size: egui::vec2(width, 600.0),
+            path: path.clone(),
+            ready: true,
+            backups: Default::default(),
+            selected: Vec::new(),
+        };
+        app.context.set_visuals(style);
+        app.click("Remove from catalog…");
+        assert!(!app.backups.confirming());
+        app.selected = vec![2, 5];
+        app.click("Remove from catalog…");
+        assert!(app.backups.confirming());
+        assert!(!app.backups.active());
+        for label in [
+            "Remove 2 photos from catalog?",
+            "Remove the selected photos, their edits, versions, history, ratings, tags and album memberships from the catalog.",
+            "All original files will be kept, including private copies on this iPad.",
+            "A full catalog backup will be created first. Restore it in Settings, under Catalog backups, to recover these photos and roll back later catalog changes.",
+            "Close",
+            "Cancel",
+            "Remove from catalog",
+        ] {
+            assert!(app.frame(vec![]).shapes.iter().any(|shape| text_point(&shape.shape, shape.clip_rect, label).is_some()), "{label} at {width}");
+        }
+        app.click("Cancel");
+        assert!(!app.backups.confirming());
+        assert!(!app.backups.active());
+        app.click("Remove from catalog…");
+        app.frame(vec![Event::Key {
+            key: egui::Key::Escape,
+            physical_key: Some(egui::Key::Escape),
+            pressed: true,
+            repeat: false,
+            modifiers: Modifiers::NONE,
+        }]);
+        assert!(!app.backups.confirming());
+        app.click("Remove from catalog…");
+        // The operation must act on the IDs captured at confirmation time.
+        app.selected = vec![99];
+        app.click("Remove from catalog");
+        assert!(matches!(app.backups.pending.take(), Some(Action::Remove(ids)) if ids == [2, 5]));
+    }
+}
+
+#[test]
+fn single_photo_confirmation_has_reachable_footer_and_keyboard_cancel_in_short_landscape() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("FilesLibrary.json");
+    for width in [240.0, 300.0, 720.0] {
+        let mut app = Harness {
+            context: Default::default(),
+            size: egui::vec2(width, 300.0),
+            path: path.clone(),
+            ready: true,
+            backups: Default::default(),
+            selected: vec![1],
+        };
+        // Open the same modal state directly because the Gallery's background
+        // content intentionally scrolls independently of the confirmation.
+        app.backups.confirm = Some(Confirmation::Remove(vec![1]));
+        app.backups.focus_confirmation = true;
+        app.frame(vec![]);
+        for label in [
+            "Remove photo from catalog?",
+            "Close",
+            "Cancel",
+            "Remove from catalog",
+        ] {
+            assert!(
+                app.frame(vec![]).shapes.iter().any(|shape| text_point(
+                    &shape.shape,
+                    shape.clip_rect,
+                    label
+                )
+                .is_some()),
+                "{label} at {width}"
+            );
+        }
+        app.frame(vec![Event::Key {
+            key: egui::Key::Enter,
+            physical_key: Some(egui::Key::Enter),
+            pressed: true,
+            repeat: false,
+            modifiers: Modifiers::NONE,
+        }]);
+        assert!(!app.backups.confirming());
+        assert!(!app.backups.active());
+    }
+}
+
+#[test]
+fn removal_error_before_publication_keeps_gallery_context_for_retry() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("FilesLibrary.json");
+    let error = std::io::Error::from_raw_os_error(libc::ENOSPC);
+    let result = Completion::replacement_failed(&path, &error, true);
+    assert_eq!(result.status, ChangeStatus::Unchanged);
+    assert!(result.message.contains("Could not remove photos"));
+}
+
+#[test]
+fn failed_replacement_recovery_leaves_gallery_closed() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("FilesLibrary.json");
+    let record = root.path().join("CatalogRestoreFinalizing");
+    std::fs::create_dir(&record).unwrap();
+    std::fs::write(record.join("transaction.json"), b"damaged recovery record").unwrap();
+    let error = std::io::Error::from_raw_os_error(libc::ENOSPC);
+    let result = Completion::replacement_failed(&path, &error, true);
+    assert_eq!(result.status, ChangeStatus::Unresolved);
+    assert!(result
+        .message
+        .contains("Could not complete the catalog change"));
+    assert!(record.join("transaction.json").exists());
 }

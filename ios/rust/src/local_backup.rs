@@ -13,7 +13,7 @@ use std::{
 
 #[path = "local_restore.rs"]
 mod restore;
-pub use restore::{restore, resume_restore};
+pub use restore::{remove, restore, resume_after_failure, resume_restore};
 
 pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
 const BACKUPS: &str = "CatalogBackups";
@@ -33,6 +33,8 @@ pub struct Backup {
     #[serde(default)]
     pub missing_sources: usize,
     pub before_restore: bool,
+    #[serde(default)]
+    pub before_removal: bool,
     snapshot_hash: String,
     database_hash: String,
     registry_hash: String,
@@ -57,10 +59,10 @@ fn check_catalog(catalog: &Catalog, registry: &Registry, path: &Path) -> Result<
     require_file(database)?;
     check_format(database)?;
     let hashes = catalog.hash_index()?;
-    if !hashes.is_empty() && registry.len() == 0 {
+    if !hashes.is_empty() && !path.exists() {
         return Err(invalid("Photo source access is missing. Reconnect your library photos before backing up or restoring."));
     }
-    if (0..registry.len()).any(|i| !hashes.contains_key(&registry.photo(i).hash)) {
+    if registry.has_unmatched_hashes(&hashes) {
         return Err(invalid("Some selected photos haven't been imported. Reconnect these photos in the library before backing up or restoring."));
     }
     if card_copy::has_pending_published(root(path)?).map_err(|error| error.to_string())? {
@@ -100,6 +102,19 @@ pub fn create_online(registry_path: &Path) -> Result<Backup> {
 }
 
 pub fn create(catalog: &Catalog, registry_path: &Path, before_restore: bool) -> Result<Backup> {
+    create_with_reason(catalog, registry_path, before_restore, false)
+}
+
+fn create_before_removal(catalog: &Catalog, registry_path: &Path) -> Result<Backup> {
+    create_with_reason(catalog, registry_path, false, true)
+}
+
+fn create_with_reason(
+    catalog: &Catalog,
+    registry_path: &Path,
+    before_restore: bool,
+    before_removal: bool,
+) -> Result<Backup> {
     match fs::symlink_metadata(registry_path) {
         Ok(_) => require_file(registry_path)?,
         Err(error) if error.kind() == io::ErrorKind::NotFound => (),
@@ -128,6 +143,7 @@ pub fn create(catalog: &Catalog, registry_path: &Path, before_restore: bool) -> 
         photos: check_format(&database)?,
         missing_sources,
         before_restore,
+        before_removal,
         snapshot_hash: digest(&dir.join(SNAPSHOT).join("snapshot.json"))?,
         database_hash: digest(&database)?,
         registry_hash: digest(&registry_file)?,

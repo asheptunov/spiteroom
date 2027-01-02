@@ -536,6 +536,11 @@ impl EmptyApp {
                 self.inspection_controls(ui);
             }
             self.paste_controls(ui);
+            if self.selection.active() {
+                let ids = self.selected_order();
+                let ready = self.backup_ready() && !self.settings.open;
+                self.backups.remove_button(ui, &ids, ready);
+            }
         });
         if let (Some(change), Some(catalog)) = (change, self.catalog.as_ref()) {
             if let Err(error) = cull::apply(catalog, self.selection.ids().copied(), change) {

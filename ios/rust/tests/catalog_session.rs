@@ -863,3 +863,63 @@ fn startup_does_not_register_a_preexisting_invalid_copy() {
     );
     assert_eq!(Registry::load(&registry_path).unwrap().len(), 0);
 }
+
+#[test]
+fn removed_managed_photo_is_not_recovered_at_launch_and_can_be_explicitly_reimported() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("FilesLibrary.json");
+    let original = dir.path().join("fixture.dng");
+    write_original(&original, 8000);
+    let hash = rpe_catalog::import::hash_file(&original).unwrap();
+    let relative = card_copy::copy_to_library(dir.path(), &original, &hash, || false).unwrap();
+    let source = PhotoSource::managed(relative.clone(), hash.clone());
+    let registry = Registry::default()
+        .prepare(&path, vec![source.clone()])
+        .unwrap();
+    Registry::commit(&path).unwrap();
+    let catalog = catalog_session::open_local(&path).unwrap();
+    let provider = FakeProvider::default();
+    assert!(
+        reconcile(&catalog, &registry, &provider, &request(), &HashSet::new())
+            .unwrap()
+            .is_empty()
+    );
+    let id = assets(&catalog).unwrap()[0].id;
+    catalog.set_rating(id, 5).unwrap();
+    local_backup::remove(catalog, &path, &[id]).unwrap();
+    let catalog = catalog_session::open_local(&path).unwrap();
+    let registry = Registry::load(&path).unwrap();
+    assert!(card_import::recover_published(&path, &registry, &request())
+        .unwrap()
+        .is_empty());
+    assert!(
+        reconcile(&catalog, &registry, &provider, &request(), &HashSet::new())
+            .unwrap()
+            .is_empty()
+    );
+    assert!(assets(&catalog).unwrap().is_empty());
+    assert_eq!(
+        rpe_catalog::import::hash_file(&dir.path().join(&relative)).unwrap(),
+        hash
+    );
+    assert_eq!(rpe_catalog::import::hash_file(&original).unwrap(), hash);
+
+    // Copying the same original again explicitly can adopt the existing private
+    // bytes. The new catalog row starts with default cull state.
+    let reused = card_copy::copy_to_library(dir.path(), &original, &hash, || false).unwrap();
+    assert_eq!(reused, relative);
+    let registry = registry.prepare(&path, vec![source]).unwrap();
+    Registry::commit(&path).unwrap();
+    assert!(reconcile(
+        &catalog,
+        &registry,
+        &provider,
+        &request(),
+        &HashSet::from([hash])
+    )
+    .unwrap()
+    .is_empty());
+    let photos = assets(&catalog).unwrap();
+    assert_eq!(photos.len(), 1);
+    assert_eq!(photos[0].rating, 0);
+}
