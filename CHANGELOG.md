@@ -14,6 +14,7 @@ SemVer with `vX.Y.Z` Git tags.
 - Develop: Ask an AI agent to preview camera looks, crop and straighten photos, or refine a subject mask with a brush.
 - Develop: Compare two versions of a photo in Overlay, Wipe or Split from the New UI Versions panel or through AI chat.
 - Export: Save JPEGs beside each original or in a remembered folder, and let an agent preview proposed edits and export to an approved destination.
+- Export: Reveal an exported photo or the batch’s shared destination folder from the export completion notice.
 - Import: Group photos into shoots across memory cards and choose whether to copy or move originals into dated folders.
 - Library: When you reopen a catalog on a drive with a new location, Spiteroom reconnects verified managed originals and returns to the same photo.
 - Library: In preview, connect Claude, ChatGPT, or Antigravity in Settings > AI agents to find, rate, and edit photos; file names and photo details go to its AI service.
@@ -46,6 +47,8 @@ SemVer with `vX.Y.Z` Git tags.
 - Develop: When you move between photos in Develop, the next preview starts loading immediately.
 - Develop: See measured progress for AI model downloads with known totals and compact status text while the model gets ready.
 - Develop: Drag to place a new linear, radial, or rectangular mask and press Escape to cancel placement.
+- Develop: See routine save confirmation in the New UI Develop header.
+- Develop: Use bracket keys to resize the masking brush and adjust small brush sizes more precisely on the slider.
 - Export: The Export dialog shows both destination options and marks which one is selected.
 - Export: Choose an export destination from a dropdown and edit custom folder paths without opening the folder picker.
 - Import: Discover photos faster when opening large folders for import.
@@ -55,6 +58,7 @@ SemVer with `vX.Y.Z` Git tags.
 - Import: See why an exact-path duplicate is skipped during Import.
 - Import: Sticky Import group headers now have an opaque background.
 - Import: Open Settings from a compact gear button in the New UI Import workspace.
+- Import: See the photo count as Import scans, with an activity indicator and a message explaining when confirmation is waiting.
 - Library: Choose V2 image processing once per catalog for new photos and photos without edits, while edited photos keep their look until you switch them.
 - Library: Screens are less cluttered: repeated hints are removed or moved to tooltips, and remaining helper text is smaller and more subtle.
 - Library: Section arrows rotate when opening or closing New UI panels and Import groups, respecting reduced motion.
@@ -78,6 +82,12 @@ SemVer with `vX.Y.Z` Git tags.
 - Develop: Change photos with smaller scroll movements and delete the final mask without accidentally creating a brush mask.
 - Develop: A discrete mouse wheel notch advances one photo when the photo navigation gesture is active on macOS.
 - Develop: Start geometric masks from the matte, preview linear coverage during placement, and create brush masks on the first stroke.
+- Develop: Align the Info lens header and content margins so the panel uses less screen space.
+- Develop: Keep navigating in Develop after a rating or color label removes the selected photo from the filtered filmstrip.
+- Develop: Undo or redo a multi-photo paste in Develop as one history step across its eligible destination photos.
+- Develop: Linear-gradient resize handles are easier to grab in the New UI, and the cursor and highlight agree with the drag action.
+- Develop: See masked Color Grading changes as you drag the wheel, with the mask tint returning on release.
+- Develop: The radial mask rotation handle follows your drag and stays in place when you release it, including on wide images.
 - Export: Keep the full Export dialog visible when the app window is resized.
 - Import: Successful import notifications now disappear on their own, while import errors stay visible until dismissed.
 - Import: Keep shoot groups collapsed as photos arrive, accept small pointer movements on checkboxes, and update gallery order faster when importing older photos.
@@ -92,6 +102,7 @@ SemVer with `vX.Y.Z` Git tags.
 - Library: Library navigation, filter resets, and dialog entry buttons respond more reliably to slight mouse movement before release.
 - Library: Settings opens on Interface, the first section.
 - Library: Section headers, switches, segmented choices, and more Import, review, and masking controls respond more reliably to slight mouse movement.
+- Library: The macOS title bar follows Spiteroom’s Light, Dark, and Match system appearance settings.
 - Performance: Keep Gallery scrolling responsive while imported photos are written to the catalog.
 - Updates: In the New UI, update notices, checks, and downloads now match the interface layout and show a progress bar.
 
