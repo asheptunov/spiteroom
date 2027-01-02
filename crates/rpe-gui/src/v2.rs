@@ -87,6 +87,11 @@ pub(crate) fn enable(ctx: &egui::Context, value: bool) {
         } else {
             material::restore(ctx);
         }
+        #[cfg(target_os = "macos")]
+        crate::settings::appearance::set_theme(
+            ctx,
+            ctx.options(|options| options.theme_preference),
+        );
     }
     ctx.data_mut(|d| d.insert_temp(Id::new("gallery"), value));
     v2_glass::close(ctx);
