@@ -567,6 +567,20 @@ received the exact JPEG bytes from the retained item provider.
 Run `cargo test --manifest-path
 ios/rust/Cargo.toml --test catalog_session`.
 
+The drop worker streams a provider's temporary file in 256 KiB chunks and
+cancels before starting and between reads and writes. The receiving state
+stays busy while cancelled callbacks drain. Card and drop copies probe the
+private, hash-verified bytes for a readable RAW frame before publishing an
+original or saving its registry binding. Generated JPEG and malformed RAW
+fixtures confirm failed candidates create no registered original or durable
+pending marker. The C-level copy test checks cancellation before and during
+copying, exclusive destination creation and symlink refusal:
+
+```sh
+cc -std=c11 -Wall -Wextra -Werror ios/host/tests/drop_copy.c -o /tmp/spiteroom-drop-copy-test
+/tmp/spiteroom-drop-copy-test
+```
+
 Physical iPad acceptance remains outstanding. Verify single and multiple RAW
 file drags from Files across windows, duplicate detection, cancellation during
 provider delivery and copying, folder and unsupported-format picker fallback,

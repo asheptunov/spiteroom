@@ -1,4 +1,5 @@
 #import "DragDrop.h"
+#import "DropCopy.h"
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #import <objc/runtime.h>
 
@@ -7,12 +8,12 @@ extern bool spiteroom_drop_accepts_name(const char *name);
 extern bool spiteroom_dropped_file(const char *path);
 extern void spiteroom_drop_finished(const char *error);
 
-// All session state is main-thread-only. NSItemProvider completion handlers
-// must copy their temporary files before returning, even when called off-main.
+// Session bookkeeping is main-thread-only. Provider completion handlers
+// read the atomic cancellation flag while copying their temporary files.
 @interface SpiteroomDropBatch : NSObject
 @property(nonatomic) NSUInteger remaining;
 @property(nonatomic) NSUInteger failed;
-@property(nonatomic) BOOL cancelled;
+@property(atomic) BOOL cancelled;
 @property(nonatomic, strong) NSMutableArray<NSProgress *> *progress;
 @property(nonatomic, strong) NSMutableArray<NSURL *> *files;
 @end
@@ -24,6 +25,7 @@ static SpiteroomDropBatch *activeDrop;
 
 void spiteroom_drop_enabled(bool enabled) { dropEnabled = enabled; }
 bool spiteroom_drop_loading(void) { return activeDrop != nil; }
+bool spiteroom_drop_cancelling(void) { return activeDrop.cancelled; }
 
 static BOOL supportedName(NSString *name) {
     if (name.length == 0 || ![name isEqualToString:name.lastPathComponent]) return NO;
@@ -46,31 +48,43 @@ static NSString *fileRepresentation(NSItemProvider *provider) {
     return nil;
 }
 
-static NSURL *stageFile(NSURL *source, NSString *suggestedName, NSString *identifier) {
-    if (!source.isFileURL) return nil;
-    NSDictionary *attributes = [NSFileManager.defaultManager attributesOfItemAtPath:source.path error:NULL];
-    if (![attributes[NSFileType] isEqualToString:NSFileTypeRegular]) return nil;
-    NSString *name = source.lastPathComponent;
-    if (supportedName(suggestedName) &&
-        (!supportedName(name) || [suggestedName.pathExtension caseInsensitiveCompare:name.pathExtension] == NSOrderedSame)) {
-        name = suggestedName;
+static BOOL safeBasename(NSString *name) {
+    return name.length > 0 && [name isEqualToString:name.lastPathComponent];
+}
+
+static NSString *stagedName(NSString *actual, NSString *suggested, NSString *identifier) {
+    NSString *extension = actual.pathExtension;
+    if (extension.length != 0 && !supportedName(actual)) return nil;
+    if (safeBasename(suggested) && suggested.pathExtension.length != 0) {
+        if (!supportedName(suggested) ||
+            (extension.length != 0 && [extension caseInsensitiveCompare:suggested.pathExtension] != NSOrderedSame)) return nil;
+        return suggested;
     }
-    if (!supportedName(suggestedName) && suggestedName.length > 0 &&
-        [suggestedName isEqualToString:suggestedName.lastPathComponent] &&
-        suggestedName.pathExtension.length == 0) {
-        // Item providers may suggest the basename without its extension.
-        // Use the file extension or the advertised RAW type's extension.
-        UTType *type = [UTType typeWithIdentifier:identifier];
-        NSString *extension = supportedName(name) ? name.pathExtension : type.preferredFilenameExtension;
-        if (extension.length > 0) name = [suggestedName stringByAppendingPathExtension:extension];
+    if (safeBasename(suggested) && suggested.pathExtension.length == 0) {
+        if (extension.length == 0) {
+            UTType *type = [UTType typeWithIdentifier:identifier];
+            extension = type.preferredFilenameExtension;
+        }
+        if (extension.length > 0) return [suggested stringByAppendingPathExtension:extension];
     }
-    if (!supportedName(name)) return nil;
+    return actual;
+}
+
+static bool cancelledCopy(void *context) {
+    return ((__bridge SpiteroomDropBatch *)context).cancelled;
+}
+
+static NSURL *stageFile(SpiteroomDropBatch *batch, NSURL *source, NSString *suggestedName, NSString *identifier) {
+    if (batch.cancelled || !source.isFileURL) return nil;
+    NSString *name = stagedName(source.lastPathComponent, suggestedName, identifier);
+    if (!supportedName(name) || batch.cancelled) return nil;
     NSURL *root = [NSURL fileURLWithFileSystemRepresentation:spiteroom_drop_stage_root() isDirectory:YES relativeToURL:nil];
     NSURL *directory = [root URLByAppendingPathComponent:NSUUID.UUID.UUIDString isDirectory:YES];
     NSFileManager *manager = NSFileManager.defaultManager;
     if (![manager createDirectoryAtURL:directory withIntermediateDirectories:YES attributes:nil error:NULL]) return nil;
     NSURL *destination = [directory URLByAppendingPathComponent:name isDirectory:NO];
-    if (![manager copyItemAtURL:source toURL:destination error:NULL]) {
+    if (!spiteroom_copy_drop_file(source.fileSystemRepresentation, destination.fileSystemRepresentation,
+        cancelledCopy, (__bridge void *)batch) || batch.cancelled) {
         [manager removeItemAtURL:directory error:NULL];
         return nil;
     }
@@ -82,37 +96,39 @@ static void removeStagedFile(NSURL *url) {
 }
 
 static void receivedFile(SpiteroomDropBatch *batch, NSURL *url) {
-    if (batch.cancelled || activeDrop != batch) {
+    if (activeDrop != batch) {
         removeStagedFile(url);
         return;
     }
-    if (url != nil) [batch.files addObject:url];
+    if (batch.cancelled) removeStagedFile(url);
+    else if (url != nil) [batch.files addObject:url];
     else batch.failed++;
     if (--batch.remaining != 0) return;
-    for (NSURL *file in batch.files) {
-        if (!spiteroom_dropped_file(file.fileSystemRepresentation)) {
-            removeStagedFile(file);
-            batch.failed++;
+    if (!batch.cancelled) {
+        for (NSURL *file in batch.files) {
+            if (!spiteroom_dropped_file(file.fileSystemRepresentation)) {
+                removeStagedFile(file);
+                batch.failed++;
+            }
         }
     }
     [batch.files removeAllObjects];
     [batch.progress removeAllObjects];
     activeDrop = nil;
-    spiteroom_drop_finished(batch.failed == 0 ? NULL :
-        "Couldn't copy some items as RAW files. Choose Open photos, Open folder or Copy to library.");
+    spiteroom_drop_finished(batch.cancelled ? "Drop cancelled." : (batch.failed == 0 ? NULL :
+        "Couldn't copy some items as RAW files. Choose Open photos, Open folder or Copy to library."));
 }
 
 void spiteroom_drop_cancel(void) {
     SpiteroomDropBatch *batch = activeDrop;
-    if (batch == nil) return;
+    if (batch == nil || batch.cancelled) return;
     dropEnabled = NO;
     batch.cancelled = YES;
-    activeDrop = nil;
+    // Keep this batch active until every provider callback has returned and
+    // its staged file has been removed. A retry cannot overlap draining work.
     for (NSProgress *progress in batch.progress) [progress cancel];
-    [batch.progress removeAllObjects];
     for (NSURL *file in batch.files) removeStagedFile(file);
     [batch.files removeAllObjects];
-    spiteroom_drop_finished("Drop cancelled.");
 }
 
 @interface SpiteroomDrop : NSObject <UIDropInteractionDelegate>
@@ -153,7 +169,7 @@ void spiteroom_drop_cancel(void) {
         NSString *suggestedName = [provider.suggestedName copy];
         NSProgress *progress = [provider loadFileRepresentationForTypeIdentifier:identifier completionHandler:^(NSURL *url, NSError *error) {
             // iPadOS deletes this URL as soon as the completion block returns.
-            NSURL *copy = error == nil ? stageFile(url, suggestedName, identifier) : nil;
+            NSURL *copy = error == nil && !batch.cancelled ? stageFile(batch, url, suggestedName, identifier) : nil;
             dispatch_async(dispatch_get_main_queue(), ^{ receivedFile(batch, copy); });
         }];
         if (progress != nil) [batch.progress addObject:progress];

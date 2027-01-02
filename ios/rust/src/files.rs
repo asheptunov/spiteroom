@@ -32,6 +32,7 @@ extern "C" {
     fn spiteroom_pick_files(folders: bool);
     fn spiteroom_drop_enabled(enabled: bool);
     fn spiteroom_drop_loading() -> bool;
+    fn spiteroom_drop_cancelling() -> bool;
     fn spiteroom_drop_cancel();
 }
 
@@ -46,6 +47,10 @@ pub fn set_drop_enabled(enabled: bool) {
 
 pub fn drop_loading() -> bool {
     unsafe { spiteroom_drop_loading() }
+}
+
+pub fn drop_cancelling() -> bool {
+    unsafe { spiteroom_drop_cancelling() }
 }
 
 pub fn cancel_drop() {

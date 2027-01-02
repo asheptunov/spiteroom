@@ -15,6 +15,10 @@ use std::{
     },
 };
 
+#[path = "library_import_status.rs"]
+mod status;
+use status::Notice;
+
 struct Worker {
     mode: Mode,
     result: Receiver<Result<Vec<String>, String>>,
@@ -31,7 +35,7 @@ pub struct Imports {
     pending: Option<Selection>,
     needs_reconcile: bool,
     worker: Option<Worker>,
-    complete: bool,
+    notice: Notice,
 }
 
 impl Imports {
@@ -40,7 +44,7 @@ impl Imports {
             pending: None,
             needs_reconcile,
             worker: None,
-            complete: false,
+            notice: Notice::default(),
         }
     }
 
@@ -49,8 +53,8 @@ impl Imports {
     }
 
     pub fn select(&mut self, selection: Selection) {
+        self.notice.selection_finished();
         if !selection.grants.is_empty() || !selection.staged.is_empty() {
-            self.complete = false;
             self.pending = Some(selection);
         }
     }
@@ -131,8 +135,9 @@ impl Imports {
             Err(mpsc::TryRecvError::Disconnected) => Err("Import interrupted".into()),
         };
         let worker = self.worker.take().unwrap();
-        self.complete =
-            worker.mode == Mode::Copy && matches!(&result, Ok(failures) if failures.is_empty());
+        self.notice.import_finished(
+            worker.mode == Mode::Copy && matches!(&result, Ok(failures) if failures.is_empty()),
+        );
         let error = match result {
             Ok(failures) if failures.is_empty() => None,
             Ok(failures) => Some(if failures.len() == 1 {
@@ -180,25 +185,35 @@ impl Imports {
         ui.label("Open photos from Files without copying originals.");
         ui.label("Drop RAW files or choose Copy to library to keep copies on this iPad.");
         if files::drop_loading() {
-            ui.horizontal_wrapped(|ui| {
-                ui.spinner();
-                ui.label("Receiving photos…");
-                if ui
-                    .add_sized(
-                        [82.0, 44.0],
-                        egui::Button::new("Cancel")
-                            .stroke(egui::Stroke::new(1.0, egui::Color32::LIGHT_RED)),
-                    )
-                    .clicked()
-                {
-                    files::cancel_drop();
-                }
-            });
+            self.notice.receiving(files::drop_cancelling());
         }
         if let Some(worker) = &mut self.worker {
             worker.show(ui);
-        } else if self.complete {
-            ui.label("Copy complete");
+        } else {
+            match self.notice {
+                Notice::Receiving | Notice::Cancelling => {
+                    let cancelling = self.notice == Notice::Cancelling;
+                    ui.horizontal_wrapped(|ui| {
+                        ui.spinner();
+                        ui.label(if cancelling {
+                            "Cancelling…"
+                        } else {
+                            "Receiving photos…"
+                        });
+                        let button = egui::Button::new("Cancel")
+                            .stroke(egui::Stroke::new(1.0, egui::Color32::LIGHT_RED))
+                            .min_size(egui::vec2(82.0, 44.0));
+                        if ui.add_enabled(!cancelling, button).clicked() {
+                            files::cancel_drop();
+                            self.notice.receiving(true);
+                        }
+                    });
+                }
+                Notice::CopyComplete => {
+                    ui.label("Copy complete");
+                }
+                Notice::Idle => {}
+            }
         }
     }
 }

@@ -8,6 +8,8 @@ mod catalog_session;
 mod edit_history;
 #[path = "../src/file_registry.rs"]
 mod file_registry;
+#[path = "../src/library_import_status.rs"]
+mod library_import_status;
 #[path = "../src/source_scan.rs"]
 mod source_scan;
 #[path = "../src/staged_drop.rs"]
@@ -749,4 +751,109 @@ fn dropped_original_is_copied_and_reopens_without_temporary_provider() {
     let reopened = catalog_session::open_local(&registry_path).unwrap();
     assert_eq!(assets(&reopened).unwrap().len(), 1);
     assert_eq!(assets(&reopened).unwrap()[0].content_hash, hash);
+}
+
+#[test]
+fn card_and_drop_copies_reject_disguised_jpegs_and_invalid_raws_before_publication() {
+    let sources = tempfile::tempdir().unwrap();
+    let jpeg = sources.path().join("preview.ARW");
+    let image = image::RgbImage::from_pixel(32, 16, image::Rgb([20, 40, 60]));
+    image::codecs::jpeg::JpegEncoder::new(std::fs::File::create(&jpeg).unwrap())
+        .encode_image(&image)
+        .unwrap();
+    let invalid = sources.path().join("damaged.ARW");
+    std::fs::write(&invalid, b"not a RAW file").unwrap();
+    let raw = sources.path().join("valid.dng");
+    write_original(&raw, 9000);
+    let originals = [&jpeg, &invalid, &raw];
+    let hashes = originals.map(|file| rpe_catalog::import::hash_file(file).unwrap());
+
+    for dropped in [false, true] {
+        let app = tempfile::tempdir().unwrap();
+        let registry_path = app.path().join("FilesLibrary.json");
+        let catalog = catalog_session::open_local(&registry_path).unwrap();
+        let failures = if dropped {
+            let root = app.path().join(staged_drop::DROP_ROOT);
+            let mut staged = staged_drop::StagedFiles::new(root.clone());
+            for (index, source) in originals.iter().enumerate() {
+                let directory = root.join(index.to_string());
+                std::fs::create_dir_all(&directory).unwrap();
+                let file = directory.join(source.file_name().unwrap());
+                std::fs::copy(source, &file).unwrap();
+                assert!(staged.push(file));
+            }
+            let failures = card_import::run(
+                &registry_path,
+                Registry::default(),
+                staged.grants(),
+                &staged,
+                &request(),
+                |_| {},
+            )
+            .unwrap();
+            drop(staged);
+            assert_eq!(std::fs::read_dir(root).unwrap().count(), 0);
+            failures
+        } else {
+            let provider = FakeProvider(BTreeMap::from([(
+                b"card".to_vec(),
+                sources.path().to_path_buf(),
+            )]));
+            card_import::run(
+                &registry_path,
+                Registry::default(),
+                vec![card_grant()],
+                &provider,
+                &request(),
+                |_| {},
+            )
+            .unwrap()
+        };
+        assert_eq!(failures.len(), 2, "{failures:?}");
+        assert!(failures
+            .iter()
+            .any(|error| error.contains("preview.ARW") && error.contains("JPEG")));
+        assert!(failures.iter().any(|error| error.contains("damaged.ARW")));
+        let registry = Registry::load(&registry_path).unwrap();
+        assert_eq!(registry.len(), 1);
+        assert_eq!(registry.photo(0).hash, hashes[2]);
+        assert_eq!(assets(&catalog).unwrap().len(), 1);
+        for hash in &hashes[..2] {
+            assert!(registry.candidates(hash).is_empty());
+            assert!(!card_copy::pending_import(app.path(), hash));
+            let directory = app.path().join(card_copy::ORIGINALS).join(hash);
+            assert!(!directory.exists() || std::fs::read_dir(directory).unwrap().count() == 0);
+        }
+        assert!(
+            card_import::recover_published(&registry_path, &registry, &request())
+                .unwrap()
+                .is_empty()
+        );
+    }
+    assert_eq!(
+        originals.map(|file| rpe_catalog::import::hash_file(file).unwrap()),
+        hashes
+    );
+}
+
+#[test]
+fn startup_does_not_register_a_preexisting_invalid_copy() {
+    let app = tempfile::tempdir().unwrap();
+    let source_dir = tempfile::tempdir().unwrap();
+    let source = source_dir.path().join("old-invalid.ARW");
+    std::fs::write(&source, b"invalid old original").unwrap();
+    let hash = rpe_catalog::import::hash_file(&source).unwrap();
+    let relative = card_copy::copy_bytes_to_library(app.path(), &source, &hash, || false).unwrap();
+    let registry_path = app.path().join("FilesLibrary.json");
+    let registry = Registry::default();
+    assert!(
+        card_import::recover_published(&registry_path, &registry, &request())
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(
+        std::fs::read(app.path().join(relative)).unwrap(),
+        b"invalid old original"
+    );
+    assert_eq!(Registry::load(&registry_path).unwrap().len(), 0);
 }
