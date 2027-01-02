@@ -4,6 +4,8 @@
 
 #[path = "../src/app.rs"]
 mod app;
+#[path = "../src/catalog_session.rs"]
+mod catalog_session;
 #[path = "../src/file_registry.rs"]
 mod file_registry;
 #[path = "../src/gestures.rs"]

@@ -170,7 +170,14 @@ pub struct RenderWorker {
 impl RenderWorker {
     #[cfg(test)]
     pub fn spawn(path: PathBuf, repaint: egui::Context) -> Self {
-        Self::spawn_inner(move || Ok((path, ())), repaint, None, initial_settings())
+        Self::spawn_inner(
+            move || Ok((path, ())),
+            repaint,
+            None,
+            initial_settings(),
+            0,
+            None,
+        )
     }
 
     #[cfg(test)]
@@ -188,26 +195,36 @@ impl RenderWorker {
         request: spiteroom_ios_bridge::Request,
         settings: DevelopSettings,
     ) -> Self {
-        Self::spawn_inner(move || Ok((path, ())), repaint, Some(request), settings)
+        Self::spawn_inner(
+            move || Ok((path, ())),
+            repaint,
+            Some(request),
+            settings,
+            0,
+            None,
+        )
     }
 
     #[cfg(target_os = "ios")]
     pub fn spawn_file(
-        source: crate::files::PhotoSource,
+        source: crate::catalog_session::CatalogPhoto,
         repaint: egui::Context,
         request: spiteroom_ios_bridge::Request,
         settings: DevelopSettings,
     ) -> Self {
-        use spiteroom_ios_bridge::resolver::ReadableLease;
         let access = request.clone();
+        let frame = source.asset.frame_index as usize;
+        let catalog = Some(source.catalog_path().to_owned());
         Self::spawn_inner(
             move || {
-                let lease = source.acquire(&access)?;
+                let lease = source.resolve(spiteroom_ios_bridge::native::NativeProvider, access)?;
                 Ok((lease.path().to_path_buf(), lease))
             },
             repaint,
             Some(request),
             settings,
+            frame,
+            catalog,
         )
     }
 
@@ -216,6 +233,8 @@ impl RenderWorker {
         repaint: egui::Context,
         lifecycle: Option<spiteroom_ios_bridge::Request>,
         settings: DevelopSettings,
+        frame: usize,
+        catalog: Option<PathBuf>,
     ) -> Self {
         let started = Instant::now();
         let mailbox = Arc::new(Mailbox {
@@ -227,7 +246,8 @@ impl RenderWorker {
             .name("raw-preview".into())
             .spawn(move || {
                 let result = open().and_then(|(path, lease)| {
-                    let result = run_worker(path, started, &worker, &repaint, settings);
+                    let result =
+                        run_worker(path, started, &worker, &repaint, settings, frame, catalog);
                     drop(lease);
                     result
                 });
@@ -375,19 +395,22 @@ fn run_worker(
     mailbox: &Mailbox,
     repaint: &egui::Context,
     mut settings: DevelopSettings,
+    frame: usize,
+    catalog: Option<PathBuf>,
 ) -> Result<(), String> {
     if mailbox.cancelled() {
         return Ok(());
     }
     let benchmark = std::env::args_os().any(|arg| arg == "--bench-interactive");
-    let raw = Arc::new(decode_editable(&path, 0).map_err(|error| error.to_string())?);
+    let raw = Arc::new(decode_editable(&path, frame).map_err(|error| error.to_string())?);
     if mailbox.cancelled() {
         return Ok(());
     }
     if benchmark {
         log_footprint("decoded");
     }
-    let renderer = CpuRenderer::default();
+    let mut renderer = rpe_catalog::dcp::renderer_for(catalog.as_deref(), &raw, &path, &settings)
+        .map_err(|error| error.to_string())?;
     if bounded_fit_enabled() {
         // Compare direct sensor block averaging without Detail sharpening.
         settings.set_edge_demosaic(false);
@@ -440,13 +463,20 @@ fn run_worker(
                 // full-sensor native guide and previous window before fit
                 // scratch is allocated, then reuse a fresh guide across pans.
                 native = viewport::NativeHeadCache::progressive_preview();
+                let profile_changed = settings.profile != request.settings.profile
+                    || settings.creative_look != request.settings.creative_look;
                 settings = request.settings.clone();
+                if profile_changed {
+                    renderer =
+                        rpe_catalog::dcp::renderer_for(catalog.as_deref(), &raw, &path, &settings)
+                            .map_err(|error| error.to_string())?;
+                }
                 if bounded_fit_enabled() {
                     settings.set_edge_demosaic(false);
                     settings.sharpen.amount = 0.0;
                 }
                 full_size = viewport::full_size(&raw, &settings);
-                if !head.matches_settings(&raw, &settings) {
+                if profile_changed || !head.matches_settings(&raw, &settings) {
                     drop(reduced.take());
                     let Some(next) = fit.prepare(&renderer, &raw, &settings, Some(&cold_cancel))
                     else {
@@ -482,12 +512,24 @@ fn run_worker(
                 // selection render's bounded scratch.
                 native = viewport::NativeHeadCache::progressive_preview();
                 #[cfg(target_os = "ios")]
-                let result = selection::run(
-                    &renderer,
+                let result = match rpe_catalog::dcp::renderer_for(
+                    catalog.as_deref(),
                     &raw,
-                    &spiteroom_ios_bridge::subject::Vision,
-                    &request,
-                );
+                    &path,
+                    &request.settings,
+                ) {
+                    Ok(renderer) => selection::run(
+                        &renderer,
+                        &raw,
+                        &spiteroom_ios_bridge::subject::Vision,
+                        &request,
+                        frame as u32,
+                    ),
+                    Err(_) => SelectionResult {
+                        id: request.id,
+                        component: Err(spiteroom_ios_bridge::subject::SelectionError::Render),
+                    },
+                };
                 #[cfg(not(target_os = "ios"))]
                 let result = SelectionResult {
                     id: request.id,

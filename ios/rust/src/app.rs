@@ -36,7 +36,7 @@ pub struct PreviewApp {
     worker: Option<RenderWorker>,
     request: Option<spiteroom_ios_bridge::Request>,
     path: PathBuf,
-    source: Option<crate::file_registry::PhotoSource>,
+    source: Option<crate::catalog_session::CatalogPhoto>,
     go_back: bool,
     can_go_back: bool,
     photo: Photo,
@@ -124,9 +124,9 @@ impl PreviewApp {
         }
     }
 
-    fn from_source(source: crate::file_registry::PhotoSource, edits: EditHistory) -> Self {
+    fn from_source(source: crate::catalog_session::CatalogPhoto, edits: EditHistory) -> Self {
         let mut app = Self::from_path(PathBuf::new());
-        app.filename = source.name().to_owned();
+        app.filename = source.display_name();
         app.source = Some(source);
         app.can_go_back = true;
         app.edits = edits;
@@ -263,6 +263,8 @@ impl eframe::App for PreviewApp {
             .as_ref()
             .is_some_and(|request| request.cancelled())
         {
+            self.edits.commit();
+            self.active_control = None;
             let viewport = std::mem::take(&mut self.photo.viewport);
             self.photo = Photo::default();
             self.photo.viewport = viewport;
@@ -389,8 +391,15 @@ impl eframe::App for PreviewApp {
                 if self.before {
                     tablet::before_status(ui, layout.canvas);
                 }
-                if self.photo.source.is_none() || self.error.is_some() {
-                    tablet::empty_canvas(ui, layout.canvas, self.error.as_deref());
+                if self.photo.source.is_none()
+                    || self.error.is_some()
+                    || self.edits.error().is_some()
+                {
+                    tablet::empty_canvas(
+                        ui,
+                        layout.canvas,
+                        self.edits.error().or(self.error.as_deref()),
+                    );
                 }
                 let scale = self.photo.scale(layout.canvas, ui.ctx());
                 if let Some(action) = layout.header(

@@ -64,28 +64,6 @@ unsafe extern "C" fn spiteroom_picker_finished(error: *const c_char) {
     FINISHED.with_borrow_mut(|finished| *finished = Some(selection));
 }
 
-impl PhotoSource {
-    pub fn acquire(
-        &self,
-        request: &spiteroom_ios_bridge::Request,
-    ) -> Result<spiteroom_ios_bridge::native::NativeLease, String> {
-        use spiteroom_ios_bridge::resolver::ReadableLease;
-        use spiteroom_ios_bridge::Provider;
-        let lease = spiteroom_ios_bridge::native::NativeProvider
-            .acquire(&self.grant.bookmark, &self.relative, request)
-            .map_err(|_| format!("Reconnect the source for {}", self.name()))?;
-        let actual = rpe_catalog::import::hash_file_until(lease.path(), || request.cancelled())
-            .map_err(|error| error.to_string())?;
-        if actual != self.hash {
-            return Err(format!(
-                "The original for {} has changed. Open the original again.",
-                self.name()
-            ));
-        }
-        Ok(lease)
-    }
-}
-
 pub fn enumerate(
     grant: Grant,
     request: &spiteroom_ios_bridge::Request,
