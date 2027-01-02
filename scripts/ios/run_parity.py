@@ -106,6 +106,8 @@ CHECKS = (
            "damaged_source_and_disappearing_destination_report_partial_copy",
            "cancelling_during_next_destination_acquisition_preserves_only_completed_copy",
            "low_space_errors_identify_where_to_free_storage",
+           "unsupported_folders_and_permission_errors_explain_recovery",
+           "refused_destination_scope_never_writes_a_file",
            "a_staged_file_with_unexpected_bytes_is_never_published"),
           "Generated DNGs: byte and timestamp checks, one copy per roll, suffix collisions, catalog invariance, destination removal, cancellation and storage failures."),
     Check("gallery", ("LIB-01", "LIB-02"), TABLET, "gallery_thumbs",

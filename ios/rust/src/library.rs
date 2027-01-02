@@ -264,7 +264,7 @@ impl eframe::App for EmptyApp {
                 && self.inspection_thumbs.idle()
                 && self.retiring.is_none()
                 && self.imports.ready()
-                && !self.backups.active()
+                && !self.backups.running()
                 && !self.proof_session.work_pending(),
         );
         if in_gallery

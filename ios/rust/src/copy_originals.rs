@@ -1,7 +1,7 @@
 //! Copy physical originals without changing the catalog or source grants.
 use crate::{catalog_session::CatalogPhoto, file_registry::Registry};
 use rpe_catalog::{
-    file_ops::{OnCollision, PendingFile, Publication, PublishError},
+    file_ops::{OnCollision, PendingFile, Publication, PublishError, RenameError},
     Catalog, PhotoSummary,
 };
 use spiteroom_ios_bridge::{resolver::ReadableLease, Provider, Request};
@@ -137,7 +137,7 @@ impl Staged {
     }
 
     fn publish(self, directory: &Path, hash: &str, request: &Request) -> Result<PathBuf, String> {
-        let mut pending = PendingFile::create(directory).map_err(reason)?;
+        let mut pending = PendingFile::create_atomic(directory).map_err(reason)?;
         // Recheck the expected catalog hash even if a source changed between
         // resolution and staging. Publication also verifies the disk bytes.
         pending.expect_sha256(hash);
@@ -175,12 +175,39 @@ impl Read for Cancellable<'_> {
 
 fn reason(error: PublishError) -> String {
     match error {
-        PublishError::Io { source, .. } if source.kind() == io::ErrorKind::StorageFull => {
+        PublishError::Io { source, .. } | PublishError::Rename(RenameError::Io { source, .. }) => {
+            destination_io_error(source)
+        }
+        PublishError::Rename(RenameError::Unsupported { .. }) => {
+            "This folder cannot safely publish a complete original. Choose another folder in Files."
+                .into()
+        }
+        PublishError::Rename(
+            RenameError::SourceMissing { .. } | RenameError::DifferentVolume { .. },
+        ) => "The destination folder is unavailable. Reconnect it in Files.".into(),
+        PublishError::Rename(RenameError::InUse { .. }) => {
+            "The destination is in use. Try again or choose another folder in Files.".into()
+        }
+        PublishError::Rename(RenameError::DestinationExists { .. })
+        | PublishError::NoFreeName { .. } => {
+            "Could not find an unused filename. Choose another folder in Files.".into()
+        }
+        PublishError::VerificationFailed { .. } => "The copy did not match the original.".into(),
+    }
+}
+
+fn destination_io_error(error: io::Error) -> String {
+    match error.kind() {
+        io::ErrorKind::StorageFull => {
             "The destination folder is out of space. Free up space and try again.".into()
         }
-        PublishError::Io { source, .. } => source.to_string(),
-        PublishError::VerificationFailed { .. } => "The copy did not match the original.".into(),
-        other => other.to_string(),
+        io::ErrorKind::PermissionDenied => {
+            "Could not write to the destination folder. Choose a writable folder in Files.".into()
+        }
+        io::ErrorKind::NotFound => {
+            "The destination folder is unavailable. Reconnect it in Files.".into()
+        }
+        _ => format!("Could not write to the destination folder. {error}"),
     }
 }
 
@@ -204,6 +231,23 @@ mod tests {
             source: io::ErrorKind::StorageFull.into(),
         })
         .contains("destination folder is out of space"));
+    }
+
+    #[test]
+    fn unsupported_folders_and_permission_errors_explain_recovery() {
+        let private = PathBuf::from("private/.partial");
+        let unsupported = reason(PublishError::Rename(RenameError::Unsupported {
+            path: private.clone(),
+            source: io::ErrorKind::Unsupported.into(),
+        }));
+        assert!(unsupported.contains("Choose another folder"));
+        assert!(!unsupported.contains(".partial"));
+        let permission = reason(PublishError::Rename(RenameError::Io {
+            path: private,
+            source: io::ErrorKind::PermissionDenied.into(),
+        }));
+        assert!(permission.contains("writable folder"));
+        assert!(!permission.contains(".partial"));
     }
 
     #[test]

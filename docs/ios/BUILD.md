@@ -1025,16 +1025,21 @@ Choose one destination folder in Files. A selected RAW roll contributes one
 physical file, including all its frames. Copies include the original bytes and
 metadata. A duplicate name receives a numbered suffix. The operation needs
 space on the iPad for one temporary original at a time, and enough space in
-the destination for the completed copies. The result lists failed originals and counts copies skipped when copying is
-cancelled.
+the destination for the completed copies. The result lists failed originals
+and counts copies skipped when copying is cancelled. Originals are published
+under their final filenames only through an exclusive atomic rename. Choose a
+different folder when its filesystem or Files provider lacks this operation.
 
 Synthetic host checks exercise same-folder copies, collisions, byte and
 timestamp verification, selection deduplication, catalog and registry
 invariance, damaged sources, disappearing destinations, low-space messages,
-cancellation and independent Files picker routing:
+cancellation and independent Files picker routing. Shared publication tests
+also simulate an unsupported exclusive rename and replacement of the private
+staging path, confirming that an existing file is preserved:
 
 ```sh
 cargo test --locked --manifest-path ios/rust/Cargo.toml --test copy_originals --test files_selection
+cargo test --locked -p rpe-catalog --lib file_ops::publish::tests
 python3 scripts/ios/run_parity.py /tmp/ipad-copy-originals --capability LIB-15
 ```
 

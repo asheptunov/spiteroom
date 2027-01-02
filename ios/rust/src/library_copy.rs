@@ -140,9 +140,10 @@ impl CopyOriginals {
             Self::Idle | Self::Choosing(_) => {}
             Self::Pending(..) => {
                 let response = tablet::dialog("copy-originals-wait", ctx).show(ctx, |ui| {
-                    ui.heading("Preparing to copy originals");
+                    ui.set_width(340.0_f32.min((ctx.content_rect().width() - 48.0).max(200.0)));
+                    let close = copy_heading(ui, "Preparing to copy originals", true);
                     ui.spinner();
-                    cancel_button(ui)
+                    cancel_button(ui) || close
                 });
                 if response.inner || response.should_close() {
                     *self = Self::Idle;
@@ -152,17 +153,21 @@ impl CopyOriginals {
                 let cancelling = flight.cancel.load(Ordering::Relaxed);
                 let response = tablet::dialog("copy-originals-progress", ctx).show(ctx, |ui| {
                     ui.set_width(320.0_f32.min((ctx.content_rect().width() - 48.0).max(200.0)));
-                    ui.heading(if cancelling {
-                        "Cancelling copy"
-                    } else {
-                        "Copying originals"
-                    });
+                    let close = copy_heading(
+                        ui,
+                        if cancelling {
+                            "Cancelling copy"
+                        } else {
+                            "Copying originals"
+                        },
+                        !cancelling,
+                    );
                     let finished = flight.finished.load(Ordering::Relaxed);
                     ui.label(format!("{finished} of {} originals", flight.total));
                     ui.add(egui::ProgressBar::new(
                         finished as f32 / flight.total.max(1) as f32,
                     ));
-                    ui.add_enabled_ui(!cancelling, cancel_button).inner
+                    ui.add_enabled_ui(!cancelling, cancel_button).inner || close
                 });
                 if response.inner || ctx.input(|input| input.key_pressed(egui::Key::Escape)) {
                     flight.cancel.store(true, Ordering::Relaxed);
@@ -171,7 +176,7 @@ impl CopyOriginals {
             Self::Finished(result) => {
                 let response = tablet::dialog("copy-originals-result", ctx).show(ctx, |ui| {
                     ui.set_width(340.0_f32.min((ctx.content_rect().width() - 48.0).max(200.0)));
-                    match result {
+                    let close = match result {
                         Ok(report) => {
                             let heading = if report.cancelled > 0 {
                                 "Copy cancelled"
@@ -182,7 +187,7 @@ impl CopyOriginals {
                             } else {
                                 "Copy finished with errors"
                             };
-                            ui.heading(heading);
+                            let close = copy_heading(ui, heading, true);
                             ui.label(format!("{} copied", originals(report.copied.len())));
                             if report.cancelled > 0 {
                                 ui.label(format!("{} skipped", originals(report.cancelled)));
@@ -200,17 +205,20 @@ impl CopyOriginals {
                                         }
                                     });
                             }
+                            close
                         }
                         Err(error) => {
-                            ui.heading("Could not copy originals");
+                            let close = copy_heading(ui, "Could not copy originals", true);
                             ui.label(error.as_str());
+                            close
                         }
-                    }
+                    };
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         ui.add_sized([88.0, 44.0], egui::Button::new("Close"))
                             .clicked()
                     })
                     .inner
+                        || close
                 });
                 if response.inner || response.should_close() {
                     *self = Self::Idle;
@@ -244,4 +252,15 @@ fn cancel_button(ui: &mut egui::Ui) -> bool {
             .stroke(egui::Stroke::new(1.0, egui::Color32::from_rgb(180, 76, 76))),
     )
     .clicked()
+}
+
+fn copy_heading(ui: &mut egui::Ui, title: &str, enabled: bool) -> bool {
+    ui.horizontal(|ui| {
+        ui.heading(title);
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            crate::app::tablet::controls::dialog_close(ui, enabled)
+        })
+        .inner
+    })
+    .inner
 }

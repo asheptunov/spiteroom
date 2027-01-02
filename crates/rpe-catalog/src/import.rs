@@ -645,14 +645,20 @@ pub fn hash_file(path: &Path) -> std::io::Result<String> {
 
 /// Hash an original, checking for cancellation between bounded reads.
 pub fn hash_file_until(path: &Path, cancelled: impl Fn() -> bool) -> std::io::Result<String> {
-    let mut file = std::fs::File::open(path)?;
+    hash_reader_until(std::fs::File::open(path)?, cancelled)
+}
+
+pub(crate) fn hash_reader_until(
+    mut reader: impl Read,
+    cancelled: impl Fn() -> bool,
+) -> std::io::Result<String> {
     let mut hasher = Sha256::new();
     let mut buf = vec![0u8; 1 << 20]; // 1 MiB
     loop {
         if cancelled() {
             return Err(std::io::ErrorKind::Interrupted.into());
         }
-        let n = file.read(&mut buf)?;
+        let n = reader.read(&mut buf)?;
         if n == 0 {
             break;
         }

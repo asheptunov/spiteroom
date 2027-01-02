@@ -296,3 +296,31 @@ fn cancelling_during_next_destination_acquisition_preserves_only_completed_copy(
         assert_eq!(unrelated.cancelled(), !local);
     }
 }
+
+#[test]
+fn refused_destination_scope_never_writes_a_file() {
+    let f = Fixture::new();
+    let destination = f.root.path().join("destination");
+    fs::create_dir(&destination).unwrap();
+    let registry = fs::read(&f.registry_path).unwrap();
+    let report = copy_originals::run(
+        f.items(),
+        f.provider.clone(),
+        &f.request(),
+        || {
+            assert_eq!(f.provider.active.load(Ordering::Relaxed), 0);
+            Err("Choose a writable folder in Files.".into())
+        },
+        PathBuf::as_path,
+        |_| {},
+    );
+    assert_eq!(report.failed.len(), 3);
+    assert!(report
+        .failed
+        .iter()
+        .all(|reason| reason.contains("writable folder")));
+    assert!(report.copied.is_empty());
+    assert_eq!(report.cancelled, 0);
+    assert_eq!(fs::read_dir(&destination).unwrap().count(), 0);
+    assert_eq!(fs::read(&f.registry_path).unwrap(), registry);
+}
