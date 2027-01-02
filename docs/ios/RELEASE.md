@@ -52,19 +52,17 @@ The manifest declares no tracking and no app-collected data.
 | --- | --- |
 | File timestamp | `C617.1` covers app-container catalogs, originals, temporary copies and exported-file cleanup. `3B52.1` covers metadata of originals the user grants through Files. `card_copy.rs`, `render_export.rs`, `file_ops/darwin.rs` and the catalog import paths read size, identity and modification date. |
 | System boot time | `35F9.1` covers elapsed-time measurement and timers in `render.rs`, `render_detail.rs`, `app.rs` and `bench.rs`, plus the Metal presentation timer in `wgpu-hal` 29.0.3. |
-| Disk space | **Blocked by #1010**. The archived executable imports `statfs` and `fstatfs`. `file_ops/darwin.rs` uses filesystem type for identity stability; bundled `libsqlite3-sys` 0.39.1 uses filesystem type and read-only flags for locking. None of Apple's available disk-space reasons covers this use. |
+| Disk space | `E174.1` covers `render_export.rs::check_space`, which uses `statvfs` to check if the local spool and JPEG can be written. Insufficient space causes a visible export error, and the capacity value stays on-device. **Blocked by #1010**. Bundled `libsqlite3-sys` 0.39.1 uses `statfs` and `fstatfs` for filesystem type and read-only flags for locking; Apple's available disk-space reasons do not cover this use. |
 
-The pending batch export PR #1006 checks staging capacity through `statvfs`
-and returns an insufficient-space error when the check fails. Once that
-code is merged, add `E174.1` for this distinct write-capacity use and check
-that the manifest matches the linked executable. That reason does not
-resolve #1010. Apple DTS specifically addresses SQLite filesystem-type and
-locking uses in the linked discussion below.
+The iOS file ID capability probe now uses CoreFoundation (#1011). The
+`E174.1` reason applies to the distinct write-capacity check from #1006.
+Apple DTS specifically addresses SQLite filesystem-type and locking uses
+in the linked discussion below.
 
-Resolve #1010 before distribution by eliminating the filesystem-type and
-SQLite locking calls to `statfs` and `fstatfs`, or by obtaining an approved
-reason from Apple that explicitly covers those uses. Record the mitigation
-and the corresponding catalog, file-identity and device acceptance results.
+Resolve #1010 before distribution by eliminating the SQLite locking calls
+to `statfs` and `fstatfs`, or by obtaining an approved reason from Apple
+that explicitly covers those uses. Record the mitigation and the
+corresponding catalog, file-identity and device acceptance results.
 The preflight must pass against the resulting archive; update its symbol
 check only if an approved replacement rationale requires it. Re-audit every
 remaining required-reason import and declaration. Check `xcrun nm -u` on

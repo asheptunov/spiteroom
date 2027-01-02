@@ -59,6 +59,19 @@ class ArchiveVerification(unittest.TestCase):
     def test_export_capacity_requires_separate_reason(self):
         self.assertTrue(any("export write-capacity" in error for error in self.verify("_statvfs")))
 
+    def test_export_capacity_reason_does_not_waive_sqlite_blocker(self):
+        manifest = self.app / "PrivacyInfo.xcprivacy"
+        privacy = plistlib.loads(manifest.read_bytes())
+        privacy["NSPrivacyAccessedAPITypes"].append({
+            "NSPrivacyAccessedAPIType": "NSPrivacyAccessedAPICategoryDiskSpace",
+            "NSPrivacyAccessedAPITypeReasons": ["E174.1"],
+        })
+        manifest.write_bytes(plistlib.dumps(privacy))
+        self.assertEqual(self.verify("_statvfs"), [])
+        errors = self.verify("_statvfs\n_statfs\n_fstatfs")
+        self.assertEqual(len(errors), 1)
+        self.assertIn("#1010", errors[0])
+
     def test_rejects_wrong_identity_debug_and_simulator(self):
         self.info["CFBundleVersion"] = "41"
         self.info["UIFileSharingEnabled"] = True
