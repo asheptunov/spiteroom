@@ -22,6 +22,8 @@
 @property(nonatomic, strong) SpiteroomCatalogPresenter *folderPresenter;
 @property(nonatomic, strong) SpiteroomCatalogPresenter *databasePresenter;
 @property(nonatomic, strong) id backgroundObserver;
+@property(nonatomic, strong) id resignObserver;
+@property(nonatomic) BOOL package;
 @property(nonatomic) BOOL registered;
 @property(nonatomic) BOOL live;
 @property(nonatomic) BOOL securityScoped;
@@ -87,8 +89,12 @@
     NSCAssert(NSThread.isMainThread, @"Presenter registration on main thread");
     if (_registered) {
         _registered = NO;
-        [NSFileCoordinator removeFilePresenter:_databasePresenter];
+        if (_databasePresenter != nil) [NSFileCoordinator removeFilePresenter:_databasePresenter];
         [NSFileCoordinator removeFilePresenter:_folderPresenter];
+    }
+    if (_resignObserver != nil) {
+        [NSNotificationCenter.defaultCenter removeObserver:_resignObserver];
+        _resignObserver = nil;
     }
     if (_backgroundObserver != nil) {
         [NSNotificationCenter.defaultCenter removeObserver:_backgroundObserver];
@@ -170,9 +176,12 @@ static BOOL registerPresenters(SpiteroomCatalogScope *lease) {
     dispatch_sync(dispatch_get_main_queue(), ^{
         if (!lease.valid || UIApplication.sharedApplication.applicationState == UIApplicationStateBackground) return;
         [NSFileCoordinator addFilePresenter:lease.folderPresenter];
-        [NSFileCoordinator addFilePresenter:lease.databasePresenter];
+        if (lease.databasePresenter != nil) [NSFileCoordinator addFilePresenter:lease.databasePresenter];
         lease.registered = YES;
         __weak SpiteroomCatalogScope *weakLease = lease;
+        lease.resignObserver = [NSNotificationCenter.defaultCenter addObserverForName:UIApplicationWillResignActiveNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(__unused NSNotification *notification) {
+            [weakLease invalidate];
+        }];
         lease.backgroundObserver = [NSNotificationCenter.defaultCenter
             addObserverForName:UIApplicationDidEnterBackgroundNotification object:nil queue:NSOperationQueue.mainQueue
             usingBlock:^(__unused NSNotification *notification) {
@@ -183,7 +192,8 @@ static BOOL registerPresenters(SpiteroomCatalogScope *lease) {
                         [weakLease endBackgroundTask];
                     }];
                 }
-                [current unregisterPresenters];
+                // Do not yield the presenter while an open SQLite handle
+                // can still write. The draining owner unregisters after close.
             }];
         registered = YES;
     });
@@ -232,6 +242,7 @@ static SpiteroomCatalogOperation *begin(SpiteroomCatalogScope *lease, BOOL direc
         *error = ScopeCancelled;
         return nil;
     }
+    directory = directory || lease.package;
     SpiteroomCatalogPresenter *itemPresenter = directory ? lease.folderPresenter : lease.databasePresenter;
     SpiteroomCatalogOperation *operation = [SpiteroomCatalogOperation new];
     operation.gate = lease.operationGate;
@@ -267,8 +278,16 @@ static SpiteroomCatalogScope *acquireURL(NSURL *folder, NSString *filename, BOOL
     SpiteroomCatalogScope *lease = [SpiteroomCatalogScope new];
     lease.folder = folder;
     lease.securityScoped = securityScoped;
+    NSNumber *package = nil;
+    NSError *packageError = nil;
+    if (![folder getResourceValue:&package forKey:NSURLIsPackageKey error:&packageError] || (securityScoped && (!package.boolValue || ![folder.pathExtension isEqualToString:@"rpecatalog"]))) {
+        *error = packageError ? classify(packageError) : ScopePermission;
+        [lease finish];
+        return nil;
+    }
+    lease.package = package.boolValue;
     lease.folderPresenter = presenter(lease, folder);
-    lease.databasePresenter = presenter(lease, [folder URLByAppendingPathComponent:filename isDirectory:NO]);
+    if (!lease.package) lease.databasePresenter = presenter(lease, [folder URLByAppendingPathComponent:filename isDirectory:NO]);
     if (cancelled(context) || !registerPresenters(lease)) {
         *error = ScopeCancelled;
         [lease finish];

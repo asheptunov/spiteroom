@@ -132,7 +132,7 @@ impl CatalogAccess {
                 "The catalog drive changed. Reconnect the original catalog.",
             ));
         }
-        Ok(())
+        self.check_grant()
     }
 
     pub(super) fn reject_renames(&self) -> Result<()> {

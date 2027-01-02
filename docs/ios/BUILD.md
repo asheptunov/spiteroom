@@ -491,3 +491,13 @@ competing accessors, queued cancellation, and simulated application background
 notifications. It uses a simulator-only local fixture entry point; security
 scope from a valid Files-picked bookmark, actual app suspension, and direct
 external-volume unplug/replug still require device validation.
+
+The native adapter currently refuses ordinary directories: coordinating a
+directory does not coordinate arbitrary child files on iPadOS. A future
+formally registered `.rpecatalog` package must be validated with desktop
+readers before activation. The simulator probe uses an isolated `.bundle`
+fixture solely to verify competing sibling coordination. The code retains
+presenters while SQLite drains following resignation/background, and a
+background task requests time for the drain. Actual suspension and expiration
+remain unverified and are activation blockers. Existing catalog folders are
+never renamed or converted.

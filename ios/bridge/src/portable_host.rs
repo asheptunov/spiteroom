@@ -48,6 +48,7 @@ pub struct PortableHost {
     jobs: mpsc::Sender<Job>,
     identity: String,
     ready: Arc<AtomicBool>,
+    request: Request,
 }
 
 impl PortableHost {
@@ -73,6 +74,7 @@ impl PortableHost {
             .into());
         }
         let filename = filename.to_owned();
+        let delivery_request = request.clone();
         let (jobs, receiver) = mpsc::channel::<Job>();
         let (ready, response) = mpsc::sync_channel(1);
         std::thread::Builder::new()
@@ -143,6 +145,7 @@ impl PortableHost {
                     }
                 }
                 session.invalidate();
+                drop(receiver);
                 drop(session);
                 // Retain the final native handle on this owner thread even if
                 // a queued permit is discarded by the UI after revocation.
@@ -154,6 +157,7 @@ impl PortableHost {
             jobs,
             identity,
             ready: Arc::new(AtomicBool::new(false)),
+            request: delivery_request,
         })
     }
 
@@ -211,7 +215,11 @@ impl PortableHost {
                 keep
             }))
             .map_err(|_| unavailable())?;
-        receive.recv().map_err(|_| unavailable())?
+        let result = receive.recv().map_err(|_| unavailable())?;
+        if self.request.cancelled() {
+            return Err(unavailable());
+        }
+        result
     }
 }
 
@@ -227,4 +235,100 @@ fn release_anchor(anchor: LeaseAnchor) {
 fn unavailable() -> rpe_catalog::CatalogError {
     io::Error::other("The catalog folder was disconnected. Reconnect the same catalog to resume.")
         .into()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::Lifecycle;
+    use rpe_catalog::organization::locations::{Access, Location, Unavailable};
+    use std::path::PathBuf;
+
+    struct Resolver;
+    impl LocationResolver for Resolver {
+        fn access(&self, _: &Location) -> Vec<Access> {
+            Vec::new()
+        }
+        fn enumerate(
+            &self,
+            _: &Location,
+            _: bool,
+        ) -> std::result::Result<Vec<Location>, Unavailable> {
+            Ok(Vec::new())
+        }
+    }
+    struct Grant(PathBuf, mpsc::Sender<()>);
+    impl Drop for Grant {
+        fn drop(&mut self) {
+            let _ = self.1.send(());
+        }
+    }
+    impl WritableCatalogLease for Grant {
+        fn directory(&self) -> &Path {
+            &self.0
+        }
+        fn valid(&self) -> bool {
+            true
+        }
+        fn coordinate(&self, _: &Request) -> std::result::Result<Coordination, AccessError> {
+            Ok(Box::new(()))
+        }
+    }
+    struct Provider(PathBuf, mpsc::Sender<()>);
+    impl CatalogFolderProvider for Provider {
+        type Lease = Grant;
+        fn acquire(
+            &self,
+            _: &[u8],
+            _: &Path,
+            _: &Request,
+        ) -> std::result::Result<Grant, AccessError> {
+            Ok(Grant(self.0.clone(), self.1.clone()))
+        }
+    }
+    #[test]
+    fn revoke_drops_queued_job_and_worker_before_waiting_for_grant() {
+        let dir = tempfile::tempdir().unwrap();
+        Catalog::open(dir.path().join("Library.rpedb")).unwrap();
+        let lifecycle = Lifecycle::default();
+        lifecycle.set_attached(true);
+        lifecycle.set_active(true);
+        let (released, release) = mpsc::channel();
+        let host = PortableHost::open(
+            Provider(dir.path().to_owned(), released),
+            vec![],
+            Path::new("Library.rpedb"),
+            None,
+            Arc::new(Resolver),
+            lifecycle.request().unwrap(),
+        )
+        .unwrap();
+        let worker = host.worker().unwrap();
+        let (entered, enter) = mpsc::channel();
+        let (finish, finished) = mpsc::channel();
+        host.jobs
+            .send(Box::new(move |_, _| {
+                entered.send(()).unwrap();
+                finished.recv().unwrap();
+                true
+            }))
+            .unwrap();
+        enter.recv_timeout(Duration::from_secs(5)).unwrap();
+        let (response, answer) = mpsc::channel();
+        host.jobs
+            .send(Box::new(move |_, _| {
+                drop(worker);
+                response.send(()).unwrap();
+                true
+            }))
+            .unwrap();
+        lifecycle.set_active(false);
+        finish.send(()).unwrap();
+        assert!(matches!(
+            answer.recv_timeout(Duration::from_secs(5)),
+            Err(mpsc::RecvTimeoutError::Disconnected)
+        ));
+        release.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert!(host.with_catalog(|catalog| catalog.count()).is_err());
+    }
 }

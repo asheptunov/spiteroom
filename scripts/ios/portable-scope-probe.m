@@ -124,9 +124,17 @@ static void runProbe(void) {
         [NSNotificationCenter.defaultCenter postNotificationName:UIApplicationDidEnterBackgroundNotification object:UIApplication.sharedApplication];
     });
     require(waitInvalid(scope), @"background notification did not revoke the active presenter");
-    require(sqlite3_close(active) == SQLITE_OK, @"close backgrounded catalog");
     spiteroom_catalog_scope_end(operation);
+    dispatch_semaphore_t backgroundWriter = dispatch_semaphore_create(0);
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        [NSFileCoordinator.new coordinateWritingItemAtURL:database options:0 error:NULL byAccessor:^(__unused NSURL *url) {
+            dispatch_semaphore_signal(backgroundWriter);
+        }];
+    });
+    require(dispatch_semaphore_wait(backgroundWriter, dispatch_time(DISPATCH_TIME_NOW, 200 * NSEC_PER_MSEC)) != 0, @"writer entered before backgrounded SQLite closed");
+    require(sqlite3_close(active) == SQLITE_OK, @"close backgrounded catalog");
     spiteroom_catalog_scope_release(scope);
+    require(dispatch_semaphore_wait(backgroundWriter, dispatch_time(DISPATCH_TIME_NOW, 5 * NSEC_PER_SEC)) == 0, @"backgrounded writer did not resume after close");
     dispatch_sync(dispatch_get_main_queue(), ^{
         [NSNotificationCenter.defaultCenter postNotificationName:UIApplicationWillEnterForegroundNotification object:UIApplication.sharedApplication];
     });
@@ -135,6 +143,25 @@ static void runProbe(void) {
     spiteroom_catalog_scope_release(scope);
     fprintf(stdout, "PASS: background revoked, fresh acquisition succeeded\n");
     require([NSFileManager.defaultManager removeItemAtURL:folder error:&error], error.localizedDescription);
+    NSURL *package = [NSURL fileURLWithPath:[NSTemporaryDirectory() stringByAppendingPathComponent:[NSUUID.UUID.UUIDString stringByAppendingPathExtension:@"bundle"]] isDirectory:YES];
+    require([NSFileManager.defaultManager createDirectoryAtURL:package withIntermediateDirectories:NO attributes:nil error:&error], error.localizedDescription);
+    NSNumber *isPackage = nil;
+    require([package getResourceValue:&isPackage forKey:NSURLIsPackageKey error:&error], @"query package classification");
+    if (isPackage.boolValue) {
+        NSURL *db = [package URLByAppendingPathComponent:@"Library.rpedb"];
+        NSURL *marker = [package URLByAppendingPathComponent:@"Library.rpedb.portable-id"];
+        require(sqlite3_open(db.path.fileSystemRepresentation, &seed) == SQLITE_OK, @"seed package catalog");
+        require(sqlite3_exec(seed, "CREATE TABLE photos(rating INTEGER)", NULL, NULL, NULL) == SQLITE_OK, @"seed package photos");
+        require(sqlite3_close(seed) == SQLITE_OK, @"close package seed");
+        require([@"test" writeToURL:marker atomically:YES encoding:NSUTF8StringEncoding error:&error], @"seed package marker");
+        competingWriter(package, marker, YES);
+        [NSThread sleepForTimeInterval:0.25];
+        competingWriter(package, marker, NO);
+        fprintf(stdout, "PASS: package child coordination protected catalog sibling\n");
+    } else {
+        fprintf(stdout, "BLOCKED: simulator did not recognize synthetic .bundle as package\n");
+    }
+    require([NSFileManager.defaultManager removeItemAtURL:package error:&error], error.localizedDescription);
     fprintf(stdout, "Native portable scope probe passed.\n");
     exit(0);
 }
