@@ -446,7 +446,7 @@ impl eframe::App for PreviewApp {
             self.proof.min_id = 0;
             self.require_latest = false;
             let worker = || {
-                RenderWorker::spawn_scoped_with_settings(
+                RenderWorker::spawn_scoped_with_proof(
                     self.path.clone(),
                     ctx.clone(),
                     request.clone(),

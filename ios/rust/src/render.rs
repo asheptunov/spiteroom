@@ -211,10 +211,20 @@ impl RenderWorker {
         repaint: egui::Context,
         request: spiteroom_ios_bridge::Request,
     ) -> Self {
-        Self::spawn_scoped_with_settings(path, repaint, request, initial_settings(), None)
+        Self::spawn_scoped_with_settings(path, repaint, request, initial_settings())
     }
 
+    #[cfg(test)]
     pub fn spawn_scoped_with_settings(
+        path: PathBuf,
+        repaint: egui::Context,
+        request: spiteroom_ios_bridge::Request,
+        settings: DevelopSettings,
+    ) -> Self {
+        Self::spawn_scoped_with_proof(path, repaint, request, settings, None)
+    }
+
+    pub fn spawn_scoped_with_proof(
         path: PathBuf,
         repaint: egui::Context,
         request: spiteroom_ios_bridge::Request,
