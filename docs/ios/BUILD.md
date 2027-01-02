@@ -491,6 +491,68 @@ processing switch may delay the newest preview until that preparation
 finishes. Request-level cancellation needs a transactional head, renderer
 and reduced-preview replacement so interrupted preparation cannot publish
 inconsistent processing state.
+## Portable-catalog host probes (#795)
+
+The writable external-catalog host is an opt-in adapter. It creates no local
+catalog copy and requires the opener to route all catalog operations and
+workers through the portable session. Production Files selection, grant
+persistence, app routing, and physical SSD validation remain gated.
+
+Run the synthetic Rust host integration tests or package the two isolated
+simulator probes. Select a dedicated test simulator and use its UUID for
+`simulator`; the probes create their own temporary catalogs and require no RAW
+samples or existing application data.
+
+```sh
+cargo test --locked --manifest-path ios/bridge/Cargo.toml --test portable_host
+export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer
+for suite in portable portable-native; do
+  app=$(scripts/ios/simulator-app.sh "$suite")
+  id="com.spiteroom.simulator-tests.$suite"
+  xcrun simctl install "$simulator" "$app"
+  xcrun simctl launch "$simulator" "$id"
+  # After the probe finishes:
+  result=$(xcrun simctl get_app_container "$simulator" "$id" data)/Documents
+  cat "$result/engine-tests.log"
+done
+```
+
+The Rust suite tests catalog edits and identity across close/reopen, original
+loss independently of catalog loss, and worker drain. The native standalone
+probe tests real iPadOS file coordination in its temporary app sandbox,
+competing accessors, queued cancellation, and simulated application background
+notifications. It uses a simulator-only local fixture entry point; security
+scope from a valid Files-picked bookmark, actual app suspension, and direct
+external-volume unplug/replug still require device validation.
+
+Native coordination now uses bounded SQLite connections for every iPad
+catalog operation and explicit write access intents for the catalog, WAL,
+SHM, rollback and rename-journal paths, portable identity (including its
+exclusive publication file), and lock paths, plus explicit resource
+paths supplied using `with_catalog_declared`, `run_declared`, or
+`read_declared_resources`. Unspecified scoped resource reads are refused.
+Unstarted scoped worker tickets hold no grant, so revocation and clean close
+can release the scope without waiting for a stale ticket to be dropped.
+The ordinary-folder
+simulator probe exercises competing writes to several of these files, including
+while the app receives a simulated background notification. Presenters are
+invalidated on resignation and unregistered on background; the active intent
+interval remains held until its SQLite connection closes. Desktop sessions
+retain their existing connection lifecycle.
+
+Production activation remains gated. The native bookmark route additionally
+requires local and removable volume resource flags. These flags do not prove
+physical USB behavior. Existing ordinary directories are refused
+until local external-volume capability, all resource storage paths, and the
+scope of unknown future files are addressed. Operations that create additional
+files, such as migration, renaming originals, or arbitrary resource generation,
+require an explicit coordination design and must remain excluded from the
+scoped UI route. A directory's own file
+coordination does not protect its arbitrary children. The current package
+probe is only a synthetic `.bundle`; a future `.rpecatalog` type would require
+formal registration and desktop compatibility validation. No existing folder
+is renamed or converted. Physical USB grants, unplug/replug, real suspension,
+and background task expiration are still unverified.
 
 ### Manual Brush simulator evidence
 
