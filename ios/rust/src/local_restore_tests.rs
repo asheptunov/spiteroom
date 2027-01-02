@@ -338,3 +338,35 @@ fn pending_develop_recovery_blocks_backup_and_restore_until_resolved() {
     assert!(!resume_restore(&path).unwrap());
     assert!(checkpoint.exists());
 }
+
+#[test]
+fn create_online_keeps_primary_connection_and_captures_committed_edits() {
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("FilesLibrary.json");
+    let catalog = catalog_session::open_local(&path).unwrap();
+    let (id, _, _) = add(&catalog, &path, "current.dng", b"current photo");
+    let active = catalog.active_develop_version(id).unwrap();
+    let mut edit = active.develop;
+    edit.exposure = 0.5;
+    catalog
+        .commit_develop(active.id, &edit, DevelopAction::Auto)
+        .unwrap();
+    let backup = create_online(&path).unwrap();
+    let snapshot = temp.path().join(BACKUPS).join(backup.name).join(SNAPSHOT);
+    let copied = portable_snapshot::import(&snapshot, &temp.path().join("verify-copy")).unwrap();
+    let captured = rpe_catalog::management::open_existing(&copied).unwrap().0;
+    assert_eq!(captured.active_develop_version(id).unwrap().develop, edit);
+    edit.exposure = 1.0;
+    catalog
+        .commit_develop(active.id, &edit, DevelopAction::Auto)
+        .unwrap();
+    assert_eq!(catalog.active_develop_version(id).unwrap().develop, edit);
+    assert_eq!(
+        captured
+            .active_develop_version(id)
+            .unwrap()
+            .develop
+            .exposure,
+        0.5
+    );
+}

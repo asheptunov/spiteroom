@@ -86,6 +86,13 @@ fn check_format(path: &Path) -> Result<i64> {
         .ok_or_else(|| invalid("The catalog's photos could not be counted."))
 }
 
+/// Take an online snapshot through a worker connection while the primary
+/// catalog stays open. The Gallery has suspended writes and source changes.
+pub fn create_online(registry_path: &Path) -> Result<Backup> {
+    let catalog = rpe_catalog::management::connect(&catalog_session::catalog_path(registry_path))?;
+    create(&catalog, registry_path, false)
+}
+
 pub fn create(catalog: &Catalog, registry_path: &Path, before_restore: bool) -> Result<Backup> {
     match fs::symlink_metadata(registry_path) {
         Ok(_) => require_file(registry_path)?,

@@ -13,9 +13,19 @@ enum Action {
     Restore(String),
 }
 
+#[cfg(target_os = "ios")]
+enum Task {
+    Create,
+    Restore {
+        catalog: rpe_catalog::Catalog,
+        name: String,
+    },
+}
+
 struct Flight {
     receive: mpsc::Receiver<Result<String, String>>,
     label: &'static str,
+    restoring: bool,
 }
 
 #[derive(Default)]
@@ -200,9 +210,14 @@ impl EmptyApp {
                 Err(mpsc::TryRecvError::Empty) => return,
                 Err(_) => Err("Catalog task interrupted. Reopen the library to retry.".into()),
             };
+            let restoring = worker.restoring;
             self.backups.flight = None;
             self.backups.message = Some(result.unwrap_or_else(|error| error));
-            self.reload_after_backup();
+            if restoring {
+                self.reload_after_restore();
+            } else if let Some(path) = &self.registry_path {
+                self.backups.refresh(path);
+            }
         }
         if self.backups.pending.is_none() {
             return;
@@ -225,55 +240,64 @@ impl EmptyApp {
         let Some(path) = self.registry_path.clone() else {
             return;
         };
-        self.info = Default::default();
-        let Some(catalog) = self.catalog.take() else {
-            return;
-        };
-        let catalog = match Rc::try_unwrap(catalog) {
-            Ok(catalog) => catalog,
-            Err(catalog) => {
-                self.catalog = Some(catalog);
-                self.backups.message =
-                    Some("Finish the current library task and try again.".into());
-                return;
+        let task = match action {
+            Action::Create => Task::Create,
+            Action::Restore(name) => {
+                self.info = Default::default();
+                let Some(catalog) = self.catalog.take() else {
+                    return;
+                };
+                match Rc::try_unwrap(catalog) {
+                    Ok(catalog) => Task::Restore { catalog, name },
+                    Err(catalog) => {
+                        self.catalog = Some(catalog);
+                        self.backups.message =
+                            Some("Finish the current library task and try again.".into());
+                        return;
+                    }
+                }
             }
         };
-        let label = match &action {
-            Action::Create => "Creating catalog backup…",
-            Action::Restore(_) => "Restoring catalog…",
+        let restoring = matches!(&task, Task::Restore { .. });
+        let label = if restoring {
+            "Restoring catalog…"
+        } else {
+            "Creating catalog backup…"
         };
         let (sender, receive) = mpsc::channel();
         let repaint = ctx.clone();
         std::thread::spawn(move || {
-            let result = match action {
-                Action::Create => {
-                    let result = local_backup::create(&catalog, &path, false)
-                        .map(|_| "Catalog backup created.".into());
-                    drop(catalog);
-                    result
+            let result = match task {
+                Task::Create => {
+                    local_backup::create_online(&path).map(|_| "Catalog backup created.".into())
                 }
-                Action::Restore(name) => local_backup::restore(catalog, &path, &name).map(|_| {
-                    "Catalog restored. The previous catalog is available in backups.".into()
-                }),
+                Task::Restore { catalog, name } => local_backup::restore(catalog, &path, &name)
+                    .map(|_| {
+                        "Catalog restored. The previous catalog is available in backups.".into()
+                    }),
             }
             .map_err(|error| error.to_string());
             let result = match result {
-                Ok(message) => Ok(message),
-                Err(error) => match local_backup::resume_restore(&path) {
+                Err(error) if restoring => match local_backup::resume_restore(&path) {
                     Ok(true) => Ok("Catalog restore completed after an interruption.".into()),
                     Ok(false) => Err(error),
                     Err(recovery) => Err(format!(
                         "{error}. Could not complete the restore: {recovery}"
                     )),
                 },
+                result => result,
             };
             let _ = sender.send(result);
             repaint.request_repaint();
         });
-        self.backups.flight = Some(Flight { receive, label });
+        self.backups.flight = Some(Flight {
+            receive,
+            label,
+            restoring,
+        });
     }
 
-    fn reload_after_backup(&mut self) {
+    fn reload_after_restore(&mut self) {
         let Some(path) = self.registry_path.clone() else {
             return;
         };

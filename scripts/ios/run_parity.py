@@ -71,6 +71,7 @@ CHECKS = (
            "storage_full_before_intent_preserves_current_catalog_and_cleans_only_owned_work",
            "nonempty_catalog_with_missing_registry_cannot_be_backed_up",
            "pending_develop_recovery_blocks_backup_and_restore_until_resolved",
+           "create_online_keeps_primary_connection_and_captures_committed_edits",
            "catalog_backup_and_restore_controls_confirm_and_cancel_at_compact_and_wide_sizes"),
           "Local synthetic SQLite snapshots, private registry, restore commit interruptions, rollback, immutable resources and confirmation controls."),
     Check("completed-copy-recovery", ("CAT-04", "IMP-03"), TABLET, "card_copy",
