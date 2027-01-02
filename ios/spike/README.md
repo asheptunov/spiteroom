@@ -10,11 +10,11 @@ fixture from the repository root.
 ```sh
 export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer
 rustup target add aarch64-apple-ios
-cargo build --locked --manifest-path ios/spike/rust/Cargo.toml \
+cargo build --locked --manifest-path ios/rust/Cargo.toml \
   --target aarch64-apple-ios --release --target-dir /tmp/spiteroom-ios-rust
 scripts/fetch-sample.sh
 mkdir -p ios/spike/Local
-cp /tmp/spiteroom-ios-rust/aarch64-apple-ios/release/libspiteroom_ios_prototype.a ios/spike/Local/
+cp /tmp/spiteroom-ios-rust/aarch64-apple-ios/release/libspiteroom_ios.a ios/spike/Local/libspiteroom_ios_prototype.a
 cp samples/DSC00121.ARW ios/spike/Local/
 ```
 
@@ -97,7 +97,7 @@ check.
 
 ```sh
 RUSTC_WRAPPER= cargo test --release --offline --locked \
-  --manifest-path ios/spike/rust/Cargo.toml --target-dir /tmp/spiteroom-ios-rust \
+  --manifest-path ios/rust/Cargo.toml --target-dir /tmp/spiteroom-ios-rust \
   --test interaction
 ```
 
@@ -112,6 +112,6 @@ samples as above. With dependencies cached, run from the repository root.
 
 ```sh
 RUSTC_WRAPPER= cargo test --release --offline --locked \
-  --manifest-path ios/spike/rust/Cargo.toml --target-dir /tmp/spiteroom-ios-rust \
+  --manifest-path ios/rust/Cargo.toml --target-dir /tmp/spiteroom-ios-rust \
   --test render_worker -- --ignored --nocapture
 ```

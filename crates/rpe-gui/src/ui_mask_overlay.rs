@@ -76,6 +76,15 @@ fn coverage(
     }
 }
 
+pub(crate) fn paint_placement_coverage(app: &RpeApp, ui: &Ui, image: Rect, geometry: MaskGeometry) {
+    let mask = Mask::from_geometry(geometry);
+    let proxy = coverage(&mask, image.size(), app.develop.working(), 192.);
+    let tex = crate::textures::overlay(ui.ctx(), "mask-placement", mask_overlay_image(&proxy));
+    egui::Image::new(SizedTexture::new(tex.id(), image.size()))
+        .tint(crate::v2::lenses::coverage_tint(ui.ctx()))
+        .paint_at(ui, image);
+}
+
 pub(crate) fn paint_proxy(app: &mut RpeApp, ui: &Ui, idx: usize, image: Rect) {
     let Some(edit) = app.mask_edit() else { return };
     let tex = match &edit.review.proxy {

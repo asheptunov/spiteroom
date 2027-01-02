@@ -77,6 +77,11 @@ engine behavior stays headlessly testable.
   -> `release-notes/reviews/fragments/<id>.json`; authoring agent must not
   approve its own prose). Verify Windows *and* macOS explicitly for OS-sensitive
   behavior. See `docs/RELEASE_NOTES.md`.
+- **iPad parity:** review the [capability inventory](docs/ios/parity.md) when
+  changing a photographer-visible feature on either platform. Update the
+  affected capability, evidence, acceptance and scope decision in the same PR.
+  Regenerate the spreadsheet when its CSV source changes. The PR gate checks
+  both files and detects missing desktop carryover IDs or semantic actions.
 
 ## Verification & PRs
 

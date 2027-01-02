@@ -1,0 +1,1 @@
+{"schema_version":1,"id":"957","section":"Fixed","area":"Develop","surface":"app","platforms":["macos"],"summary":"A discrete mouse wheel notch advances one photo when the photo navigation gesture is active on macOS."}

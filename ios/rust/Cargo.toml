@@ -1,5 +1,5 @@
 [package]
-name = "spiteroom-ios-prototype"
+name = "spiteroom-ios"
 version = "0.1.0"
 edition = "2021"
 publish = false
@@ -13,7 +13,8 @@ crate-type = ["staticlib"]
 eframe = { version = "0.34.3", default-features = false, features = ["default_fonts", "wgpu_no_default_features"] }
 wgpu = { version = "29.0.3", default-features = false, features = ["metal", "std", "wgsl"] }
 log = "0.4"
-rpe-core = { path = "../../../crates/rpe-core" }
+spiteroom-ios-bridge = { path = "../bridge" }
+rpe-core = { path = "../../crates/rpe-core" }
 
 [profile.release]
 strip = "debuginfo"

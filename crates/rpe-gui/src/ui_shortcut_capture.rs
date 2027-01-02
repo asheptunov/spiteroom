@@ -159,6 +159,7 @@ fn first_escape_cancels_only_capture() {
         &crate::keymap::Keymap::default(),
         &crate::settings::Settings::default(),
     );
+    overlay.tab = SettingsTab::Keybindings;
     let original = overlay.rows[0].chord.clone();
     let ctx = Context::default();
     ctx.data_mut(|d| {

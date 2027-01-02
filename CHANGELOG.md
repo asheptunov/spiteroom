@@ -47,12 +47,14 @@ SemVer with `vX.Y.Z` Git tags.
 - Develop: See measured progress for AI model downloads with known totals and compact status text while the model gets ready.
 - Develop: Drag to place a new linear, radial, or rectangular mask and press Escape to cancel placement.
 - Export: The Export dialog shows both destination options and marks which one is selected.
+- Export: Choose an export destination from a dropdown and edit custom folder paths without opening the folder picker.
 - Import: Discover photos faster when opening large folders for import.
 - Import: Browse discovered photos while the folder scan runs, cancel the scan, and review the photos found before importing.
 - Import: Hover over a shoot timeline tick to see its capture time, and click to scroll to the nearest photo.
 - Import: Open Settings from Import and return to the same checked photos.
 - Import: See why an exact-path duplicate is skipped during Import.
 - Import: Sticky Import group headers now have an opaque background.
+- Import: Open Settings from a compact gear button in the New UI Import workspace.
 - Import: See the photo count as Import scans, with an activity indicator and a message explaining when confirmation is waiting.
 - Library: Choose V2 image processing once per catalog for new photos and photos without edits, while edited photos keep their look until you switch them.
 - Library: Screens are less cluttered: repeated hints are removed or moved to tooltips, and remaining helper text is smaller and more subtle.
@@ -75,6 +77,8 @@ SemVer with `vX.Y.Z` Git tags.
 - Develop: In the New UI, panels set to Keep open now reappear when you open another photo from the Library, and after a restart.
 - Develop: Dragging to rotate a radial mask now turns the ellipse on wide photos.
 - Develop: Change photos with smaller scroll movements and delete the final mask without accidentally creating a brush mask.
+- Develop: A discrete mouse wheel notch advances one photo when the photo navigation gesture is active on macOS.
+- Develop: Start geometric masks from the matte, preview linear coverage during placement, and create brush masks on the first stroke.
 - Export: Keep the full Export dialog visible when the app window is resized.
 - Import: Successful import notifications now disappear on their own, while import errors stay visible until dismissed.
 - Import: Keep shoot groups collapsed as photos arrive, accept small pointer movements on checkboxes, and update gallery order faster when importing older photos.
@@ -87,6 +91,9 @@ SemVer with `vX.Y.Z` Git tags.
 - Library: During Delete from Disk, photos leave the Gallery as soon as they are successfully removed.
 - Library: Click New UI lens controls more reliably when the pointer moves slightly before release.
 - Library: Library navigation, filter resets, and dialog entry buttons respond more reliably to slight mouse movement before release.
+- Library: Settings opens on Interface, the first section.
+- Library: Section headers, switches, segmented choices, and more Import, review, and masking controls respond more reliably to slight mouse movement.
+- Performance: Keep Gallery scrolling responsive while imported photos are written to the catalog.
 - Updates: In the New UI, update notices, checks, and downloads now match the interface layout and show a progress bar.
 
 ## 0.6.1 - 2026-12-27

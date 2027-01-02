@@ -31,7 +31,7 @@ pub(crate) fn choices(ui: &mut Ui, has_subject: bool, subject_busy: bool) -> Opt
             "Constrain the component to an axis-aligned rectangle",
         ),
     ] {
-        if ui.button(name).on_hover_text(option_hint).clicked() {
+        if crate::mouse_click::clicked(&ui.button(name).on_hover_text(option_hint)) {
             choice = Some(Choice::Geometry(geometry));
             ui.close();
         }

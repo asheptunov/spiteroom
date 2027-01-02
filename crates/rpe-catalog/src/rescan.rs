@@ -29,6 +29,8 @@ pub struct RescanReport {
     pub offline: Vec<PathBuf>,
     /// Assets whose on-disk state already matched the catalog (no change).
     pub unchanged: usize,
+    /// Location failures from a host-managed original, with precise causes.
+    pub unavailable: Vec<(AssetId, crate::organization::locations::Unavailable)>,
 }
 
 enum Finding {
@@ -47,6 +49,9 @@ enum Finding {
 /// in full. Files that were never missing are not read.
 pub fn rescan(catalog: &Catalog) -> Result<RescanReport> {
     let assets = catalog.all_assets()?;
+    if catalog.resolver.is_some() {
+        return rescan_resolved(catalog, &assets);
+    }
     let present: Vec<bool> = assets.par_iter().map(|a| a.path.exists()).collect();
     let returning: Vec<&Asset> = assets
         .iter()
@@ -95,5 +100,33 @@ pub fn rescan(catalog: &Catalog) -> Result<RescanReport> {
         }
     }
     report.offline = offline.into_iter().collect();
+    Ok(report)
+}
+
+fn rescan_resolved(catalog: &Catalog, assets: &[Asset]) -> Result<RescanReport> {
+    use crate::organization::locations::UnavailableKind;
+    let mut report = RescanReport::default();
+    for asset in assets {
+        match catalog.resolve_original(asset.id) {
+            Ok(_) if asset.missing => {
+                catalog.set_missing(asset.id, false)?;
+                report.recovered.push(asset.id);
+            }
+            Ok(_) => report.unchanged += 1,
+            Err(crate::CatalogError::Location(error)) => {
+                if error.kind == UnavailableKind::Damaged {
+                    report.replaced.push(asset.id);
+                }
+                if asset.missing {
+                    report.unchanged += 1;
+                } else {
+                    catalog.set_missing(asset.id, true)?;
+                    report.newly_missing.push(asset.id);
+                }
+                report.unavailable.push((asset.id, error));
+            }
+            Err(error) => return Err(error),
+        }
+    }
     Ok(report)
 }
