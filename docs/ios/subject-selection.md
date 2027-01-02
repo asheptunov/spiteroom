@@ -20,8 +20,8 @@ editing integration remain to be exercised under #368.
 ## Device smoke test
 
 2027-01-01, iPad Pro 11-inch (M4), iPadOS 27.2.1 (24B156). Signed Debug
-production app `dev.spiteroom.ios`, base revision `ae049306` with the
-#371 Subject and Background adapter. Used the private developer fixture
+production app `dev.spiteroom.ios`, tested before and after integrating
+bounded preview revision `29d53767` with the #371 adapter. Used the private developer fixture
 `DSC00121.ARW` and the following launch argument:
 
 ```sh
@@ -35,11 +35,14 @@ and persisted through the shared DevelopSettings JSON codec.
 
 | Selection | Render | Vision + bake | Pixels > 127 | Soft pixels |
 | --- | ---: | ---: | ---: | ---: |
-| Subject | 1168.6 ms | 125.7 ms | 15,416 | 6,335 |
-| Background | 1208.2 ms | 18.1 ms | 598,984 | 6,335 |
+| Subject | 1768.0 ms | 174.7 ms | 15,416 | 6,335 |
+| Background | 1765.5 ms | 16.7 ms | 598,984 | 6,335 |
 
-The app's process-lifetime physical footprint peaked at 745.1 MiB across
-this run, above the provisional 512 MiB whole-app target tracked by #977. A second foreground request was interrupted, Vision acknowledged
+The bounded renderer produced the identical RGB input and selection raster
+as the previous implementation on this fixture, while reducing the measured
+process-lifetime physical footprint peak from 745.1 MiB to 623.2 MiB. The
+provisional 512 MiB whole-app target is tracked by #977. Before bounding,
+Subject render took 1168.6 ms and Background render took 1208.2 ms. A second foreground request was interrupted, Vision acknowledged
 cancellation, and the native adapter returned the cancelled result.
 
 The Debug harness wrote each coverage grid to the app's temporary directory.
