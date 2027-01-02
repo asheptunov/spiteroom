@@ -6,6 +6,7 @@
 
 #import "Host.h"
 #import "DragDrop.h"
+#import "BatchDestination.h"
 extern void spiteroom_trackpad_pan(double x, double y, double dx, double dy);
 extern void spiteroom_trackpad_pinch(double x, double y, double scale);
 
@@ -380,7 +381,8 @@ const char *spiteroom_export_error(void) {
 }
 
 bool spiteroom_export_sharing(void) {
-    return spiteroom_drag_export_visible() || sharingExport || CFAbsoluteTimeGetCurrent() - shareDismissedAt < 0.25;
+    return spiteroom_drag_export_visible() || sharingExport || spiteroom_batch_destination_active() ||
+        CFAbsoluteTimeGetCurrent() - shareDismissedAt < 0.25;
 }
 
 bool spiteroom_share_export(const char *path) {
@@ -416,52 +418,7 @@ bool spiteroom_show_export(const char *path) {
 }
 
 
-@interface SpiteroomExportPicker : NSObject <UIDocumentPickerDelegate, UIAdaptivePresentationControllerDelegate>
-@property(nonatomic) NSUInteger expectedCount;
-@end
-static SpiteroomExportPicker *activeExportPicker;
-// 1 = all saved, 2 = cancelled, 3 = partially saved.
-static int exportPickerResult;
-int spiteroom_take_export_picker_result(void) {
-    if (spiteroom_export_sharing()) return 0;
-    int result = exportPickerResult;
-    exportPickerResult = 0;
-    return result;
-}
-@implementation SpiteroomExportPicker
-- (void)finish:(int)result {
-    if (activeExportPicker != self) return;
-    exportPickerResult = result;
-    sharingExport = false;
-    shareDismissedAt = CFAbsoluteTimeGetCurrent();
-    activeExportPicker = nil;
-}
-- (void)presentationControllerDidDismiss:(UIPresentationController *)presentationController {
-    [self finish:2];
-}
-- (void)documentPickerWasCancelled:(UIDocumentPickerViewController *)controller {
-    [self finish:2];
-}
-- (void)documentPicker:(UIDocumentPickerViewController *)controller didPickDocumentsAtURLs:(NSArray<NSURL *> *)urls {
-    [self finish:urls.count == self.expectedCount ? 1 : 3];
-}
-@end
-
-bool spiteroom_save_exports(const char *const *paths, size_t count) {
-    UIViewController *presenter = winitWindow.rootViewController;
-    if (count == 0 || sharingExport || presenter == nil || presenter.presentedViewController != nil ||
-        connectedScene.activationState != UISceneActivationStateForegroundActive) return false;
-    NSMutableArray<NSURL *> *urls = [NSMutableArray arrayWithCapacity:count];
-    for (size_t index = 0; index < count; index++) {
-        [urls addObject:[NSURL fileURLWithFileSystemRepresentation:paths[index] isDirectory:NO relativeToURL:nil]];
-    }
-    activeExportPicker = [SpiteroomExportPicker new];
-    activeExportPicker.expectedCount = count;
-    exportPickerResult = 0;
-    UIDocumentPickerViewController *picker = [[UIDocumentPickerViewController alloc] initForExportingURLs:urls asCopy:YES];
-    picker.delegate = activeExportPicker;
-    picker.presentationController.delegate = activeExportPicker;
-    sharingExport = true;
-    [presenter presentViewController:picker animated:YES completion:nil];
-    return true;
+bool spiteroom_publish_exports(const char *const *paths, size_t count, bool share) {
+    if (spiteroom_export_sharing() || connectedScene.activationState != UISceneActivationStateForegroundActive) return false;
+    return spiteroom_present_batch_destination(winitWindow.rootViewController, paths, count, share);
 }

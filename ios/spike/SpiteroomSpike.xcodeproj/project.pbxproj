@@ -13,6 +13,7 @@
         A00000000000000000000006 /* Scope.m in Sources */ = {isa = PBXBuildFile; fileRef = A00000000000000000000019; };
         A00000000000000000000007 /* Subject.m in Sources */ = {isa = PBXBuildFile; fileRef = A0000000000000000000001A; };
         A00000000000000000000008 /* DragDrop.m in Sources */ = {isa = PBXBuildFile; fileRef = A0000000000000000000001B; };
+        A00000000000000000000009 /* BatchDestination.m in Sources */ = {isa = PBXBuildFile; fileRef = A0000000000000000000001C; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -26,6 +27,7 @@
         A00000000000000000000019 /* Scope.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = ../bridge/Scope.m; sourceTree = "<group>"; };
         A0000000000000000000001A /* Subject.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = ../bridge/Subject.m; sourceTree = "<group>"; };
         A0000000000000000000001B /* DragDrop.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = ../host/DragDrop.m; sourceTree = "<group>"; };
+        A0000000000000000000001C /* BatchDestination.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = ../host/BatchDestination.m; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXGroup section */
@@ -35,6 +37,7 @@
                 A00000000000000000000011 /* main.m */,
                 A00000000000000000000017 /* Host.m */,
                 A0000000000000000000001B /* DragDrop.m */,
+                A0000000000000000000001C /* BatchDestination.m */,
                 A00000000000000000000019 /* Scope.m */,
                 A0000000000000000000001A /* Subject.m */,
                 A00000000000000000000014 /* Info.plist */,
@@ -92,7 +95,7 @@
         A00000000000000000000041 /* Sources */ = {
             isa = PBXSourcesBuildPhase;
             buildActionMask = 2147483647;
-            files = (A00000000000000000000001 /* main.m in Sources */, A00000000000000000000004 /* Host.m in Sources */, A00000000000000000000006 /* Scope.m in Sources */, A00000000000000000000007 /* Subject.m in Sources */, A00000000000000000000008 /* DragDrop.m in Sources */);
+            files = (A00000000000000000000001 /* main.m in Sources */, A00000000000000000000004 /* Host.m in Sources */, A00000000000000000000006 /* Scope.m in Sources */, A00000000000000000000007 /* Subject.m in Sources */, A00000000000000000000008 /* DragDrop.m in Sources */, A00000000000000000000009 /* BatchDestination.m in Sources */);
             runOnlyForDeploymentPostprocessing = 0;
         };
 /* End PBXSourcesBuildPhase section */
