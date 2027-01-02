@@ -521,7 +521,8 @@ coverage uses the same image and stays within the Fit pixel budget.
 A local iPad Pro 11-inch (M5) simulator running iPadOS 27.3 displayed the
 verified DSC00121.ARW repository fixture with a preselected full-frame
 rectangle and Green refinement (25–75%, 25% feather), using temporary startup
-and scroll-state injection for visual review. The red overlay followed
+and scroll-state injection for visual review before the final collapsible
+Refine header was added. The red overlay followed
 actual image intensity, including branches and background detail. The
 temporary fixture and startup code were removed. Touch, Pencil,
 VoiceOver and sustained physical-device behavior await acceptance.
