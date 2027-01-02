@@ -210,8 +210,9 @@ fn reduced_reader_rounds_complete_blocks_across_strips_and_bounds_output() {
             let mut sums = [0u32; 3];
             for j in 0..3 {
                 for k in 0..3 {
-                    for c in 0..3 {
-                        sums[c] += u32::from(plate.rgb[(y * 3 + j) * w + x * 3 + k][c]);
+                    let pixel = plate.rgb[(y * 3 + j) * w + x * 3 + k];
+                    for (sum, channel) in sums.iter_mut().zip(pixel) {
+                        *sum += u32::from(channel);
                     }
                 }
             }
