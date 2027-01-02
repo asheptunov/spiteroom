@@ -7,7 +7,9 @@
 use super::*;
 #[path = "ui_mask_overlay.rs"]
 mod overlay;
-pub(crate) use overlay::{display_index, paint_proxy, prepare, MaskReview};
+pub(crate) use overlay::{
+    display_index, paint_placement_coverage, paint_proxy, prepare, MaskReview,
+};
 #[path = "ui_mask_rows.rs"]
 mod rows;
 
@@ -44,7 +46,7 @@ impl RpeApp {
                     .on_hover_text("Start a painted brush mask (M)")
                     .clicked()
                 {
-                    self.enter_mask_mode();
+                    self.start_geometry_mask(empty_brush_geometry());
                 }
                 if ui
                     .add_enabled(crop_free, egui::Button::new("Linear"))
@@ -152,7 +154,7 @@ impl RpeApp {
                     edit.overlay = None;
                 }
             }
-            Some(MaskAction::Add) => self.add_brush_mask(),
+            Some(MaskAction::Add) => self.start_geometry_mask(empty_brush_geometry()),
             Some(MaskAction::AddGeometry(g)) => self.start_geometry_mask(g),
             Some(MaskAction::Delete) => self.delete_active_mask(),
             Some(MaskAction::Move(from, to)) => self.move_mask(from, to),

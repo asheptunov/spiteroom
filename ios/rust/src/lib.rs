@@ -1,4 +1,4 @@
-//! Standalone iPad preview prototype. UIKit's entry point is provided by winit.
+//! Shared iPad app runtime. UIKit's entry point is provided by winit.
 
 #[cfg(target_os = "ios")]
 mod app;
@@ -6,6 +6,8 @@ mod app;
 mod diagnostics;
 #[cfg(target_os = "ios")]
 mod gestures;
+#[cfg(target_os = "ios")]
+mod lifecycle;
 #[cfg(target_os = "ios")]
 mod render;
 
@@ -26,8 +28,8 @@ fn log(message: &str) {
 /// Run the app on the UIKit main thread.
 ///
 /// # Safety
-/// `raw_path` must point to a readable NUL-terminated filesystem path and
-/// remain valid until this function has copied it.
+/// `raw_path` may be null for an empty app. Otherwise, it must point to a readable
+/// NUL-terminated filesystem path until this function has copied it.
 #[cfg(target_os = "ios")]
 #[no_mangle]
 pub unsafe extern "C" fn spiteroom_main(raw_path: *const std::ffi::c_char) {
@@ -35,21 +37,21 @@ pub unsafe extern "C" fn spiteroom_main(raw_path: *const std::ffi::c_char) {
 
     diagnostics::install();
 
-    if raw_path.is_null() {
-        log("[ios-prototype] missing bundled RAW path");
-        return;
-    }
-    let path = PathBuf::from(std::ffi::OsStr::from_bytes(
-        unsafe { CStr::from_ptr(raw_path) }.to_bytes(),
-    ));
+    let path = if raw_path.is_null() {
+        None
+    } else {
+        Some(PathBuf::from(std::ffi::OsStr::from_bytes(
+            unsafe { CStr::from_ptr(raw_path) }.to_bytes(),
+        )))
+    };
     let mut options = eframe::NativeOptions {
         renderer: eframe::Renderer::Wgpu,
         run_and_return: false,
         event_loop_builder: Some(Box::new(|_| {
-            log("[ios-prototype] configuring winit event loop");
+            log("[spiteroom-ios] configuring winit event loop");
         })),
         window_builder: Some(Box::new(|builder| {
-            log("[ios-prototype] configuring UIKit window");
+            log("[spiteroom-ios] configuring UIKit window");
             builder
         })),
         ..Default::default()
@@ -64,30 +66,35 @@ pub unsafe extern "C" fn spiteroom_main(raw_path: *const std::ffi::c_char) {
             let requested = &mut descriptor.required_limits.max_inter_stage_shader_variables;
             *requested = (*requested).min(supported);
             log(&format!(
-                "[ios-prototype] Metal varyings adapter={supported} requested={requested}"
+                "[spiteroom-ios] Metal varyings adapter={supported} requested={requested}"
             ));
             descriptor
         });
     }
 
-    log("[ios-prototype] starting egui/WGPU (Metal)");
+    log("[spiteroom-ios] starting egui/WGPU (Metal)");
     if let Err(error) = eframe::run_native(
         "Spiteroom",
         options,
         Box::new(move |context| {
             use wgpu::rwh::{HasWindowHandle, RawWindowHandle};
 
-            log("[ios-prototype] eframe window and Metal surface created");
+            log("[spiteroom-ios] eframe window and Metal surface created");
             gestures::set_context(&context.egui_ctx);
+            lifecycle::set_context(&context.egui_ctx);
             if let Ok(handle) = context.window_handle() {
                 if let RawWindowHandle::UiKit(handle) = handle.as_raw() {
                     // The current eframe window owns this UIView through the call.
                     unsafe { spiteroom_attach_view(handle.ui_view.as_ptr()) };
                 }
             }
-            Ok(Box::new(app::PreviewApp::new(path, context)))
+            let app: Box<dyn eframe::App> = match path {
+                Some(path) => Box::new(app::PreviewApp::new(path, context)),
+                None => Box::new(app::EmptyApp::new(context)),
+            };
+            Ok(app)
         }),
     ) {
-        log(&format!("[ios-prototype] startup failed: {error}"));
+        log(&format!("[spiteroom-ios] startup failed: {error}"));
     }
 }

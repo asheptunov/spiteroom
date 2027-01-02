@@ -4,6 +4,13 @@ use rpe_core::DevelopSettings;
 use rpe_update::test_support::{http_ok_json, serve_once};
 
 #[test]
+fn settings_opens_on_the_first_section() {
+    let (app, _) = app_with_photos(1);
+    let harness = settings_overlay_harness(app);
+    assert!(harness.state().overlays.settings.as_ref().unwrap().tab == SettingsTab::Interface);
+}
+
+#[test]
 fn updates_tab_toggle_applies_and_persists_on_done() {
     use egui_kittest::kittest::Queryable;
     let config = tempfile::tempdir().unwrap();

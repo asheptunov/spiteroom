@@ -17,6 +17,7 @@ pub fn open_scheduled(
     let catalog = Catalog {
         conn,
         path: Some(path.to_path_buf()),
+        resolver: None,
     };
     let report = catalog.init_with_schedule(interval)?;
     // Opening a destination must not turn malformed photo rows into an empty
@@ -36,6 +37,7 @@ pub fn connect(path: &Path) -> Result<Catalog> {
     Ok(Catalog {
         conn,
         path: Some(path.to_path_buf()),
+        resolver: None,
     })
 }
 
