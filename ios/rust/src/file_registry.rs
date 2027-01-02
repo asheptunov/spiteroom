@@ -11,6 +11,8 @@ pub struct Grant {
     pub name: String,
     pub bookmark: Vec<u8>,
     pub folder: bool,
+    #[serde(default)]
+    pub managed: bool,
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -21,6 +23,19 @@ pub struct PhotoSource {
 }
 
 impl PhotoSource {
+    pub fn managed(relative: PathBuf, hash: String) -> Self {
+        Self {
+            grant: Arc::new(Grant {
+                name: "On this iPad".into(),
+                bookmark: Vec::new(),
+                folder: true,
+                managed: true,
+            }),
+            relative,
+            hash,
+        }
+    }
+
     pub fn name(&self) -> &str {
         self.relative
             .file_name()
@@ -89,7 +104,10 @@ impl Registry {
         }
         let mut registry = Self::default();
         let mut source_indices = HashMap::new();
-        for (_, bindings) in updated {
+        for (_, mut bindings) in updated {
+            // A verified local copy is preferred even after opening another
+            // card or external drive containing the same photo.
+            bindings.sort_by_key(|photo| !photo.grant.managed);
             for (index, photo) in bindings.into_iter().enumerate() {
                 let source = *source_indices
                     .entry(photo.grant.clone())
@@ -121,6 +139,12 @@ impl Registry {
 
     pub fn commit(path: &Path) -> Result<(), String> {
         std::fs::rename(path.with_extension("tmp"), path).map_err(|error| error.to_string())
+    }
+
+    pub fn sync_committed(path: &Path) {
+        if let Some(parent) = path.parent() {
+            let _ = std::fs::File::open(parent).and_then(|dir| dir.sync_all());
+        }
     }
 
     fn source(&self, entry: &Entry) -> PhotoSource {

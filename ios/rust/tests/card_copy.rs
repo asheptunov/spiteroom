@@ -1,7 +1,7 @@
 #[path = "../src/card_copy.rs"]
 mod card_copy;
 
-use card_copy::{copy_to_library, managed_path, ORIGINALS};
+use card_copy::{copy_to_library, managed_path, recover_published, ORIGINALS};
 use rpe_catalog::{file_ops::PendingFile, import::hash_file};
 use std::{cell::Cell, fs};
 
@@ -97,4 +97,38 @@ fn locator_survives_container_move_and_rejects_unsafe_paths() {
         std::os::unix::fs::symlink(&source, &path).unwrap();
         assert!(managed_path(&current_root, &relative, &hash).is_err());
     }
+}
+
+#[test]
+fn startup_recovers_only_unregistered_verified_files_and_cleans_partials() {
+    let root = tempfile::tempdir().unwrap();
+    let card = tempfile::tempdir().unwrap();
+    let one = card.path().join("one.dng");
+    let two = card.path().join("two.dng");
+    fs::write(&one, b"first photo").unwrap();
+    fs::write(&two, b"second photo").unwrap();
+    let hash_one = hash_file(&one).unwrap();
+    let hash_two = hash_file(&two).unwrap();
+    let registered = copy_to_library(root.path(), &one, &hash_one, || false).unwrap();
+    let orphan = copy_to_library(root.path(), &two, &hash_two, || false).unwrap();
+    let staging = PendingFile::create(&root.path().join(ORIGINALS).join(&hash_two)).unwrap();
+    fs::write(staging.path(), b"partial").unwrap();
+    std::mem::forget(staging);
+    // Deliberately damage a registered copy. Recovery must skip it; opening
+    // an existing catalog asset is responsible for its content check.
+    fs::write(root.path().join(&registered), b"changed registered photo").unwrap();
+    drop(card);
+    let recovered = recover_published(
+        root.path(),
+        |hash, path| hash == hash_one && path == registered,
+        || false,
+    )
+    .unwrap();
+    assert_eq!(recovered, vec![(hash_two.clone(), orphan)]);
+    assert_eq!(
+        fs::read_dir(root.path().join(ORIGINALS).join(hash_two))
+            .unwrap()
+            .count(),
+        1
+    );
 }

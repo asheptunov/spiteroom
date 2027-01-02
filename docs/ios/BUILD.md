@@ -205,7 +205,7 @@ reopened a copy with the verified matching RAW and read Subject and +1.57
 EV. During physical relaunch the 2160 × 1440 preview rendered in 4079 ms
 (4085 ms through texture enqueue), with a sampled process peak of 558.8 MiB
 and settled undo/redo frames at 86–151 ms through texture. Physical external
-drives, card ingest and iCloud eviction remain outstanding.
+drives, physical card ingest and iCloud eviction remain outstanding.
 
 ### Isolated physical fixture catalog
 
@@ -224,6 +224,35 @@ Application Support. Subsequent launches with the same argument reopen that
 catalog, including after app upgrades that preserve the app container. The
 fixture staging never overwrites an existing copy. Release builds have no
 fixture setup or alternate test catalog launch mode.
+
+### Copy to library (#366)
+
+Use a test folder containing several RAW files and select Copy to library →
+Copy folder. The Photos view shows the current file, total file count and
+Cancel. Select the same files through Copy photos and confirm the library
+contains a single entry per original. For an interruption check, cancel during
+a larger batch; reopen the same source to finish the remaining copies. Move the
+test source outside Files, terminate and relaunch the app, and open a copied
+photo in Develop. The copy must render without the original source.
+
+Managed originals are kept in Application Support/Originals, grouped by their
+verified SHA-256 content identity and stored under their camera filenames.
+Each copy is flushed, read back and published exclusively before it is
+registered. Verified copies are recovered on the next launch even if the app
+terminated before their registry or catalog entries could be saved. Partial
+copies are never catalogued. Selecting these same bytes from a card or drive
+reuses the verified local binding. Source files are opened for reading only.
+
+In an isolated iPadOS 27.3 A16 simulator, the Files folder and multi-file
+pickers copied three synthetic DNGs and deduplicated a second selection of two.
+After removing the test source, relaunching rendered the first DNG at
+512 × 512. A 30-file batch (67.1 MB each) showed per-file progress, Cancel
+preserved seven completed catalog entries and one verified pending entry.
+Retry importing recovered the pending photo, and reselecting the folder
+finished the batch. All 33 resulting original files matched their source
+SHA-256 hashes, the catalog passed SQLite integrity checking, and no partial
+files or duplicate original files remained. Actual card removal and disk-full
+behavior still require physical iPad testing.
 
 ## Develop recipe parity
 

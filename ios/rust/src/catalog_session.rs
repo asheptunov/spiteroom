@@ -1,6 +1,9 @@
 //! A shared SQLite catalog and a separate, device-local source grant registry.
 //! Neither a bookmark nor an iPad mount path is a photo's identity.
-use crate::file_registry::{PhotoSource, Registry};
+use crate::{
+    card_copy,
+    file_registry::{PhotoSource, Registry},
+};
 use rpe_catalog::{
     import::import_referenced_file,
     organization::locations::{
@@ -66,6 +69,10 @@ pub fn reconcile<P: Provider>(
 where
     P::Lease: ReadableLease,
 {
+    let root = catalog
+        .path()
+        .and_then(Path::parent)
+        .ok_or("Photo library storage is unavailable.")?;
     let cancel = Arc::new(AtomicBool::new(false));
     request.bind_cancellation(&cancel);
     let mut failures = Vec::new();
@@ -94,7 +101,7 @@ where
         };
         let mut failure = "No readable source".to_owned();
         for source in registry.candidates(&photo.hash) {
-            match acquire(provider, &source, request) {
+            match acquire(provider, &source, request, root) {
                 Ok(file) => match import_referenced_file(
                     catalog,
                     &file,
@@ -200,6 +207,11 @@ impl CatalogPhoto {
             request,
             location: self.location.clone(),
             sources: self.sources.clone(),
+            root: self
+                .catalog_path
+                .parent()
+                .ok_or("Photo library storage is unavailable.")?
+                .to_owned(),
         };
         locations::resolve_verified_until(
             &resolver,
@@ -208,6 +220,16 @@ impl CatalogPhoto {
             || cancelled() || resolver.request.cancelled(),
         )
         .map_err(|error| match error.kind {
+            _ if self
+                .sources
+                .first()
+                .is_some_and(|source| source.grant.managed) =>
+            {
+                format!(
+                    "Could not read the copy of {}. Copy the matching source to the library again.",
+                    self.display_name()
+                )
+            }
             UnavailableKind::Damaged => format!(
                 "The original for {} has changed. Choose the matching file in Files.",
                 self.display_name()
@@ -222,6 +244,7 @@ struct GrantResolver<P> {
     request: Request,
     location: Location,
     sources: Vec<PhotoSource>,
+    root: PathBuf,
 }
 
 impl<P: Provider + Send + Sync> LocationResolver for GrantResolver<P>
@@ -237,7 +260,7 @@ where
         }
         self.sources
             .iter()
-            .map(|source| acquire(&self.provider, source, &self.request))
+            .map(|source| acquire(&self.provider, source, &self.request, &self.root))
             .collect()
     }
 
@@ -249,10 +272,20 @@ where
     }
 }
 
-fn acquire<P: Provider>(provider: &P, source: &PhotoSource, request: &Request) -> Access
+fn acquire<P: Provider>(
+    provider: &P,
+    source: &PhotoSource,
+    request: &Request,
+    root: &Path,
+) -> Access
 where
     P::Lease: ReadableLease,
 {
+    if source.grant.managed {
+        let path = card_copy::managed_path(root, &source.relative, &source.hash)
+            .map_err(|error| Unavailable::new(UnavailableKind::Missing, error.to_string()))?;
+        return Ok(ResolvedFile::new(path, ()));
+    }
     let lease = provider
         .acquire(&source.grant.bookmark, &source.relative, request)
         .map_err(|error| {

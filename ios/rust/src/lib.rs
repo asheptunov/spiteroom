@@ -3,6 +3,10 @@
 #[cfg(target_os = "ios")]
 mod app;
 #[cfg(target_os = "ios")]
+mod card_copy;
+#[cfg(target_os = "ios")]
+mod card_import;
+#[cfg(target_os = "ios")]
 mod catalog_session;
 #[cfg(target_os = "ios")]
 mod diagnostics;
@@ -18,6 +22,8 @@ mod gestures;
 mod lifecycle;
 #[cfg(target_os = "ios")]
 mod render;
+#[cfg(target_os = "ios")]
+mod source_scan;
 
 #[cfg(target_os = "ios")]
 extern "C" {
