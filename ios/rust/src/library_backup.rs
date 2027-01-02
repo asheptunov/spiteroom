@@ -1,37 +1,65 @@
 //! Gallery-owned catalog tasks. The UI has one exclusive operation at a time.
-#[cfg(target_os = "ios")]
-use super::{EmptyApp, Registry};
 use crate::local_backup::{self, Backup};
 use eframe::egui;
+use rpe_catalog::AssetId;
 use std::{path::Path, sync::mpsc};
-#[cfg(target_os = "ios")]
-use std::{rc::Rc, sync::Arc};
 
 #[derive(Clone)]
 enum Action {
     Create,
     Restore(String),
+    Remove(Vec<AssetId>),
 }
 
-#[cfg(target_os = "ios")]
-enum Task {
-    Create,
-    Restore {
-        catalog: rpe_catalog::Catalog,
-        name: String,
-    },
+#[derive(Clone)]
+enum Confirmation {
+    Restore(Backup),
+    Remove(Vec<AssetId>),
+}
+
+struct Completion {
+    message: String,
+    changed: bool,
+}
+
+impl Completion {
+    fn replacement_failed(
+        path: &Path,
+        error: &(dyn std::error::Error + 'static),
+        removing: bool,
+    ) -> Self {
+        match local_backup::resume_after_failure(path, error) {
+            Ok(true) => Self {
+                message: "Catalog change completed after an interruption.".into(),
+                changed: true,
+            },
+            Ok(false) => Self {
+                message: if removing {
+                    format!("Could not remove photos. {error}")
+                } else {
+                    error.to_string()
+                },
+                changed: false,
+            },
+            Err(recovery) => Self {
+                message: format!("{error}. Could not complete the catalog change: {recovery}"),
+                changed: true,
+            },
+        }
+    }
 }
 
 struct Flight {
-    receive: mpsc::Receiver<Result<String, String>>,
+    receive: mpsc::Receiver<Completion>,
     label: &'static str,
-    restoring: bool,
+    replacing: bool,
 }
 
 #[derive(Default)]
 pub(super) struct CatalogBackups {
     entries: Option<Vec<Backup>>,
-    confirm: Option<Backup>,
+    confirm: Option<Confirmation>,
+    focus_confirmation: bool,
     pending: Option<Action>,
     flight: Option<Flight>,
     message: Option<String>,
@@ -125,6 +153,8 @@ impl CatalogBackups {
                                 ui.label(format!("{} photos", entry.photos));
                                 if entry.before_restore {
                                     ui.label("Before restore");
+                                } else if entry.before_removal {
+                                    ui.label("Before removal");
                                 }
                             });
                             if entry.missing_sources > 0 {
@@ -140,11 +170,26 @@ impl CatalogBackups {
                             )
                             .clicked()
                         {
-                            self.confirm = Some(entry.clone());
+                            self.confirm = Some(Confirmation::Restore(entry.clone()));
+                            self.focus_confirmation = true;
                         }
                     });
                 });
             }
+        }
+    }
+
+    pub(super) fn remove_button(&mut self, ui: &mut egui::Ui, ids: &[AssetId], ready: bool) {
+        if ui
+            .add_enabled(
+                ready && !ids.is_empty(),
+                egui::Button::new("Remove from catalog…").min_size(egui::vec2(120.0, 44.0)),
+            )
+            .clicked()
+        {
+            self.confirm = Some(Confirmation::Remove(ids.to_vec()));
+            self.focus_confirmation = true;
+            self.message = None;
         }
     }
 
@@ -160,32 +205,65 @@ impl CatalogBackups {
         ready: bool,
         modal: egui::Modal,
     ) {
-        let Some(entry) = self.confirm.clone() else {
+        let Some(confirmation) = self.confirm.clone() else {
             return;
         };
+        let focus_confirmation = std::mem::take(&mut self.focus_confirmation);
         let response = modal.show(ctx, |ui| {
-            ui.set_width((ctx.content_rect().width() - 64.0).clamp(220.0, 440.0));
+            ui.set_width((ctx.content_rect().width() - 64.0).clamp(160.0, 440.0));
+            let stacked = ui.available_width() < 236.0;
+            let (title, label, action) = match &confirmation {
+                Confirmation::Restore(entry) => (
+                    "Restore catalog?".into(),
+                    "Restore catalog",
+                    Action::Restore(entry.name.clone()),
+                ),
+                Confirmation::Remove(ids) => (
+                    if ids.len() == 1 { "Remove photo from catalog?".into() } else { format!("Remove {} photos from catalog?", ids.len()) },
+                    "Remove from catalog",
+                    Action::Remove(ids.clone()),
+                ),
+            };
             ui.horizontal(|ui| {
-                ui.heading("Restore catalog?");
+                let width = (ui.available_width() - 64.0).max(80.0);
+                ui.add_sized([width, 24.0], egui::Label::new(egui::RichText::new(title).heading()).wrap());
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui.button("Close").clicked() { self.confirm = None; }
+                    if ui.add_sized([44.0, 44.0], egui::Button::new("Close")).clicked() { self.confirm = None; }
                 });
             });
-            ui.label(format!("{} · {} photos", backup_date(&entry), entry.photos));
-            if entry.missing_sources > 0 { ui.label(missing_sources_notice(entry.missing_sources)); }
-            ui.label("Photos added and edits made after this backup will disappear from the catalog. A backup of your current catalog will be created first.");
+            let footer_height = if stacked { 108.0 } else { 60.0 };
+            let body_height = (ctx.content_rect().height() - ui.min_rect().height() - 64.0 - footer_height).max(32.0);
+            egui::ScrollArea::vertical()
+                .max_height(body_height)
+                .show(ui, |ui| match &confirmation {
+                Confirmation::Restore(entry) => {
+                    ui.label(format!("{} · {} photos", backup_date(entry), entry.photos));
+                    if entry.missing_sources > 0 { ui.label(missing_sources_notice(entry.missing_sources)); }
+                    ui.label("Photos added and edits made after this backup will disappear from the catalog. A backup of your current catalog will be created first.");
+                }
+                Confirmation::Remove(_) => {
+                    ui.label("Remove the selected photos, their edits, versions, history, ratings, tags and album memberships from the catalog.");
+                    ui.label("All original files will be kept, including private copies on this iPad.");
+                    ui.label("A full catalog backup will be created first. Restore it in Settings, under Catalog backups, to recover these photos and roll back later catalog changes.");
+                }
+            });
             ui.separator();
-            ui.horizontal(|ui| {
-                if ui.add_sized([76.0, 44.0], egui::Button::new("Cancel")).clicked() { self.confirm = None; }
+            let footer = |ui: &mut egui::Ui| {
+                let cancel_width = if stacked { ui.available_width() } else { 76.0 };
+                let cancel = ui.add_sized([cancel_width, 44.0], egui::Button::new("Cancel"));
+                if focus_confirmation { cancel.request_focus(); }
+                if cancel.clicked() { self.confirm = None; }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let restore = egui::Button::new("Restore catalog").stroke(egui::Stroke::new(1.0, egui::Color32::LIGHT_RED)).min_size(egui::vec2(120.0, 44.0));
-                    if ui.add_enabled(ready, restore).clicked() {
+                    let width = if stacked { ui.available_width() } else { 120.0 };
+                    let button = egui::Button::new(label).stroke(egui::Stroke::new(1.0, egui::Color32::LIGHT_RED)).min_size(egui::vec2(width, 44.0));
+                    if ui.add_enabled(ready, button).clicked() {
                         self.confirm = None;
-                        self.pending = Some(Action::Restore(entry.name));
+                        self.pending = Some(action);
                         self.message = None;
                     }
                 });
-            });
+            };
+            if stacked { ui.vertical(footer); } else { ui.horizontal(footer); }
         });
         if response.should_close() {
             self.confirm = None;
@@ -212,160 +290,8 @@ fn backup_date(backup: &Backup) -> String {
 }
 
 #[cfg(target_os = "ios")]
-impl EmptyApp {
-    pub(super) fn backup_ready(&self) -> bool {
-        self.gallery_ready()
-            && !self.proof_session.work_pending()
-            && !self.info.is_open()
-            && !self.organization.modal_open()
-            && !self.paste_pending
-            && self.catalog.is_some()
-    }
-
-    pub(super) fn poll_backups(&mut self, ctx: &egui::Context) {
-        if let Some(worker) = &self.backups.flight {
-            let result = match worker.receive.try_recv() {
-                Ok(result) => result,
-                Err(mpsc::TryRecvError::Empty) => return,
-                Err(_) => Err("Catalog task interrupted. Reopen the library to retry.".into()),
-            };
-            let restoring = worker.restoring;
-            self.backups.flight = None;
-            self.backups.message = Some(result.unwrap_or_else(|error| error));
-            if restoring {
-                self.reload_after_restore();
-            } else if let Some(path) = &self.registry_path {
-                self.backups.refresh(path);
-            }
-        }
-        if self.backups.pending.is_none() {
-            return;
-        }
-        self.thumbs.update(ctx, None, &[], |_| None);
-        self.inspection_thumbs.update(ctx, None, &[], |_| None);
-        if !self.recovery_ready()
-            || self.proof_session.work_pending()
-            || !self.thumbs.idle()
-            || !self.inspection_thumbs.idle()
-            || self.retiring.is_some()
-            || !self.imports.ready()
-            || crate::files::busy()
-            || self.batch_export.active()
-            || self.preview.is_some()
-            || self.inspection.is_some()
-        {
-            return;
-        }
-        let action = self.backups.pending.take().unwrap();
-        let Some(path) = self.registry_path.clone() else {
-            return;
-        };
-        let task = match action {
-            Action::Create => Task::Create,
-            Action::Restore(name) => {
-                self.info = Default::default();
-                let Some(catalog) = self.catalog.take() else {
-                    return;
-                };
-                match Rc::try_unwrap(catalog) {
-                    Ok(catalog) => Task::Restore { catalog, name },
-                    Err(catalog) => {
-                        self.catalog = Some(catalog);
-                        self.backups.message =
-                            Some("Finish the current library task and try again.".into());
-                        return;
-                    }
-                }
-            }
-        };
-        let restoring = matches!(&task, Task::Restore { .. });
-        let label = if restoring {
-            "Restoring catalog…"
-        } else {
-            "Creating catalog backup…"
-        };
-        let (sender, receive) = mpsc::channel();
-        let repaint = ctx.clone();
-        std::thread::spawn(move || {
-            let result = match task {
-                Task::Create => local_backup::create_online(&path).map(|backup| {
-                    if backup.missing_sources == 0 {
-                        "Catalog backup created.".into()
-                    } else {
-                        format!(
-                            "Catalog backup created. {}.",
-                            missing_sources_notice(backup.missing_sources)
-                        )
-                    }
-                }),
-                Task::Restore { catalog, name } => local_backup::restore(catalog, &path, &name)
-                    .map(|_| {
-                        "Catalog restored. The previous catalog is available in backups.".into()
-                    }),
-            }
-            .map_err(|error| error.to_string());
-            let result = match result {
-                Err(error) if restoring => match local_backup::resume_restore(&path) {
-                    Ok(true) => Ok("Catalog restore completed after an interruption.".into()),
-                    Ok(false) => Err(error),
-                    Err(recovery) => Err(format!(
-                        "{error}. Could not complete the restore: {recovery}"
-                    )),
-                },
-                result => result,
-            };
-            let _ = sender.send(result);
-            repaint.request_repaint();
-        });
-        self.backups.flight = Some(Flight {
-            receive,
-            label,
-            restoring,
-        });
-    }
-
-    fn reload_after_restore(&mut self) {
-        let Some(path) = self.registry_path.clone() else {
-            return;
-        };
-        self.backups.refresh(&path);
-        self.assets.clear();
-        self.unresolved_legacy.clear();
-        self.selection = Default::default();
-        self.paste_history.clear();
-        self.thumbs.reset();
-        self.inspection_thumbs.reset();
-        self.organization = Default::default();
-        self.browse = Default::default();
-        self.scope_assets = 0;
-        let loaded = (|| -> Result<_, String> {
-            local_backup::resume_restore(&path).map_err(|error| error.to_string())?;
-            let registry = Registry::load(&path)?;
-            let catalog = crate::catalog_session::open_local(&path)?;
-            let unresolved = super::missing_registry_entries(&registry, &catalog)?;
-            self.organization
-                .reload(&catalog)
-                .map_err(|error| error.to_string())?;
-            Ok((registry, catalog, unresolved))
-        })();
-        match loaded {
-            Ok((registry, catalog, unresolved)) => {
-                self.registry = Arc::new(registry);
-                self.catalog = Some(Rc::new(catalog));
-                self.unresolved_legacy = unresolved;
-                self.refresh_assets();
-                self.recover_edit();
-            }
-            Err(error) => {
-                self.registry_path = None;
-                self.backups.message = None;
-                self.error = Some(format!(
-                    "Could not reopen the photo library after the catalog task. {error}"
-                ));
-            }
-        }
-    }
-}
+#[path = "library_catalog_worker.rs"]
+mod worker;
 
 #[cfg(test)]
 #[path = "library_backup_tests.rs"]

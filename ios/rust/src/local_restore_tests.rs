@@ -437,3 +437,329 @@ fn backup_counts_missing_bindings_and_preserves_all_catalog_rows() {
         second_hash
     );
 }
+
+fn sibling(catalog: &Catalog, first: i64) -> i64 {
+    let asset = catalog.get(first).unwrap().unwrap();
+    catalog
+        .insert_asset(&NewAsset {
+            path: asset.path,
+            filename: asset.filename,
+            content_hash: asset.content_hash,
+            file_size: asset.file_size,
+            captured_at: asset.captured_at,
+            metadata: asset.metadata,
+            develop: DevelopSettings::default(),
+            frame_index: 1,
+            import_id: None,
+            roll_origin: None,
+        })
+        .unwrap()
+}
+
+fn offline_binding(hash: &str, bookmark: &[u8]) -> PhotoSource {
+    PhotoSource {
+        grant: std::sync::Arc::new(crate::file_registry::Grant {
+            name: "Unavailable drive".into(),
+            bookmark: bookmark.to_vec(),
+            folder: true,
+            managed: false,
+        }),
+        relative: "fixture.dng".into(),
+        hash: hash.into(),
+    }
+}
+
+#[test]
+fn removal_retains_hidden_sibling_bindings_then_recovers_all_grants_and_edits_from_backup() {
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("FilesLibrary.json");
+    let catalog = catalog_session::open_local(&path).unwrap();
+    let (first, hash, relative) = add(&catalog, &path, "roll.dng", b"synthetic roll bytes");
+    let second = sibling(&catalog, first);
+    catalog.hide_assets(&[second]).unwrap();
+    let version = catalog.create_develop_version(first).unwrap();
+    let mut edit = version.develop.clone();
+    edit.exposure = 0.5;
+    catalog
+        .commit_develop(version.id, &edit, DevelopAction::Auto)
+        .unwrap();
+    catalog
+        .create_snapshot(version.id, SnapshotSource::Current, "Saved edit")
+        .unwrap();
+    catalog.set_rating(first, 4).unwrap();
+    catalog.add_tag(first, "Keep").unwrap();
+    let (third, other_hash, _) = add(&catalog, &path, "other.dng", b"other photo bytes");
+    let album = rpe_catalog::collections::create(&catalog, "Album", &[first, third]).unwrap();
+    Registry::load(&path)
+        .unwrap()
+        .prepare(
+            &path,
+            vec![
+                offline_binding(&hash, b"old"),
+                offline_binding(&hash, b"new"),
+                offline_binding(&other_hash, b"new"),
+            ],
+        )
+        .unwrap();
+    Registry::commit(&path).unwrap();
+    let registry = Registry::load(&path).unwrap();
+    let roll_bindings = registry.candidates(&hash);
+    let other_bindings = registry.candidates(&other_hash);
+    assert_eq!(roll_bindings.len(), 3);
+
+    let history = catalog.develop_history(version.id).unwrap().len();
+    let rollback = remove(catalog, &path, &[first, first]).unwrap();
+    assert!(rollback.before_removal);
+    let catalog = catalog_session::open_local(&path).unwrap();
+    assert!(catalog.get(first).unwrap().is_none());
+    assert!(catalog.get(second).unwrap().unwrap().hidden);
+    assert!(catalog.develop_history(version.id).is_err());
+    assert_eq!(
+        rpe_catalog::collections::list(&catalog).unwrap().groups[&album].1,
+        std::collections::BTreeSet::from([third])
+    );
+    let registry = Registry::load(&path).unwrap();
+    assert!(registry.candidates(&hash) == roll_bindings);
+    assert!(registry.candidates(&other_hash) == other_bindings);
+    assert_eq!(hash_file(&temp.path().join(&relative)).unwrap(), hash);
+
+    let latest = remove(catalog, &path, &[second, third]).unwrap();
+    assert!(latest.before_removal);
+    let catalog = catalog_session::open_local(&path).unwrap();
+    assert!(catalog.hash_index().unwrap().is_empty());
+    let registry = Registry::load(&path).unwrap();
+    assert_eq!(registry.len(), 0);
+    assert!(registry.candidates(&hash).is_empty());
+    assert!(registry.candidates(&other_hash).is_empty());
+    assert_eq!(
+        serde_json::to_value(&registry).unwrap()["sources"],
+        serde_json::json!([])
+    );
+    assert_eq!(hash_file(&temp.path().join(&relative)).unwrap(), hash);
+    assert!(
+        card_copy::recover_bytes(temp.path(), |_, _| false, || false)
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(list(&path).unwrap().len(), 2);
+
+    restore(catalog, &path, &rollback.name).unwrap();
+    let catalog = catalog_session::open_local(&path).unwrap();
+    let recovered = catalog.get(first).unwrap().unwrap();
+    assert_eq!(recovered.cull.rating, 4);
+    assert_eq!(recovered.cull.tags, ["Keep"]);
+    assert_eq!(catalog.develop_history(version.id).unwrap().len(), history);
+    assert_eq!(
+        catalog.develop_snapshots(version.id).unwrap()[0].name,
+        "Saved edit"
+    );
+    assert_eq!(
+        catalog
+            .develop_versions(first)
+            .unwrap()
+            .iter()
+            .find(|v| v.id == version.id)
+            .unwrap()
+            .develop,
+        edit
+    );
+    assert_eq!(
+        rpe_catalog::collections::list(&catalog).unwrap().groups[&album].1,
+        std::collections::BTreeSet::from([first, third])
+    );
+    assert!(catalog.get(second).unwrap().unwrap().hidden);
+    let registry = Registry::load(&path).unwrap();
+    assert!(registry.candidates(&hash) == roll_bindings);
+    assert!(registry.candidates(&other_hash) == other_bindings);
+}
+
+#[test]
+fn removal_resumes_at_each_install_boundary_and_discards_unpublished_stage() {
+    for point in [
+        Boundary::Prepared,
+        Boundary::ResourcesSynced,
+        Boundary::DatabaseRenamed,
+        Boundary::DatabaseSynced,
+        Boundary::RegistryRenamed,
+        Boundary::RegistrySynced,
+    ] {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("FilesLibrary.json");
+        let catalog = catalog_session::open_local(&path).unwrap();
+        let (id, hash, relative) = add(&catalog, &path, "photo.dng", b"synthetic photo bytes");
+        assert!(remove_with(catalog, &path, &[id], |boundary| {
+            if boundary == point {
+                Err(invalid("simulated interruption"))
+            } else {
+                Ok(())
+            }
+        })
+        .is_err());
+        let published = point != Boundary::Prepared;
+        assert_eq!(temp.path().join(INTENT).exists(), published);
+        assert_eq!(resume_restore(&path).unwrap(), published);
+        assert!(!resume_restore(&path).unwrap());
+        let catalog = catalog_session::open_local(&path).unwrap();
+        assert_eq!(catalog.get(id).unwrap().is_none(), published);
+        assert_eq!(
+            Registry::load(&path).unwrap().candidates(&hash).is_empty(),
+            published
+        );
+        assert_eq!(hash_file(&temp.path().join(relative)).unwrap(), hash);
+        let rollback = list(&path)
+            .unwrap()
+            .into_iter()
+            .find(|entry| entry.before_removal)
+            .unwrap();
+        restore(catalog, &path, &rollback.name).unwrap();
+        let catalog = catalog_session::open_local(&path).unwrap();
+        assert!(catalog.get(id).unwrap().is_some());
+        assert!(!Registry::load(&path).unwrap().candidates(&hash).is_empty());
+    }
+}
+
+#[test]
+fn removal_leaving_unbound_photos_retains_a_valid_empty_registry_and_can_restore() {
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("FilesLibrary.json");
+    let catalog = catalog_session::open_local(&path).unwrap();
+    let (first, hash, relative) = add(&catalog, &path, "first.dng", b"first photo");
+    let (second, _, _) = add(&catalog, &path, "second.dng", b"second photo");
+    Registry::default()
+        .prepare(&path, vec![PhotoSource::managed(relative, hash.clone())])
+        .unwrap();
+    Registry::commit(&path).unwrap();
+    let backup = remove(catalog, &path, &[first]).unwrap();
+    assert_eq!(backup.missing_sources, 1);
+    assert!(path.is_file());
+    let catalog = catalog_session::open_local(&path).unwrap();
+    assert!(catalog.get(second).unwrap().is_some());
+    assert_eq!(Registry::load(&path).unwrap().len(), 0);
+    restore(catalog, &path, &backup.name).unwrap();
+    let catalog = catalog_session::open_local(&path).unwrap();
+    assert!(catalog.get(first).unwrap().is_some());
+    assert!(catalog.get(second).unwrap().is_some());
+    assert_eq!(Registry::load(&path).unwrap().len(), 1);
+}
+
+#[test]
+fn removal_refuses_missing_selection_pending_recovery_and_unresolved_grant() {
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("FilesLibrary.json");
+    let catalog = catalog_session::open_local(&path).unwrap();
+    let (first, hash, relative) = add(&catalog, &path, "first.dng", b"synthetic photo");
+    assert!(remove(catalog, &path, &[first, first + 100]).is_err());
+    assert!(list(&path).unwrap().is_empty());
+    let catalog = catalog_session::open_local(&path).unwrap();
+    let journal = crate::pending_journal::path(catalog.path().unwrap());
+    fs::write(&journal, b"unsaved edits").unwrap();
+    assert!(remove(catalog, &path, &[first]).is_err());
+    assert_eq!(fs::read(&journal).unwrap(), b"unsaved edits");
+    fs::remove_file(journal).unwrap();
+    let catalog = catalog_session::open_local(&path).unwrap();
+    Registry::load(&path)
+        .unwrap()
+        .prepare(&path, vec![offline_binding("unresolved", b"offline")])
+        .unwrap();
+    Registry::commit(&path).unwrap();
+    assert!(remove(catalog, &path, &[first]).is_err());
+    assert!(list(&path).unwrap().is_empty());
+    assert!(!resume_restore(&path).unwrap());
+    assert!(catalog_session::open_local(&path)
+        .unwrap()
+        .get(first)
+        .unwrap()
+        .is_some());
+    assert_eq!(hash_file(&temp.path().join(relative)).unwrap(), hash);
+}
+
+#[test]
+fn removal_refuses_storage_full_before_publishing_and_preserves_originals() {
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("FilesLibrary.json");
+    let catalog = catalog_session::open_local(&path).unwrap();
+    let (id, hash, relative) = add(&catalog, &path, "photo.dng", b"synthetic photo");
+    let error = remove_with(catalog, &path, &[id], |point| {
+        if point == Boundary::Prepared {
+            Err(io::Error::from_raw_os_error(libc::ENOSPC).into())
+        } else {
+            Ok(())
+        }
+    })
+    .unwrap_err();
+    assert!(error.to_string().contains("Not enough free space"));
+    assert!(!temp.path().join(INTENT).exists());
+    assert!(!resume_after_failure(&path, error.as_ref()).unwrap());
+    assert!(catalog_session::open_local(&path)
+        .unwrap()
+        .get(id)
+        .unwrap()
+        .is_some());
+    assert!(!Registry::load(&path).unwrap().candidates(&hash).is_empty());
+    assert_eq!(hash_file(&temp.path().join(relative)).unwrap(), hash);
+    assert!(list(&path).unwrap()[0].before_removal);
+}
+
+#[test]
+fn removal_retries_completion_marker_sync_after_both_stores_are_installed() {
+    for worker_retry in [true, false] {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("FilesLibrary.json");
+        let catalog = catalog_session::open_local(&path).unwrap();
+        let (id, hash, relative) = add(&catalog, &path, "photo.dng", b"synthetic photo");
+        let error = remove_with(catalog, &path, &[id], |point| {
+            if point == Boundary::CompletionRenamed {
+                Err(io::Error::from_raw_os_error(libc::ENOSPC).into())
+            } else {
+                Ok(())
+            }
+        })
+        .unwrap_err();
+        assert!(!temp.path().join(INTENT).exists());
+        assert!(temp.path().join(COMPLETE).is_dir());
+        if worker_retry {
+            assert!(resume_after_failure(&path, error.as_ref()).unwrap());
+        } else {
+            resume_restore(&path).unwrap();
+        }
+        assert!(!temp.path().join(COMPLETE).exists());
+        assert!(!resume_restore(&path).unwrap());
+        let catalog = catalog_session::open_local(&path).unwrap();
+        assert!(catalog.get(id).unwrap().is_none());
+        assert!(Registry::load(&path).unwrap().candidates(&hash).is_empty());
+        assert_eq!(hash_file(&temp.path().join(relative)).unwrap(), hash);
+    }
+}
+
+#[test]
+fn removal_refuses_pending_published_copy_before_any_catalog_change() {
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("FilesLibrary.json");
+    let catalog = catalog_session::open_local(&path).unwrap();
+    let (id, hash, relative) = add(&catalog, &path, "photo.dng", b"synthetic photo");
+    let incoming = temp.path().join("incoming.dng");
+    fs::write(
+        &incoming,
+        rpe_core::test_support::mosaic_dng(32, 16, &vec![8000; 32 * 16]),
+    )
+    .unwrap();
+    let pending_hash = hash_file(&incoming).unwrap();
+    let published =
+        card_copy::copy_bytes_to_library(temp.path(), &incoming, &pending_hash, || false).unwrap();
+    let error = remove(catalog, &path, &[id]).unwrap_err();
+    assert!(error.to_string().contains("interrupted imports"));
+    assert!(!resume_after_failure(&path, error.as_ref()).unwrap());
+    assert!(list(&path).unwrap().is_empty());
+    assert!(catalog_session::open_local(&path)
+        .unwrap()
+        .get(id)
+        .unwrap()
+        .is_some());
+    assert!(!Registry::load(&path).unwrap().candidates(&hash).is_empty());
+    assert_eq!(hash_file(&temp.path().join(relative)).unwrap(), hash);
+    assert_eq!(
+        hash_file(&temp.path().join(published)).unwrap(),
+        pending_hash
+    );
+    assert!(card_copy::pending_import(temp.path(), &pending_hash));
+}

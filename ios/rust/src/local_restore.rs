@@ -1,7 +1,14 @@
-//! Fixed-path restore with a durable intent. Neither store may open until
+//! Fixed-path catalog replacement with a durable intent. Neither store may open until
 //! the intent has completed. Fully prepared files are installed by rename.
 //! Recovery verifies the digest of whichever name holds each prepared file.
 use super::*;
+use rpe_catalog::AssetId;
+
+#[path = "local_remove.rs"]
+mod removal;
+pub use removal::remove;
+#[cfg(test)]
+use removal::remove_with;
 
 const INTENT: &str = "CatalogRestore";
 const PREPARING: &str = "CatalogRestorePreparing";
@@ -19,6 +26,7 @@ enum Boundary {
     DatabaseSynced,
     RegistryRenamed,
     RegistrySynced,
+    CompletionRenamed,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -42,14 +50,36 @@ fn restore_with(
     selected: &str,
     checkpoint: impl Fn(Boundary) -> Result<()>,
 ) -> Result<Backup> {
+    replace_with(catalog, path, Replacement::Restore(selected), checkpoint)
+}
+
+#[derive(Clone, Copy)]
+enum Replacement<'a> {
+    Restore(&'a str),
+    Remove(&'a [AssetId]),
+}
+
+fn replace_with(
+    catalog: Catalog,
+    path: &Path,
+    replacement: Replacement<'_>,
+    checkpoint: impl Fn(Boundary) -> Result<()>,
+) -> Result<Backup> {
     let directory = root(path)?;
-    if !valid_backup_name(selected) {
-        return Err(invalid("The catalog backup is unavailable."));
-    }
     match fs::symlink_metadata(directory.join(INTENT)) {
         Err(error) if error.kind() == io::ErrorKind::NotFound => (),
         Err(error) => return Err(error.into()),
-        Ok(_) => return Err(invalid("A catalog restore is already pending.")),
+        Ok(_) => return Err(invalid("A catalog change is already pending.")),
+    }
+    let (selected, removal_backup) = match replacement {
+        Replacement::Restore(name) => (name.to_owned(), None),
+        Replacement::Remove(_) => {
+            let backup = create_before_removal(&catalog, path)?;
+            (backup.name.clone(), Some(backup))
+        }
+    };
+    if !valid_backup_name(&selected) {
+        return Err(invalid("The catalog backup is unavailable."));
     }
     let parent = directory.join(BACKUPS);
     require_directory(&parent)?;
@@ -75,18 +105,25 @@ fn restore_with(
         false,
         &checkpoint,
     )?;
-
-    let rollback = create(&catalog, path, true)?;
+    if let Replacement::Remove(ids) = replacement {
+        removal::remove_staged(&database, &registry, ids)?;
+    }
+    // All space for both complete stores is allocated before publishing the
+    // intent. No live row or grant has changed if staging or backup fails.
+    let rollback = match removal_backup {
+        Some(backup) => backup,
+        None => create(&catalog, path, true)?,
+    };
     let transaction = Transaction {
         format: FORMAT,
         rollback: rollback.name.clone(),
-        database_hash: backup.database_hash,
-        registry_hash: backup.registry_hash,
+        database_hash: digest(&database)?,
+        registry_hash: digest(&registry)?,
         resources,
     };
     let record = serde_json::to_vec(&transaction)?;
     if record.len() > MAX_TRANSACTION_BYTES {
-        return Err(invalid("The catalog restore record is too large."));
+        return Err(invalid("The catalog change record is too large."));
     }
     write_new(&staged.join(TRANSACTION), &record)?;
     sync_directory(&staged)?;
@@ -96,9 +133,38 @@ fn restore_with(
     // since their contents must never be applied to another catalog.
     reject_sidecars(&catalog_session::catalog_path(path))?;
     fs::rename(&staged, directory.join(INTENT))?;
-    sync_directory(directory)?;
-    resume_with(path, checkpoint)?;
+    // After this point the worker must resolve a published change before
+    // reporting failure or allowing the user to retry the selected rows.
+    sync_directory(directory)
+        .and_then(|()| resume_with(path, checkpoint).map(|_| ()))
+        .map_err(|error| {
+            Box::new(PublishedChange(error)) as Box<dyn std::error::Error + Send + Sync>
+        })?;
     Ok(rollback)
+}
+
+#[derive(Debug)]
+struct PublishedChange(Box<dyn std::error::Error + Send + Sync>);
+
+impl std::fmt::Display for PublishedChange {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
+
+impl std::error::Error for PublishedChange {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        Some(self.0.as_ref())
+    }
+}
+
+/// Recover the result of this worker's failed operation. A known publication
+/// can have reached the completed directory before the final sync failed.
+pub fn resume_after_failure(
+    path: &Path,
+    error: &(dyn std::error::Error + 'static),
+) -> Result<bool> {
+    resume_internal(path, error.is::<PublishedChange>(), |_| Ok(()))
 }
 
 /// Must run before loading either store at startup or after a worker returns.
@@ -108,29 +174,28 @@ pub fn resume_restore(path: &Path) -> Result<bool> {
 }
 
 fn resume_with(path: &Path, checkpoint: impl Fn(Boundary) -> Result<()>) -> Result<bool> {
+    resume_internal(path, false, checkpoint)
+}
+
+fn resume_internal(
+    path: &Path,
+    published: bool,
+    checkpoint: impl Fn(Boundary) -> Result<()>,
+) -> Result<bool> {
     let directory = root(path)?;
     let intent = directory.join(INTENT);
     // Only the fixed, app-owned names are abandoned work. Never inspect or
     // delete an original, completed backup, or unrelated file during cleanup.
     let _ = remove_transient(&directory.join(PREPARING));
-    let _ = remove_transient(&directory.join(COMPLETE));
     let _ = remove_transient(&directory.join(BACKUP_PREPARING));
     match fs::symlink_metadata(&intent) {
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            return finish_retired(path, directory, published);
+        }
         Err(error) => return Err(error.into()),
         Ok(_) => require_directory(&intent)?,
     }
-    let record = intent.join(TRANSACTION);
-    require_file(&record)?;
-    if fs::metadata(&record)?.len() > MAX_TRANSACTION_BYTES as u64 {
-        return Err(invalid("The catalog restore record is too large."));
-    }
-    let txn: Transaction = serde_json::from_reader(File::open(record)?)?;
-    if txn.format != FORMAT || !valid_backup_name(&txn.rollback) {
-        return Err(invalid(
-            "The interrupted catalog restore cannot be verified.",
-        ));
-    }
+    let txn = read_transaction(&intent)?;
     let rollback = directory.join(BACKUPS).join(&txn.rollback);
     let previous = read_record(&rollback)?;
     verify_backup(&rollback, &previous)?;
@@ -149,7 +214,7 @@ fn resume_with(path: &Path, checkpoint: impl Fn(Boundary) -> Result<()>) -> Resu
     Registry::load(prepared_or_installed(&registry, path, &txn.registry_hash)?)?;
     if inventory(&snapshot)? != txn.resources {
         return Err(invalid(
-            "The interrupted restore's editing resources failed verification.",
+            "The interrupted catalog change's editing resources failed verification.",
         ));
     }
     merge_resources(directory, &snapshot, &txn.resources, true, &checkpoint)?;
@@ -170,9 +235,44 @@ fn resume_with(path: &Path, checkpoint: impl Fn(Boundary) -> Result<()>) -> Resu
     let completed = directory.join(COMPLETE);
     remove_transient(&completed)?;
     fs::rename(intent, &completed)?;
+    checkpoint(Boundary::CompletionRenamed)?;
     sync_directory(directory)?;
     let _ = remove_transient(&completed);
     Ok(true)
+}
+
+fn read_transaction(directory: &Path) -> Result<Transaction> {
+    let record = directory.join(TRANSACTION);
+    require_file(&record)?;
+    if fs::metadata(&record)?.len() > MAX_TRANSACTION_BYTES as u64 {
+        return Err(invalid("The catalog change record is too large."));
+    }
+    let txn: Transaction = serde_json::from_reader(File::open(record)?)?;
+    if txn.format != FORMAT || !valid_backup_name(&txn.rollback) {
+        return Err(invalid(
+            "The interrupted catalog change cannot be verified.",
+        ));
+    }
+    Ok(txn)
+}
+
+fn finish_retired(path: &Path, directory: &Path, published: bool) -> Result<bool> {
+    let completed = directory.join(COMPLETE);
+    match fs::symlink_metadata(&completed) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound && !published => return Ok(false),
+        Err(error) => return Err(error.into()),
+        Ok(_) => require_directory(&completed)?,
+    }
+    // A crash or sync error after retiring the marker may have left the
+    // rename undurable. Persist it before opening either catalog store.
+    if published {
+        let txn = read_transaction(&completed)?;
+        verify(&catalog_session::catalog_path(path), &txn.database_hash)?;
+        verify(path, &txn.registry_hash)?;
+    }
+    sync_directory(directory)?;
+    let _ = remove_transient(&completed);
+    Ok(published)
 }
 
 fn verify_backup(directory: &Path, backup: &Backup) -> Result<()> {
@@ -240,7 +340,7 @@ fn reject_sidecars(path: &Path) -> Result<()> {
             Err(error) => return Err(error.into()),
             Ok(_) => {
                 return Err(invalid(
-                    "Close all catalog connections before restoring the backup.",
+                    "Close all catalog connections before changing the catalog.",
                 ))
             }
         }
