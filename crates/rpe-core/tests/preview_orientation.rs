@@ -100,3 +100,31 @@ fn embedded_preview_applies_exif_orientation() {
     );
     assert_ne!(rotated.rgba, original.rgba, "pixels actually moved");
 }
+
+#[test]
+fn gallery_thumbnail_fits_both_axes_and_applies_orientation() {
+    let Some(paths) = fixtures_or_skip(&["canon.CR2"]) else {
+        return;
+    };
+    let src = &paths[0];
+    let tmp = tempfile::tempdir().unwrap();
+    let rotated_path = tmp.path().join("rot90.CR2");
+    fs::write(
+        &rotated_path,
+        patch_tiff_orientation(&fs::read(src).unwrap(), 6),
+    )
+    .unwrap();
+    let max = 128;
+    let original = rpe_core::embedded_thumbnail(src, max).unwrap().unwrap();
+    let rotated = rpe_core::embedded_thumbnail(&rotated_path, max)
+        .unwrap()
+        .unwrap();
+    assert!(original.width <= max && original.height <= max);
+    assert!(original.width > original.height);
+    assert_eq!(
+        (rotated.width, rotated.height),
+        (original.height, original.width)
+    );
+    assert_eq!(rotated.rgba.len(), original.rgba.len());
+    assert_ne!(rotated.rgba, original.rgba);
+}
