@@ -6,6 +6,10 @@ publish = false
 
 [workspace]
 
+[features]
+# Only for the synthetic managed-catalog integration test on the host.
+managed-catalog-test = ["rpe-catalog/unreleased-catalog-testing"]
+
 [dependencies]
 rpe-catalog = { path = "../../crates/rpe-catalog" }
 rpe-core = { path = "../../crates/rpe-core" }
