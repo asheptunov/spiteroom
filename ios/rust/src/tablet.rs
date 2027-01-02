@@ -391,6 +391,21 @@ impl LightPanel {
                 fine = !fine;
                 ui.data_mut(|data| data.insert_temp(fine_id, fine));
             }
+            if inline_help {
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    let response = ui.add_sized([CONTROL, CONTROL], egui::Button::new("?"));
+                    response.widget_info(|| {
+                        egui::WidgetInfo::labeled(
+                            egui::WidgetType::Button,
+                            ui.is_enabled(),
+                            "Adjustment help",
+                        )
+                    });
+                    if response.on_hover_text("Adjustment help").clicked() {
+                        ui.data_mut(|data| data.insert_temp(help_id, true));
+                    }
+                });
+            }
         });
         let mut help = panel.data(|data| data.get_temp::<bool>(help_id).unwrap_or(false));
         panel.separator();
