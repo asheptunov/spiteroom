@@ -328,7 +328,18 @@ mod tests {
         let catalog = Catalog::open_in_memory().unwrap();
         let original = import_photo(&catalog, &a, false).imported[0];
         assert_eq!(import_photo(&catalog, &b, false).skipped_duplicates, 1);
-        let alternate = import_photo(&catalog, &b, true).imported[0];
+        let opted_in = import_photo(&catalog, &b, true);
+        // Some platforms and volumes do not provide persistent physical IDs.
+        if !distinct_originals(&a, &b) {
+            assert_eq!(opted_in.skipped_duplicates, 1);
+            assert!(opted_in.imported.is_empty());
+            assert_eq!(import_photo(&catalog, &a, true).skipped_duplicates, 1);
+            assert_eq!(import_photo(&catalog, &alias, true).skipped_duplicates, 1);
+            catalog.hide_assets(&[original]).unwrap();
+            assert_eq!(import_photo(&catalog, &c, true).restored, 1);
+            return;
+        }
+        let alternate = opted_in.imported[0];
         assert_ne!(original, alternate);
         assert_eq!(import_photo(&catalog, &b, true).skipped_duplicates, 1);
         assert_eq!(import_photo(&catalog, &alias, true).skipped_duplicates, 1);
