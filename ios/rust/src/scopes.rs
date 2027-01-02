@@ -104,6 +104,12 @@ impl Scopes {
         self.clip_texture.as_ref()
     }
 
+    pub fn needs_more_canvas(&self, canvas: Rect) -> bool {
+        self.open
+            && canvas.height() < 194.0
+            && !(canvas.width() >= 430.0 && canvas.height() >= 138.0)
+    }
+
     /// Reserve room for the scope dock only while it is visible. The closed
     /// control floats at the upper right within the photo canvas.
     pub fn layout(&self, canvas: Rect) -> (Rect, Rect) {
@@ -116,13 +122,17 @@ impl Scopes {
             return (canvas, button);
         }
         let mut photo = canvas;
-        let dock = if canvas.height() < 340.0 && canvas.width() >= 610.0 {
-            let width = 298.0;
+        let dock = if canvas.height() < 340.0 && canvas.width() >= 430.0 && canvas.height() >= 138.0
+        {
+            let width = (canvas.width() - 100.0).min(298.0);
             photo.max.x -= width + 12.0;
             Rect::from_min_max(
                 pos2(photo.right() + 12.0, canvas.top()),
                 canvas.right_bottom(),
             )
+        } else if canvas.height() < 194.0 {
+            // Very short windows use the dock over the photo, with Close always reachable.
+            canvas
         } else {
             let height = (canvas.height() * 0.44)
                 .clamp(138.0, 194.0)

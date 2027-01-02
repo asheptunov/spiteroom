@@ -180,3 +180,36 @@ fn changing_photos_carries_view_options_without_old_diagnostics() {
     assert!(next.histogram.is_none());
     assert!(next.waveform.is_none());
 }
+
+#[test]
+fn short_windows_make_room_for_scope_controls_before_allocating_the_dock() {
+    let scopes = Scopes {
+        open: true,
+        ..Default::default()
+    };
+    for size in [vec2(500., 440.), vec2(320., 360.)] {
+        let content = Rect::from_min_size(pos2(0., 0.), size);
+        let mut layout = tablet::TabletLayout::new(content, true);
+        assert!(scopes.needs_more_canvas(layout.canvas));
+        layout = tablet::TabletLayout::new(content, false);
+        let (photo, dock) = scopes.layout(layout.canvas);
+        assert!(layout.canvas.contains_rect(dock));
+        assert!(dock.height() >= 138.0 && dock.width() >= 250.0);
+        assert!(photo.height() >= 44.0 && photo.width() >= 56.0);
+        assert!(!photo.intersects(dock));
+    }
+}
+
+#[test]
+fn smallest_window_uses_an_overlaid_inspectable_scope_panel() {
+    let scopes = Scopes {
+        open: true,
+        ..Default::default()
+    };
+    let content = Rect::from_min_size(pos2(0., 0.), vec2(320., 300.));
+    let layout = tablet::TabletLayout::new(content, false);
+    let (photo, dock) = scopes.layout(layout.canvas);
+    assert_eq!(photo, layout.canvas);
+    assert_eq!(dock, layout.canvas);
+    assert!(dock.height() >= 138.0);
+}

@@ -405,6 +405,13 @@ impl eframe::App for PreviewApp {
                 let mut layout = TabletLayout::new(content, self.panel != PanelMode::Closed);
                 let scopes_enabled =
                     self.panel != PanelMode::Masking && self.photo.source.is_some();
+                if scopes_enabled && self.scopes.needs_more_canvas(layout.canvas) {
+                    if self.active_control.take().is_some() {
+                        self.edits.commit();
+                        self.submit(true);
+                    }
+                    layout = TabletLayout::new(content, false);
+                }
                 let dock = scopes_enabled.then(|| {
                     let (canvas, dock) = self.scopes.layout(layout.canvas);
                     layout.canvas = canvas;
@@ -470,6 +477,13 @@ impl eframe::App for PreviewApp {
                         HeaderAction::Export => self.export_options = true,
                         HeaderAction::Fit => self.photo.select_zoom(Zoom::Fit),
                         HeaderAction::Actual => self.photo.select_zoom(Zoom::Actual),
+                        HeaderAction::ToggleAdjustments
+                            if self.panel == PanelMode::Adjust
+                                && layout.panel.is_none()
+                                && self.scopes.open =>
+                        {
+                            self.scopes.open = false;
+                        }
                         HeaderAction::ToggleAdjustments => self.toggle_panel(PanelMode::Adjust),
                         HeaderAction::ToggleMasking => self.toggle_panel(PanelMode::Masking),
                     }
