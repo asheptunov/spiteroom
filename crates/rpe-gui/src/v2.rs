@@ -354,6 +354,9 @@ fn header(app: &mut RpeApp, ui: &mut Ui, photo: bool) {
     utility.spacing_mut().interact_size.y = 38.;
     utility.spacing_mut().item_spacing.x = 5.;
     app.file_menu(&mut utility);
+    if photo {
+        crate::overlays::notices::develop_saved(&mut utility, &app.status);
+    }
 }
 
 #[path = "ui_crop_grid.rs"]
