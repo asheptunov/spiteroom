@@ -231,7 +231,9 @@ before a new fit edit. See [preview and export verification](../TESTING.md#bound
 for the engine allocation and pixel comparisons.
 
 A fresh physical run of the permanent Debug app, linked with optimized Rust,
-on the same M4 and Sony RAW measured the following kernel high-water marks:
+on the same 11-inch M4 (iPadOS 27.2.1) and Sony RAW used the issue-363
+working build on base revision `0bb57592`, before the lifecycle integration.
+The scripted benchmark measured the following kernel high-water marks:
 
 | Phase | Peak physical footprint (MiB) |
 | --- | ---: |
