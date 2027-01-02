@@ -34,11 +34,27 @@ fn controls(ui: &mut Ui, range: &mut RangeMask, enabled: bool, fine: bool) -> (b
     ui.separator();
     let mut reset = false;
     let open_id = ui.id().with("expanded");
+    let help_id = ui.id().with("range-help");
+    let mut show_help = ui.data(|data| data.get_temp::<bool>(help_id).unwrap_or(false));
+    const HELP: &str = "Luma uses brightness. Red, Green and Blue use the intensity of their color channel. Set Low and High to choose the range. Feather softens its edges.";
     let mut expanded = ui
         .data(|data| data.get_temp::<bool>(open_id))
         .unwrap_or(enabled);
     ui.horizontal(|ui| {
         ui.strong("Refine");
+        let help = ui.add_sized([44., 44.], Button::new("ⓘ"));
+        help.widget_info(|| {
+            egui::WidgetInfo::selected(
+                egui::WidgetType::Button,
+                ui.is_enabled(),
+                show_help,
+                "Range refinement help",
+            )
+        });
+        if help.on_hover_text(HELP).clicked() {
+            show_help = !show_help;
+            ui.data_mut(|data| data.insert_temp(help_id, show_help));
+        }
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             let disclosure =
                 ui.add_sized([44., 44.], Button::new(if expanded { "⌄" } else { "›" }));
@@ -70,6 +86,9 @@ fn controls(ui: &mut Ui, range: &mut RangeMask, enabled: bool, fine: bool) -> (b
                 .clicked();
         });
     });
+    if show_help {
+        ui.label(egui::RichText::new(HELP).small().weak());
+    }
     if !expanded {
         return (reset, false, false);
     }
@@ -90,14 +109,19 @@ fn controls(ui: &mut Ui, range: &mut RangeMask, enabled: bool, fine: bool) -> (b
                 "Refine by blue channel intensity",
             ),
         ] {
-            if ui
-                .add_sized(
-                    [width, 44.],
-                    Button::selectable(range.channel == channel, label),
+            let response = ui.add_sized(
+                [width, 44.],
+                Button::selectable(range.channel == channel, label),
+            );
+            response.widget_info(|| {
+                egui::WidgetInfo::selected(
+                    egui::WidgetType::Button,
+                    ui.is_enabled(),
+                    range.channel == channel,
+                    format!("{label}: {description}"),
                 )
-                .on_hover_text(description)
-                .clicked()
-            {
+            });
+            if response.on_hover_text(description).clicked() {
                 range.channel = channel;
             }
         }
@@ -245,6 +269,10 @@ mod tests {
             let ctx = Context::default();
             frame(&ctx, &mut state, &mut history, width, vec![]);
             assert!(history.working().masks[0].components[1].range.is_none());
+            click(&ctx, &mut state, &mut history, width, "ⓘ");
+            let help = frame(&ctx, &mut state, &mut history, width, vec![]);
+            assert!(help.shapes.iter().any(|shape| matches!(&shape.shape, Shape::Text(text) if text.galley.text().contains("Luma uses brightness"))));
+            click(&ctx, &mut state, &mut history, width, "ⓘ");
             click(&ctx, &mut state, &mut history, width, "›");
             click(&ctx, &mut state, &mut history, width, "Red");
             assert_eq!(
