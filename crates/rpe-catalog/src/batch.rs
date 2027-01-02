@@ -29,16 +29,25 @@ pub fn tags(catalog: &Catalog, ids: &[AssetId], tag: &str, add: bool) -> Result<
     if tag.is_empty() {
         return Err(crate::CatalogError::EmptyTagName);
     }
-    let canonical = catalog
-        .list_tags()?
-        .into_iter()
-        .find(|(name, _)| name.eq_ignore_ascii_case(tag))
-        .map_or_else(|| tag.to_owned(), |(name, _)| name);
+    let names = catalog.list_tags()?;
+    let mut matches = names
+        .iter()
+        .filter(|(name, _)| name.eq_ignore_ascii_case(tag));
+    let first = matches.next();
+    let canonical = if names.iter().any(|(name, _)| name == tag) {
+        tag
+    } else {
+        match (first, matches.next()) {
+            (Some((name, _)), None) => name.as_str(),
+            (None, _) => tag,
+            _ => return Err(crate::CatalogError::AmbiguousTagName(tag.to_owned())),
+        }
+    };
     for &id in ids {
         if add {
-            catalog.add_tag(id, &canonical)?;
+            catalog.add_tag(id, canonical)?;
         } else {
-            catalog.remove_tag(id, &canonical)?;
+            catalog.remove_tag(id, canonical)?;
         }
     }
     tx.commit()?;

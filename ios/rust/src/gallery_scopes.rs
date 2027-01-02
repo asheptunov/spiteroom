@@ -25,13 +25,15 @@ pub(super) struct ScopeIndex {
     rows: Vec<LibraryLocation>,
     visible: HashSet<AssetId>,
     untracked: usize,
+    album_counts: HashMap<i64, usize>,
+    folder_labels: HashMap<std::path::PathBuf, String>,
 }
 
 impl ScopeIndex {
     pub fn load(catalog: &Catalog) -> Result<Self> {
         let rows = catalog.library_locations()?;
         let mut imports = catalog.list_imports()?;
-        let visible = rows
+        let visible: HashSet<_> = rows
             .iter()
             .filter(|row| !row.hidden)
             .map(|row| row.id)
@@ -44,11 +46,24 @@ impl ScopeIndex {
             entry.asset_count = counts.get(&Some(entry.id)).copied().unwrap_or(0);
             entry.asset_count > 0
         });
+        let folders = library_folder_tree(&rows, false);
+        let hidden_folders = library_folder_tree(&rows, true);
+        let albums = collections::list(catalog)?;
+        let album_counts = albums
+            .groups
+            .iter()
+            .map(|(&id, (_, members))| {
+                (id, members.iter().filter(|id| visible.contains(id)).count())
+            })
+            .collect();
+        let folder_labels = folder_labels(&folders, &hidden_folders);
         Ok(Self {
-            folders: library_folder_tree(&rows, false),
-            hidden_folders: library_folder_tree(&rows, true),
+            folders,
+            hidden_folders,
             imports,
-            albums: collections::list(catalog)?,
+            albums,
+            album_counts,
+            folder_labels,
             rows,
             visible,
             untracked: counts.get(&None).copied().unwrap_or(0) as usize,
@@ -91,13 +106,32 @@ impl ScopeIndex {
         self.albums.groups.contains_key(&id) && !self.albums.shoots.contains(&id)
     }
 
+    pub fn has_writable_album(&self) -> bool {
+        self.albums.groups.keys().any(|id| self.is_album(*id))
+    }
+
     pub fn album_count(&self, id: i64) -> usize {
-        self.albums.groups.get(&id).map_or(0, |(_, members)| {
-            members
-                .iter()
-                .filter(|id| self.visible.contains(id))
-                .count()
-        })
+        self.album_counts.get(&id).copied().unwrap_or(0)
+    }
+
+    pub fn folder_count(&self, folder: &FolderFilter, hidden: bool) -> usize {
+        let nodes = if hidden {
+            &self.hidden_folders
+        } else {
+            &self.folders
+        };
+        nodes
+            .iter()
+            .find(|node| &node.filter() == folder)
+            .map_or(0, |node| node.total_assets)
+    }
+
+    pub fn folder_label(&self, node: &FolderNode) -> &str {
+        node.path
+            .as_ref()
+            .and_then(|path| self.folder_labels.get(path))
+            .map(String::as_str)
+            .unwrap_or("Unknown folder")
     }
 
     pub fn album_names(&self) -> Vec<(i64, &str)> {
@@ -114,9 +148,10 @@ impl ScopeIndex {
     pub fn label(&self, scope: &Scope) -> String {
         match scope {
             Scope::All => "All photos".into(),
-            Scope::Folder(FolderFilter::Known(path)) => path
-                .file_name()
-                .map(|name| name.to_string_lossy().into_owned())
+            Scope::Folder(FolderFilter::Known(path)) => self
+                .folder_labels
+                .get(path)
+                .cloned()
                 .unwrap_or_else(|| path.display().to_string()),
             Scope::Folder(FolderFilter::Unknown) => "Unknown folder".into(),
             Scope::Import(filter) => {
@@ -156,4 +191,42 @@ impl ScopeIndex {
                 .unwrap_or_else(|| "Album".into()),
         }
     }
+}
+
+fn folder_labels(
+    visible: &[FolderNode],
+    hidden: &[FolderNode],
+) -> HashMap<std::path::PathBuf, String> {
+    let paths: HashSet<_> = visible
+        .iter()
+        .chain(hidden)
+        .filter_map(|node| node.path.as_ref())
+        .collect();
+    let short = |path: &std::path::Path| {
+        let mut suffix = path.components().rev().take(2).collect::<Vec<_>>();
+        suffix.reverse();
+        suffix
+            .into_iter()
+            .collect::<std::path::PathBuf>()
+            .display()
+            .to_string()
+    };
+    let mut counts = HashMap::new();
+    for path in &paths {
+        *counts.entry(short(path)).or_insert(0) += 1;
+    }
+    paths
+        .into_iter()
+        .map(|path| {
+            let label = short(path);
+            (
+                path.clone(),
+                if counts[&label] > 1 {
+                    path.display().to_string()
+                } else {
+                    label
+                },
+            )
+        })
+        .collect()
 }

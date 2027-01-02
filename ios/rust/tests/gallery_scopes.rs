@@ -204,7 +204,7 @@ fn album_dialog_creates_and_reopens_selected_members() {
     let initial = draw(vec![]);
     draw(click(center(&initial, "New album")));
     draw(vec![]);
-    ctx.memory_mut(|memory| memory.request_focus(Id::new("gallery-album-name")));
+    assert!(ctx.memory(|memory| memory.has_focus(Id::new("gallery-album-name"))));
     let dialog = draw(vec![Event::Text("Selected photos".into())]);
     draw(click(center(&dialog, "Create")));
     let after = draw(vec![]);
@@ -305,4 +305,32 @@ fn folder_picker_hide_confirmation_and_undo() {
     draw(click(&after, |label| label == "Undo hide"));
     assert!(!catalog.get(id).unwrap().unwrap().hidden);
     assert!(folder.join("a.dng").exists());
+}
+
+#[test]
+fn duplicate_folder_suffixes_distinguish_visible_and_hidden_paths() {
+    let temp = tempfile::tempdir().unwrap();
+    let catalog = Catalog::open_in_memory().unwrap();
+    let (a, _) = import(&catalog, &temp.path().join("a/Trip/RAW/a.dng"), 7000);
+    let (b, _) = import(&catalog, &temp.path().join("b/Trip/RAW/b.dng"), 8000);
+    catalog.hide_assets(&[b]).unwrap();
+    let index = ScopeIndex::load(&catalog).unwrap();
+    let folder_a = index
+        .folders
+        .iter()
+        .find(|node| node.path.as_deref() == Some(temp.path().join("a/Trip/RAW").as_path()))
+        .unwrap();
+    let folder_b = index
+        .hidden_folders
+        .iter()
+        .find(|node| node.path.as_deref() == Some(temp.path().join("b/Trip/RAW").as_path()))
+        .unwrap();
+    assert_ne!(index.folder_label(folder_a), index.folder_label(folder_b));
+    assert!(index.folder_label(folder_a).ends_with("a/Trip/RAW"));
+    assert!(index.folder_label(folder_b).ends_with("b/Trip/RAW"));
+    assert!(!index.has_writable_album());
+    let album = collections::create(&catalog, "Album", &[a, b]).unwrap();
+    let index = ScopeIndex::load(&catalog).unwrap();
+    assert!(index.has_writable_album());
+    assert_eq!(index.album_count(album), 1);
 }

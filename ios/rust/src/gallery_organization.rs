@@ -16,6 +16,7 @@ pub(super) struct Organization {
     action: Option<Action>,
     undo_visibility: Option<(Vec<AssetId>, bool)>,
     action_error: Option<String>,
+    focus_action: bool,
 }
 
 #[derive(Default)]
@@ -58,7 +59,7 @@ impl Organization {
                 .add(
                     egui::Button::new(format!("Library · {}", self.index.label(&self.scope)))
                         .selected(self.picker_open)
-                        .truncate(),
+                        .wrap(),
                 )
                 .clicked()
             {
@@ -66,17 +67,20 @@ impl Organization {
             }
             if ui.button("New album").clicked() {
                 self.action_error = None;
+                self.focus_action = true;
                 self.action = Some(Action::Create(String::new()));
             }
             if let Scope::Album(id) = self.scope {
                 if self.index.is_album(id) && ui.button("Rename album").clicked() {
                     self.action_error = None;
+                    self.focus_action = true;
                     self.action = Some(Action::Rename(id, self.index.label(&self.scope)));
                 }
             }
             if let Scope::Folder(folder) = &self.scope {
                 if ui.button("Hide folder").clicked() {
                     self.action_error = None;
+                    self.focus_action = true;
                     self.action = Some(Action::Hide(folder.clone()));
                 }
             }
@@ -125,12 +129,12 @@ impl Organization {
                     if !self.index.folders.is_empty() {
                         ui.strong("Folders");
                         for node in &self.index.folders {
-                            let label = folder_label(node);
+                            let label = self.index.folder_label(node);
                             scope_row(
                                 ui,
                                 &self.scope,
                                 Scope::Folder(node.filter()),
-                                &label,
+                                label,
                                 Some(node.total_assets),
                                 &mut picked,
                             );
@@ -180,12 +184,13 @@ impl Organization {
                     if !self.index.hidden_folders.is_empty() {
                         ui.strong("Hidden folders");
                         for node in &self.index.hidden_folders {
-                            let label = folder_label(node);
+                            let label = self.index.folder_label(node);
                             if ui
                                 .button(format!("Restore {label} ({})", node.total_assets))
                                 .clicked()
                             {
                                 self.action_error = None;
+                                self.focus_action = true;
                                 self.action = Some(Action::Restore(node.filter()));
                             }
                         }
@@ -208,7 +213,7 @@ impl Organization {
         let mut remove = None;
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().interact_size.y = 44.0;
-            ui.add_enabled_ui(!self.index.albums.groups.is_empty(), |ui| {
+            ui.add_enabled_ui(self.index.has_writable_album(), |ui| {
                 ui.menu_button("Add to album", |ui| {
                     for (id, name) in self
                         .index
@@ -227,6 +232,7 @@ impl Organization {
                 for (label, add) in [("Add tag", true), ("Remove tag", false)] {
                     if ui.button(label).clicked() {
                         self.action_error = None;
+                        self.focus_action = true;
                         self.action = Some(Action::Tag {
                             name: String::new(),
                             add,
@@ -261,26 +267,28 @@ impl Organization {
         let mut cancel = false;
         let hide = matches!(&action, Action::Hide(_));
         let rename = matches!(&action, Action::Rename(_, _));
+        let focus = std::mem::take(&mut self.focus_action);
         let response = tablet::dialog("gallery-organization", ctx).show(ctx, |ui| {
             ui.set_width((ctx.content_rect().width() - 72.0).clamp(200.0, 360.0));
             let (label, enabled, destructive) = match &mut action {
                 Action::Create(name) | Action::Rename(_, name) => {
-                    ui.heading(if rename { "Rename album" } else { "New album" });
+                    cancel |= dialog_heading(ui, if rename { "Rename album" } else { "New album" });
                     if !rename && !selected.is_empty() { ui.label(format!("{} selected photos", selected.len())); }
-                    ui.add(egui::TextEdit::singleline(name).hint_text("Album name").id(egui::Id::new("gallery-album-name")));
+                    let field = ui.add(egui::TextEdit::singleline(name).hint_text("Album name").id(egui::Id::new("gallery-album-name")));
+                    if focus { field.request_focus(); }
                     (if rename { "Save" } else { "Create" }, !name.trim().is_empty(), false)
                 }
                 Action::Tag { name, add } => {
-                    ui.heading(if *add { "Add tag" } else { "Remove tag" });
+                    cancel |= dialog_heading(ui, if *add { "Add tag" } else { "Remove tag" });
                     ui.label(format!("{} selected photos", selected.len()));
-                    ui.add(egui::TextEdit::singleline(name).id(egui::Id::new("gallery-tag-name")).hint_text("Tag"));
+                    let field = ui.add(egui::TextEdit::singleline(name).id(egui::Id::new("gallery-tag-name")).hint_text("Tag"));
+                    if focus { field.request_focus(); }
                     (if *add { "Add" } else { "Remove" }, !name.trim().is_empty() && !selected.is_empty(), false)
                 }
                 Action::Hide(folder) | Action::Restore(folder) => {
-                    let scope = Scope::Folder(folder.clone());
-                    let count = self.index.ids(&scope, !hide).len();
+                    let count = self.index.folder_count(folder, !hide);
                     let name = match folder { FolderFilter::Known(path) => path.display().to_string(), FolderFilter::Unknown => "unknown folder".into() };
-                    ui.heading(if hide { "Hide folder?" } else { "Restore folder?" });
+                    cancel |= dialog_heading(ui, if hide { "Hide folder?" } else { "Restore folder?" });
                     ui.label(if hide { format!("Hide {count} photos in {} from the library without deleting the originals.", name) } else { format!("Show {count} photos in {} in the library.", name) });
                     (if hide { "Hide" } else { "Restore" }, count > 0, hide)
                 }
@@ -289,7 +297,7 @@ impl Organization {
                 ui.label(error);
             }
             ui.horizontal(|ui| {
-                cancel = ui.button("Cancel").clicked();
+                cancel |= ui.button("Cancel").clicked();
                 let mut button = egui::Button::new(label);
                 if destructive { button = button.stroke(egui::Stroke::new(1.0, egui::Color32::LIGHT_RED)); }
                 confirm = ui.add_enabled(enabled, button).clicked();
@@ -343,16 +351,15 @@ impl Organization {
     }
 }
 
-fn folder_label(node: &rpe_catalog::FolderNode) -> String {
-    node.path
-        .as_ref()
-        .map(|path| {
-            let mut suffix = path.components().rev().take(2).collect::<Vec<_>>();
-            suffix.reverse();
-            let name: std::path::PathBuf = suffix.into_iter().collect();
-            name.display().to_string()
-        })
-        .unwrap_or_else(|| "Unknown folder".into())
+fn dialog_heading(ui: &mut egui::Ui, title: &str) -> bool {
+    let mut close = false;
+    ui.horizontal(|ui| {
+        ui.heading(title);
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            close = ui.button("Close").clicked();
+        });
+    });
+    close
 }
 
 fn scope_row(
@@ -370,7 +377,7 @@ fn scope_row(
     };
     let mut response = ui.add(
         egui::Button::new(&label)
-            .truncate()
+            .wrap()
             .selected(current == &value)
             .min_size(egui::vec2(ui.available_width(), 44.0)),
     );

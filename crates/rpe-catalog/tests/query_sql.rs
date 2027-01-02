@@ -709,3 +709,16 @@ fn foreign_windows_paths_use_existing_unknown_folder_semantics() {
         .iter()
         .any(|node| node.path.is_none()));
 }
+
+#[test]
+fn batch_tags_preserve_case_distinct_legacy_names() {
+    let catalog = seeded_catalog();
+    let id = catalog.all_assets().unwrap()[0].id;
+    catalog.add_tag(id, "Travel").unwrap();
+    catalog.add_tag(id, "travel").unwrap();
+    assert!(rpe_catalog::batch::tags(&catalog, &[id], "TRAVEL", false).is_err());
+    rpe_catalog::batch::tags(&catalog, &[id], "travel", false).unwrap();
+    let tags = catalog.tags_for(id).unwrap();
+    assert!(tags.contains(&"Travel".into()));
+    assert!(!tags.contains(&"travel".into()));
+}
