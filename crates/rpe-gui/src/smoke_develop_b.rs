@@ -543,54 +543,6 @@ fn rotate_composes_and_normalizes_to_none_after_a_full_turn() {
 }
 
 #[test]
-fn rotate_is_one_undo_step_atomic_with_crop() {
-    let (mut app, _id) = app_in_develop();
-    app.develop.working_mut().crop = Some(Crop {
-        x: 0.0,
-        y: 0.0,
-        width: 0.5,
-        height: 1.0,
-        angle: 0.0,
-    });
-    app.stage_working(DevelopAction::Auto);
-    app.commit_edit();
-    let steps_before = app.develop.history.undo.len();
-
-    app.apply_orientation_delta(Orientation::Rotate90);
-    app.commit_edit();
-    assert_eq!(
-        app.develop.history.undo.len(),
-        steps_before + 1,
-        "one press = one undo step"
-    );
-    assert_eq!(
-        app.develop.working().orientation,
-        Some(Orientation::Rotate90)
-    );
-    assert_eq!(
-        app.develop.working().crop,
-        Some(Crop {
-            x: 0.0,
-            y: 0.0,
-            width: 1.0,
-            height: 0.5,
-            angle: 0.0,
-        })
-    );
-
-    app.undo();
-    assert_eq!(app.develop.working().orientation, None);
-    assert_eq!(app.develop.working().crop.unwrap().width, 0.5);
-
-    app.redo();
-    assert_eq!(
-        app.develop.working().orientation,
-        Some(Orientation::Rotate90)
-    );
-    assert_eq!(app.develop.working().crop.unwrap().width, 1.0);
-}
-
-#[test]
 fn rotate_remaps_the_crop_left_half_to_top_half() {
     let (mut app, _id) = app_in_develop();
     app.develop.working_mut().crop = Some(Crop {

@@ -2,6 +2,10 @@
 
 use crate::{Crop, ImageMetadata, Orientation};
 
+#[path = "crop_handles.rs"]
+mod handles;
+pub use handles::{apply_drag, apply_drag_ratio, drag, flip_crossed, Handle};
+
 /// Straighten range, degrees either side of level (Lightroom's crop-mode
 /// limit; anything past 45° is better expressed as a 90° orientation turn).
 pub const MAX_STRAIGHTEN: f32 = 45.0;

@@ -26,6 +26,7 @@ pub mod geometry;
 mod mask;
 pub mod metadata;
 pub mod micro;
+pub mod orientation_edit;
 pub mod parity;
 pub mod preview;
 pub mod raw;

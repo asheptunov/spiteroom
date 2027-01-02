@@ -161,7 +161,7 @@ impl RpeApp {
         };
         let target = settings_crop(edit.crop);
         if self.develop.working().crop != target {
-            self.develop.working_mut().crop = target;
+            rpe_core::orientation_edit::set_recipe_crop(self.develop.working_mut(), target);
             self.stage_working(DevelopAction::Crop);
         }
     }
@@ -187,14 +187,7 @@ impl RpeApp {
     /// remapping the crop (and any open crop-mode session) with it so both
     /// keep selecting the same image content. One call = one undo step.
     pub(crate) fn apply_orientation_delta(&mut self, delta: Orientation) {
-        let current = self.develop.working().orientation.unwrap_or_default();
-        let next = current.then(delta);
-        self.develop.working_mut().orientation = (next != Orientation::Normal).then_some(next);
-        self.develop.working_mut().crop = self
-            .develop
-            .working_mut()
-            .crop
-            .map(|c| remap_crop(c, delta));
+        rpe_core::orientation_edit::orient_recipe(self.develop.working_mut(), delta);
 
         if let Some(edit) = self.crop_edit_mut() {
             edit.crop = remap_crop(edit.crop, delta);
