@@ -43,12 +43,12 @@ fn cancellation_removes_staging_and_retry_recovers_crash_partial() {
     })
     .is_err());
     let directory = root.path().join(ORIGINALS).join(&hash);
-    assert_eq!(fs::read_dir(&directory).unwrap().count(), 0);
+    assert_eq!(fs::read_dir(&directory).unwrap().count(), 1);
     let partial = PendingFile::create(&directory).unwrap();
     fs::write(partial.path(), b"incomplete").unwrap();
     std::mem::forget(partial);
     let copied = copy_to_library(root.path(), &path, &hash, || false).unwrap();
-    assert_eq!(fs::read_dir(directory).unwrap().count(), 1);
+    assert_eq!(fs::read_dir(directory).unwrap().count(), 2);
     assert_eq!(hash_file(&root.path().join(copied)).unwrap(), hash);
 }
 
@@ -129,6 +129,6 @@ fn startup_recovers_only_unregistered_verified_files_and_cleans_partials() {
         fs::read_dir(root.path().join(ORIGINALS).join(hash_two))
             .unwrap()
             .count(),
-        1
+        2
     );
 }

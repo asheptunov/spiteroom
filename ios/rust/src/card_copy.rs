@@ -13,6 +13,7 @@ use std::{
 
 /// Relative to the app's Application Support directory, which can move.
 pub const ORIGINALS: &str = "Originals";
+const PENDING_IMPORT: &str = ".pending-import";
 
 #[derive(Debug)]
 pub enum CopyError {
@@ -57,7 +58,9 @@ pub fn copy_to_library(
     let directory = root.join(ORIGINALS).join(hash);
     create_private_directory(&root.join(ORIGINALS))?;
     create_private_directory(&directory)?;
+    mark_pending(&directory)?;
     if let Some(existing) = find_verified(&directory, hash, &cancelled, |_| false)? {
+        sync_directory(&directory)?;
         return Ok(PathBuf::from(ORIGINALS).join(hash).join(existing));
     }
     let identity = FileIdentity::read(source).map_err(|error| error.to_string())?;
@@ -91,6 +94,7 @@ pub fn copy_to_library(
         Publication::Created(file) => file.keep().0,
         Publication::Existing(path) => path,
     };
+    sync_directory(&directory)?;
     check_cancelled(&cancelled)?;
     Ok(PathBuf::from(ORIGINALS)
         .join(hash)
@@ -132,12 +136,7 @@ fn valid_hash(hash: &str) -> bool {
 
 fn create_private_directory(directory: &Path) -> Result<(), CopyError> {
     match fs::create_dir(directory) {
-        Ok(()) => {
-            if let Some(parent) = directory.parent() {
-                let _ = File::open(parent).and_then(|folder| folder.sync_all());
-            }
-            Ok(())
-        }
+        Ok(()) => Ok(()),
         Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
             if fs::symlink_metadata(directory)
                 .map_err(storage_error)?
@@ -149,7 +148,19 @@ fn create_private_directory(directory: &Path) -> Result<(), CopyError> {
             }
         }
         Err(error) => Err(storage_error(error)),
+    }?;
+    if let Some(parent) = directory.parent() {
+        sync_directory(parent)?;
     }
+    Ok(())
+}
+
+// APFS supports directory fsync. The app's private managed location must not
+// be committed to the registry when its directory entry cannot be synced.
+fn sync_directory(path: &Path) -> Result<(), CopyError> {
+    File::open(path)
+        .and_then(|folder| folder.sync_all())
+        .map_err(storage_error)
 }
 
 /// Discover verified files published just before app termination, including
@@ -183,10 +194,42 @@ pub fn recover_published(
             registered(hash, &relative.join(name))
         })?;
         if let Some(file) = found {
+            mark_pending(&directory.path())?;
+            sync_directory(root)?;
+            sync_directory(&originals)?;
+            sync_directory(&directory.path())?;
             recovered.push((hash.to_owned(), relative.join(file)));
         }
     }
     Ok(recovered)
+}
+
+fn mark_pending(directory: &Path) -> Result<(), CopyError> {
+    File::create(directory.join(PENDING_IMPORT))
+        .and_then(|file| file.sync_all())
+        .map_err(storage_error)?;
+    sync_directory(directory)
+}
+
+pub fn pending_import(root: &Path, hash: &str) -> bool {
+    valid_hash(hash)
+        && root
+            .join(ORIGINALS)
+            .join(hash)
+            .join(PENDING_IMPORT)
+            .is_file()
+}
+
+pub fn finish_import(root: &Path, hash: &str) -> Result<(), CopyError> {
+    if !valid_hash(hash) {
+        return Err("Invalid original identity.".into());
+    }
+    let directory = root.join(ORIGINALS).join(hash);
+    match fs::remove_file(directory.join(PENDING_IMPORT)) {
+        Ok(()) => sync_directory(&directory),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(storage_error(error)),
+    }
 }
 
 fn find_verified(

@@ -248,7 +248,7 @@ fn run_open(
             return Err("Import interrupted. Open the photos again.".into());
         }
         result?;
-        Registry::sync_committed(path);
+        Registry::sync_committed(path)?;
         &updated
     };
     let catalog = rpe_catalog::v2_choice::connect(&catalog_session::catalog_path(path))

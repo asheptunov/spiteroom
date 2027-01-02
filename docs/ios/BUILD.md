@@ -237,8 +237,10 @@ photo in Develop. The copy must render without the original source.
 
 Managed originals are kept in Application Support/Originals, grouped by their
 verified SHA-256 content identity and stored under their camera filenames.
-Each copy is flushed, read back and published exclusively before it is
-registered. Verified copies are recovered on the next launch even if the app
+Each copy is flushed, read back and published exclusively before its
+directory entry is synced and registered. A durable pending marker supports
+recovery until all probed frames have been added to the catalog. Recovery
+adds missing frames without restoring previously hidden photos. Verified copies are recovered on the next launch even if the app
 terminated before their registry or catalog entries could be saved. Partial
 copies are never catalogued. Selecting these same bytes from a card or drive
 reuses the verified local binding. Source files are opened for reading only.

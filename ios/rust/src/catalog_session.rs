@@ -5,7 +5,7 @@ use crate::{
     file_registry::{PhotoSource, Registry},
 };
 use rpe_catalog::{
-    import::import_referenced_file,
+    import::{import_referenced_file, recover_referenced_file},
     organization::locations::{
         self, Access, Location, LocationResolver, ResolvedFile, Unavailable, UnavailableKind,
     },
@@ -86,7 +86,8 @@ where
         // Startup reconciliation does not unhide any existing photo. An
         // explicit selection runs the shared importer's per-frame dedup and
         // restore path, including rolls with only some frames catalogued.
-        if known.contains_key(&photo.hash) && !selected.contains(&photo.hash) {
+        let pending = photo.grant.managed && card_copy::pending_import(root, &photo.hash);
+        if known.contains_key(&photo.hash) && !selected.contains(&photo.hash) && !pending {
             continue;
         }
         let import_id = match import_id {
@@ -99,10 +100,15 @@ where
                 id
             }
         };
+        let import = if selected.contains(&photo.hash) {
+            import_referenced_file
+        } else {
+            recover_referenced_file
+        };
         let mut failure = "No readable source".to_owned();
         for source in registry.candidates(&photo.hash) {
             match acquire(provider, &source, request, root) {
-                Ok(file) => match import_referenced_file(
+                Ok(file) => match import(
                     catalog,
                     &file,
                     &photo.hash,
@@ -115,6 +121,10 @@ where
                             || report.skipped_duplicates > 0
                             || report.restored > 0 =>
                     {
+                        if pending && report.failed.is_empty() && !request.cancelled() {
+                            card_copy::finish_import(root, &photo.hash)
+                                .map_err(|error| error.to_string())?;
+                        }
                         failures.extend(report.failed.into_iter().map(|(_, reason)| reason));
                         failure.clear();
                         break;

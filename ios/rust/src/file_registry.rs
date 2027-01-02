@@ -141,10 +141,13 @@ impl Registry {
         std::fs::rename(path.with_extension("tmp"), path).map_err(|error| error.to_string())
     }
 
-    pub fn sync_committed(path: &Path) {
+    pub fn sync_committed(path: &Path) -> Result<(), String> {
         if let Some(parent) = path.parent() {
-            let _ = std::fs::File::open(parent).and_then(|dir| dir.sync_all());
+            std::fs::File::open(parent)
+                .and_then(|dir| dir.sync_all())
+                .map_err(|error| error.to_string())?;
         }
+        Ok(())
     }
 
     fn source(&self, entry: &Entry) -> PhotoSource {

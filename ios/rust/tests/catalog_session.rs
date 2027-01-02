@@ -614,4 +614,23 @@ fn published_original_recovers_without_card_before_registry_or_catalog_commit() 
     let photos = assets(&catalog).unwrap();
     assert_eq!(photos.len(), 1);
     assert_eq!(photos[0].content_hash, hash);
+    assert!(!card_copy::pending_import(app.path(), &hash));
+    // Simulate a second interrupted import with a catalogued but hidden frame.
+    // Startup recovery completes pending imports without undoing later culling.
+    catalog.hide_assets(&[photos[0].id]).unwrap();
+    let local = registry.photo(0);
+    let managed = card_copy::managed_path(app.path(), &local.relative, &hash).unwrap();
+    card_copy::copy_to_library(app.path(), &managed, &hash, || false).unwrap();
+    assert!(card_copy::pending_import(app.path(), &hash));
+    assert!(reconcile(
+        &catalog,
+        &registry,
+        &FakeProvider::default(),
+        &request(),
+        &HashSet::new()
+    )
+    .unwrap()
+    .is_empty());
+    assert!(assets(&catalog).unwrap().is_empty());
+    assert!(!card_copy::pending_import(app.path(), &hash));
 }

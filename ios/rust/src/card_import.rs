@@ -97,7 +97,7 @@ where
                 return Err(interrupted());
             }
             committed?;
-            Registry::sync_committed(path);
+            Registry::sync_committed(path)?;
             registry = updated;
         }
         check_request(request)?;
@@ -124,12 +124,23 @@ where
             RollPolicy::Unpack,
             &cancel,
         ) {
-            Ok(report) => failures.extend(
-                report
-                    .failed
-                    .into_iter()
-                    .map(|(_, error)| format!("{}: {error}", photo.name())),
-            ),
+            Ok(report) => {
+                check_request(request)?;
+                if report.failed.is_empty()
+                    && (!report.imported.is_empty()
+                        || report.skipped_duplicates > 0
+                        || report.restored > 0)
+                {
+                    card_copy::finish_import(root, &photo.hash)
+                        .map_err(|error| error.to_string())?;
+                }
+                failures.extend(
+                    report
+                        .failed
+                        .into_iter()
+                        .map(|(_, error)| format!("{}: {error}", photo.name())),
+                );
+            }
             Err(error) => failures.push(format!("{}: {error}", photo.name())),
         }
     }
