@@ -184,6 +184,7 @@ impl EditHistory {
     pub fn working(&self) -> &DevelopSettings {
         &self.working
     }
+    #[cfg(test)]
     pub fn initial(&self) -> &DevelopSettings {
         &self.initial
     }
@@ -280,11 +281,15 @@ impl EditHistory {
         true
     }
 
+    pub fn can_reset(&self) -> bool {
+        self.working != rpe_core::develop::reset_defaults(&self.working)
+    }
+
     pub fn reset(&mut self) -> bool {
-        if self.working == self.initial {
+        if !self.can_reset() {
             return false;
         }
-        *self.working_mut() = self.initial.clone();
+        self.working_mut().reset();
         self.commit_as(DevelopAction::Reset)
     }
 }
@@ -341,3 +346,6 @@ fn sample_history_caps_large_masks() {
 
 #[path = "version_history.rs"]
 pub(super) mod version_history;
+
+#[path = "process_choice.rs"]
+pub(super) mod process_choice;

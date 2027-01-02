@@ -7,6 +7,7 @@ use super::{
     develop_navigation::{Direction, Navigation},
     edit_history::EditHistory,
     photo::DetailState,
+    process_ui::ProcessUi,
     viewport::Zoom,
 };
 pub(super) use rpe_core::develop::controls::Adjustment as Knob;
@@ -17,6 +18,8 @@ pub(super) mod controls;
 use controls::{adjustment, glass_button};
 #[path = "tablet_detail_controls.rs"]
 mod detail_controls;
+#[path = "tablet_grading.rs"]
+mod grading;
 #[path = "tablet_switch.rs"]
 pub(super) mod switch;
 
@@ -45,11 +48,18 @@ pub(super) struct Edits {
     pub contrast: f32,
 }
 
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum ActiveControl {
+    Adjustment(Knob),
+    Grade,
+}
+
 #[derive(Clone, Copy, Default, PartialEq, Hash)]
 pub(super) enum Lens {
     #[default]
     Light,
     Color,
+    Grading,
     Detail,
 }
 
@@ -324,11 +334,12 @@ impl LightPanel {
         &self,
         ui: &mut Ui,
         history: &mut EditHistory,
-        active: &mut Option<Knob>,
+        active: &mut Option<ActiveControl>,
         lens: &mut Lens,
         before: &mut bool,
         as_shot: (f32, f32),
         fine_detail_supported: bool,
+        process: &mut ProcessUi,
     ) -> bool {
         let rect = self.rect;
         glass(ui.painter(), rect, 22);
@@ -340,14 +351,16 @@ impl LightPanel {
         let fine_id = panel.id().with("fine-adjustments");
         let mut fine = panel.data(|data| data.get_temp::<bool>(fine_id).unwrap_or(false));
         panel.horizontal(|ui| {
+            let width = (ui.available_width() - 3.0 * ui.spacing().item_spacing.x) / 4.0;
             for (candidate, label) in [
                 (Lens::Light, "Light"),
                 (Lens::Color, "Color"),
+                (Lens::Grading, "Grading"),
                 (Lens::Detail, "Detail"),
             ] {
                 if ui
                     .add_sized(
-                        [55.0, CONTROL],
+                        [width, CONTROL],
                         egui::Button::selectable(*lens == candidate, label),
                     )
                     .clicked()
@@ -355,13 +368,9 @@ impl LightPanel {
                     *lens = candidate;
                 }
             }
-            let response = ui.add_sized([44.0, CONTROL], egui::Button::selectable(fine, "Fine"));
-            if response.on_hover_text("Adjust in small steps").clicked() {
-                fine = !fine;
-                ui.data_mut(|data| data.insert_temp(fine_id, fine));
-            }
         });
         let help_id = panel.id().with("adjustment-help");
+        let inline_help = panel.available_width() >= 285.0;
         panel.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 3.0;
             if ui
@@ -390,7 +399,7 @@ impl LightPanel {
                 *before = !*before;
             }
             if ui
-                .add_enabled_ui(history.working() != history.initial(), |ui| {
+                .add_enabled_ui(history.can_reset(), |ui| {
                     ui.add_sized([44.0, CONTROL], egui::Button::new("Reset"))
                         .on_hover_text("Reset all adjustments")
                 })
@@ -399,17 +408,28 @@ impl LightPanel {
             {
                 history.reset();
             }
-            let help = ui.add_sized([CONTROL, CONTROL], egui::Button::new("?"));
-            help.widget_info(|| {
-                egui::WidgetInfo::labeled(
-                    egui::WidgetType::Button,
-                    ui.is_enabled(),
-                    "Adjustment help",
-                )
-            });
-            if help.on_hover_text("Adjustment help").clicked() {
-                let visible = ui.data(|data| data.get_temp::<bool>(help_id).unwrap_or(false));
-                ui.data_mut(|data| data.insert_temp(help_id, !visible));
+            let response = ui.add_sized([44.0, CONTROL], egui::Button::selectable(fine, "Fine"));
+            if response
+                .on_hover_text("Adjust sliders in small steps")
+                .clicked()
+            {
+                fine = !fine;
+                ui.data_mut(|data| data.insert_temp(fine_id, fine));
+            }
+            if inline_help {
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    let response = ui.add_sized([CONTROL, CONTROL], egui::Button::new("?"));
+                    response.widget_info(|| {
+                        egui::WidgetInfo::labeled(
+                            egui::WidgetType::Button,
+                            ui.is_enabled(),
+                            "Adjustment help",
+                        )
+                    });
+                    if response.on_hover_text("Adjustment help").clicked() {
+                        ui.data_mut(|data| data.insert_temp(help_id, true));
+                    }
+                });
             }
         });
         let mut help = panel.data(|data| data.get_temp::<bool>(help_id).unwrap_or(false));
@@ -442,9 +462,14 @@ impl LightPanel {
         let controls: &[Knob] = match lens {
             Lens::Light => &Adjustment::LIGHT,
             Lens::Color => &Adjustment::COLOR,
-            Lens::Detail => &[],
+            Lens::Grading | Lens::Detail => &[],
         };
         let mut next = None;
+        let current = match *active {
+            Some(ActiveControl::Adjustment(kind)) => Some(kind),
+            _ => None,
+        };
+        let mut grade_active = false;
         if help {
             if ui.input(|input| input.key_pressed(egui::Key::Escape)) {
                 help = false;
@@ -456,7 +481,13 @@ impl LightPanel {
                 .resizable(false)
                 .default_width(320.0)
                 .show(ui.ctx(), |ui| {
-                    ui.label("Drag a slider to adjust. Choose Fine for small steps, or tap the number to enter a value.");
+                    ui.label("Drag a slider to adjust. Choose Fine for small slider steps, or tap the number to enter a value.");
+                    if *lens == Lens::Grading {
+                        ui.label("Choose the tonal band, then drag the wheel to set the hue and saturation. Double-tap the wheel to clear saturation. Fine changes hue and saturation using the sliders below the wheel.");
+                    }
+                    if *lens == Lens::Color {
+                        ui.label("Profile: Camera default uses the camera’s colors and contrast. Monochrome converts to black and white. Linear starts with a flat tone response.");
+                    }
                     for kind in controls.iter().chain(if *lens == Lens::Detail { Adjustment::SHARPEN.as_slice() } else { &[] }).chain(if *lens == Lens::Detail { Adjustment::NOISE.as_slice() } else { &[] }) {
                         ui.label(format!("{}: {}", kind.label(), kind.description()));
                     }
@@ -464,28 +495,55 @@ impl LightPanel {
                 });
             ui.data_mut(|data| data.insert_temp(help_id, help && !close));
         }
+        let visible_height = (panel.clip_rect().bottom() - panel.cursor().top()).max(0.0);
         egui::ScrollArea::vertical()
+            .max_height(visible_height)
+            .auto_shrink([false, false])
             .id_salt(("lens-controls", *lens))
             .show(&mut panel, |ui| {
                 let columns = if self.side_by_side { 2 } else { 1 };
-                if *lens == Lens::Detail {
+                if *lens == Lens::Grading {
+                    grade_active = grading::show(
+                        ui,
+                        &mut history.working_mut().color_grade,
+                        fine,
+                        self.side_by_side,
+                    );
+                } else if *lens == Lens::Detail {
                     super::tablet::detail_controls::show(
                         ui,
                         history,
-                        active,
+                        &current,
                         fine,
                         columns,
                         &mut next,
                         fine_detail_supported,
                     );
-                    return;
+                } else {
+                    if *lens == Lens::Color {
+                        process.controls(ui, history);
+                    }
+                    detail_controls::processing(ui, history.working_mut(), *lens);
+                    detail_controls::rows(
+                        ui, history, &current, fine, columns, &mut next, controls, as_shot,
+                    );
                 }
-                detail_controls::processing(ui, history.working_mut(), *lens);
-                detail_controls::rows(
-                    ui, history, active, fine, columns, &mut next, controls, as_shot,
-                );
+                if !inline_help
+                    && ui
+                        .add_sized(
+                            [ui.available_width(), CONTROL],
+                            egui::Button::new("Adjustment help"),
+                        )
+                        .clicked()
+                {
+                    ui.data_mut(|data| data.insert_temp(help_id, true));
+                }
             });
-        *active = next;
+        *active = if grade_active {
+            Some(ActiveControl::Grade)
+        } else {
+            next.map(ActiveControl::Adjustment)
+        };
         if active.is_none() {
             history.commit();
         }

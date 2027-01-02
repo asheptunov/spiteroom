@@ -46,13 +46,15 @@ mod viewport;
 
 use bench::{Benchmark, Command};
 use photo::Photo;
-use tablet::{HeaderAction, Knob, Lens, TabletLayout};
+use tablet::{ActiveControl, HeaderAction, Lens, TabletLayout};
 #[path = "edit_clipboard.rs"]
 mod edit_clipboard;
 #[path = "edit_history.rs"]
 mod edit_history;
 #[path = "masking.rs"]
 mod masking;
+#[path = "process_ui.rs"]
+mod process_ui;
 #[path = "versions_ui.rs"]
 mod versions_ui;
 use edit_history::EditHistory;
@@ -91,8 +93,9 @@ pub struct PreviewApp {
     shown: Option<Shown>,
     error: Option<String>,
     panel: PanelMode,
-    active_control: Option<Knob>,
+    active_control: Option<ActiveControl>,
     versions: versions_ui::VersionsUi,
+    process: process_ui::ProcessUi,
     crop_edit: Option<CropEdit>,
     benchmark: Option<Benchmark>,
     subject_benchmark: Option<bench_subject::SubjectBenchmark>,
@@ -180,6 +183,7 @@ impl PreviewApp {
             panel: PanelMode::Adjust,
             active_control: None,
             versions: Default::default(),
+            process: Default::default(),
             crop_edit: None,
             benchmark: Benchmark::from_arguments(),
             subject_benchmark: bench_subject::SubjectBenchmark::new(),
@@ -212,7 +216,10 @@ impl PreviewApp {
     }
 
     fn modal_open(&self) -> bool {
-        self.export_modal_open() || self.versions.is_open() || self.info.is_open()
+        self.export_modal_open()
+            || self.versions.is_open()
+            || self.process.is_open()
+            || self.info.is_open()
     }
 
     fn toggle_panel(&mut self, target: PanelMode) {
@@ -719,6 +726,7 @@ impl eframe::App for PreviewApp {
                                     &mut self.before,
                                     self.as_shot,
                                     self.fine_detail_supported,
+                                    &mut self.process,
                                 )
                             })
                             .inner;
@@ -772,6 +780,12 @@ impl eframe::App for PreviewApp {
             self.source.as_ref(),
         );
         if outcome {
+            self.benchmark = None;
+            self.submit(true);
+        }
+        if self.process.show(ui.ctx(), &mut self.edits) {
+            self.before = false;
+            self.active_control = None;
             self.benchmark = None;
             self.submit(true);
         }

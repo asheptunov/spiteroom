@@ -51,6 +51,31 @@ fn settles_edits_and_renders_exact_native_tiles() {
     Adjustment::Tint.set(&mut recipe, as_shot.1 + 8.0, as_shot);
     Adjustment::Vibrance.set(&mut recipe, 20.0, as_shot);
     Adjustment::Saturation.set(&mut recipe, -5.0, as_shot);
+    use rpe_core::develop::{ColorGrade, GradeWheel};
+    recipe.color_grade = ColorGrade {
+        shadows: GradeWheel {
+            hue: 220.0,
+            sat: 24.0,
+            luma: -8.0,
+        },
+        midtones: GradeWheel {
+            hue: 140.0,
+            sat: 12.0,
+            luma: 3.0,
+        },
+        highlights: GradeWheel {
+            hue: 40.0,
+            sat: 18.0,
+            luma: 6.0,
+        },
+        global: GradeWheel {
+            hue: 15.0,
+            sat: 7.0,
+            luma: -2.0,
+        },
+        blending: 72.0,
+        balance: -17.0,
+    };
     let recipe = DevelopSettings::from_json(&recipe.to_json().unwrap()).unwrap();
     let edit_id = worker.submit(recipe.clone());
     let fast = fit(&worker);
@@ -130,6 +155,52 @@ fn interrupted_generation_cannot_publish_and_fresh_generation_renders() {
         lifecycle.request().unwrap(),
     );
     assert_eq!(fit(&fresh).id, 0);
+}
+
+#[test]
+fn process_and_builtin_profile_changes_match_desktop_full_render() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("fixture.dng");
+    let mosaic = (0..64 * 48)
+        .map(|i| 4000 + (i % 400) as u16 * 30)
+        .collect::<Vec<_>>();
+    std::fs::write(&path, rpe_core::test_support::mosaic_dng(64, 48, &mosaic)).unwrap();
+    let catalog = rpe_catalog::Catalog::open(dir.path().join("catalog.rpedb")).unwrap();
+    let asset = rpe_catalog::import::import_files(
+        &catalog,
+        &[path.clone()],
+        rpe_catalog::RollPolicy::First,
+    )
+    .unwrap()
+    .imported[0];
+    let legacy = catalog.active_develop_version(asset).unwrap().develop;
+    let raw = decode_editable(&path, 0).unwrap();
+    let lifecycle = spiteroom_ios_bridge::Lifecycle::default();
+    lifecycle.set_attached(true);
+    lifecycle.set_active(true);
+    let worker = RenderWorker::spawn_scoped_with_settings(
+        path,
+        eframe::egui::Context::default(),
+        lifecycle.request().unwrap(),
+        legacy.clone(),
+    );
+    let desktop = |settings: &DevelopSettings| {
+        CpuRenderer::default()
+            .render(&raw, settings, &RenderParams::full())
+            .unwrap()
+            .image
+            .rgba
+    };
+    assert_eq!(fit(&worker).rgba, desktop(&legacy));
+    rpe_catalog::v2_choice::switch(&catalog, asset).unwrap();
+    let mut updated = catalog.active_develop_version(asset).unwrap().develop;
+    for profile in rpe_core::Profile::ALL {
+        updated.set_profile(profile);
+        let id = worker.submit_final(updated.clone());
+        let frame = fit(&worker);
+        assert_eq!(frame.id, id);
+        assert_eq!(frame.rgba, desktop(&updated), "profile {profile:?}");
+    }
 }
 
 fn edit(exposure: f32, contrast: f32) -> DevelopSettings {

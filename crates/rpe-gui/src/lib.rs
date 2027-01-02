@@ -46,6 +46,8 @@ mod app_shell;
 mod catalog_tests;
 mod clip_overlay;
 mod color_wheel;
+#[cfg(test)]
+mod color_wheel_tests;
 mod copy_flow;
 mod crop;
 mod crop_rotate;
