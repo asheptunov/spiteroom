@@ -85,7 +85,14 @@ pub(super) fn gesture(
         let handle = edit.handle_drag.or_else(|| {
             mask_handles(geo)
                 .into_iter()
-                .map(|(h, p)| (h, screen(p).distance(grab)))
+                .map(|(h, p)| {
+                    let point = if h == MaskHandle::RadialRotate {
+                        edit.review.radial_tip((mi, ci), geo).unwrap_or(p)
+                    } else {
+                        p
+                    };
+                    (h, screen(point).distance(grab))
+                })
                 .filter(|(_, d)| *d <= 12.)
                 .min_by(|a, b| a.1.total_cmp(&b.1))
                 .map(|(h, _)| h)
