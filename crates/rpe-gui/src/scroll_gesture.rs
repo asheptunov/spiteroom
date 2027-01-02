@@ -202,6 +202,9 @@ pub(crate) fn apply(
     gallery: bool,
     turning: bool,
 ) {
+    if app.overlays.settings.is_some() {
+        return;
+    }
     let scroll = read(ui.ctx(), &app.settings_flow.keymap);
     // Panels, menus and dialogs sit above the photo and keep their scrolling.
     let over = resp.contains_pointer();
