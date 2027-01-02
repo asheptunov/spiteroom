@@ -189,7 +189,7 @@ fn draw<T: Copy + PartialEq>(
             if value == current {
                 target = Some(r.rect);
             }
-            if enabled && r.clicked() {
+            if enabled && crate::mouse_click::clicked(&r) {
                 clicked = Some(value);
             }
         }

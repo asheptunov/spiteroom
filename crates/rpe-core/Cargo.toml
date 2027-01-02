@@ -56,6 +56,10 @@ name = "xtrans_highlights"
 path = "tests/xtrans_highlights.rs"
 
 [[test]]
+name = "preview_memory"
+path = "tests/preview_memory.rs"
+
+[[test]]
 name = "parity_samples"
 path = "tests/parity_samples.rs"
 

@@ -26,7 +26,9 @@ use tablet::{Edits, HeaderAction, Knob, TabletLayout};
 use viewport::Zoom;
 
 pub struct PreviewApp {
-    worker: RenderWorker,
+    worker: Option<RenderWorker>,
+    request: Option<spiteroom_ios_bridge::Request>,
+    path: PathBuf,
     photo: Photo,
     filename: String,
     edits: Edits,
@@ -61,7 +63,9 @@ impl PreviewApp {
             |name| name.to_string_lossy().into_owned(),
         );
         Self {
-            worker: RenderWorker::spawn(path, ctx.clone()),
+            worker: None,
+            request: None,
+            path,
             photo: Photo::default(),
             filename,
             edits: Edits::default(),
@@ -75,12 +79,13 @@ impl PreviewApp {
     }
 
     fn submit(&mut self, exact: bool) {
-        self.photo.clear_detail(&self.worker);
+        let Some(worker) = &self.worker else { return };
+        self.photo.clear_detail(worker);
         let Edits { exposure, contrast } = self.edits;
         self.latest_id = if exact {
-            self.worker.submit_final(exposure, contrast)
+            worker.submit_final(exposure, contrast)
         } else {
-            self.worker.submit(exposure, contrast)
+            worker.submit(exposure, contrast)
         };
     }
 
@@ -161,7 +166,45 @@ impl PreviewApp {
 
 impl eframe::App for PreviewApp {
     fn logic(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
-        while let Some(result) = self.worker.try_recv() {
+        if self
+            .request
+            .as_ref()
+            .is_some_and(|request| request.cancelled())
+        {
+            let viewport = std::mem::take(&mut self.photo.viewport);
+            self.photo = Photo::default();
+            self.photo.viewport = viewport;
+            self.shown = None;
+            self.latest_id = 0;
+            self.error = None;
+            // The old decode may still be inside an uninterruptible library call.
+            // Retain its handle until it exits, without waiting on the UI thread.
+            if self
+                .worker
+                .as_ref()
+                .is_some_and(|worker| !worker.finished())
+            {
+                ctx.request_repaint_after(std::time::Duration::from_millis(100));
+                return;
+            }
+            self.worker = None;
+            self.request = None;
+        }
+        if self.worker.is_none() {
+            let Some(request) = crate::lifecycle::request() else {
+                return;
+            };
+            self.worker = Some(RenderWorker::spawn_scoped(
+                self.path.clone(),
+                ctx.clone(),
+                request.clone(),
+            ));
+            self.request = Some(request);
+            if self.edits.exposure != 0.0 || self.edits.contrast != 0.0 {
+                self.submit(true);
+            }
+        }
+        while let Some(result) = self.worker.as_ref().and_then(RenderWorker::try_recv) {
             match result {
                 Ok(preview) => self.accept(ctx, preview),
                 Err(error) => {
@@ -173,7 +216,7 @@ impl eframe::App for PreviewApp {
         }
         // Keep a queued group of uploads from taking over an input frame.
         for _ in 0..4 {
-            let Some(detail) = self.worker.try_recv_detail() else {
+            let Some(detail) = self.worker.as_ref().and_then(RenderWorker::try_recv_detail) else {
                 return;
             };
             if self.photo.accept_tile(ctx, &detail, self.latest_id) {
@@ -196,8 +239,9 @@ impl eframe::App for PreviewApp {
                 self.advance_benchmark(ui.ctx(), layout.canvas);
                 let settled_edit = self.settled_edit();
                 if let Some(detail) = self
-                    .photo
-                    .show(ui, layout.canvas, &self.worker, settled_edit)
+                    .worker
+                    .as_ref()
+                    .and_then(|worker| self.photo.show(ui, layout.canvas, worker, settled_edit))
                 {
                     if let Some(benchmark) = &mut self.benchmark {
                         benchmark.record_view(detail.coverage, ui.ctx());
@@ -241,4 +285,43 @@ impl eframe::App for PreviewApp {
 
 fn memory_label(mib: Option<f64>) -> String {
     mib.map_or_else(|| "unavailable".to_owned(), |mib| format!("{mib:.1} MiB"))
+}
+
+/// The packaging smoke screen also proves a Rust engine call with no photo resource.
+pub struct EmptyApp {
+    engine_version: String,
+}
+
+impl EmptyApp {
+    pub fn new(context: &eframe::CreationContext<'_>) -> Self {
+        tablet::style(&context.egui_ctx);
+        let mut settings = rpe_core::DevelopSettings::default();
+        settings.upgrade_process();
+        Self {
+            engine_version: format!("{:?}", settings.process_version),
+        }
+    }
+}
+
+impl eframe::App for EmptyApp {
+    fn ui(&mut self, ui: &mut egui::Ui, _: &mut eframe::Frame) {
+        egui::Frame::central_panel(ui.style())
+            .inner_margin(0)
+            .show(ui, |ui| {
+                let content = ui.ctx().content_rect();
+                ui.set_min_size(content.size());
+                let status_rect = egui::Rect::from_center_size(
+                    content.center(),
+                    egui::vec2(content.width(), 100.0),
+                );
+                let mut status = ui.new_child(
+                    egui::UiBuilder::new()
+                        .id_salt("startup-status")
+                        .max_rect(status_rect)
+                        .layout(egui::Layout::top_down(egui::Align::Center)),
+                );
+                status.heading("Spiteroom");
+                status.label(format!("{} engine ready", self.engine_version));
+            });
+    }
 }

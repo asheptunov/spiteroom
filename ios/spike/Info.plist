@@ -18,7 +18,7 @@
                     <key>UISceneConfigurationName</key>
                     <string>Default Configuration</string>
                     <key>UISceneDelegateClassName</key>
-                    <string>SpikeSceneDelegate</string>
+                    <string>SpiteroomSceneDelegate</string>
                 </dict>
             </array>
         </dict>

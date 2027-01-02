@@ -21,7 +21,7 @@ pub(super) fn list(
         .data(|d| d.get_temp::<egui::Id>(egui::Id::new("mask-add-anchor")))
         .and_then(|id| ui.ctx().read_response(id))
     {
-        egui::Popup::menu(&add)
+        crate::mouse_click::menu(&add)
             .sense(crate::v2_focus::SURFACE)
             .show(|ui| {
                 use crate::app_mask::{choices, Choice};

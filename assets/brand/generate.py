@@ -560,6 +560,10 @@ def main() -> int:
     square_icon(head_plain, 512).save(HERE / "icon-512.png")
     square_icon(head_plain, 256).save(HERE / "icon-256.png")
 
+    # iPad app icon: opaque square; the system supplies the corner mask.
+    ios_icon = HERE.parent.parent / "ios/app/Assets.xcassets/AppIcon.appiconset/AppIcon.png"
+    square_icon(head_plain, 1024).convert("RGB").save(ios_icon)
+
     # About dialog gets the fuller pose, which carries the artist's credit mark.
     fit(body, (560, 720), pad=16).save(HERE / "about.png")
 
@@ -581,6 +585,7 @@ def main() -> int:
     for out in sorted(HERE.glob("*.png")) + [
         HERE / "spiteroom.ico",
         HERE / "Spiteroom.icns",
+        ios_icon,
     ]:
         print(f"wrote {out.relative_to(HERE.parent.parent)}")
     return 0

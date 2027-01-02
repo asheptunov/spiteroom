@@ -26,6 +26,7 @@ mod highlight_continuity;
 mod highlight_recovery;
 mod manual_nr;
 mod mask_frame;
+mod preview_fit;
 mod preview_nr;
 mod preview_only;
 mod preview_orientation;
@@ -49,6 +50,7 @@ fn all_integration_test_files_are_wired() {
         "demosaic.rs",
         "micro_samples.rs",
         "parity_samples.rs",
+        "preview_memory.rs",
         "v2_reference.rs",
         "viewport.rs",
         "xtrans_highlights.rs",
@@ -72,6 +74,7 @@ fn all_integration_test_files_are_wired() {
         "highlight_recovery.rs",
         "manual_nr.rs",
         "mask_frame.rs",
+        "preview_fit.rs",
         "preview_nr.rs",
         "preview_only.rs",
         "preview_orientation.rs",

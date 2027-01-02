@@ -2,7 +2,9 @@
 //! store holds pointers to them plus cached metadata, non-destructive develop
 //! settings, and cull state.
 
+use crate::organization::locations::LocationResolver;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use chrono::SecondsFormat;
 use rpe_core::{DevelopSettings, ImageMetadata};
@@ -120,6 +122,8 @@ pub struct Catalog {
     /// On-disk location, if any. `None` for [`Catalog::open_in_memory`]
     /// catalogs, which skip backups (there's nothing to back up).
     pub(crate) path: Option<PathBuf>,
+    /// Host-owned and never serialized into the portable catalog.
+    pub(crate) resolver: Option<Arc<dyn LocationResolver>>,
 }
 
 /// What happened while opening a catalog: whether it was migrated, and
@@ -261,6 +265,14 @@ impl Catalog {
     /// Open (creating if needed) a catalog at `path`, returning an
     /// [`OpenReport`] describing any migration/backup that happened.
     pub fn open_with_report(path: impl AsRef<Path>) -> Result<(Self, OpenReport)> {
+        Self::open_with_resolver(path, None)
+    }
+
+    /// Open with the host responsible for access to original files.
+    pub fn open_with_resolver(
+        path: impl AsRef<Path>,
+        resolver: Option<Arc<dyn LocationResolver>>,
+    ) -> Result<(Self, OpenReport)> {
         let path = path.as_ref().to_path_buf();
         if path.exists() {
             crate::compatibility::refuse_newer(&path)?;
@@ -269,6 +281,7 @@ impl Catalog {
         let cat = Catalog {
             conn,
             path: Some(path),
+            resolver,
         };
         let report = cat.init_schema()?;
         Ok((cat, report))
@@ -278,7 +291,11 @@ impl Catalog {
     /// taken for it.
     pub fn open_in_memory() -> Result<Self> {
         let conn = Connection::open_in_memory()?;
-        let cat = Catalog { conn, path: None };
+        let cat = Catalog {
+            conn,
+            path: None,
+            resolver: None,
+        };
         cat.init_schema()?;
         Ok(cat)
     }
