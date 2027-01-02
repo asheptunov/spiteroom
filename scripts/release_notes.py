@@ -391,11 +391,20 @@ def load_fragments(root: Path, config: dict[str, Any]) -> tuple[list[Fragment], 
                 raise ValueError("platforms must be a non-empty string array")
             if any(item not in config["platforms"] for item in platforms):
                 raise ValueError("platforms contains an unsupported value")
+            if len(platforms) != len(set(platforms)):
+                raise ValueError("platforms cannot contain duplicate values")
             if "all" in platforms and len(platforms) != 1:
                 raise ValueError("platform 'all' cannot be combined with another platform")
             summary = raw["summary"]
             if not isinstance(summary, str) or not summary.strip():
                 raise ValueError("summary must be a non-empty string")
+            names_ipad = re.search(r"\biPad(?:OS)?\b", summary)
+            if re.search(r"\b(?:Files app|TestFlight)\b", summary) and (
+                not names_ipad or not ({"ios", "all"} & set(platforms))
+            ):
+                raise ValueError("PLATFORM_ASSUMPTION: scope Files app and TestFlight terminology to iPad")
+            if platforms == ["ios"] and not names_ipad:
+                raise ValueError("PLATFORM_ASSUMPTION: identify iPad or iPadOS in an iPad-only summary")
             fragment = Fragment(fragment_id, raw["section"], raw["area"], raw["surface"], tuple(platforms), summary.strip(), path, raw)
             synthetic = Entry("Unreleased", fragment.section, 1, fragment.rendered_text, 1)
             objective = audit_entries([synthetic], Changelog((synthetic,), {("Unreleased", fragment.section): (1,)}), config)
