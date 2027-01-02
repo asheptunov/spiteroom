@@ -32,16 +32,6 @@ pub(crate) fn enabled(db: &Connection) -> Result<bool> {
     Ok(version == crate::compatibility::ORGANIZED.0)
 }
 
-// The 0.7 prototype shared format 10 with V2.2. Only the prototype created
-// these tables. Never opt a plain V2.2 catalog into organization at open.
-pub(crate) fn upgrade_trial(c: &Catalog, version: i32) -> Result<()> {
-    if version == 10 && c.conn.table_exists(None, "import_defaults")? {
-        let tx = c.conn.unchecked_transaction()?;
-        install(&tx, c.path())?;
-        tx.commit()?;
-    }
-    Ok(())
-}
 /// Whether this catalog can use organization features in this build.
 pub fn available(c: &Catalog) -> Result<bool> {
     let previous = c

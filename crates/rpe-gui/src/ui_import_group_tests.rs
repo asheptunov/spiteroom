@@ -289,7 +289,7 @@ fn unavailable_organization_hides_shoot_grouping() {
             sample(),
         );
         h.run_steps(5);
-        h.get_by_label("None").click();
+        h.get_by_role(egui::accesskit::Role::ComboBox).click();
         h.run_steps(5);
         assert_eq!(h.query_by_label("Shoots").is_some(), available);
         assert!(h.query_by_label("Source folder").is_some());

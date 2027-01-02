@@ -4023,6 +4023,7 @@ version = "0.6.1"
 dependencies = [
  "chrono",
  "rayon",
+ "rpe-catalog",
  "rpe-core",
  "rusqlite",
  "serde",

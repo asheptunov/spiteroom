@@ -25,8 +25,8 @@ const _: () = assert!(
     option_env!("RPE_OFFICIAL_TAG").is_none()
         || (BASELINE.1.is_some()
             && V2_BASELINE.1.is_some()
-            && V2_2_BASELINE.1.is_some()
-            && ORGANIZED.1.is_some()),
+            && (SHARED_WRITE_SCHEMA < V2_2_BASELINE.0 || V2_2_BASELINE.1.is_some())
+            && (SHARED_WRITE_SCHEMA < ORGANIZED.0 || ORGANIZED.1.is_some())),
     "Specify the first public reader version in compatibility.rs before shipping"
 );
 
@@ -125,10 +125,13 @@ pub(crate) fn allow_upgrade(previous: i32, target: i32) -> Result<()> {
 
 /// A shipped iPad binary is built outside the desktop tag workflow.
 fn development_writes() -> bool {
-    KIND == "development" && !cfg!(target_os = "ios")
+    KIND == "development"
+        && !cfg!(target_os = "ios")
+        && cfg!(feature = "unreleased-catalog-testing")
 }
 
-pub(crate) fn upgrade_minor(catalog: &crate::Catalog) -> Result<V2Minor> {
+/// Choose the latest V2 minor permitted for the catalog and this build.
+pub fn upgrade_minor(catalog: &crate::Catalog) -> Result<V2Minor> {
     let format = format(catalog)?;
     Ok(
         if development_writes() || format.max(SHARED_WRITE_SCHEMA) >= V2_2_BASELINE.0 {
