@@ -1,9 +1,11 @@
 use eframe::egui::{
-    self, pos2, vec2, Align, Align2, Color32, FontId, Layout, Painter, Rect, RichText, Stroke,
-    StrokeKind, Ui, UiBuilder,
+    self, pos2, vec2, Align, Color32, FontId, Layout, Painter, Rect, RichText, Stroke, StrokeKind,
+    Ui, UiBuilder,
 };
 
-use super::{photo::DetailState, viewport::Zoom};
+use super::{edit_history::EditHistory, photo::DetailState, viewport::Zoom};
+pub(super) use rpe_core::develop::controls::Adjustment as Knob;
+use rpe_core::{develop::controls::Adjustment, WhiteBalance};
 
 #[path = "tablet_controls.rs"]
 mod controls;
@@ -33,10 +35,11 @@ pub(super) struct Edits {
     pub contrast: f32,
 }
 
-#[derive(Clone, Copy, PartialEq)]
-pub(super) enum Knob {
-    Exposure,
-    Contrast,
+#[derive(Clone, Copy, Default, PartialEq)]
+pub(super) enum Lens {
+    #[default]
+    Light,
+    Color,
 }
 
 pub(super) enum HeaderAction {
@@ -60,14 +63,14 @@ impl TabletLayout {
                 let width = (canvas.width() * 0.26).clamp(262.0, 310.0);
                 let rect = Rect::from_center_size(
                     pos2(canvas.right() - width * 0.5, canvas.center().y),
-                    vec2(width, 220.0),
+                    vec2(width, canvas.height().min(650.0)),
                 );
                 canvas.max.x = rect.left() - 18.0;
                 rect
             } else {
                 let side_by_side =
                     canvas.width() >= 530.0 || (canvas.height() < 435.0 && canvas.width() >= 290.0);
-                let height = if side_by_side { 134.0 } else { 214.0 };
+                let height = (canvas.height() * 0.48).clamp(200.0, 390.0);
                 let width = canvas.width().min(650.0);
                 let rect = Rect::from_center_size(
                     pos2(canvas.center().x, canvas.bottom() - height * 0.5),
@@ -166,56 +169,148 @@ impl TabletLayout {
 }
 
 impl LightPanel {
-    pub fn show(&self, ui: &mut Ui, edits: &mut Edits, active: &mut Option<Knob>) -> bool {
+    pub fn show(
+        &self,
+        ui: &mut Ui,
+        history: &mut EditHistory,
+        active: &mut Option<Knob>,
+        lens: &mut Lens,
+        before: &mut bool,
+        as_shot: (f32, f32),
+    ) -> bool {
         let rect = self.rect;
         glass(ui.painter(), rect, 22);
-        let content = rect.shrink2(vec2(if rect.width() < 400.0 { 13.0 } else { 17.0 }, 7.0));
-        let action = Rect::from_min_size(
-            pos2(content.right() - 63.0, content.top()),
-            vec2(63.0, CONTROL),
-        );
-        let changed = *edits != Edits::default();
-        ui.painter().text(
-            pos2(content.left() + 1.0, action.center().y),
-            Align2::LEFT_CENTER,
-            "Light",
-            FontId::proportional(20.0),
-            if active.is_some() { SECONDARY } else { INK },
-        );
-        let reset = ui
-            .add_enabled_ui(changed, |ui| {
-                ui.set_opacity(if active.is_some() { 0.48 } else { 1.0 });
-                glass_button(ui, action, "Reset", "Reset Light adjustments", false, false)
-            })
-            .inner;
-        if reset {
-            *edits = Edits::default();
+        let content = rect.shrink2(vec2(13.0, 7.0));
+        let mut panel = ui.new_child(UiBuilder::new().id_salt("controls").max_rect(content));
+        panel.set_clip_rect(content);
+        let previous = history.working().clone();
+        let compared = *before;
+        panel.horizontal(|ui| {
+            if ui
+                .add_sized(
+                    [55.0, CONTROL],
+                    egui::Button::selectable(*lens == Lens::Light, "Light"),
+                )
+                .clicked()
+            {
+                *lens = Lens::Light;
+            }
+            if ui
+                .add_sized(
+                    [55.0, CONTROL],
+                    egui::Button::selectable(*lens == Lens::Color, "Color"),
+                )
+                .clicked()
+            {
+                *lens = Lens::Color;
+            }
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if ui
+                    .add_enabled(
+                        history.working() != history.initial(),
+                        egui::Button::new("Reset"),
+                    )
+                    .clicked()
+                {
+                    history.reset();
+                }
+            });
+        });
+        let help_id = panel.id().with("adjustment-help");
+        panel.horizontal(|ui| {
+            if ui
+                .add_enabled(history.can_undo(), egui::Button::new("Undo"))
+                .clicked()
+            {
+                history.undo();
+            }
+            if ui
+                .add_enabled(history.can_redo(), egui::Button::new("Redo"))
+                .clicked()
+            {
+                history.redo();
+            }
+            ui.toggle_value(before, "Before")
+                .on_hover_text("Compare with the imported photo");
+            let help = ui.add_sized([CONTROL, CONTROL], egui::Button::new("?"));
+            help.widget_info(|| {
+                egui::WidgetInfo::labeled(
+                    egui::WidgetType::Button,
+                    ui.is_enabled(),
+                    "Adjustment help",
+                )
+            });
+            if help.on_hover_text("Adjustment help").clicked() {
+                let visible = ui.data(|data| data.get_temp::<bool>(help_id).unwrap_or(false));
+                ui.data_mut(|data| data.insert_temp(help_id, !visible));
+            }
+        });
+        let help = panel.data(|data| data.get_temp::<bool>(help_id).unwrap_or(false));
+        panel.separator();
+        if *lens == Lens::Color {
+            panel.horizontal(|ui| {
+                let custom = matches!(history.working().white_balance, WhiteBalance::Custom { .. });
+                if ui.selectable_label(!custom, "As shot").clicked() && custom {
+                    history.working_mut().white_balance = WhiteBalance::AsShot;
+                }
+                if ui.selectable_label(custom, "Custom").clicked() && !custom {
+                    history.working_mut().white_balance = WhiteBalance::Custom {
+                        temperature: as_shot.0,
+                        tint: as_shot.1,
+                    };
+                }
+            });
         }
-
-        let row = Rect::from_min_size(
-            pos2(content.left(), action.bottom()),
-            vec2(content.width(), 76.0),
-        );
-        let (exposure, contrast) = if self.side_by_side {
-            let middle = row.center().x;
-            (
-                Rect::from_min_max(row.min, pos2(middle - 10.0, row.bottom())),
-                Rect::from_min_max(pos2(middle + 10.0, row.top()), row.max),
-            )
-        } else {
-            (row, row.translate(vec2(0.0, 77.0)))
+        let controls: &[Knob] = match lens {
+            Lens::Light => &Adjustment::LIGHT,
+            Lens::Color => &Adjustment::COLOR,
         };
-        let before = *edits;
-        let exposure_drag = adjustment(ui, exposure, Knob::Exposure, &mut edits.exposure, *active);
-        let contrast_drag = adjustment(ui, contrast, Knob::Contrast, &mut edits.contrast, *active);
-        *active = if exposure_drag {
-            Some(Knob::Exposure)
-        } else if contrast_drag {
-            Some(Knob::Contrast)
-        } else {
-            None
-        };
-        reset || before != *edits
+        let mut next = None;
+        if help {
+            egui::Window::new("Adjustment help").collapsible(false).resizable(false).show(ui.ctx(), |ui| {
+                ui.label("Drag a slider to adjust. Drag the number to fine-tune, or tap it to enter a value.");
+                for kind in controls {
+                    ui.label(format!("{}: {}", kind.label(), kind.description()));
+                }
+                if ui.button("Close").clicked() {
+                    ui.data_mut(|data| data.insert_temp(help_id, false));
+                }
+            });
+        }
+        egui::ScrollArea::vertical()
+            .id_salt("lens-controls")
+            .show(&mut panel, |ui| {
+                let columns = if self.side_by_side { 2 } else { 1 };
+                let width = (ui.available_width() - 12.0 * (columns - 1) as f32) / columns as f32;
+                for group in controls.chunks(columns) {
+                    let (row, _) = ui.allocate_exact_size(
+                        vec2(ui.available_width(), 88.0),
+                        egui::Sense::hover(),
+                    );
+                    for (column, &kind) in group.iter().enumerate() {
+                        let row = Rect::from_min_size(
+                            row.min + vec2(column as f32 * (width + 12.0), 0.0),
+                            vec2(width, 88.0),
+                        );
+                        let mut value = kind.value(history.working(), as_shot);
+                        let original = value;
+                        if adjustment(ui, row, kind, &mut value, *active) {
+                            next = Some(kind);
+                        }
+                        if original != value {
+                            kind.set(history.working_mut(), value, as_shot);
+                        }
+                    }
+                }
+            });
+        *active = next;
+        if active.is_none() {
+            history.commit();
+        }
+        if previous != *history.working() {
+            *before = false;
+        }
+        compared != *before || previous != *history.working()
     }
 }
 

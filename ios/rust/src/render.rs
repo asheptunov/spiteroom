@@ -27,6 +27,7 @@ pub struct Preview {
     pub id: u64,
     pub exposure: f32,
     pub contrast: f32,
+    pub as_shot: (f32, f32),
     pub width: usize,
     pub height: usize,
     pub full_width: usize,
@@ -49,8 +50,7 @@ pub struct Timing {
 
 struct FitRequest {
     id: u64,
-    exposure: f32,
-    contrast: f32,
+    settings: DevelopSettings,
     issued_at: Instant,
     interactive: bool,
     cancel: Arc<AtomicBool>,
@@ -157,15 +157,25 @@ pub struct RenderWorker {
 impl RenderWorker {
     #[cfg(test)]
     pub fn spawn(path: PathBuf, repaint: egui::Context) -> Self {
-        Self::spawn_inner(move || Ok((path, ())), repaint, None)
+        Self::spawn_inner(move || Ok((path, ())), repaint, None, initial_settings())
     }
 
+    #[cfg(test)]
     pub fn spawn_scoped(
         path: PathBuf,
         repaint: egui::Context,
         request: spiteroom_ios_bridge::Request,
     ) -> Self {
-        Self::spawn_inner(move || Ok((path, ())), repaint, Some(request))
+        Self::spawn_scoped_with_settings(path, repaint, request, initial_settings())
+    }
+
+    pub fn spawn_scoped_with_settings(
+        path: PathBuf,
+        repaint: egui::Context,
+        request: spiteroom_ios_bridge::Request,
+        settings: DevelopSettings,
+    ) -> Self {
+        Self::spawn_inner(move || Ok((path, ())), repaint, Some(request), settings)
     }
 
     #[cfg(target_os = "ios")]
@@ -173,6 +183,7 @@ impl RenderWorker {
         source: crate::files::PhotoSource,
         repaint: egui::Context,
         request: spiteroom_ios_bridge::Request,
+        settings: DevelopSettings,
     ) -> Self {
         use spiteroom_ios_bridge::resolver::ReadableLease;
         let access = request.clone();
@@ -183,6 +194,7 @@ impl RenderWorker {
             },
             repaint,
             Some(request),
+            settings,
         )
     }
 
@@ -190,6 +202,7 @@ impl RenderWorker {
         open: impl FnOnce() -> Result<(PathBuf, L), String> + Send + 'static,
         repaint: egui::Context,
         lifecycle: Option<spiteroom_ios_bridge::Request>,
+        settings: DevelopSettings,
     ) -> Self {
         let started = Instant::now();
         let mailbox = Arc::new(Mailbox {
@@ -201,7 +214,7 @@ impl RenderWorker {
             .name("raw-preview".into())
             .spawn(move || {
                 let result = open().and_then(|(path, lease)| {
-                    let result = run_worker(path, started, &worker, &repaint);
+                    let result = run_worker(path, started, &worker, &repaint, settings);
                     drop(lease);
                     result
                 });
@@ -227,15 +240,15 @@ impl RenderWorker {
             .is_none_or(std::thread::JoinHandle::is_finished)
     }
 
-    pub fn submit(&self, exposure: f32, contrast: f32) -> u64 {
-        self.submit_fit(exposure, contrast, true)
+    pub fn submit(&self, settings: DevelopSettings) -> u64 {
+        self.submit_fit(settings, true)
     }
 
-    pub fn submit_final(&self, exposure: f32, contrast: f32) -> u64 {
-        self.submit_fit(exposure, contrast, false)
+    pub fn submit_final(&self, settings: DevelopSettings) -> u64 {
+        self.submit_fit(settings, false)
     }
 
-    fn submit_fit(&self, exposure: f32, contrast: f32, interactive: bool) -> u64 {
+    fn submit_fit(&self, settings: DevelopSettings, interactive: bool) -> u64 {
         let issued_at = Instant::now();
         let mut queue = self.mailbox.queue.lock().unwrap();
         let cancel = Arc::new(AtomicBool::new(false));
@@ -249,8 +262,7 @@ impl RenderWorker {
         let id = queue.newest_id;
         queue.pending = Some(FitRequest {
             id,
-            exposure,
-            contrast,
+            settings,
             issued_at,
             interactive,
             cancel,
@@ -305,11 +317,19 @@ impl Drop for RenderWorker {
     }
 }
 
+#[cfg(test)]
+fn initial_settings() -> DevelopSettings {
+    let mut settings = DevelopSettings::default();
+    settings.upgrade_process();
+    settings
+}
+
 fn run_worker(
     path: PathBuf,
     started: Instant,
     mailbox: &Mailbox,
     repaint: &egui::Context,
+    mut settings: DevelopSettings,
 ) -> Result<(), String> {
     if mailbox.cancelled() {
         return Ok(());
@@ -323,8 +343,6 @@ fn run_worker(
         log_footprint("decoded");
     }
     let renderer = CpuRenderer::default();
-    let mut settings = DevelopSettings::default();
-    settings.upgrade_process();
     if bounded_fit_enabled() {
         // Compare direct sensor block averaging without Detail sharpening.
         settings.set_edge_demosaic(false);
@@ -334,17 +352,16 @@ fn run_worker(
     mailbox.bind_cancellation(&cold_cancel);
     let mut fit = BoundedPreview::new(MAX_PREVIEW_DIM, MAX_PREVIEW_PIXELS)
         .map_err(|error| error.to_string())?;
-    let head = fit
+    let mut head = fit
         .prepare(&renderer, &raw, &settings, Some(&cold_cancel))
         .ok_or("Could not construct the sensor preview")?;
     if benchmark {
         log_footprint("fit_head");
     }
-    let full_size = viewport::full_size(&raw, &settings);
+    let mut full_size = viewport::full_size(&raw, &settings);
     let cold = FitRequest {
         id: 0,
-        exposure: settings.exposure,
-        contrast: settings.contrast,
+        settings: settings.clone(),
         issued_at: started,
         interactive: false,
         cancel: cold_cancel.clone(),
@@ -368,7 +385,7 @@ fn run_worker(
     if mailbox.cancelled() {
         return Ok(());
     }
-    let reduced = fit.reduced(&renderer, &head, &raw, &settings, Some(&cold_cancel));
+    let mut reduced = fit.reduced(&renderer, &head, &raw, &settings, Some(&cold_cancel));
     let mut native = viewport::NativeHeadCache::progressive_preview();
     let mut refine = None;
     while let Some(work) = mailbox.next(&mut refine) {
@@ -378,8 +395,24 @@ fn run_worker(
                 // full-sensor native guide and previous window before fit
                 // scratch is allocated, then reuse a fresh guide across pans.
                 native = viewport::NativeHeadCache::progressive_preview();
-                settings.exposure = request.exposure;
-                settings.contrast = request.contrast;
+                settings = request.settings.clone();
+                if bounded_fit_enabled() {
+                    settings.set_edge_demosaic(false);
+                    settings.sharpen.amount = 0.0;
+                }
+                full_size = viewport::full_size(&raw, &settings);
+                if !head.matches_settings(&raw, &settings) {
+                    reduced = None;
+                    let Some(next) = fit.prepare(&renderer, &raw, &settings, Some(&cold_cancel))
+                    else {
+                        if mailbox.cancelled() {
+                            return Ok(());
+                        }
+                        return Err("Could not rebuild the sensor preview".into());
+                    };
+                    head = next;
+                    reduced = fit.reduced(&renderer, &head, &raw, &settings, Some(&cold_cancel));
+                }
                 let working = reduced.as_ref().filter(|_| request.interactive);
                 request.interactive = working.is_some();
                 if let Some(preview) = render_fit(
@@ -446,8 +479,9 @@ fn render_fit(
     let elapsed_ms = request.issued_at.elapsed().as_secs_f64() * 1000.0;
     Ok(image.map(|image| Preview {
         id: request.id,
-        exposure: request.exposure,
-        contrast: request.contrast,
+        exposure: settings.exposure,
+        contrast: settings.contrast,
+        as_shot: raw.as_shot_wb_label(settings),
         width: image.width,
         height: image.height,
         full_width,
