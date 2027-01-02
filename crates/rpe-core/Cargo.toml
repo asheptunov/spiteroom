@@ -64,6 +64,10 @@ name = "parity_samples"
 path = "tests/parity_samples.rs"
 
 [[test]]
+name = "develop_recipe_parity"
+path = "tests/develop_recipe_parity.rs"
+
+[[test]]
 name = "micro_samples"
 path = "tests/micro_samples.rs"
 

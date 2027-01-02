@@ -24,7 +24,10 @@ mod viewport;
 
 use bench::{Benchmark, Command};
 use photo::Photo;
-use tablet::{Edits, HeaderAction, Knob, TabletLayout};
+use tablet::{HeaderAction, Knob, Lens, TabletLayout};
+#[path = "edit_history.rs"]
+mod edit_history;
+use edit_history::EditHistory;
 use viewport::Zoom;
 
 pub struct PreviewApp {
@@ -33,10 +36,15 @@ pub struct PreviewApp {
     path: PathBuf,
     source: Option<crate::file_registry::PhotoSource>,
     go_back: bool,
+    can_go_back: bool,
     photo: Photo,
     filename: String,
-    edits: Edits,
+    edits: EditHistory,
+    lens: Lens,
+    before: bool,
+    as_shot: (f32, f32),
     latest_id: u64,
+    require_latest: bool,
     shown: Option<Shown>,
     error: Option<String>,
     adjustments_open: bool,
@@ -77,10 +85,15 @@ impl PreviewApp {
             path,
             source: None,
             go_back: false,
+            can_go_back: false,
             photo: Photo::default(),
             filename,
-            edits: Edits::default(),
+            edits: EditHistory::default(),
+            lens: Lens::default(),
+            before: false,
+            as_shot: (5500.0, 0.0),
             latest_id: 0,
+            require_latest: false,
             shown: None,
             error: None,
             adjustments_open: true,
@@ -90,10 +103,12 @@ impl PreviewApp {
         }
     }
 
-    fn from_source(source: crate::file_registry::PhotoSource) -> Self {
+    fn from_source(source: crate::file_registry::PhotoSource, edits: EditHistory) -> Self {
         let mut app = Self::from_path(PathBuf::new());
         app.filename = source.name().to_owned();
         app.source = Some(source);
+        app.can_go_back = true;
+        app.edits = edits;
         app.benchmark = None;
         app
     }
@@ -101,11 +116,17 @@ impl PreviewApp {
     fn submit(&mut self, exact: bool) {
         let Some(worker) = &self.worker else { return };
         self.photo.clear_detail(worker);
-        let Edits { exposure, contrast } = self.edits;
-        self.latest_id = if exact {
-            worker.submit_final(exposure, contrast)
+        let settings = if self.before {
+            self.edits.initial()
         } else {
-            worker.submit(exposure, contrast)
+            self.edits.working()
+        }
+        .clone();
+        self.require_latest = exact;
+        self.latest_id = if exact {
+            worker.submit_final(settings)
+        } else {
+            worker.submit(settings)
         };
     }
 
@@ -116,12 +137,17 @@ impl PreviewApp {
     }
 
     fn accept(&mut self, ctx: &egui::Context, preview: Preview) {
+        if self.require_latest && preview.id != self.latest_id {
+            return;
+        }
         if self.shown.is_some_and(|shown| {
             preview.id < shown.id
                 || (preview.id == shown.id && (!shown.interactive || preview.interactive))
         }) {
             return;
         }
+        self.require_latest = false;
+        self.as_shot = preview.as_shot;
         self.photo.set_fit(ctx, &preview);
         self.shown = Some(Shown {
             id: preview.id,
@@ -168,14 +194,18 @@ impl PreviewApp {
         };
         match benchmark.step(ctx, settled) {
             Some(Command::Edit { edits, exact }) => {
-                self.edits = edits;
+                self.edits.working_mut().exposure = edits.exposure;
+                self.edits.working_mut().contrast = edits.contrast;
+                if exact {
+                    self.edits.commit();
+                }
                 self.submit(exact);
             }
             Some(Command::Zoom(zoom)) => self.photo.select_zoom(zoom),
             Some(Command::Pan(delta)) => self.photo.pan(canvas, ctx, delta),
             Some(Command::Reset) => {
                 self.photo.select_zoom(Zoom::Fit);
-                self.edits = Edits::default();
+                self.edits.reset();
                 self.submit(true);
             }
             Some(Command::Complete) => self.benchmark = None,
@@ -196,6 +226,7 @@ impl eframe::App for PreviewApp {
             self.photo.viewport = viewport;
             self.shown = None;
             self.latest_id = 0;
+            self.require_latest = false;
             self.error = None;
             self.subject_benchmark = None;
             // The old decode may still be inside an uninterruptible library call.
@@ -215,19 +246,32 @@ impl eframe::App for PreviewApp {
             let Some(request) = crate::lifecycle::request() else {
                 return;
             };
-            let worker =
-                || RenderWorker::spawn_scoped(self.path.clone(), ctx.clone(), request.clone());
+            let settings = if self.before {
+                self.edits.initial()
+            } else {
+                self.edits.working()
+            };
+            let worker = || {
+                RenderWorker::spawn_scoped_with_settings(
+                    self.path.clone(),
+                    ctx.clone(),
+                    request.clone(),
+                    settings.clone(),
+                )
+            };
             #[cfg(target_os = "ios")]
             let worker = self.source.as_ref().map_or_else(worker, |source| {
-                RenderWorker::spawn_file(source.clone(), ctx.clone(), request.clone())
+                RenderWorker::spawn_file(
+                    source.clone(),
+                    ctx.clone(),
+                    request.clone(),
+                    settings.clone(),
+                )
             });
             #[cfg(not(target_os = "ios"))]
             let worker = worker();
             self.worker = Some(worker);
             self.request = Some(request);
-            if self.edits.exposure != 0.0 || self.edits.contrast != 0.0 {
-                self.submit(true);
-            }
         }
         while let Some(result) = self.worker.as_ref().and_then(RenderWorker::try_recv) {
             match result {
@@ -280,6 +324,9 @@ impl eframe::App for PreviewApp {
                     }
                     tablet::detail_status(ui, layout.canvas, detail.state);
                 }
+                if self.before {
+                    tablet::before_status(ui, layout.canvas);
+                }
                 if self.photo.source.is_none() || self.error.is_some() {
                     tablet::empty_canvas(ui, layout.canvas, self.error.as_deref());
                 }
@@ -290,25 +337,37 @@ impl eframe::App for PreviewApp {
                     self.photo.source,
                     self.photo.viewport.zoom,
                     scale,
-                    self.source.is_some(),
+                    self.can_go_back,
                 ) {
                     match action {
                         HeaderAction::Back => self.go_back = true,
                         HeaderAction::Fit => self.photo.select_zoom(Zoom::Fit),
                         HeaderAction::Actual => self.photo.select_zoom(Zoom::Actual),
                         HeaderAction::ToggleAdjustments => {
-                            self.adjustments_open = !self.adjustments_open
+                            self.adjustments_open = !self.adjustments_open;
+                            if !self.adjustments_open && self.active_control.take().is_some() {
+                                self.edits.commit();
+                                self.submit(true);
+                            }
                         }
                     }
                     ui.ctx().request_repaint();
                 }
                 if let Some(panel) = layout.panel {
+                    let was_active = self.active_control.is_some();
                     let changed = ui
                         .add_enabled_ui(self.photo.source.is_some(), |ui| {
-                            panel.show(ui, &mut self.edits, &mut self.active_control)
+                            panel.show(
+                                ui,
+                                &mut self.edits,
+                                &mut self.active_control,
+                                &mut self.lens,
+                                &mut self.before,
+                                self.as_shot,
+                            )
                         })
                         .inner;
-                    if changed {
+                    if changed || (was_active && self.active_control.is_none()) {
                         self.benchmark = None;
                         self.submit(self.active_control.is_none());
                     }
