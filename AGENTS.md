@@ -80,9 +80,10 @@ engine behavior stays headlessly testable.
   pickers, permissions or storage. See `docs/RELEASE_NOTES.md`.
 - **iPad parity:** review the [capability inventory](docs/ios/parity.md) when
   changing a photographer-visible feature on either platform. Update the
-  affected capability, evidence, acceptance and scope decision in the same PR.
-  Regenerate the spreadsheet when its CSV source changes. The PR gate checks
-  both files and detects missing desktop carryover IDs or semantic actions.
+  affected capability, evidence, acceptance, action record and scope decision
+  in the same PR. Regenerate the spreadsheet when its CSV sources change. The
+  PR gate checks the source records and workbook and detects missing desktop
+  carryover IDs or semantic actions.
 
 ## Verification & PRs
 
