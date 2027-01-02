@@ -177,6 +177,14 @@ fn validate_raw(
 /// path traversal, symlinks and malformed identities before opening any file.
 /// The caller must verify the content hash while resolving the catalog asset.
 pub fn managed_path(root: &Path, relative: &Path, hash: &str) -> Result<PathBuf, CopyError> {
+    let path = managed_location(root, relative, hash)?;
+    FileIdentity::read(&path).map_err(storage_error)?;
+    Ok(path)
+}
+
+/// Validate the binding and each directory, even when the original's old
+/// filename has disappeared after a private copy was renamed.
+pub fn managed_location(root: &Path, relative: &Path, hash: &str) -> Result<PathBuf, CopyError> {
     let mut components = relative.components();
     if !valid_hash(hash)
         || components.next() != Some(Component::Normal(ORIGINALS.as_ref()))
@@ -194,9 +202,7 @@ pub fn managed_path(root: &Path, relative: &Path, hash: &str) -> Result<PathBuf,
             return Err("Invalid original location.".into());
         }
     }
-    let path = root.join(relative);
-    FileIdentity::read(&path).map_err(storage_error)?;
-    Ok(path)
+    Ok(root.join(relative))
 }
 
 fn valid_hash(hash: &str) -> bool {

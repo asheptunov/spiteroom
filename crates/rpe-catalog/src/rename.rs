@@ -15,6 +15,7 @@ mod locate;
 mod order;
 pub mod organize;
 mod plan;
+pub mod private_copy;
 mod problem;
 mod rows;
 mod settle;
