@@ -25,10 +25,14 @@ mod viewport;
 use bench::{Benchmark, Command};
 use photo::Photo;
 use tablet::{HeaderAction, Knob, Lens, TabletLayout};
+#[path = "edit_clipboard.rs"]
+mod edit_clipboard;
 #[path = "edit_history.rs"]
 mod edit_history;
 #[path = "masking.rs"]
 mod masking;
+#[path = "versions_ui.rs"]
+mod versions_ui;
 use edit_history::EditHistory;
 use viewport::Zoom;
 
@@ -52,6 +56,7 @@ pub struct PreviewApp {
     error: Option<String>,
     panel: PanelMode,
     active_control: Option<Knob>,
+    versions: versions_ui::VersionsUi,
     benchmark: Option<Benchmark>,
     subject_benchmark: Option<bench_subject::SubjectBenchmark>,
 }
@@ -119,6 +124,7 @@ impl PreviewApp {
             error: None,
             panel: PanelMode::Adjust,
             active_control: None,
+            versions: Default::default(),
             benchmark: Benchmark::from_arguments(),
             subject_benchmark: bench_subject::SubjectBenchmark::new(),
         }
@@ -138,7 +144,7 @@ impl PreviewApp {
         let Some(worker) = &self.worker else { return };
         self.photo.clear_detail(worker);
         let settings = if self.before {
-            self.edits.initial()
+            self.edits.before()
         } else {
             self.edits.working()
         }
@@ -293,7 +299,7 @@ impl eframe::App for PreviewApp {
                 return;
             };
             let settings = if self.before {
-                self.edits.initial()
+                self.edits.before()
             } else {
                 self.edits.working()
             };
@@ -389,7 +395,7 @@ impl eframe::App for PreviewApp {
                     tablet::detail_status(ui, layout.canvas, detail.state);
                 }
                 if self.before {
-                    tablet::before_status(ui, layout.canvas);
+                    tablet::before_status(ui, layout.canvas, self.edits.before_name());
                 }
                 if self.photo.source.is_none()
                     || self.error.is_some()
@@ -417,6 +423,14 @@ impl eframe::App for PreviewApp {
                         HeaderAction::Actual => self.photo.select_zoom(Zoom::Actual),
                         HeaderAction::ToggleAdjustments => self.toggle_panel(PanelMode::Adjust),
                         HeaderAction::ToggleMasking => self.toggle_panel(PanelMode::Masking),
+                        HeaderAction::Versions => {
+                            if self.panel == PanelMode::Masking {
+                                self.toggle_panel(PanelMode::Masking);
+                            }
+                            self.active_control = None;
+                            self.edits.commit();
+                            self.versions.open(&self.edits);
+                        }
                     }
                     ui.ctx().request_repaint();
                 }
@@ -459,6 +473,16 @@ impl eframe::App for PreviewApp {
                     }
                 }
             });
+        let outcome = self.versions.show(
+            ui.ctx(),
+            &mut self.edits,
+            &mut self.before,
+            self.source.as_ref(),
+        );
+        if outcome {
+            self.benchmark = None;
+            self.submit(true);
+        }
     }
 }
 

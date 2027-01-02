@@ -48,13 +48,14 @@ pub(super) enum HeaderAction {
     Actual,
     ToggleAdjustments,
     ToggleMasking,
+    Versions,
 }
 
 impl TabletLayout {
     pub fn new(content: Rect, adjustments_open: bool) -> Self {
         let inset = if content.width() < 520.0 { 12.0 } else { 20.0 };
         let content = content.shrink2(vec2(inset, 10.0));
-        let header_height = if content.width() < 460.0 { 100.0 } else { 54.0 };
+        let header_height = if content.width() < 600.0 { 100.0 } else { 54.0 };
         let header = Rect::from_min_size(content.min, vec2(content.width(), header_height));
         let mut canvas = Rect::from_min_max(
             pos2(content.left(), header.bottom() + 12.0),
@@ -104,7 +105,7 @@ impl TabletLayout {
         masking: bool,
     ) -> Option<HeaderAction> {
         let bar = self.header;
-        let compact = bar.width() < 560.0;
+        let compact = bar.width() < 700.0;
         let stacked = bar.height() > 54.0;
         let controls_y = if stacked {
             bar.bottom() - CONTROL
@@ -113,8 +114,13 @@ impl TabletLayout {
         };
         let lens_size = if compact { CONTROL } else { 101.0 };
         let mask_size = if compact { CONTROL } else { 90.0 };
+        let versions_width = if compact { 76.0 } else { 91.0 };
+        let versions = Rect::from_min_size(
+            pos2(bar.right() - versions_width, controls_y),
+            vec2(versions_width, CONTROL),
+        );
         let mask_lens = Rect::from_min_size(
-            pos2(bar.right() - mask_size, controls_y),
+            pos2(versions.left() - 8.0 - mask_size, controls_y),
             vec2(mask_size, CONTROL),
         );
         let zoom_size = if compact { 100.0 } else { 120.0 };
@@ -199,6 +205,17 @@ impl TabletLayout {
                 action = Some(HeaderAction::ToggleMasking);
             }
         });
+        glass(ui.painter(), versions, 22);
+        if glass_button(
+            ui,
+            versions,
+            "Versions",
+            "Versions and edit history",
+            false,
+            false,
+        ) {
+            action = Some(HeaderAction::Versions);
+        }
         action
     }
 }
@@ -298,7 +315,7 @@ impl LightPanel {
             }
             if ui
                 .add_sized([60.0, CONTROL], egui::Button::selectable(*before, "Before"))
-                .on_hover_text("Compare with the imported photo")
+                .on_hover_text("Compare with the selected reference")
                 .clicked()
             {
                 *before = !*before;
@@ -423,15 +440,26 @@ pub(super) fn style(ctx: &egui::Context) {
     });
 }
 
-pub(super) fn before_status(ui: &Ui, area: Rect) {
+pub(super) fn before_status(ui: &Ui, area: Rect, name: &str) {
     let painter = ui.painter();
-    let rect = Rect::from_min_size(area.left_top() + vec2(12.0, 12.0), vec2(74.0, 32.0));
+    let text = if name == "Original" {
+        "Before".into()
+    } else {
+        format!("Before · {name}")
+    };
+    let font = FontId::proportional(14.0);
+    let galley = painter.layout_no_wrap(text, font, INK);
+    let rect = Rect::from_min_size(
+        area.left_top() + vec2(12.0, 12.0),
+        vec2(
+            (galley.size().x + 24.0).min((area.width() - 24.0).max(0.0)),
+            32.0,
+        ),
+    );
     glass(painter, rect, 14);
-    painter.text(
-        rect.center(),
-        egui::Align2::CENTER_CENTER,
-        "Before",
-        FontId::proportional(14.0),
+    painter.with_clip_rect(rect).galley(
+        rect.left_center() + vec2(12.0, -galley.size().y * 0.5),
+        galley,
         INK,
     );
 }

@@ -70,3 +70,100 @@ pub fn history_develop(
         .ok_or(CatalogError::DevelopHistoryNotFound(history_id))?;
     Ok(DevelopSettings::from_json(&json)?)
 }
+
+/// Create an independently editable alternative directly from a History step.
+/// The source version and its current state are untouched.
+pub fn create_version_from_history(
+    catalog: &Catalog,
+    asset: crate::AssetId,
+    version: DevelopVersionId,
+    history: DevelopHistoryId,
+) -> Result<crate::DevelopVersion> {
+    let tx = catalog.conn.unchecked_transaction()?;
+    let (name, label, json): (String, String, String) = tx
+        .query_row(
+            "SELECT v.name, h.label, h.develop_json FROM develop_history h
+         JOIN develop_versions v ON v.id = h.version_id
+         WHERE h.id = ?1 AND h.version_id = ?2 AND v.asset_id = ?3",
+            params![history, version, asset],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        )
+        .optional()?
+        .ok_or(CatalogError::DevelopHistoryNotFound(history))?;
+    let result = crate::store::add_version(&tx, asset, None, &format!("{name}: {label}"), &json)?;
+    tx.commit()?;
+    Ok(result)
+}
+
+/// Rows suitable for a version picker, without loading their Develop recipes.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NamedVersion {
+    pub id: DevelopVersionId,
+    pub name: String,
+    pub is_primary: bool,
+}
+
+/// Rows suitable for a snapshot picker, without loading their Develop recipes.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NamedSnapshot {
+    pub id: crate::DevelopSnapshotId,
+    pub name: String,
+}
+
+pub fn version_names(catalog: &Catalog, asset: crate::AssetId) -> Result<Vec<NamedVersion>> {
+    let mut stmt = catalog.conn.prepare(
+        "SELECT id, name, is_primary FROM develop_versions WHERE asset_id = ?1
+         ORDER BY is_primary DESC, ordinal",
+    )?;
+    let rows = stmt.query_map(params![asset], |row| {
+        Ok(NamedVersion {
+            id: row.get(0)?,
+            name: row.get(1)?,
+            is_primary: row.get(2)?,
+        })
+    })?;
+    Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+}
+
+pub fn snapshot_names(catalog: &Catalog, version: DevelopVersionId) -> Result<Vec<NamedSnapshot>> {
+    catalog.ensure_version(version)?;
+    let mut stmt = catalog
+        .conn
+        .prepare("SELECT id, name FROM develop_snapshots WHERE version_id = ?1 ORDER BY id DESC")?;
+    let rows = stmt.query_map(params![version], |row| {
+        Ok(NamedSnapshot {
+            id: row.get(0)?,
+            name: row.get(1)?,
+        })
+    })?;
+    Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+}
+
+pub fn version_reference(
+    catalog: &Catalog,
+    asset: crate::AssetId,
+    version: DevelopVersionId,
+) -> Result<(String, DevelopSettings)> {
+    let (name, json): (String, String) = catalog.conn.query_row(
+        "SELECT name, current_develop_json FROM develop_versions WHERE id = ?1 AND asset_id = ?2",
+        params![version, asset], |row| Ok((row.get(0)?, row.get(1)?)),
+    ).optional()?.ok_or(CatalogError::DevelopVersionNotFound(version))?;
+    Ok((name, DevelopSettings::from_json(&json)?))
+}
+
+pub fn snapshot_reference(
+    catalog: &Catalog,
+    version: DevelopVersionId,
+    snapshot: crate::DevelopSnapshotId,
+) -> Result<(String, DevelopSettings)> {
+    let (name, json): (String, String) = catalog
+        .conn
+        .query_row(
+            "SELECT name, develop_json FROM develop_snapshots WHERE id = ?1 AND version_id = ?2",
+            params![snapshot, version],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .optional()?
+        .ok_or(CatalogError::DevelopSnapshotNotFound(snapshot))?;
+    Ok((name, DevelopSettings::from_json(&json)?))
+}
