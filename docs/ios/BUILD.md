@@ -1066,3 +1066,52 @@ before and after copying. The synthetic original was restored afterward.
 
 Moving originals and physical iPad acceptance across external drives and
 Files providers remain open in LIB-15.
+
+### Keyboard shortcut settings (SYS-02)
+
+In Photos, open Settings and select Customize next to Keyboard shortcuts.
+The editor shares desktop's semantic keyboard binding identifiers, defaults and
+conflict validation for the actions that are routed on iPad. Change or clear a
+binding, then Apply to save it in the app's preferences. Undo and Redo,
+photo navigation, zoom, brush size, crop actions, ratings, flags and labels
+have configurable keyboard bindings where supported. Escape cancels crop and
+dismisses dialogs. Tab and Shift+Tab traverse controls, and Enter activates a
+focused control. iPadOS reserves some chords. Native Command input and
+unmodified text use the same semantic dispatch without taking shortcuts from a
+focused text field.
+
+The host `keyboard-shortcuts` and `review-keyboard` parity checks cover the
+shared defaults, reserved input, context conflicts, duplicate key/text event
+suppression, focus, brush and crop scoping, capture, cancellation, preference
+roundtrip, reset and review undo. Offscreen editor tests use 320, 768 and
+1194-point layouts and interface scales from 1.0 to 1.2.
+
+On January 2, 2027, the Debug simulator build at revision `c2cd2ff8` ran on a
+dedicated iPad (A16), iPadOS 27.3, with a new empty catalog. XCTest taps opened
+Settings and Customize. The editor captured Command+E and Clear showed
+Unassigned. Attempting to assign Command+Y to Undo displayed the conflict with
+Redo's alternate binding. Applying Command+E and relaunching restored the
+custom binding on-screen. Reset defaults asked for confirmation, restored
+Command+Z, and Apply returned to Settings. The synthetic app container's saved
+preferences contained 35 rows, with Undo at Command+Z and Redo at
+Command+Shift+Z. The final editor used left-aligned action labels and fixed
+footer actions outside the scrolling list. A separate touch run cleared Undo,
+confirmed Discard changes and reopened the unchanged Cmd+Z binding.
+Synthesized Escape did not reach capture in the simulator, including with
+UIKit Escape priority enabled. Host input tests verify Escape cancellation,
+and the editor offers a visible Cancel action while capturing.
+
+The follow-up review narrowed the keyboard section headings to the commands
+served by each view. The host tests exercise the first raw input hook after a
+popup opens. They verify that Review, Develop, Crop and Photos defer keyboard
+commands to the popup. Review tests also feed repeated key-down events
+without a release and verify that a cull decision advances exactly one photo.
+A new press after release can advance again. UIKit can synthesize a complete
+press/release pair for each callback, so those events do not establish how a
+physical held key repeats.
+
+Physical Magic Keyboard acceptance still needs a populated catalog, including
+executing remapped actions, keyboard traversal, text editing, modifier and
+repeat handling, and VoiceOver. Custom trackpad/mouse modifier gestures and
+desktop semantic actions with no iPad keyboard route remain open. SYS-01 and
+SYS-02 are Partial.

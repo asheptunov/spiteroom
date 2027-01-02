@@ -158,13 +158,20 @@ static NSArray<NSString *> *keyboardInputs(void) {
 - (void)spiteroomKeyCommand:(UIKeyCommand *)command {
     if (self.presentedViewController != nil) return;
     NSUInteger index = [keyboardInputs() indexOfObject:command.input];
-    if (index == NSNotFound) return;
+    uint32_t code;
+    if (index != NSNotFound) {
+        code = (uint32_t)(index + 1);
+    } else if (command.input.length == 1) {
+        code = 100 + [command.input.lowercaseString characterAtIndex:0];
+    } else {
+        return;
+    }
     UIKeyModifierFlags flags = command.modifierFlags;
     uint32_t modifiers = ((flags & UIKeyModifierShift) ? 1 : 0)
         | ((flags & UIKeyModifierControl) ? 2 : 0)
         | ((flags & UIKeyModifierAlternate) ? 4 : 0)
         | ((flags & UIKeyModifierCommand) ? 8 : 0);
-    spiteroom_key_command((uint32_t)(index + 1), modifiers);
+    spiteroom_key_command(code, modifiers);
 }
 @end
 
@@ -181,7 +188,7 @@ static void installKeyboardCommands(UIViewController *controller) {
                                                      modifierFlags:modifiers
                                                             action:@selector(spiteroomKeyCommand:)];
         [controller addKeyCommand:command];
-        if (index <= 4 || index == 9) {
+        if (index <= 4 || index >= 8) {
             // Shift-arrow supports text selection, Shift-Tab reverses focus,
             // and the physical + key may include Shift.
             [controller addKeyCommand:[UIKeyCommand keyCommandWithInput:input
@@ -189,6 +196,19 @@ static void installKeyboardCommands(UIViewController *controller) {
                                                                   action:@selector(spiteroomKeyCommand:)]];
         }
     }
+    // Command chords are delivered before the egui focus pass. Keep plain
+    // text on Winit's UIKeyInput path and leave system/clipboard chords alone.
+    NSString *characters = [NSString stringWithUTF8String:spiteroom_shortcut_command_inputs()];
+    for (NSUInteger index = 0; index < characters.length; index++) {
+        NSString *input = [characters substringWithRange:NSMakeRange(index, 1)];
+        for (NSUInteger shifted = 0; shifted < 2; shifted++) {
+            UIKeyModifierFlags flags = UIKeyModifierCommand | (shifted ? UIKeyModifierShift : 0);
+            [controller addKeyCommand:[UIKeyCommand keyCommandWithInput:input
+                                                         modifierFlags:flags
+                                                                action:@selector(spiteroomKeyCommand:)]];
+        }
+    }
+
 }
 
 @interface SpiteroomSceneDelegate : UIResponder <UIWindowSceneDelegate>

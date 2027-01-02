@@ -13,9 +13,6 @@ use std::str::FromStr;
 use egui::{InputState, Key, Modifiers};
 use rpe_catalog::{ColorLabel, Flag};
 
-const CONFIG_ENV: &str = "RPE_KEYBINDINGS";
-const CONFIG_DIR_ENV: &str = "RPE_CONFIG_DIR";
-const CONFIG_FILE: &str = "keybindings.txt";
 const BACKUP_EXT: &str = "bak";
 #[path = "keymap_schema.rs"]
 mod schema;
@@ -502,7 +499,7 @@ fn has_any_modifier(m: Modifiers) -> bool {
 }
 
 fn command_label() -> &'static str {
-    if cfg!(target_os = "macos") {
+    if cfg!(any(target_os = "macos", target_os = "ios")) {
         "Cmd"
     } else {
         "Ctrl"
@@ -1025,12 +1022,8 @@ impl Default for Keymap {
 }
 
 impl Keymap {
-    pub fn load() -> Self {
-        Self::load_report().keymap
-    }
-
-    pub fn load_report() -> LoadReport {
-        let Some(path) = config_path() else {
+    pub fn load_report_from_path(path: Option<PathBuf>) -> LoadReport {
+        let Some(path) = path else {
             return LoadReport {
                 keymap: Self::default(),
                 warning: Some("No config directory is available; using default keybindings".into()),
@@ -1193,7 +1186,7 @@ impl Keymap {
     pub fn to_config(&self) -> String {
         let mut out = format!(
             "# {} keybindings and mouse modifiers (binding-id = binding)\n",
-            crate::branding::APP_NAME
+            rpe_core::brand::DISPLAY_NAME
         );
         out.push_str(
             "# Edit from File > Settings > Keybindings, or by hand while the app is closed.\n",
@@ -1209,21 +1202,7 @@ impl Keymap {
     }
 
     pub fn entries(&self) -> Vec<KeybindingEntry> {
-        let mut entries: Vec<_> = DEFAULT_KEY_BINDINGS
-            .iter()
-            .zip(self.chords.iter().copied())
-            .map(|(def, chord)| KeybindingEntry {
-                id: def.id,
-                context: def.context,
-                label: def.action.label(),
-                binding: chord.map(|chord| chord.to_string()),
-                default_binding: def
-                    .default
-                    .map(|chord| chord.to_string())
-                    .unwrap_or_else(|| "None".into()),
-                is_alternate: def.id.ends_with("-alt"),
-            })
-            .collect();
+        let mut entries = self.keyboard_entries(|_, _| true);
         entries.extend(
             DEFAULT_GESTURE_BINDINGS
                 .iter()
@@ -1240,10 +1219,27 @@ impl Keymap {
         entries
     }
 
-    pub fn save(&self) -> Result<PathBuf, String> {
-        let path = config_path().ok_or_else(|| "No config directory is available".to_string())?;
-        self.save_to_path(&path)?;
-        Ok(path)
+    /// Keyboard entries whose semantic actions the current frontend supports.
+    pub fn keyboard_entries(
+        &self,
+        supported: impl Fn(InputContext, Action) -> bool,
+    ) -> Vec<KeybindingEntry> {
+        DEFAULT_KEY_BINDINGS
+            .iter()
+            .zip(self.chords.iter().copied())
+            .filter(|(def, _)| supported(def.context, def.action))
+            .map(|(def, chord)| KeybindingEntry {
+                id: def.id,
+                context: def.context,
+                label: def.action.label(),
+                binding: chord.map(|chord| chord.to_string()),
+                default_binding: def
+                    .default
+                    .map(|chord| chord.to_string())
+                    .unwrap_or_else(|| "None".into()),
+                is_alternate: def.id.ends_with("-alt"),
+            })
+            .collect()
     }
 
     pub fn save_to_path(&self, path: &Path) -> Result<(), String> {
@@ -1323,7 +1319,7 @@ impl Keymap {
             .is_some_and(|binding| binding.active(modifiers))
     }
 
-    fn actions_for(
+    pub(crate) fn actions_for(
         &self,
         context: InputContext,
         modifiers: Modifiers,
@@ -1431,23 +1427,6 @@ fn load_from_path(path: &Path) -> Result<Option<Keymap>, String> {
     }
 }
 
-fn config_path() -> Option<PathBuf> {
-    if let Some(path) = std::env::var_os(CONFIG_ENV) {
-        return Some(PathBuf::from(path));
-    }
-
-    let dir = if let Some(dir) = std::env::var_os(CONFIG_DIR_ENV) {
-        PathBuf::from(dir)
-    } else {
-        default_config_dir()?
-    };
-    Some(dir.join(CONFIG_FILE))
-}
-
-fn default_config_dir() -> Option<PathBuf> {
-    crate::app_paths::config_dir()
-}
-
 fn backup_path(path: &Path) -> PathBuf {
     let mut backup = path.to_path_buf();
     backup.set_extension(BACKUP_EXT);
@@ -1482,6 +1461,3 @@ mod tests;
 
 #[path = "keymap_scroll.rs"]
 pub(crate) mod scroll;
-
-#[path = "keymap_grid.rs"]
-pub(crate) mod grid;

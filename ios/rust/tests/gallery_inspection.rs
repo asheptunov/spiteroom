@@ -3,6 +3,8 @@
 mod compare;
 #[path = "../src/library_cull.rs"]
 mod cull;
+#[path = "../src/keyboard.rs"]
+mod keyboard;
 #[path = "../src/gallery_review.rs"]
 mod review;
 #[path = "../src/gallery_selection.rs"]
@@ -84,79 +86,143 @@ fn review_freezes_filtered_order_and_undo_restores_photo_and_cursor() {
     assert_eq!(review.current(), ids[1]);
 }
 
+fn key_event(key: egui::Key, pressed: bool, modifiers: egui::Modifiers) -> egui::Event {
+    egui::Event::Key {
+        key,
+        physical_key: Some(key),
+        pressed,
+        repeat: false,
+        modifiers,
+    }
+}
+
 #[test]
-fn review_keyboard_does_not_repeat_cull_decisions_or_steal_focused_navigation() {
-    use eframe::egui::{self, Event, Key, Modifiers};
-    let ctx = egui::Context::default();
-    let command = |key, repeat, modifiers, navigation_allowed| {
-        let mut action = None;
-        let _ = ctx.run_ui(
-            egui::RawInput {
-                events: vec![Event::Key {
-                    key,
-                    physical_key: Some(key),
-                    pressed: true,
-                    repeat,
-                    modifiers,
-                }],
-                ..Default::default()
-            },
-            |ui| action = ui.input(|input| review::keyboard(input, navigation_allowed)),
-        );
-        // Release between key presses to reset egui's key-repeat detection.
-        let _ = ctx.run_ui(
-            egui::RawInput {
-                events: vec![Event::Key {
-                    key,
-                    physical_key: Some(key),
-                    pressed: false,
-                    repeat: false,
-                    modifiers,
-                }],
-                ..Default::default()
-            },
-            |_| {},
-        );
-        action
+fn review_keyboard_respects_focused_navigation_and_allows_marks() {
+    use egui::{Context, Id, Key, Modifiers, RawInput};
+    let directory = tempfile::tempdir().unwrap();
+    let catalog = Catalog::open(directory.path().join("Library.rpedb")).unwrap();
+    let mut review = review::Review::new(vec![asset(&catalog, 0)]).unwrap();
+    let ctx = Context::default();
+    let canvas = Id::new("review-canvas");
+    review.canvas(canvas);
+    let map = keyboard::Bindings::default();
+    let mut command = |key, modifiers, focused| {
+        ctx.memory_mut(|memory| memory.request_focus(focused));
+        let mut raw = RawInput {
+            events: vec![
+                key_event(key, true, modifiers),
+                key_event(key, false, modifiers),
+            ],
+            ..Default::default()
+        };
+        review.raw_input(&ctx, &mut raw, &map);
+        review.take_keyboard()
     };
+    let button = Id::new("review-control");
+    assert_eq!(command(Key::ArrowRight, Modifiers::NONE, button), None);
     assert_eq!(
-        command(Key::ArrowRight, false, Modifiers::NONE, false),
-        None
-    );
-    assert_eq!(
-        command(Key::ArrowRight, false, Modifiers::NONE, true),
+        command(Key::ArrowRight, Modifiers::NONE, canvas),
         Some(review::Action::Step(true))
     );
     assert_eq!(
-        command(Key::Num4, false, Modifiers::NONE, false),
+        command(Key::Num4, Modifiers::NONE, button),
         Some(review::Action::Mark(cull::Cull::Rating(4)))
     );
     assert_eq!(
-        command(Key::Num6, false, Modifiers::NONE, false),
+        command(Key::Num6, Modifiers::NONE, button),
         Some(review::Action::Mark(cull::Cull::Label(
             rpe_catalog::ColorLabel::Red
         )))
     );
-    let mut first = None;
-    let mut repeat = None;
-    for result in [&mut first, &mut repeat] {
-        let _ = ctx.run_ui(
-            egui::RawInput {
-                events: vec![Event::Key {
-                    key: Key::X,
-                    physical_key: Some(Key::X),
-                    pressed: true,
-                    repeat: false,
-                    modifiers: Modifiers::NONE,
-                }],
-                ..Default::default()
-            },
-            |ui| *result = ui.input(|input| review::keyboard(input, true)),
-        );
-    }
+}
+
+#[test]
+fn raw_review_repeat_cannot_mark_the_next_photo_before_release() {
+    use egui::{Context, Event, Key, Modifiers, RawInput};
+    let directory = tempfile::tempdir().unwrap();
+    let catalog = Catalog::open(directory.path().join("Library.rpedb")).unwrap();
+    let ids: Vec<_> = (0..3).map(|index| asset(&catalog, index)).collect();
+    let mut review = review::Review::new(ids.clone()).unwrap();
+    review.advance = true;
+    let map = keyboard::Bindings::default();
+    let ctx = Context::default();
+    let press = || {
+        vec![
+            key_event(Key::P, true, Modifiers::NONE),
+            Event::Text("p".into()),
+        ]
+    };
+    let mut route = |events| {
+        let mut raw = RawInput {
+            events,
+            ..Default::default()
+        };
+        review.raw_input(&ctx, &mut raw, &map);
+        if let Some(action) = review.take_keyboard() {
+            review.apply(&catalog, action).unwrap();
+        }
+        review.current()
+    };
+    // egui-winit delivers repeat=false before egui sees the repeated key.
+    assert_eq!(route(press()), ids[1]);
+    assert_eq!(route(press()), ids[1]);
     assert_eq!(
-        first,
-        Some(review::Action::Mark(cull::Cull::Flag(Flag::Reject)))
+        catalog.get(ids[1]).unwrap().unwrap().cull.flag,
+        Flag::Unflagged
     );
-    assert_eq!(repeat, None);
+    assert_eq!(
+        route(vec![key_event(Key::P, false, Modifiers::NONE)]),
+        ids[1]
+    );
+    assert_eq!(route(press()), ids[2]);
+    assert_eq!(catalog.get(ids[1]).unwrap().unwrap().cull.flag, Flag::Pick);
+}
+
+#[test]
+fn review_raw_commands_wait_for_persistent_popup_to_close() {
+    use egui::{Context, Id, Key, Modifiers, Popup, RawInput};
+    let directory = tempfile::tempdir().unwrap();
+    let catalog = Catalog::open(directory.path().join("Library.rpedb")).unwrap();
+    let ids: Vec<_> = (0..2).map(|index| asset(&catalog, index)).collect();
+    let mut review = review::Review::new(ids.clone()).unwrap();
+    let ctx = Context::default();
+    let popup = Id::new("review-rating-menu");
+    let map = keyboard::Bindings::default();
+    // Opening directly models the first raw hook following a menu interaction.
+    Popup::open_id(&ctx, popup);
+    assert!(!ctx.any_popup_open());
+    assert!(Popup::is_any_open(&ctx));
+    for (key, modifiers) in [
+        (Key::Num4, Modifiers::NONE),
+        (Key::P, Modifiers::NONE),
+        (Key::Z, Modifiers::COMMAND),
+        (Key::ArrowRight, Modifiers::NONE),
+    ] {
+        let events = vec![
+            key_event(key, true, modifiers),
+            key_event(key, false, modifiers),
+        ];
+        let mut raw = RawInput {
+            events: events.clone(),
+            ..Default::default()
+        };
+        review.raw_input(&ctx, &mut raw, &map);
+        assert_eq!(review.take_keyboard(), None);
+        assert_eq!(raw.events, events);
+    }
+    assert_eq!(review.current(), ids[0]);
+    assert_eq!(
+        catalog.get(ids[0]).unwrap().unwrap().cull.flag,
+        Flag::Unflagged
+    );
+    Popup::close_id(&ctx, popup);
+    let mut raw = RawInput {
+        events: vec![key_event(Key::P, true, Modifiers::NONE)],
+        ..Default::default()
+    };
+    review.raw_input(&ctx, &mut raw, &map);
+    assert_eq!(
+        review.take_keyboard(),
+        Some(review::Action::Mark(cull::Cull::Flag(Flag::Pick)))
+    );
 }

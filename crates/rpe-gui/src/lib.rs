@@ -82,6 +82,8 @@ mod import;
 mod import_flow;
 mod input_owner;
 mod keymap;
+mod keymap_desktop;
+mod keymap_grid;
 mod library_browse;
 mod library_filter;
 mod logging;

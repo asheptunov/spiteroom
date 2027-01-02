@@ -255,7 +255,7 @@ impl SettingsFlow {
     /// own default destination. Returns the path written on success.
     pub fn save_keymap(&self, keymap: &crate::keymap::Keymap) -> Result<PathBuf, String> {
         self.keymap_path.as_deref().map_or_else(
-            || keymap.save(),
+            || crate::keymap_desktop::save(keymap),
             |path| keymap.save_to_path(path).map(|()| path.to_path_buf()),
         )
     }

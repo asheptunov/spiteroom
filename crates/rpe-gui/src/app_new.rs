@@ -13,7 +13,7 @@ impl RpeApp {
 
     /// Constructs an app whose settings are loaded from, and later persisted to, one path.
     pub(crate) fn new_with_settings_path(catalog: Catalog, settings_path: Option<PathBuf>) -> Self {
-        let keymap_report = Keymap::load_report();
+        let keymap_report = keymap_desktop::load_report();
         let keymap_warning = keymap_report.warning.clone();
         let preferences_path = settings_path
             .as_ref()

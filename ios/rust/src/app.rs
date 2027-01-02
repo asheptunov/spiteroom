@@ -31,6 +31,8 @@ mod develop_navigation;
 use develop_navigation::{Command as DevelopCommand, Navigation};
 #[path = "library_cull.rs"]
 mod cull;
+#[path = "keyboard.rs"]
+mod keyboard;
 #[path = "photo.rs"]
 mod photo;
 #[path = "photo_info.rs"]
@@ -414,14 +416,19 @@ impl PreviewApp {
     }
 }
 
-impl eframe::App for PreviewApp {
-    fn raw_input_hook(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput) {
+impl PreviewApp {
+    fn handle_input(
+        &mut self,
+        ctx: &egui::Context,
+        raw: &mut egui::RawInput,
+        map: &keyboard::Bindings,
+    ) {
         if self.modal_open() {
             self.keyboard_command.clear();
             self.trackpad = crate::gestures::route_trackpad(ctx, raw, None);
             return;
         }
-        if self.crop_keyboard(ctx, raw) {
+        if self.crop_keyboard(ctx, raw, map) {
             self.keyboard_command.clear();
         } else {
             self.keyboard_command = develop_navigation::keyboard(
@@ -429,10 +436,18 @@ impl eframe::App for PreviewApp {
                 self.canvas_id,
                 raw,
                 self.panel == PanelMode::Masking && self.masking.brush_active(),
+                self.crop_edit.is_some(),
+                map,
             );
         }
         self.trackpad = crate::gestures::route_trackpad(ctx, raw, self.canvas_surface);
         self.publish_edit();
+    }
+}
+
+impl eframe::App for PreviewApp {
+    fn raw_input_hook(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput) {
+        self.handle_input(ctx, raw, &keyboard::Bindings::default());
     }
 
     fn logic(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
@@ -909,6 +924,19 @@ impl eframe::App for PreviewApp {
                                 self.error = Some(error.to_string());
                             }
                         }
+                        DevelopCommand::Undo | DevelopCommand::Redo
+                            if !cropping && !self.masking.has_draft() =>
+                        {
+                            let changed = if command == DevelopCommand::Undo {
+                                self.edits.undo()
+                            } else {
+                                self.edits.redo()
+                            };
+                            if changed {
+                                self.active_control = None;
+                                self.submit(true);
+                            }
+                        }
                         DevelopCommand::BrushSmaller => self.masking.step_brush(1.0 / 1.15),
                         DevelopCommand::BrushLarger => self.masking.step_brush(1.15),
                         _ => {}
@@ -963,8 +991,10 @@ mod app_settings;
 #[cfg(target_os = "ios")]
 #[path = "library.rs"]
 mod library;
-#[cfg(any(target_os = "ios", test))]
 #[path = "settings_preferences.rs"]
 mod settings_preferences;
+#[cfg(any(target_os = "ios", test))]
+#[path = "shortcut_settings.rs"]
+mod shortcut_settings;
 #[cfg(target_os = "ios")]
 pub use library::EmptyApp;

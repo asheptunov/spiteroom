@@ -23,7 +23,7 @@ mod batch_export;
 mod compare;
 #[path = "library_copy.rs"]
 mod copy;
-use super::cull;
+use super::{cull, keyboard};
 #[path = "gallery_filters.rs"]
 mod filters;
 #[path = "gallery_grid.rs"]
@@ -232,8 +232,13 @@ impl eframe::App for EmptyApp {
     fn raw_input_hook(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput) {
         crate::gestures::append_key_events(raw);
         if let Some(preview) = &mut self.preview {
-            preview.raw_input_hook(ctx, raw);
+            preview.handle_input(ctx, raw, &self.settings.shortcuts.bindings);
         } else {
+            if self.settings.open {
+                self.settings.shortcuts.capture(raw);
+            } else if let Some(inspection::Inspection::Review(review)) = &mut self.inspection {
+                review.raw_input(ctx, raw, &self.settings.shortcuts.bindings);
+            }
             crate::gestures::route_trackpad(ctx, raw, None);
         }
     }
@@ -652,6 +657,7 @@ impl EmptyApp {
                     &mut self.thumbs,
                     &mut self.selection,
                     reset_scroll,
+                    &self.settings.shortcuts.bindings,
                 )
             })
             .inner;

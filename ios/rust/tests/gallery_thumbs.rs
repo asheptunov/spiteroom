@@ -13,6 +13,8 @@ mod gallery_filters;
 mod gallery_grid;
 #[path = "../src/gallery_thumbs.rs"]
 mod gallery_thumbs;
+#[path = "../src/keyboard.rs"]
+mod keyboard;
 #[path = "../src/render_denoise.rs"]
 mod render_denoise;
 #[path = "../src/gallery_selection.rs"]

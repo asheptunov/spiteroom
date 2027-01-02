@@ -1,5 +1,6 @@
 use eframe::egui::{self, pos2, vec2, Align2, Color32, Rect, StrokeKind};
 
+use super::cull::Bindings;
 use super::{cull, selection::Selection};
 use crate::{
     catalog_session::{self, CatalogPhoto},
@@ -17,6 +18,7 @@ pub(super) fn show<'a>(
     thumbs: &mut Thumbnails<CatalogPhoto>,
     selection: &mut Selection<AssetId>,
     reset_scroll: bool,
+    map: &Bindings,
 ) -> (
     Option<AssetId>,
     Vec<&'a PhotoSummary>,
@@ -52,7 +54,7 @@ pub(super) fn show<'a>(
                     );
                     if response.enabled() && response.has_focus() {
                         changes.extend(
-                            cull::gallery_shortcuts(ui)
+                            cull::gallery_shortcuts(ui, map)
                                 .into_iter()
                                 .map(|change| (photo.id, change)),
                         );
@@ -252,8 +254,15 @@ mod tests {
         let mut selection = Selection::default();
         let _ = ctx.run_ui(input(), |ui| {
             egui::CentralPanel::default().show_inside(ui, |ui| {
-                let (_, wanted, _) =
-                    show(ui, &photos, &registry, &mut thumbs, &mut selection, false);
+                let (_, wanted, _) = show(
+                    ui,
+                    &photos,
+                    &registry,
+                    &mut thumbs,
+                    &mut selection,
+                    false,
+                    &Bindings::default(),
+                );
                 assert!(!wanted.is_empty());
                 assert!(wanted.len() < 32, "requested {} thumbnails", wanted.len());
             });

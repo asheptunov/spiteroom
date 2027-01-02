@@ -3,6 +3,7 @@
 use super::{
     crop_edit::{screen_rect, CropEdit},
     edit_history::EditHistory,
+    keyboard::{self, Action, Bindings, InputContext},
 };
 use eframe::egui::{
     self, pos2, vec2, Color32, Mesh, Painter, Rect, RichText, Stroke, StrokeKind, TextureId, Ui,
@@ -36,43 +37,59 @@ pub(super) fn keyboard(
     canvas: Option<egui::Id>,
     raw: &mut egui::RawInput,
     active: bool,
+    map: &Bindings,
 ) -> Option<KeyCommand> {
-    if ctx.any_popup_open() {
+    if keyboard::popup_or_modal_open(ctx) {
         return None;
     }
     let widget_focused = ctx.memory(|memory| memory.focused().is_some_and(|id| Some(id) != canvas));
-    let (key, command) = raw.events.iter().find_map(|event| {
-        let egui::Event::Key {
-            key,
-            pressed: true,
-            modifiers,
-            ..
-        } = *event
-        else {
-            return None;
-        };
-        use egui::Key;
-        if key == Key::Escape && active && !modifiers.any() {
-            return Some((key, KeyCommand::Cancel));
+    if widget_focused && active {
+        // Escape cancels the crop even when a control has focus.
+        let cancelled = raw.events.iter().any(|event| {
+            matches!(event,
+            egui::Event::Key { key: egui::Key::Escape, pressed: true, modifiers, .. }
+                if modifiers.is_none())
+        });
+        if cancelled {
+            raw.events.retain(|event| {
+                !matches!(
+                    event,
+                    egui::Event::Key {
+                        key: egui::Key::Escape,
+                        ..
+                    }
+                )
+            });
+            return Some(KeyCommand::Cancel);
         }
-        if widget_focused {
-            return None;
-        }
-        let command = match (active, key) {
-            (false, Key::R) if !modifiers.any() => KeyCommand::Enter,
-            (true, Key::Enter | Key::R) if !modifiers.any() => KeyCommand::Apply,
-            (true, Key::X) if !modifiers.any() => KeyCommand::Flip,
-            (true, Key::Z) if modifiers.command && !modifiers.alt && modifiers.shift => {
-                KeyCommand::Redo
+    }
+    let mut result = None;
+    keyboard::take_actions(
+        &mut raw.events,
+        map,
+        if active {
+            InputContext::Crop
+        } else {
+            InputContext::Develop
+        },
+        !widget_focused,
+        |action, _| {
+            if result.is_some() {
+                return false;
             }
-            (true, Key::Z) if modifiers.command && !modifiers.alt => KeyCommand::Undo,
-            _ => return None,
-        };
-        Some((key, command))
-    })?;
-    raw.events.retain(|event| !matches!(event, egui::Event::Key { key: event_key, .. } if *event_key == key)
-        && !matches!(event, egui::Event::Text(text) if (key == egui::Key::R && text.eq_ignore_ascii_case("r")) || (key == egui::Key::X && text.eq_ignore_ascii_case("x"))));
-    Some(command)
+            result = match (active, action) {
+                (false, Action::EnterCropMode) => Some(KeyCommand::Enter),
+                (true, Action::CropCommit) => Some(KeyCommand::Apply),
+                (true, Action::CropCancel) => Some(KeyCommand::Cancel),
+                (true, Action::CropFlipRatio) => Some(KeyCommand::Flip),
+                (true, Action::Undo) => Some(KeyCommand::Undo),
+                (true, Action::Redo) => Some(KeyCommand::Redo),
+                _ => None,
+            };
+            result.is_some()
+        },
+    );
+    result
 }
 
 pub(super) fn controls(
@@ -308,6 +325,36 @@ mod tests {
     use egui::{Context, Event, Id, Key, Modifiers, RawInput};
 
     #[test]
+    fn crop_raw_escape_belongs_to_the_persistent_popup_first() {
+        let ctx = Context::default();
+        let canvas = Id::new("canvas");
+        ctx.memory_mut(|memory| memory.request_focus(canvas));
+        let popup = Id::new("aspect-ratio-popup");
+        egui::Popup::open_id(&ctx, popup);
+        assert!(!ctx.any_popup_open());
+        let event = Event::Key {
+            key: Key::Escape,
+            physical_key: Some(Key::Escape),
+            pressed: true,
+            repeat: false,
+            modifiers: Modifiers::NONE,
+        };
+        let mut raw = RawInput {
+            events: vec![event.clone()],
+            ..Default::default()
+        };
+        let map = Bindings::default();
+        assert_eq!(keyboard(&ctx, Some(canvas), &mut raw, true, &map), None);
+        assert_eq!(raw.events, vec![event]);
+        egui::Popup::close_id(&ctx, popup);
+        assert_eq!(
+            keyboard(&ctx, Some(canvas), &mut raw, true, &map),
+            Some(KeyCommand::Cancel)
+        );
+        assert!(raw.events.is_empty());
+    }
+
+    #[test]
     fn crop_keys_use_canvas_focus_and_consume_only_the_matched_event() {
         let ctx = Context::default();
         let canvas = Id::new("canvas");
@@ -326,11 +373,14 @@ mod tests {
             ..Default::default()
         };
         ctx.memory_mut(|m| m.request_focus(field));
-        assert_eq!(keyboard(&ctx, Some(canvas), &mut raw, false), None);
+        assert_eq!(
+            keyboard(&ctx, Some(canvas), &mut raw, false, &Bindings::default()),
+            None
+        );
         assert_eq!(raw.events.len(), 2);
         ctx.memory_mut(|m| m.request_focus(canvas));
         assert_eq!(
-            keyboard(&ctx, Some(canvas), &mut raw, false),
+            keyboard(&ctx, Some(canvas), &mut raw, false, &Bindings::default()),
             Some(KeyCommand::Enter)
         );
         assert!(raw.events.is_empty());
@@ -342,7 +392,7 @@ mod tests {
             modifiers: Modifiers::NONE,
         });
         assert_eq!(
-            keyboard(&ctx, Some(canvas), &mut raw, true),
+            keyboard(&ctx, Some(canvas), &mut raw, true, &Bindings::default()),
             Some(KeyCommand::Cancel)
         );
     }
