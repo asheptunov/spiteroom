@@ -54,7 +54,7 @@ impl Neutral {
 
 /// Neighbor color (normalized to a common exposure) and the maximum
 /// justifiable increase in each channel, both in linear camera units.
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy, Debug, Default)]
 pub(super) struct Estimate {
     pub(super) color: Rgb,
     pub(super) lift: Rgb,

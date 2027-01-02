@@ -206,6 +206,7 @@ fn build(
         std::mem::swap(&mut source, &mut scratch);
     }
 
+    drop(scratch); // Color Levels allocates its own grid.
     if let Some(reach) = plan.reach {
         denoise::filter_preview(
             &mut source,
