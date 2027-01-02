@@ -46,12 +46,38 @@ impl Masking {
     pub fn cancel(&mut self, worker: Option<&RenderWorker>) {
         self.cancel_brush();
         self.cancel_shape();
+        self.cancel_selection(worker);
+        self.error = None;
+    }
+
+    pub fn cancel_selection(&mut self, worker: Option<&RenderWorker>) {
         if self.pending.take().is_some() {
             if let Some(worker) = worker {
                 worker.cancel_selection();
             }
         }
-        self.error = None;
+    }
+
+    pub fn has_draft(&self) -> bool {
+        self.draft.is_some() || self.shape_draft.is_some()
+    }
+
+    pub fn settle_drafts(&mut self, history: &mut EditHistory) -> bool {
+        if history.save_failed() {
+            return false;
+        }
+        self.settle_brush(history);
+        if history.save_failed() {
+            return false;
+        }
+        self.settle_shape(history);
+        !history.save_failed()
+    }
+
+    pub fn refresh_selection(&mut self, edit: &DevelopSettings) {
+        self.sync_selection(edit);
+        self.invalidate_texture();
+        self.pixel_overlay = None;
     }
 
     fn start(&mut self, worker: &RenderWorker, history: &mut EditHistory, target: Target) {

@@ -58,6 +58,12 @@ enum Prepared {
 type Preparation = Result<Prepared, String>;
 
 #[derive(Default)]
+pub(super) struct ControlResult {
+    pub changed: bool,
+    pub choose: bool,
+}
+
+#[derive(Default)]
 pub(super) struct Proof {
     pub choice: Choice,
     // A display change supersedes any older interactive frame, even if a
@@ -82,6 +88,12 @@ impl Proof {
         let mut session = std::mem::take(self);
         session.min_id = 0;
         session
+    }
+
+    #[cfg(target_os = "ios")]
+    pub(super) fn pick_profile(&mut self) {
+        self.picking = crate::files::pick_profile();
+        self.error = (!self.picking).then_some("Files is unavailable. Try again.".into());
     }
 
     fn prepare(

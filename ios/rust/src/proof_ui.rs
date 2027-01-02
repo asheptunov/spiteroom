@@ -1,4 +1,4 @@
-use super::{Intent, Proof};
+use super::{ControlResult, Intent, Proof};
 use eframe::egui::{self, Align, Layout, Ui};
 
 const HELP: &str = "Preview colors with an RGB output profile without changing your edits.";
@@ -16,8 +16,9 @@ fn intent_label(intent: Intent) -> &'static str {
 }
 
 impl Proof {
-    pub(in crate::app) fn controls(&mut self, ui: &mut Ui) -> bool {
+    pub(in crate::app) fn controls(&mut self, ui: &mut Ui) -> ControlResult {
         let mut changed = false;
+        let mut choose = false;
         ui.heading("Soft proof");
         ui.separator();
         // Keep the header visible and allow all actions on a compact tablet.
@@ -109,12 +110,7 @@ impl Proof {
                             .on_hover_text("Choose an RGB ICC or ICM profile in Files.")
                             .clicked()
                         {
-                            #[cfg(target_os = "ios")]
-                            {
-                                self.picking = crate::files::pick_profile();
-                                self.error = (!self.picking)
-                                    .then_some("Files is unavailable. Try again.".into());
-                            }
+                            choose = true;
                         }
                     });
                 });
@@ -186,7 +182,7 @@ impl Proof {
                     ui.colored_label(ui.visuals().error_fg_color, error);
                 }
             });
-        changed
+        ControlResult { changed, choose }
     }
 }
 

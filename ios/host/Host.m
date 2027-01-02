@@ -487,3 +487,32 @@ bool spiteroom_publish_exports(const char *const *paths, size_t count, bool shar
         connectedScene.activationState != UISceneActivationStateForegroundActive) return false;
     return spiteroom_present_batch_destination(winitWindow.rootViewController, paths, count, share);
 }
+
+// A short background task lets the independent recovery writer finish its
+// atomic local file replacement even after the render scene is suspended.
+static NSMutableSet<NSNumber *> *editCheckpoints;
+
+static void finishEditCheckpoint(UIBackgroundTaskIdentifier task) {
+    NSNumber *key = @(task);
+    if ([editCheckpoints containsObject:key]) {
+        [editCheckpoints removeObject:key];
+        [UIApplication.sharedApplication endBackgroundTask:task];
+    }
+}
+
+uintptr_t spiteroom_begin_edit_checkpoint(void) {
+    __block UIBackgroundTaskIdentifier task = UIBackgroundTaskInvalid;
+    task = [UIApplication.sharedApplication beginBackgroundTaskWithExpirationHandler:^{
+        finishEditCheckpoint(task);
+    }];
+    if (task == UIBackgroundTaskInvalid) return 0;
+    if (editCheckpoints == nil) editCheckpoints = [NSMutableSet new];
+    [editCheckpoints addObject:@(task)];
+    return (uintptr_t)task + 1;
+}
+
+void spiteroom_end_edit_checkpoint(uintptr_t token) {
+    if (token != 0) dispatch_async(dispatch_get_main_queue(), ^{
+        finishEditCheckpoint((UIBackgroundTaskIdentifier)(token - 1));
+    });
+}

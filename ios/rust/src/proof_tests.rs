@@ -114,7 +114,7 @@ fn proof_controls_toggle_and_clear_at_tablet_widths() {
         proof.activate(selected);
         let screen = Rect::from_min_size(pos2(0., 0.), vec2(width, 340.));
         let frame = |proof: &mut Proof, events| {
-            let mut changed = false;
+            let mut changed = ControlResult::default();
             let output = ctx.run_ui(
                 egui::RawInput {
                     screen_rect: Some(screen),

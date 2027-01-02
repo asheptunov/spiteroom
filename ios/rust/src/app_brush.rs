@@ -22,7 +22,7 @@ impl PreviewApp {
             self.masking
                 .brush_events(&mut self.edits, image, shown.oriented_size, events)
         };
-        if changed {
+        if changed || self.edits.save_failed() {
             self.submit(true);
         }
         if had_events {

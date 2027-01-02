@@ -22,6 +22,8 @@ pub struct EditHistory {
     pending: Option<DevelopSettings>,
     binding: Option<Binding>,
     error: Option<String>,
+    failed: Option<DevelopAction>,
+    failed_target: Option<DevelopSettings>,
 }
 
 #[derive(Clone)]
@@ -54,11 +56,20 @@ impl Snapshot {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DiscardOutcome {
+    Continued,
+    Reloaded,
+    RetirePhoto,
+    RetireCatalog,
+}
+
 struct Binding {
     catalog: Rc<Catalog>,
     asset: rpe_catalog::AssetId,
     version: DevelopVersionId,
     latest: Option<DevelopHistoryId>,
+    identity: Option<crate::pending_journal::Identity>,
 }
 
 impl EditHistory {
@@ -72,6 +83,8 @@ impl EditHistory {
             pending: None,
             binding: None,
             error: None,
+            failed: None,
+            failed_target: None,
         }
     }
 
@@ -100,12 +113,17 @@ impl EditHistory {
         }
         history.working = asset.develop.clone();
         history.binding = Some(Binding {
+            identity: crate::pending_journal::Identity::new(&catalog, asset),
             catalog,
             asset: asset.id,
             version,
             latest,
         });
         Ok(history)
+    }
+
+    pub fn report_error(&mut self, error: String) {
+        self.error = Some(error);
     }
 
     pub fn error(&self) -> Option<&str> {
@@ -124,6 +142,7 @@ impl EditHistory {
                 if let Some(entry) = entry {
                     binding.latest = Some(entry.id);
                 }
+                crate::pending_journal::mark_saved();
                 self.error = None;
                 true
             }
@@ -197,12 +216,17 @@ impl EditHistory {
     }
 
     pub(super) fn commit_as(&mut self, action: DevelopAction) -> bool {
+        if self.failed.is_some() {
+            return false;
+        }
         if let Some(before) = self.pending.take() {
             if before != self.working {
                 let previous = self.snapshot(&before);
                 let settings = self.working.clone();
                 if !self.persist(&settings, action) {
-                    self.working = before;
+                    self.pending = Some(before);
+                    self.failed = Some(action);
+                    self.failed_target = Some(settings);
                     return false;
                 }
                 self.past.push(previous);
@@ -213,8 +237,141 @@ impl EditHistory {
         true
     }
 
+    pub fn save_failed(&self) -> bool {
+        self.failed.is_some()
+    }
+
+    fn retry_base(&self) -> Result<Option<Asset>, String> {
+        let Some(binding) = &self.binding else {
+            return Ok(None);
+        };
+        if binding.catalog.path().is_some()
+            && !binding
+                .identity
+                .as_ref()
+                .is_some_and(|identity| identity.matches_file(&binding.catalog))
+        {
+            return Err("The photo library changed after the failed save. Discard the unsaved edit to close the old editor.".into());
+        }
+        let asset = binding
+            .catalog
+            .get(binding.asset)
+            .map_err(|error| error.to_string())?
+            .ok_or("The photo is unavailable.")?;
+        let identity = crate::pending_journal::Identity::new(&binding.catalog, &asset);
+        let latest = history_steps(&binding.catalog, binding.version)
+            .map_err(|error| error.to_string())?
+            .first()
+            .map(|step| step.id);
+        let base = self.pending.as_ref().unwrap_or(&self.working);
+        if identity != binding.identity
+            || asset.versions.active_version_id != binding.version
+            || latest != binding.latest
+            || !recovery::stored_equivalent(&asset.develop, base)
+        {
+            return Err("This photo changed after the failed save. Discard the unsaved edit to reload its current settings.".into());
+        }
+        Ok(Some(asset))
+    }
+
+    pub fn retry_failed(&mut self) -> bool {
+        let Some(action) = self.failed else {
+            return true;
+        };
+        if let Err(error) = self.retry_base() {
+            self.error = Some(error);
+            return false;
+        }
+        let Some(target) = self.failed_target.clone() else {
+            return false;
+        };
+        if matches!(action, DevelopAction::Undo | DevelopAction::Redo) {
+            let snapshot = if action == DevelopAction::Undo {
+                self.past.last()
+            } else {
+                self.future.last()
+            }
+            .cloned();
+            let actual = snapshot.as_ref().and_then(|snapshot| self.load(snapshot));
+            if actual.as_ref() != Some(&target) {
+                self.error = Some("Could not read the original History step. Retry or discard the unsaved action.".into());
+                return false;
+            }
+        }
+        self.failed = None;
+        self.failed_target = None;
+        let success = match action {
+            DevelopAction::Undo => self.undo(),
+            DevelopAction::Redo => self.redo(),
+            _ => {
+                self.working = target.clone();
+                self.commit_as(action)
+            }
+        };
+        if !success {
+            self.failed = Some(action);
+            self.failed_target = Some(target);
+        }
+        success
+    }
+
+    /// Resolve a failed intent without rebinding the current preview to a
+    /// different original. A replaced file or reused photo ID retires the editor.
+    pub fn discard_failed(&mut self) -> Result<DiscardOutcome, String> {
+        if self.failed.is_none() {
+            return Ok(DiscardOutcome::Continued);
+        }
+        crate::pending_journal::mark_discarded();
+        let mut outcome = DiscardOutcome::Continued;
+        if self.retry_base().is_err() {
+            if let Some(binding) = &self.binding {
+                let identity = binding.identity.as_ref();
+                if binding.catalog.path().is_some()
+                    && !identity.is_some_and(|identity| identity.matches_file(&binding.catalog))
+                {
+                    outcome = DiscardOutcome::RetireCatalog;
+                } else {
+                    let asset = binding
+                        .catalog
+                        .get(binding.asset)
+                        .map_err(|error| error.to_string())?;
+                    if let Some(asset) = asset.filter(|asset| {
+                        identity.is_some_and(|identity| identity.matches_photo(asset))
+                    }) {
+                        *self = Self::from_catalog(Rc::clone(&binding.catalog), &asset)
+                            .map_err(|error| error.to_string())?;
+                        return Ok(DiscardOutcome::Reloaded);
+                    }
+                    outcome = DiscardOutcome::RetirePhoto;
+                }
+            }
+        }
+        self.failed = None;
+        self.failed_target = None;
+        self.cancel_pending();
+        self.error = None;
+        Ok(outcome)
+    }
+
+    pub fn freeze_failed(&mut self) {
+        if matches!(self.failed, Some(DevelopAction::Undo | DevelopAction::Redo)) {
+            if let Some(before) = self.pending.take() {
+                self.working = before;
+            }
+        } else if self.pending.is_some() {
+            if let Some(target) = &self.failed_target {
+                if &self.working != target {
+                    self.working = target.clone();
+                }
+            }
+        }
+    }
+
     /// Abort an uncommitted pointer gesture, including ancillary recipe edits.
     pub fn cancel_pending(&mut self) {
+        if self.failed.is_some() {
+            return;
+        }
         if let Some(before) = self.pending.take() {
             self.working = before;
         }
@@ -249,6 +406,8 @@ impl EditHistory {
         };
         let current = self.snapshot(&self.working);
         if !self.persist(&previous, DevelopAction::Undo) {
+            self.failed = Some(DevelopAction::Undo);
+            self.failed_target = Some(previous);
             return false;
         }
         self.past.pop();
@@ -272,6 +431,8 @@ impl EditHistory {
         };
         let current = self.snapshot(&self.working);
         if !self.persist(&next, DevelopAction::Redo) {
+            self.failed = Some(DevelopAction::Redo);
+            self.failed_target = Some(next);
             return false;
         }
         self.future.pop();
@@ -286,7 +447,7 @@ impl EditHistory {
     }
 
     pub fn reset(&mut self) -> bool {
-        if !self.can_reset() {
+        if self.save_failed() || !self.can_reset() {
             return false;
         }
         self.working_mut().reset();
@@ -347,5 +508,11 @@ fn sample_history_caps_large_masks() {
 #[path = "version_history.rs"]
 pub(super) mod version_history;
 
+#[cfg(test)]
+#[path = "edit_history_failure_tests.rs"]
+mod failure_tests;
+
 #[path = "process_choice.rs"]
 pub(super) mod process_choice;
+#[path = "edit_recovery.rs"]
+mod recovery;

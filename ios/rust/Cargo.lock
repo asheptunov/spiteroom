@@ -2810,6 +2810,7 @@ dependencies = [
  "rpe-catalog",
  "rpe-core",
  "rpe-icc",
+ "rusqlite",
  "serde",
  "serde_json",
  "spiteroom-ios-bridge",

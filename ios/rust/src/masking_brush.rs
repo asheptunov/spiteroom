@@ -241,6 +241,23 @@ impl Masking {
         }
     }
 
+    pub(super) fn settle_brush(&mut self, history: &mut EditHistory) -> bool {
+        let Some(draft) = self.draft.take() else {
+            return false;
+        };
+        let component = draft.component;
+        let committed = if let Some(index) = draft.commit(history) {
+            self.selected = Some(index);
+            self.selected_component = component;
+            self.brush_target = Some(BrushTarget::Existing(index, component));
+            true
+        } else {
+            false
+        };
+        self.invalidate_texture();
+        committed
+    }
+
     pub fn brush_events(
         &mut self,
         history: &mut EditHistory,
@@ -257,6 +274,9 @@ impl Masking {
         }
         let mut committed = false;
         for event in events {
+            if history.save_failed() {
+                break;
+            }
             match event {
                 ToolPointer::Start { position, force } => {
                     self.cancel_brush();
@@ -288,8 +308,8 @@ impl Masking {
                     }
                 }
                 ToolPointer::End { position, force } => {
-                    if let Some(mut draft) = self.draft.take() {
-                        // Lift generally reports zero pressure, which must not erase the final sample's deposit.
+                    if let Some(draft) = &mut self.draft {
+                        // Lift often reports zero pressure; use the preceding deposit.
                         let previous_pressure =
                             match &draft.mask.components[draft.component].geometry {
                                 MaskGeometry::Brush { strokes } => strokes
@@ -302,15 +322,8 @@ impl Masking {
                             position,
                             force.filter(|force| *force > 0.0).or(previous_pressure),
                         );
-                        let component = draft.component;
-                        if let Some(index) = draft.commit(history) {
-                            self.selected = Some(index);
-                            self.selected_component = component;
-                            self.brush_target = Some(BrushTarget::Existing(index, component));
-                            committed = true;
-                        }
-                        self.invalidate_texture();
                     }
+                    committed |= self.settle_brush(history);
                 }
                 ToolPointer::Cancel => self.cancel_brush(),
             }

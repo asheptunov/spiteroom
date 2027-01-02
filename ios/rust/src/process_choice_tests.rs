@@ -102,3 +102,36 @@ fn legacy_edited_photo_gets_new_v2_version_keeps_pending_edit_and_profile() {
     let reopened = Catalog::open(dir.path().join("catalog.rpedb")).unwrap();
     assert_eq!(reopened.get(asset.id).unwrap().unwrap().develop, before);
 }
+
+#[test]
+fn upgrade_confirmation_blocks_failed_pending_edits_and_newer_history() {
+    let dir = tempfile::tempdir().unwrap();
+    let (catalog, asset) = legacy_photo(&dir);
+    let mut history = EditHistory::from_catalog(catalog.clone(), &asset).unwrap();
+    let db = rusqlite::Connection::open(catalog.path().unwrap()).unwrap();
+    db.execute_batch("CREATE TRIGGER refuse_history BEFORE INSERT ON develop_history BEGIN SELECT RAISE(ABORT, 'disk full'); END;").unwrap();
+    history.working_mut().exposure = 1.0;
+    assert!(history.process_target().is_err());
+    assert!(history.save_failed());
+    assert!(!history.can_switch_process());
+    assert!(compatibility::needs_process_upgrade(&catalog).unwrap());
+    assert_eq!(
+        catalog.get(asset.id).unwrap().unwrap().develop,
+        asset.develop
+    );
+    db.execute_batch("DROP TRIGGER refuse_history;").unwrap();
+    assert!(history.retry_failed());
+    let target = history.process_target().unwrap();
+    let mut newer = catalog.get(asset.id).unwrap().unwrap().develop;
+    newer.exposure = 2.0;
+    catalog
+        .commit_develop(
+            asset.versions.active_version_id,
+            &newer,
+            DevelopAction::Auto,
+        )
+        .unwrap();
+    assert!(target.switch(&mut |_| {}).is_err());
+    assert!(compatibility::needs_process_upgrade(&catalog).unwrap());
+    assert_eq!(catalog.get(asset.id).unwrap().unwrap().develop, newer);
+}

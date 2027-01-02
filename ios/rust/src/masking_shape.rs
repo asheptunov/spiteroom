@@ -279,6 +279,37 @@ impl Masking {
         }
     }
 
+    pub(super) fn settle_shape(&mut self, history: &mut EditHistory) -> bool {
+        let Some(draft) = self.shape_draft.take() else {
+            return false;
+        };
+        self.invalidate_texture();
+        if !draft.valid {
+            return false;
+        }
+        let index = match draft.target {
+            ShapeTarget::New(_) => {
+                let index = history.working().masks.len();
+                history.working_mut().masks.push(draft.mask);
+                index
+            }
+            ShapeTarget::Add(index, ..) | ShapeTarget::Existing(index, _) => {
+                let Some(mask) = history.working_mut().masks.get_mut(index) else {
+                    return false;
+                };
+                *mask = draft.mask;
+                index
+            }
+        };
+        if !history.commit_as(DevelopAction::Mask) {
+            return false;
+        }
+        self.selected = Some(index);
+        self.selected_component = draft.component;
+        self.shape_target = Some(ShapeTarget::Existing(index, draft.component));
+        true
+    }
+
     pub fn shape_events(
         &mut self,
         history: &mut EditHistory,
@@ -295,6 +326,9 @@ impl Masking {
         }
         let mut changed = false;
         for event in events {
+            if history.save_failed() {
+                break;
+            }
             match event {
                 ToolPointer::Start { position, .. } => {
                     self.cancel_shape();
@@ -319,30 +353,10 @@ impl Masking {
                     }
                 }
                 ToolPointer::End { position, .. } => {
-                    if let Some(mut draft) = self.shape_draft.take() {
+                    if let Some(draft) = &mut self.shape_draft {
                         draft.sample(position);
-                        if draft.valid {
-                            let index = match draft.target {
-                                ShapeTarget::New(_) => {
-                                    let index = history.working().masks.len();
-                                    history.working_mut().masks.push(draft.mask);
-                                    index
-                                }
-                                ShapeTarget::Add(index, ..) | ShapeTarget::Existing(index, _) => {
-                                    history.working_mut().masks[index] = draft.mask;
-                                    index
-                                }
-                            };
-                            if history.commit_as(DevelopAction::Mask) {
-                                self.selected = Some(index);
-                                self.selected_component = draft.component;
-                                self.shape_target =
-                                    Some(ShapeTarget::Existing(index, draft.component));
-                                changed = true;
-                            }
-                        }
-                        self.invalidate_texture();
                     }
+                    changed |= self.settle_shape(history);
                 }
                 ToolPointer::Cancel => self.cancel_shape(),
             }
