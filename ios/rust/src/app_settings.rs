@@ -1,6 +1,9 @@
 use eframe::egui;
-use std::ffi::{c_char, CStr, CString};
+use std::ffi::CString;
+#[cfg(target_os = "ios")]
+use std::ffi::{c_char, CStr};
 
+#[cfg(target_os = "ios")]
 extern "C" {
     fn spiteroom_reduce_motion() -> bool;
     fn spiteroom_build_version() -> *const c_char;
@@ -17,6 +20,7 @@ pub(super) struct Settings {
 }
 
 impl Settings {
+    #[cfg(target_os = "ios")]
     pub fn new(ctx: &egui::Context, preferences: Option<std::path::PathBuf>) -> Self {
         let size = preferences
             .as_deref()
@@ -47,7 +51,7 @@ impl Settings {
     }
 
     pub fn apply_motion(&self, ctx: &egui::Context) {
-        let animation = if unsafe { spiteroom_reduce_motion() } {
+        let animation = if reduce_motion() {
             0.0
         } else {
             self.animation_time
@@ -73,7 +77,10 @@ impl Settings {
             ui.horizontal(|ui| {
                 ui.heading("Settings");
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui.add_sized([70.0, 44.0], egui::Button::new("Close")).clicked() { self.open = false; }
+                    let response = ui.add_sized([70.0, 44.0], egui::Button::new("Close"));
+                    #[cfg(test)]
+                    ui.ctx().data_mut(|data| data.insert_temp(egui::Id::new("settings-close-rect"), response.rect));
+                    if response.clicked() { self.open = false; }
                 });
             });
             egui::ScrollArea::vertical()
@@ -127,7 +134,7 @@ impl Settings {
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if ui.button("Share diagnostic report").clicked() {
                             self.share_failed = CString::new(report.as_str()).map_or(true, |report| {
-                                !unsafe { spiteroom_share_diagnostics(report.as_ptr()) }
+                                !share_diagnostics(&report)
                             });
                         }
                     });
@@ -137,5 +144,84 @@ impl Settings {
         if modal.should_close() {
             self.open = false;
         }
+    }
+}
+
+fn reduce_motion() -> bool {
+    #[cfg(target_os = "ios")]
+    {
+        unsafe { spiteroom_reduce_motion() }
+    }
+    #[cfg(not(target_os = "ios"))]
+    {
+        false
+    }
+}
+
+fn share_diagnostics(report: &std::ffi::CStr) -> bool {
+    #[cfg(target_os = "ios")]
+    {
+        unsafe { spiteroom_share_diagnostics(report.as_ptr()) }
+    }
+    #[cfg(not(target_os = "ios"))]
+    {
+        let _ = report;
+        false
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn settings_close_button_is_touch_reachable() {
+        let ctx = egui::Context::default();
+        super::super::tablet::style(&ctx);
+        let mut settings = Settings {
+            open: true,
+            size: 0,
+            version: "Test".into(),
+            share_failed: false,
+            animation_time: 0.1,
+            preferences: None,
+        };
+        let mut frame = |events| {
+            let _ = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(1100.0, 800.0),
+                    )),
+                    events,
+                    ..Default::default()
+                },
+                |_| {
+                    settings.show(&ctx, true);
+                },
+            );
+            settings.open
+        };
+        frame(vec![]);
+        frame(vec![]);
+        let pos = ctx
+            .data(|data| data.get_temp::<egui::Rect>(egui::Id::new("settings-close-rect")))
+            .unwrap()
+            .center();
+        assert!(frame(vec![
+            egui::Event::PointerMoved(pos),
+            egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed: true,
+                modifiers: egui::Modifiers::NONE
+            }
+        ]));
+        assert!(!frame(vec![egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed: false,
+            modifiers: egui::Modifiers::NONE
+        }]));
     }
 }

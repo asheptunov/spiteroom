@@ -659,7 +659,7 @@ fn memory_label(mib: Option<f64>) -> String {
     mib.map_or_else(|| "unavailable".to_owned(), |mib| format!("{mib:.1} MiB"))
 }
 
-#[cfg(target_os = "ios")]
+#[cfg(any(target_os = "ios", test))]
 #[path = "app_settings.rs"]
 mod app_settings;
 #[cfg(target_os = "ios")]
