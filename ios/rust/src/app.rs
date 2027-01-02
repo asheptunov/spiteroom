@@ -9,12 +9,16 @@ use crate::{
 
 #[path = "app_export.rs"]
 mod export;
-use export::sharing_export;
 
 #[path = "bench.rs"]
 mod bench;
 #[path = "bench_subject.rs"]
 mod bench_subject;
+#[path = "canvas_input.rs"]
+mod canvas_input;
+#[path = "develop_navigation.rs"]
+mod develop_navigation;
+use develop_navigation::{Command as DevelopCommand, Navigation};
 #[path = "photo.rs"]
 mod photo;
 #[path = "photo_texture.rs"]
@@ -47,6 +51,12 @@ pub struct PreviewApp {
     source: Option<crate::catalog_session::CatalogPhoto>,
     go_back: bool,
     can_go_back: bool,
+    navigation: Option<Navigation>,
+    keyboard_command: Vec<DevelopCommand>,
+    navigation_steps: Vec<develop_navigation::Direction>,
+    canvas_id: Option<egui::Id>,
+    canvas_surface: Option<(egui::Rect, egui::LayerId)>,
+    trackpad: Vec<crate::gestures::TrackpadGesture>,
     photo: Photo,
     filename: String,
     edits: EditHistory,
@@ -120,6 +130,12 @@ impl PreviewApp {
             source: None,
             go_back: false,
             can_go_back: false,
+            navigation: None,
+            keyboard_command: Vec::new(),
+            navigation_steps: Vec::new(),
+            canvas_id: None,
+            canvas_surface: None,
+            trackpad: Vec::new(),
             photo: Photo::default(),
             filename,
             edits: EditHistory::default(),
@@ -273,6 +289,16 @@ impl PreviewApp {
 }
 
 impl eframe::App for PreviewApp {
+    fn raw_input_hook(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput) {
+        if self.export_modal_open() {
+            self.keyboard_command.clear();
+            self.trackpad = crate::gestures::route_trackpad(ctx, raw, None);
+            return;
+        }
+        self.keyboard_command = develop_navigation::keyboard(ctx, self.canvas_id, raw);
+        self.trackpad = crate::gestures::route_trackpad(ctx, raw, self.canvas_surface);
+    }
+
     fn logic(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
         self.poll_export();
         if self
@@ -388,14 +414,24 @@ impl eframe::App for PreviewApp {
         egui::Frame::central_panel(ui.style())
             .inner_margin(0)
             .show(ui, |ui| {
-                if sharing_export() {
+                if self.export_modal_open() {
                     ui.disable();
                 }
                 let content = ui.ctx().content_rect();
                 ui.set_min_size(content.size());
-                let layout = TabletLayout::new(content, self.panel != PanelMode::Closed);
+                let layout = TabletLayout::new(
+                    content,
+                    self.panel != PanelMode::Closed,
+                    self.navigation
+                        .is_some_and(|navigation| navigation.previous || navigation.next),
+                );
+
+                self.canvas_id = Some(ui.id().with("photo"));
+                self.canvas_surface = Some((layout.canvas, ui.layer_id()));
+                let trackpad = std::mem::take(&mut self.trackpad);
+                self.photo.navigation = None;
                 self.advance_benchmark(ui.ctx(), layout.canvas);
-                let settled_edit = if self.export.is_some() {
+                let settled_edit = if self.export_modal_open() {
                     None
                 } else {
                     self.settled_edit()
@@ -408,8 +444,15 @@ impl eframe::App for PreviewApp {
                     None
                 };
                 if let Some(detail) = self.worker.as_ref().and_then(|worker| {
-                    self.photo
-                        .show(ui, layout.canvas, worker, settled_edit, overlay)
+                    self.photo.show(
+                        ui,
+                        layout.canvas,
+                        worker,
+                        settled_edit,
+                        overlay,
+                        trackpad,
+                        false,
+                    )
                 }) {
                     if let Some(benchmark) = &mut self.benchmark {
                         benchmark.record_view(detail.coverage, ui.ctx());
@@ -450,6 +493,11 @@ impl eframe::App for PreviewApp {
                     }
                     ui.ctx().request_repaint();
                 }
+                if let Some(navigation) = self.navigation {
+                    if let Some(direction) = layout.navigation(ui, navigation) {
+                        self.photo.navigation = Some(direction);
+                    }
+                }
                 if let Some(panel) = layout.panel.filter(|_| self.panel != PanelMode::Closed) {
                     if self.panel == PanelMode::Masking {
                         let was_active = self.masking.dragging();
@@ -468,24 +516,51 @@ impl eframe::App for PreviewApp {
                             self.benchmark = None;
                             self.submit(!self.masking.dragging());
                         }
-                        return;
+                    } else {
+                        let was_active = self.active_control.is_some();
+                        let changed = ui
+                            .add_enabled_ui(self.photo.source.is_some(), |ui| {
+                                panel.show(
+                                    ui,
+                                    &mut self.edits,
+                                    &mut self.active_control,
+                                    &mut self.lens,
+                                    &mut self.before,
+                                    self.as_shot,
+                                )
+                            })
+                            .inner;
+                        if changed || (was_active && self.active_control.is_none()) {
+                            self.benchmark = None;
+                            self.submit(self.active_control.is_none());
+                        }
                     }
-                    let was_active = self.active_control.is_some();
-                    let changed = ui
-                        .add_enabled_ui(self.photo.source.is_some(), |ui| {
-                            panel.show(
-                                ui,
-                                &mut self.edits,
-                                &mut self.active_control,
-                                &mut self.lens,
-                                &mut self.before,
-                                self.as_shot,
-                            )
-                        })
-                        .inner;
-                    if changed || (was_active && self.active_control.is_none()) {
-                        self.benchmark = None;
-                        self.submit(self.active_control.is_none());
+                }
+                self.navigation_steps.clear();
+                if self.export_modal_open() {
+                    self.keyboard_command.clear();
+                    return;
+                }
+                self.navigation_steps.extend(self.photo.navigation.take());
+                for command in std::mem::take(&mut self.keyboard_command) {
+                    match command {
+                        DevelopCommand::Navigate(direction) => {
+                            self.navigation_steps.push(direction)
+                        }
+                        DevelopCommand::ToggleZoom if self.photo.source.is_some() => {
+                            let zoom = if self.photo.viewport.zoom == Zoom::Fit {
+                                Zoom::Actual
+                            } else {
+                                Zoom::Fit
+                            };
+                            self.photo.select_zoom(zoom);
+                            ui.ctx().request_repaint();
+                        }
+                        DevelopCommand::ZoomIn => self.photo.zoom_by(layout.canvas, ui.ctx(), 1.25),
+                        DevelopCommand::ZoomOut => {
+                            self.photo.zoom_by(layout.canvas, ui.ctx(), 1.0 / 1.25)
+                        }
+                        _ => {}
                     }
                 }
             });

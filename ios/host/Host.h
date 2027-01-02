@@ -1,5 +1,6 @@
 #pragma once
 #include <stdbool.h>
+#include <stdint.h>
 
 // The optional path is borrowed only during entry. UIKit calls on the main thread.
 void spiteroom_main(const char *raw_path);
@@ -17,6 +18,8 @@ void spiteroom_picker_finished(const char *error);
 
 const char *spiteroom_library_path(void);
 
+// Hardware keyboard events not delivered by winit UIKeyInput.
+void spiteroom_key_command(uint32_t code, uint32_t modifiers);
 // UIKit owns the isolated export directory on success, until activity completion.
 bool spiteroom_share_export(const char *path);
 bool spiteroom_export_sharing(void);
