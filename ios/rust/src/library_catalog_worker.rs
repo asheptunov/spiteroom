@@ -70,6 +70,7 @@ impl EmptyApp {
             || !self.imports.ready()
             || crate::files::busy()
             || self.batch_export.active()
+            || self.copy_originals.active()
             || self.preview.is_some()
             || self.inspection.is_some()
         {

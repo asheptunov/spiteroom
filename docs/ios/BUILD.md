@@ -1017,3 +1017,47 @@ xcrun simctl launch "$sim" com.spiteroom.simulator-tests.proof
 result=$(xcrun simctl get_app_container "$sim" com.spiteroom.simulator-tests.proof data)/Documents
 cat "$result/engine-tests.log"
 ```
+
+### Copy originals to a Files folder (LIB-15)
+
+In Photos, select the originals and choose **Copy originals to folder**.
+Choose one destination folder in Files. A selected RAW roll contributes one
+physical file, including all its frames. Copies include the original bytes and
+metadata. A duplicate name receives a numbered suffix. The operation needs
+space on the iPad for one temporary original at a time, and enough space in
+the destination for the completed copies. The result lists failed originals and counts copies skipped when copying is
+cancelled.
+
+Synthetic host checks exercise same-folder copies, collisions, byte and
+timestamp verification, selection deduplication, catalog and registry
+invariance, damaged sources, disappearing destinations, low-space messages,
+cancellation and independent Files picker routing:
+
+```sh
+cargo test --locked --manifest-path ios/rust/Cargo.toml --test copy_originals --test files_selection
+python3 scripts/ios/run_parity.py /tmp/ipad-copy-originals --capability LIB-15
+```
+
+On a dedicated synthetic iPad simulator, the native destination-scope probe
+checks the selected folder path and rejects a different folder or a file as a
+write destination. The existing source read path still admits a file.
+
+```sh
+xcrun --sdk iphonesimulator clang -target arm64-apple-ios17.0-simulator \
+  -fobjc-arc -Wall -Wextra -Werror ios/bridge/tests/destination_scope.m \
+  -framework Foundation -o /tmp/ipad-destination-scope
+xcrun simctl spawn "$simulator" /tmp/ipad-destination-scope
+```
+
+On an isolated iPad (A16) iPadOS 27.3 simulator, the Debug application
+opened a generated two-photo managed catalog. Both selected DNGs were copied
+through the native Files folder picker to On My iPad. Cancelling the first
+picker preserved both selected photos. Repeating the copy created `-1`
+suffixes while preserving all earlier copies and matching source SHA-256
+hashes. With one original temporarily offline, the result reported one copy
+and one failed original, and the Files provider contained only the one new
+copy. The registry bytes and the logical SQLite catalog dump were identical
+before and after copying. The synthetic original was restored afterward.
+
+Moving originals and physical iPad acceptance across external drives and
+Files providers remain open in LIB-15.
