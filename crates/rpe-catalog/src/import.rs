@@ -378,6 +378,7 @@ pub struct ProbedFile {
     identity: Option<FileIdentity>,
     /// This run wrote the file's copy or DNGs into the Copy destination.
     copied: bool,
+    allow_distinct_content_duplicate: bool,
     /// This roll's frames were extracted to their own standalone DNGs.
     extracted: bool,
     /// The burst those DNGs came from. Only set for in-place (Add-mode)
@@ -392,6 +393,7 @@ pub struct ProbedFile {
 /// where the catalog lives; the plan itself needs no catalog, so it can move
 /// to a worker thread.
 pub struct ProbePlan {
+    allow_distinct_content_duplicate: bool,
     copies: Mutex<copy::ManagedCopies>,
     manual: HashMap<PathBuf, crate::shoots::Manual>,
     pub(crate) group: Option<u16>,
@@ -405,6 +407,14 @@ pub struct ProbePlan {
 }
 
 impl ProbePlan {
+    /// Allow an explicitly selected, physically distinct single-frame original
+    /// to have its own catalog row in this Add-in-place run.
+    pub fn allow_distinct_content_duplicate(&mut self) {
+        if matches!(self.options.handling, FileHandling::Add) && self.destination.is_none() {
+            self.allow_distinct_content_duplicate = true;
+        }
+    }
+
     /// A manual assignment is scoped to one import and the original source path.
     pub fn set_manual_shoot(&mut self, path: PathBuf, shoot: crate::shoots::Manual) {
         self.manual.insert(path, shoot);
@@ -442,6 +452,7 @@ impl ProbePlan {
             HashSet::new()
         };
         Ok(ProbePlan {
+            allow_distinct_content_duplicate: false,
             copies: Mutex::default(),
             manual: HashMap::new(),
             group: None,
@@ -457,6 +468,7 @@ impl ProbePlan {
     /// Plan an Add-mode run — needs nothing from the catalog.
     pub fn add(rolls: RollPolicy) -> ProbePlan {
         ProbePlan {
+            allow_distinct_content_duplicate: false,
             copies: Mutex::default(),
             manual: HashMap::new(),
             group: None,
@@ -530,6 +542,7 @@ fn probe_file(path: &Path, plan: &ProbePlan, cancel: &AtomicBool) -> Option<Prob
         stamp: FileIdentity::read(path).ok(),
         identity: None,
         copied: false,
+        allow_distinct_content_duplicate: plan.allow_distinct_content_duplicate,
         extracted: false,
         original: None,
     };

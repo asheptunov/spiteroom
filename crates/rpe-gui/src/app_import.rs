@@ -61,6 +61,9 @@ impl RpeApp {
             .filter(|(_, checked)| *checked)
             .map(|(c, _)| c.path.clone())
             .collect();
+        if picked.is_empty() {
+            return;
+        }
         self.import_flow.move_after = None;
         let moving = ov.move_files && ov.organization.managed;
         let options = self.import_flow.remember(ov);
@@ -78,6 +81,9 @@ impl RpeApp {
                         .plan(&self.session.catalog, options, &sources)?
                 };
                 plan.set_shoot_gap(ov.gap);
+                if ov.keeps_content_duplicates() {
+                    plan.allow_distinct_content_duplicate();
+                }
                 ov.gallery.arrange(ov, &mut plan);
                 let writer = self
                     .session

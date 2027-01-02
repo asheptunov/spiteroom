@@ -263,3 +263,54 @@ fn a_failed_or_disconnected_scan_requires_acknowledging_partial_results() {
         assert!(flow.overlay.as_ref().unwrap().scanned());
     }
 }
+
+#[test]
+fn duplicate_opt_in_requires_reviewing_checks_and_resets_with_source() {
+    use egui::accesskit::Role;
+    use egui_kittest::{kittest::Queryable, Harness};
+
+    for gallery in [false, true] {
+        let mut flow = ImportFlow::new();
+        flow.open();
+        let ov = flow.overlay.as_mut().unwrap();
+        ov.scan = ScanState::Done;
+        ov.rows.push((
+            rpe_catalog::ScanCandidate {
+                path: "a.arw".into(),
+                file_size: 100,
+                already_imported: false,
+            },
+            true,
+        ));
+        let mut h = Harness::new_ui_state(
+            |ui, flow: &mut ImportFlow| {
+                crate::v2::enable(ui.ctx(), gallery);
+                flow.overlay.as_mut().unwrap().duplicate_review(ui);
+            },
+            flow,
+        );
+        assert!(!h
+            .state()
+            .overlay
+            .as_ref()
+            .unwrap()
+            .keeps_content_duplicates());
+        h.get_by_role_and_label(
+            Role::CheckBox,
+            "Keep identical photos at different paths for this import",
+        )
+        .click();
+        h.run_steps(3);
+        let ov = h.state().overlay.as_ref().unwrap();
+        assert!(ov.keeps_content_duplicates());
+        assert!(!ov.rows[0].1, "the user must review checks again");
+        let ctx = h.ctx.clone();
+        h.state_mut().rescan(&ctx, Some(vec![]));
+        assert!(!h
+            .state()
+            .overlay
+            .as_ref()
+            .unwrap()
+            .keeps_content_duplicates());
+    }
+}
