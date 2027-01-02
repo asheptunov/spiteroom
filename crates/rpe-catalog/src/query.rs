@@ -108,10 +108,15 @@ impl FolderFilter {
     }
 
     pub fn matches(&self, asset: &Asset) -> bool {
+        self.matches_path(&asset.path)
+    }
+
+    /// Folder membership follows the catalog path independently of its availability.
+    pub fn matches_path(&self, path: &Path) -> bool {
+        let parent = photo_folder(path);
         match self {
-            FolderFilter::Known(folder) => asset_folder(asset)
-                .is_some_and(|parent| parent == folder || parent.starts_with(folder)),
-            FolderFilter::Unknown => asset_folder(asset).is_none(),
+            FolderFilter::Known(folder) => parent.is_some_and(|parent| parent.starts_with(folder)),
+            FolderFilter::Unknown => parent.is_none(),
         }
     }
 }
@@ -167,6 +172,16 @@ impl FolderNode {
 /// file paths, not mutable folder records, so folder organization is derived
 /// from each asset's parent path and can be rebuilt cheaply for views.
 pub fn folder_tree(assets: &[Asset]) -> Vec<FolderNode> {
+    folder_tree_paths(
+        assets
+            .iter()
+            .map(|asset| (asset.path.as_path(), asset.missing)),
+    )
+}
+
+pub(crate) fn folder_tree_paths<'a>(
+    paths: impl IntoIterator<Item = (&'a Path, bool)>,
+) -> Vec<FolderNode> {
     #[derive(Default)]
     struct Counts {
         direct: usize,
@@ -179,8 +194,8 @@ pub fn folder_tree(assets: &[Asset]) -> Vec<FolderNode> {
     let mut unknown = Counts::default();
     let mut folders: Vec<(&Path, Counts)> = Vec::new();
     let mut seen: HashMap<&OsStr, usize> = HashMap::new();
-    for asset in assets {
-        let counts = match asset_folder(asset) {
+    for (path, missing) in paths {
+        let counts = match photo_folder(path) {
             None => &mut unknown,
             Some(folder) => {
                 let index = *seen.entry(folder.as_os_str()).or_insert(folders.len());
@@ -192,7 +207,7 @@ pub fn folder_tree(assets: &[Asset]) -> Vec<FolderNode> {
         };
         counts.direct += 1;
         counts.total += 1;
-        counts.missing += usize::from(asset.missing);
+        counts.missing += usize::from(missing);
     }
 
     let mut by_folder: BTreeMap<PathBuf, Counts> = BTreeMap::new();
@@ -237,7 +252,11 @@ pub fn folder_tree(assets: &[Asset]) -> Vec<FolderNode> {
 }
 
 fn asset_folder(asset: &Asset) -> Option<&Path> {
-    asset.path.parent().filter(|p| !p.as_os_str().is_empty())
+    photo_folder(&asset.path)
+}
+
+fn photo_folder(path: &Path) -> Option<&Path> {
+    path.parent().filter(|p| !p.as_os_str().is_empty())
 }
 
 fn folder_ancestors(folder: &Path) -> Vec<PathBuf> {
