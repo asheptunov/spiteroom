@@ -681,3 +681,26 @@ the hook is absent from the source. Host tests exercise filtered queue order,
 marking and undo, failed writes, comparison geometry, and bounded edited RAW
 previews. Interactive layout switching, edit handoff, touch and keyboard
 workflows, and physical-device memory acceptance remain open.
+
+### Unsaved Develop edits
+
+Leaving a photo during a changed crop or masking session offers Apply, Discard
+and Cancel. Each settled gesture saves to History; Discard writes an undoable
+revert to the mode's entry settings. Failed writes retain the intended recipe
+and History action for explicit Retry or Discard. The editor blocks navigation,
+other editing actions and export until the failure is resolved.
+
+The local iPad catalog publishes an in-memory recovery candidate during edits.
+Scene resignation checkpoints it through an independent writer, with a UIKit
+background task and atomic file replacement. Recovery checks the catalog file
+identity, photo/frame, version and History base before prompting to retry or
+discard. A changed or unreadable checkpoint requires explicit resolution.
+Catalog format and Develop process compatibility are unchanged.
+
+Host tests inject failed History writes in generated catalogs, exercise exact
+retry and discard, checkpoint/reopen and mismatch/corruption handling, and
+simulate unavailable recovery storage. Offscreen egui tests exercise the
+leave-edit controls at 390- and 820-point widths, including undoable Crop and
+Masking reverts. The simulator-target application compiles. Physical background,
+termination, restart, and external-catalog switch acceptance remain open;
+the scoped SSD catalog host is still dormant.
