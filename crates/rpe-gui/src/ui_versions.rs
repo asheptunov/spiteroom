@@ -5,7 +5,6 @@
 //! architecture budgets.
 
 use super::*;
-use egui::Id;
 #[path = "ui_versions_gallery.rs"]
 mod gallery;
 #[path = "ui_versions_thumbs.rs"]
