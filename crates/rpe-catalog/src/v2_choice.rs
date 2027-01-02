@@ -44,7 +44,11 @@ pub fn connect(path: &Path) -> Result<Catalog> {
     let format = conn.query_row("PRAGMA user_version", [], |r| r.get(0))?;
     attach(&conn, format)?;
     let path = Some(path.to_path_buf());
-    Ok(Catalog { conn, path })
+    Ok(Catalog {
+        conn,
+        path,
+        resolver: None,
+    })
 }
 
 /// The answer for this catalog, or `None` if nobody has given one.

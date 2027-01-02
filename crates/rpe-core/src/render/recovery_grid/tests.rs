@@ -191,6 +191,57 @@ fn clustered_fit_matches_full_analysis_at_every_interpolation_corner() {
                 let context = format!("{pattern}, {threads} threads, tile {i}");
                 assert_same_corners(actual.as_deref(), expected.as_deref(), &context);
             }
+            let (last, _) = grid.location(image.width - 1, image.height - 1);
+            let compact = preview::Estimates::build(&grid, &sensor, &image, last, None).unwrap();
+            let bits = |value: Option<Estimate>| {
+                value.map(|e| [e.color.map(f32::to_bits), e.lift.map(f32::to_bits)])
+            };
+            for y in 0..image.height {
+                for x in 0..image.width {
+                    assert_eq!(
+                        bits(grid.estimate(x, y)),
+                        bits(compact.get(x, y)),
+                        "{pattern}: {x},{y}"
+                    );
+                }
+            }
+        }
+
+        let coarse = head(
+            &raw,
+            RenderParams {
+                downsample: 128,
+                region: None,
+            },
+        );
+        let coarse_grid = Grid::build(&coarse, &raw, WB, None).unwrap();
+        assert!(coarse_grid.preview.is_some());
+        assert!(coarse_grid.tiles.is_empty());
+        let (first_x, first_y) = coarse_grid.first;
+        let ((last_x, last_y), _) = coarse_grid.location(coarse.width - 1, coarse.height - 1);
+        let bits = |value: Option<Estimate>| {
+            value.map(|e| [e.color.map(f32::to_bits), e.lift.map(f32::to_bits)])
+        };
+        for y in 0..coarse.height {
+            for x in 0..coarse.width {
+                let ((i, j), fraction) = coarse_grid.location(x, y);
+                let tx = first_x + (i - first_x) / SIDE * SIDE;
+                let ty = first_y + (j - first_y) / SIDE * SIDE;
+                let region = Region {
+                    x: tx,
+                    y: ty,
+                    end_x: (tx + NODES).min(last_x + 2),
+                    end_y: (ty + NODES).min(last_y + 2),
+                };
+                let reference = scratch.build(&sensor, region, None).unwrap();
+                let expected =
+                    reference.and_then(|tile| tile.interpolate(i - tx, j - ty, fraction));
+                assert_eq!(
+                    bits(coarse_grid.estimate(x, y)),
+                    bits(expected),
+                    "coarse {pattern}: {x},{y}"
+                );
+            }
         }
     }
 }

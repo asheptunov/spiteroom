@@ -7,8 +7,12 @@ use std::time::{Duration, Instant};
 
 use eframe::egui;
 use rpe_core::{
-    raw::decode_editable, render::viewport, CpuRenderer, DecodedRaw, DevelopSettings, RenderParams,
-    WorkingImage,
+    raw::decode_editable,
+    render::{
+        bounded_preview::{BoundedPreview, PreviewHead},
+        viewport,
+    },
+    CpuRenderer, DecodedRaw, DevelopSettings,
 };
 
 #[path = "render_detail.rs"]
@@ -16,6 +20,7 @@ mod detail;
 pub use detail::{Detail, DetailKey, DETAIL_TILE_SIDE};
 
 const MAX_PREVIEW_DIM: usize = 2_160;
+const MAX_PREVIEW_PIXELS: usize = 2_160 * 1_440;
 const SETTLE_DELAY: Duration = Duration::from_millis(120);
 
 pub struct Preview {
@@ -72,13 +77,26 @@ struct Queue {
 struct Mailbox {
     queue: Mutex<Queue>,
     ready: Condvar,
+    lifecycle: Option<spiteroom_ios_bridge::Request>,
 }
 
 impl Mailbox {
+    fn cancelled(&self) -> bool {
+        self.lifecycle
+            .as_ref()
+            .is_some_and(|request| request.cancelled())
+    }
+
+    fn bind_cancellation(&self, flag: &Arc<AtomicBool>) {
+        if let Some(request) = &self.lifecycle {
+            request.bind_cancellation(flag);
+        }
+    }
+
     fn next(&self, refine: &mut Option<FitRequest>) -> Option<Work> {
         let mut queue = self.queue.lock().unwrap();
         loop {
-            if queue.closed {
+            if queue.closed || self.cancelled() {
                 return None;
             }
             if let Some(request) = queue.pending.take() {
@@ -97,13 +115,18 @@ impl Mailbox {
             if let Some(request) = queue.detail.take_ready(settled_id) {
                 return Some(Work::Detail(request));
             }
-            queue = self.ready.wait(queue).unwrap();
+            queue = self
+                .ready
+                .wait_timeout(queue, Duration::from_millis(100))
+                .unwrap()
+                .0;
         }
     }
 
     fn publish_fit(&self, preview: Preview, repaint: &egui::Context) {
         let mut queue = self.queue.lock().unwrap();
         if queue.closed
+            || self.cancelled()
             || (!preview.interactive && preview.id != 0 && preview.id != queue.newest_id)
         {
             return;
@@ -128,25 +151,57 @@ pub fn bounded_fit_enabled() -> bool {
 
 pub struct RenderWorker {
     mailbox: Arc<Mailbox>,
+    thread: Option<std::thread::JoinHandle<()>>,
 }
 
 impl RenderWorker {
+    #[cfg(test)]
     pub fn spawn(path: PathBuf, repaint: egui::Context) -> Self {
+        Self::spawn_inner(path, repaint, None)
+    }
+
+    pub fn spawn_scoped(
+        path: PathBuf,
+        repaint: egui::Context,
+        request: spiteroom_ios_bridge::Request,
+    ) -> Self {
+        Self::spawn_inner(path, repaint, Some(request))
+    }
+
+    fn spawn_inner(
+        path: PathBuf,
+        repaint: egui::Context,
+        lifecycle: Option<spiteroom_ios_bridge::Request>,
+    ) -> Self {
         let started = Instant::now();
-        let mailbox = Arc::new(Mailbox::default());
+        let mailbox = Arc::new(Mailbox {
+            lifecycle,
+            ..Default::default()
+        });
         let worker = Arc::clone(&mailbox);
-        if let Err(error) = std::thread::Builder::new()
+        let thread = match std::thread::Builder::new()
             .name("raw-preview".into())
             .spawn(move || {
                 if let Err(error) = run_worker(path, started, &worker, &repaint) {
-                    worker.queue.lock().unwrap().complete = Some(Err(error));
+                    if !worker.cancelled() {
+                        worker.queue.lock().unwrap().complete = Some(Err(error));
+                    }
                     repaint.request_repaint();
                 }
-            })
-        {
-            mailbox.queue.lock().unwrap().complete = Some(Err(error.to_string()));
-        }
-        Self { mailbox }
+            }) {
+            Ok(thread) => Some(thread),
+            Err(error) => {
+                mailbox.queue.lock().unwrap().complete = Some(Err(error.to_string()));
+                None
+            }
+        };
+        Self { mailbox, thread }
+    }
+
+    pub fn finished(&self) -> bool {
+        self.thread
+            .as_ref()
+            .is_none_or(std::thread::JoinHandle::is_finished)
     }
 
     pub fn submit(&self, exposure: f32, contrast: f32) -> u64 {
@@ -161,6 +216,7 @@ impl RenderWorker {
         let issued_at = Instant::now();
         let mut queue = self.mailbox.queue.lock().unwrap();
         let cancel = Arc::new(AtomicBool::new(false));
+        self.mailbox.bind_cancellation(&cancel);
         if let Some(previous) = queue.fit_cancel.replace(Arc::clone(&cancel)) {
             previous.store(true, Ordering::Relaxed);
         }
@@ -182,6 +238,9 @@ impl RenderWorker {
 
     pub fn try_recv(&self) -> Option<Result<Preview, String>> {
         let mut queue = self.mailbox.queue.lock().unwrap();
+        if self.mailbox.cancelled() {
+            return None;
+        }
         queue.first.take().map(Ok).or_else(|| queue.complete.take())
     }
 
@@ -200,6 +259,9 @@ impl RenderWorker {
     }
 
     pub fn try_recv_detail(&self) -> Option<Detail> {
+        if self.mailbox.cancelled() {
+            return None;
+        }
         let tile = self.mailbox.queue.lock().unwrap().detail.pop();
         if tile.is_some() {
             self.mailbox.ready.notify_one();
@@ -226,8 +288,14 @@ fn run_worker(
     mailbox: &Mailbox,
     repaint: &egui::Context,
 ) -> Result<(), String> {
+    if mailbox.cancelled() {
+        return Ok(());
+    }
     let benchmark = std::env::args_os().any(|arg| arg == "--bench-interactive");
     let raw = Arc::new(decode_editable(&path, 0).map_err(|error| error.to_string())?);
+    if mailbox.cancelled() {
+        return Ok(());
+    }
     if benchmark {
         log_footprint("decoded");
     }
@@ -239,9 +307,12 @@ fn run_worker(
         settings.set_edge_demosaic(false);
         settings.sharpen.amount = 0.0;
     }
-    let params = RenderParams::for_max_dim(&raw, MAX_PREVIEW_DIM);
-    let head = renderer
-        .working_image_for_settings(&raw, &params, &settings, None)
+    let cold_cancel = Arc::new(AtomicBool::new(false));
+    mailbox.bind_cancellation(&cold_cancel);
+    let mut fit = BoundedPreview::new(MAX_PREVIEW_DIM, MAX_PREVIEW_PIXELS)
+        .map_err(|error| error.to_string())?;
+    let head = fit
+        .prepare(&renderer, &raw, &settings, Some(&cold_cancel))
         .ok_or("Could not construct the sensor preview")?;
     if benchmark {
         log_footprint("fit_head");
@@ -253,46 +324,50 @@ fn run_worker(
         contrast: settings.contrast,
         issued_at: started,
         interactive: false,
-        cancel: Arc::default(),
+        cancel: cold_cancel.clone(),
     };
-    let first = render_fit(&renderer, &head, &raw, &settings, full_size, &cold)?
-        .ok_or("Could not develop the sensor preview")?;
+    let first = render_fit(
+        &mut fit,
+        &renderer,
+        &head,
+        &raw,
+        &settings,
+        full_size,
+        &cold,
+        &cold_cancel,
+    )?
+    .ok_or("Could not develop the sensor preview")?;
     if benchmark {
         log_footprint("fit_rendered");
     }
     mailbox.publish_fit(first, repaint);
 
-    let reduced_scale = params.downsample * 2;
-    let reduced = head
-        .zoom_background(reduced_scale, None)
-        .map(|(_, head)| head)
-        .or_else(|| {
-            renderer.working_image_for_settings(
-                &raw,
-                &RenderParams {
-                    downsample: reduced_scale,
-                    region: None,
-                },
-                &settings,
-                None,
-            )
-        });
+    if mailbox.cancelled() {
+        return Ok(());
+    }
+    let reduced = fit.reduced(&renderer, &head, &raw, &settings, Some(&cold_cancel));
     let mut native = viewport::NativeHeadCache::progressive_preview();
     let mut refine = None;
     while let Some(work) = mailbox.next(&mut refine) {
         match work {
             Work::Fit(mut request) => {
+                // Detail textures are invalidated by a new edit. Release the
+                // full-sensor native guide and previous window before fit
+                // scratch is allocated, then reuse a fresh guide across pans.
+                native = viewport::NativeHeadCache::progressive_preview();
                 settings.exposure = request.exposure;
                 settings.contrast = request.contrast;
                 let working = reduced.as_ref().filter(|_| request.interactive);
                 request.interactive = working.is_some();
                 if let Some(preview) = render_fit(
+                    &mut fit,
                     &renderer,
                     working.unwrap_or(&head),
                     &raw,
                     &settings,
                     full_size,
                     &request,
+                    &cold_cancel,
                 )? {
                     mailbox.publish_fit(preview, repaint);
                 }
@@ -302,6 +377,7 @@ fn run_worker(
                 }
             }
             Work::Detail(request) => {
+                mailbox.bind_cancellation(request.cancel_flag());
                 let result =
                     detail::render(&renderer, &mut native, &raw, &settings, full_size, &request);
                 let image = result.unwrap_or_else(|error| {
@@ -310,7 +386,9 @@ fn run_worker(
                     }
                     None
                 });
-                if mailbox.queue.lock().unwrap().detail.finish(&request, image) {
+                if !mailbox.cancelled()
+                    && mailbox.queue.lock().unwrap().detail.finish(&request, image)
+                {
                     repaint.request_repaint();
                 }
             }
@@ -320,17 +398,24 @@ fn run_worker(
 }
 
 fn render_fit(
+    fit: &mut BoundedPreview,
     renderer: &CpuRenderer,
-    head: &WorkingImage,
+    head: &PreviewHead,
     raw: &DecodedRaw,
     settings: &DevelopSettings,
     (full_width, full_height): (usize, usize),
     request: &FitRequest,
+    lifecycle_cancel: &AtomicBool,
 ) -> Result<Option<Preview>, String> {
-    // Let cheap interactive frames provide feedback during continuous input.
-    let cancel = (!request.interactive).then_some(request.cancel.as_ref());
-    let image = renderer
-        .render_working_checked(head, raw, settings, cancel)
+    // Cheap interactive frames may survive a newer slider submission, but
+    // every render responds to native interruption.
+    let cancel = Some(if request.interactive {
+        lifecycle_cancel
+    } else {
+        request.cancel.as_ref()
+    });
+    let image = fit
+        .render(renderer, head, raw, settings, cancel)
         .map_err(|error| error.to_string())?;
     if image.is_none() && !cancel.is_some_and(|flag| flag.load(Ordering::Relaxed)) {
         return Err("Could not develop the sensor preview".into());

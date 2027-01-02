@@ -7,6 +7,7 @@ use rayon::prelude::*;
 
 mod analysis;
 mod model;
+mod preview;
 mod sensor;
 mod tile;
 
@@ -91,6 +92,7 @@ pub(super) struct Grid {
     first: (usize, usize),
     columns: usize,
     tiles: Vec<Option<Box<Tile>>>,
+    preview: Option<preview::Estimates>,
     neutral: Neutral,
 }
 
@@ -117,6 +119,7 @@ impl Grid {
             first: (0, 0),
             columns: 0,
             tiles: Vec::new(),
+            preview: None,
             neutral: Neutral::new(wb, quantum),
         };
         if dimensions.0 < 2
@@ -145,6 +148,20 @@ impl Grid {
         let rows = (last_y - y + 1).div_ceil(SIDE);
         grid.first = (x, y);
         grid.columns = columns;
+        // At coarse preview scales many grid nodes are never sampled. If
+        // retaining the sensor grid could exceed the working image budget,
+        // retain just the interpolated output estimates instead.
+        let nodes = columns.saturating_mul(rows).saturating_mul(NODES * NODES);
+        if head.downsample > 1 && nodes > head.width.saturating_mul(head.height).saturating_mul(2) {
+            grid.preview = Some(preview::Estimates::build(
+                &grid,
+                &sensor,
+                head,
+                (last_x, last_y),
+                cancel,
+            )?);
+            return Some(grid);
+        }
         grid.tiles.resize_with(columns * rows, || None);
 
         // Spread clustered highlights across workers. Each owns one mosaic
@@ -192,6 +209,9 @@ impl Grid {
 
     #[inline]
     fn estimate(&self, x: usize, y: usize) -> Option<Estimate> {
+        if let Some(preview) = &self.preview {
+            return preview.get(x, y);
+        }
         if self.tiles.is_empty() {
             return None;
         }

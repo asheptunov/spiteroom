@@ -17,6 +17,9 @@ pub enum CatalogError {
     #[error("i/o error: {0}")]
     Io(#[from] std::io::Error),
 
+    #[error(transparent)]
+    Location(#[from] crate::organization::locations::Unavailable),
+
     #[error("asset not found: {0}")]
     AssetNotFound(i64),
 

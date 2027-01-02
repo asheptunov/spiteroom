@@ -2,6 +2,7 @@
 
 use rusqlite::{params, Transaction, TransactionBehavior};
 
+use super::located::ManagedOriginal;
 #[cfg(doc)]
 use super::ProbePlan;
 use super::{ImportReport, ProbedFile};
@@ -22,15 +23,25 @@ use crate::store::{insert_asset_in, Catalog};
 /// has those that could not be.
 pub fn insert_probed(
     catalog: &Catalog,
+    file: ProbedFile,
+    import_id: Option<ImportId>,
+    report: &mut ImportReport,
+) -> Result<()> {
+    insert_located(catalog, file, import_id, report, None)
+}
+
+pub(super) fn insert_located(
+    catalog: &Catalog,
     mut file: ProbedFile,
     import_id: Option<ImportId>,
     report: &mut ImportReport,
+    managed: Option<&ManagedOriginal>,
 ) -> Result<()> {
     report.rolls_detected += usize::from(file.frames > 1);
     report.failed.append(&mut file.failed);
     report.not_extracted.append(&mut file.not_extracted);
 
-    let landed = match insert_frames(catalog, &file, import_id) {
+    let landed = match insert_frames(catalog, &file, import_id, managed) {
         Ok(landed) => landed,
         Err(e) => {
             let reason = format!("could not be added to the catalog: {e}");
@@ -73,6 +84,7 @@ fn insert_frames(
     catalog: &Catalog,
     file: &ProbedFile,
     import_id: Option<ImportId>,
+    managed: Option<&ManagedOriginal>,
 ) -> Result<Frames> {
     let v2 = crate::v2_choice::ready_for_import(catalog)?;
     let tx = Transaction::new_unchecked(&catalog.conn, TransactionBehavior::Immediate)?;
@@ -106,7 +118,7 @@ fn insert_frames(
             }
             // Calling this a duplicate would suggest that the photo is safely
             // in the library.
-            Some(existing) if !existing.path.exists() => frames.unavailable = Some((
+            Some(existing) if !existing_available(catalog, &existing) => frames.unavailable = Some((
                 file.path.clone(),
                 format!(
                     "already in the catalog, but {} is unavailable. Reconnect its drive or locate the photo",
@@ -129,6 +141,9 @@ fn insert_frames(
                 if let Some(dest) = &file.destination {
                     dest.record(&tx, id, &new.path)?;
                 }
+                if let Some(managed) = managed {
+                    managed.record(&tx, id)?;
+                }
                 frames.imported.push(id);
                 used.extend(written);
             }
@@ -137,4 +152,12 @@ fn insert_frames(
     tx.commit()?;
     frames.files_kept = used.into_iter().filter(|created| created.keep()).count();
     Ok(frames)
+}
+
+fn existing_available(catalog: &Catalog, existing: &crate::Asset) -> bool {
+    if catalog.resolver.is_none() {
+        existing.path.exists()
+    } else {
+        catalog.resolve_original(existing.id).is_ok()
+    }
 }

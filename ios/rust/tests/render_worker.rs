@@ -16,7 +16,7 @@ fn log(message: &str) {
 #[test]
 #[ignore = "requires samples/DSC00121.ARW from scripts/fetch-sample.sh"]
 fn settles_edits_and_renders_exact_native_tiles() {
-    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../samples/DSC00121.ARW");
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../samples/DSC00121.ARW");
     let worker = RenderWorker::spawn(path.clone(), eframe::egui::Context::default());
     let cold = fit(&worker);
     assert_eq!(cold.id, 0);
@@ -87,6 +87,33 @@ fn settles_edits_and_renders_exact_native_tiles() {
         reduced_patch.elapsed_ms,
         native_patch.elapsed_ms
     );
+}
+
+#[test]
+#[ignore = "requires samples/DSC00121.ARW from scripts/fetch-sample.sh"]
+fn interrupted_generation_cannot_publish_and_fresh_generation_renders() {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../samples/DSC00121.ARW");
+    let lifecycle = spiteroom_ios_bridge::Lifecycle::default();
+    lifecycle.set_attached(true);
+    lifecycle.set_active(true);
+    let worker = RenderWorker::spawn_scoped(
+        path.clone(),
+        eframe::egui::Context::default(),
+        lifecycle.request().unwrap(),
+    );
+    assert_eq!(fit(&worker).id, 0);
+    worker.submit(0.75, -20.0);
+    lifecycle.set_active(false);
+    lifecycle.set_active(true);
+    poll(|| worker.finished().then_some(()));
+    assert!(worker.try_recv().is_none());
+    assert!(worker.try_recv_detail().is_none());
+    let fresh = RenderWorker::spawn_scoped(
+        path,
+        eframe::egui::Context::default(),
+        lifecycle.request().unwrap(),
+    );
+    assert_eq!(fit(&fresh).id, 0);
 }
 
 fn fit(worker: &RenderWorker) -> Preview {
