@@ -130,6 +130,52 @@ fn interrupted_generation_cannot_publish_and_fresh_generation_renders() {
     assert_eq!(fit(&fresh).id, 0);
 }
 
+#[test]
+fn process_and_builtin_profile_changes_match_desktop_full_render() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("fixture.dng");
+    let mosaic = (0..64 * 48)
+        .map(|i| 4000 + (i % 400) as u16 * 30)
+        .collect::<Vec<_>>();
+    std::fs::write(&path, rpe_core::test_support::mosaic_dng(64, 48, &mosaic)).unwrap();
+    let catalog = rpe_catalog::Catalog::open(dir.path().join("catalog.rpedb")).unwrap();
+    let asset = rpe_catalog::import::import_files(
+        &catalog,
+        &[path.clone()],
+        rpe_catalog::RollPolicy::First,
+    )
+    .unwrap()
+    .imported[0];
+    let legacy = catalog.active_develop_version(asset).unwrap().develop;
+    let raw = decode_editable(&path, 0).unwrap();
+    let lifecycle = spiteroom_ios_bridge::Lifecycle::default();
+    lifecycle.set_attached(true);
+    lifecycle.set_active(true);
+    let worker = RenderWorker::spawn_scoped_with_settings(
+        path,
+        eframe::egui::Context::default(),
+        lifecycle.request().unwrap(),
+        legacy.clone(),
+    );
+    let desktop = |settings: &DevelopSettings| {
+        CpuRenderer::default()
+            .render(&raw, settings, &RenderParams::full())
+            .unwrap()
+            .image
+            .rgba
+    };
+    assert_eq!(fit(&worker).rgba, desktop(&legacy));
+    rpe_catalog::v2_choice::switch(&catalog, asset).unwrap();
+    let mut updated = catalog.active_develop_version(asset).unwrap().develop;
+    for profile in rpe_core::Profile::ALL {
+        updated.set_profile(profile);
+        let id = worker.submit_final(updated.clone());
+        let frame = fit(&worker);
+        assert_eq!(frame.id, id);
+        assert_eq!(frame.rgba, desktop(&updated), "profile {profile:?}");
+    }
+}
+
 fn edit(exposure: f32, contrast: f32) -> DevelopSettings {
     let mut settings = DevelopSettings::default();
     settings.upgrade_process();

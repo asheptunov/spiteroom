@@ -7,6 +7,7 @@ use super::{
     develop_navigation::{Direction, Navigation},
     edit_history::EditHistory,
     photo::DetailState,
+    process_ui::ProcessUi,
     viewport::Zoom,
 };
 pub(super) use rpe_core::develop::controls::Adjustment as Knob;
@@ -310,6 +311,7 @@ impl LightPanel {
         before: &mut bool,
         as_shot: (f32, f32),
         fine_detail_supported: bool,
+        process: &mut ProcessUi,
     ) -> bool {
         let rect = self.rect;
         glass(ui.painter(), rect, 22);
@@ -371,7 +373,7 @@ impl LightPanel {
                 *before = !*before;
             }
             if ui
-                .add_enabled_ui(history.working() != history.initial(), |ui| {
+                .add_enabled_ui(history.can_reset(), |ui| {
                     ui.add_sized([44.0, CONTROL], egui::Button::new("Reset"))
                         .on_hover_text("Reset all adjustments")
                 })
@@ -438,6 +440,9 @@ impl LightPanel {
                 .default_width(320.0)
                 .show(ui.ctx(), |ui| {
                     ui.label("Drag a slider to adjust. Choose Fine for small steps, or tap the number to enter a value.");
+                    if *lens == Lens::Color {
+                        ui.label("Profile: Camera default uses the camera’s colors and contrast. Monochrome converts to black and white. Linear starts with a flat tone response.");
+                    }
                     for kind in controls.iter().chain(if *lens == Lens::Detail { Adjustment::SHARPEN.as_slice() } else { &[] }).chain(if *lens == Lens::Detail { Adjustment::NOISE.as_slice() } else { &[] }) {
                         ui.label(format!("{}: {}", kind.label(), kind.description()));
                     }
@@ -460,6 +465,9 @@ impl LightPanel {
                         fine_detail_supported,
                     );
                     return;
+                }
+                if *lens == Lens::Color {
+                    process.controls(ui, history);
                 }
                 detail_controls::processing(ui, history.working_mut(), *lens);
                 detail_controls::rows(
