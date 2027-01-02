@@ -5,6 +5,7 @@
 //! architecture budgets.
 
 use super::*;
+use egui::Id;
 #[path = "ui_versions_gallery.rs"]
 mod gallery;
 #[path = "ui_versions_thumbs.rs"]
@@ -14,6 +15,10 @@ pub(crate) mod thumbs;
 pub(crate) fn invalidate_thumbnails(ctx: &egui::Context) {
     thumbs::invalidate(ctx);
 }
+
+#[path = "ui_versions_primary_delete.rs"]
+mod primary_delete;
+pub(crate) use primary_delete::{begin_primary_delete_prompt, primary_delete_prompt};
 
 impl RpeApp {
     /// The version picker (Primary + alternatives, #276) followed by the
@@ -115,16 +120,18 @@ impl RpeApp {
                     if ui.button(format!("Rename  ({name})")).clicked() {
                         begin_rename = Some((version_id, name.clone()));
                     }
-                    let delete_enabled = !is_primary;
+                    let delete_enabled = rows.len() > 1;
                     if ui
                         .add_enabled(
                             delete_enabled,
                             egui::Button::new(format!("Delete  ({name})")),
                         )
-                        .on_hover_text(if delete_enabled {
-                            "Delete this Develop version"
+                        .on_hover_text(if !delete_enabled {
+                            "The final Develop version can't be deleted"
+                        } else if is_primary {
+                            "Choose a surviving version to become Primary, then delete this version"
                         } else {
-                            "The Primary Develop version can't be deleted"
+                            "Delete this Develop version"
                         })
                         .clicked()
                     {
@@ -151,8 +158,16 @@ impl RpeApp {
             self.develop.version_rename.cancel();
         }
         if let Some(version_id) = delete {
-            self.delete_version(version_id);
+            if rows
+                .iter()
+                .any(|(id, _, is_primary)| *id == version_id && *is_primary)
+            {
+                begin_primary_delete_prompt(self, version_id);
+            } else {
+                self.delete_version(version_id);
+            }
         }
+        primary_delete_prompt(self, ui);
     }
 
     fn snapshot_create_controls(&mut self, ui: &mut egui::Ui, source: SnapshotSource) {

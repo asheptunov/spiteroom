@@ -87,7 +87,7 @@ fn versions(app: &mut RpeApp, ui: &mut Ui) {
     let mut delete = None;
     for index in 0..app.develop.develop_versions.len() {
         let v = &app.develop.develop_versions[index];
-        let (id, name, primary) = (v.id, v.name.clone(), v.is_primary);
+        let (id, name) = (v.id, v.name.clone());
         let active = app.develop.working_version == Some(id);
         let edit = Id::new(("version-rename", id));
         ui.push_id(("version", id), |ui| {
@@ -120,7 +120,9 @@ fn versions(app: &mut RpeApp, ui: &mut Ui) {
                             compare = Some(id);
                         }
                     }
-                    if !primary && v2::icon(ui, &format!("Delete  ({name})"), "trash").clicked() {
+                    if app.develop.develop_versions.len() > 1
+                        && v2::icon(ui, &format!("Delete  ({name})"), "trash").clicked()
+                    {
                         delete = Some(id);
                     }
                 }
@@ -142,8 +144,18 @@ fn versions(app: &mut RpeApp, ui: &mut Ui) {
         app.select_version(id);
     }
     if let Some(id) = delete {
-        app.delete_version(id);
+        if app
+            .develop
+            .develop_versions
+            .iter()
+            .any(|version| version.id == id && version.is_primary)
+        {
+            super::begin_primary_delete_prompt(app, id);
+        } else {
+            app.delete_version(id);
+        }
     }
+    super::primary_delete_prompt(app, ui);
 }
 
 fn snapshots(app: &mut RpeApp, ui: &mut Ui) {
