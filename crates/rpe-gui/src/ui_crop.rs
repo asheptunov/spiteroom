@@ -13,6 +13,7 @@ impl RpeApp {
         ui: &egui::Ui,
         img_rect: egui::Rect,
         area: egui::Rect,
+        target: Option<MaskHandle>,
     ) {
         let Some((mi, ci)) = self.active_mask_component() else {
             return;
@@ -114,9 +115,12 @@ impl RpeApp {
                 MaskHandle::RadialFeather => egui::Color32::from_rgb(255, 190, 60),
                 _ => egui::Color32::from_black_alpha(160),
             };
-            if crate::v2::enabled(ui.ctx())
-                && ui.rect_contains_pointer(egui::Rect::from_center_size(p, egui::Vec2::splat(24.)))
-            {
+            let highlighted = if matches!(geometry, MaskGeometry::Linear { .. }) {
+                target == Some(handle)
+            } else {
+                ui.rect_contains_pointer(egui::Rect::from_center_size(p, egui::Vec2::splat(24.)))
+            };
+            if crate::v2::enabled(ui.ctx()) && highlighted {
                 painter.circle_filled(p, 10., egui::Color32::from_white_alpha(54));
                 painter.circle_stroke(
                     p,
