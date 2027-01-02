@@ -207,7 +207,7 @@ fn destination_io_error(error: io::Error) -> String {
         io::ErrorKind::NotFound => {
             "The destination folder is unavailable. Reconnect it in Files.".into()
         }
-        _ => format!("Could not write to the destination folder. {error}"),
+        _ => "Could not finish writing to the destination folder. Try again or choose another folder in Files.".into(),
     }
 }
 
@@ -248,6 +248,12 @@ mod tests {
         }));
         assert!(permission.contains("writable folder"));
         assert!(!permission.contains(".partial"));
+        let changed = reason(PublishError::Io {
+            path: "private/.partial".into(),
+            source: io::Error::other("private/.partial changed while it was being read"),
+        });
+        assert!(changed.contains("Try again"));
+        assert!(!changed.contains(".partial"));
     }
 
     #[test]
