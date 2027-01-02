@@ -435,3 +435,26 @@ use the settled Fit texture until bounded reduced crop tiles are supported
 (#990). A synthetic RAW worker test verifies native cropped tile dimensions
 and data, and a temporary shared-catalog test verifies crop, rotate, cancel,
 Undo and Redo after reopening SQLite.
+
+### Develop Detail controls
+
+The iPad Detail lens uses the shared sharpening and manual noise-reduction
+parameter definitions, including fractional Radius, V2-only noise tuning,
+and the same noise processing revisions as desktop. Legacy processing
+options appear when the existing edit permits them. Recover fine detail
+also checks the RAW sensor layout.
+
+An iPadOS 27.3 simulator run (iPad A16) opened the verified 50 MP Sony RAW
+in landscape, with the Detail lens showing Amount 40, Radius 1.0,
+Detail 25 and Masking 0 on a side panel. Manual noise reduction was visible
+below Sharpening. The core regression test verifies parameter ranges,
+fractional values, noise revision updates and JSON round-trip. Gesture
+acceptance, edge-mask preview, rendered reference comparisons for the new
+controls and physical-device checks remain open.
+
+Expensive sensor-preview rebuilds retain lifecycle cancellation. A subsequent
+edit can supersede the result, though rebuilding the head for a legacy
+processing switch may delay the newest preview until that preparation
+finishes. Request-level cancellation needs a transactional head, renderer
+and reduced-preview replacement so interrupted preparation cannot publish
+inconsistent processing state.

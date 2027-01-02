@@ -71,6 +71,7 @@ pub struct PreviewApp {
     masking: masking::Masking,
     before: bool,
     as_shot: (f32, f32),
+    fine_detail_supported: bool,
     latest_id: u64,
     require_latest: bool,
     shown: Option<Shown>,
@@ -152,6 +153,7 @@ impl PreviewApp {
             masking: Default::default(),
             before: false,
             as_shot: (5500.0, 0.0),
+            fine_detail_supported: false,
             latest_id: 0,
             require_latest: false,
             shown: None,
@@ -235,6 +237,7 @@ impl PreviewApp {
         }
         self.require_latest = false;
         self.as_shot = preview.as_shot;
+        self.fine_detail_supported = preview.fine_detail_supported;
         self.photo.set_fit(ctx, &preview);
         self.shown = Some(Shown {
             id: preview.id,
@@ -573,6 +576,7 @@ impl eframe::App for PreviewApp {
                                     &mut self.lens,
                                     &mut self.before,
                                     self.as_shot,
+                                    self.fine_detail_supported,
                                 )
                             })
                             .inner;
