@@ -289,14 +289,16 @@ impl eframe::App for EmptyApp {
                 ui.add_enabled_ui(ready, |ui| self.gallery_header(ui));
                 ui.add_enabled_ui(ready, |ui| {
                     ui.horizontal(|ui| {
+                        let width = ((ui.available_width() - ui.spacing().item_spacing.x) * 0.5)
+                            .clamp(44.0, 140.0);
                         if ui
-                            .add_sized([140.0, 44.0], egui::Button::new("Open folder"))
+                            .add_sized([width, 44.0], egui::Button::new("Open folder"))
                             .clicked()
                         {
                             files::pick(true);
                         }
                         if ui
-                            .add_sized([140.0, 44.0], egui::Button::new("Open photos"))
+                            .add_sized([width, 44.0], egui::Button::new("Open photos"))
                             .clicked()
                         {
                             files::pick(false);
