@@ -345,6 +345,14 @@ impl RenderWorker {
         self.mailbox.bind_cancellation(&cancel);
         let progress = Arc::new(Mutex::new(0.0));
         let (sender, result) = std::sync::mpsc::channel();
+        if settings.ai_denoise.requested() {
+            let _ = sender.send(Err(export::AI_EXPORT_UNAVAILABLE.into()));
+            return ExportTask {
+                cancel,
+                progress,
+                result,
+            };
+        }
         let mut queue = self.mailbox.queue.lock().unwrap();
         queue.detail.clear();
         queue.selection.clear();
@@ -600,9 +608,8 @@ fn run_worker(
                 }
                 fit = BoundedPreview::new(MAX_PREVIEW_DIM, MAX_PREVIEW_PIXELS)
                     .map_err(|e| e.to_string())?;
-                head = fit
-                    .prepare(&renderer, &raw, &settings, Some(&cold_cancel))
-                    .ok_or("Could not restore photo preview")?;
+                head =
+                    denoise::prepare(&source, &mut fit, &renderer, &raw, &settings, &cold_cancel)?;
                 reduced = fit.reduced(&renderer, &head, &raw, &settings, Some(&cold_cancel));
             }
             Work::Selection(request) => {

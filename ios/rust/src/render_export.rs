@@ -132,6 +132,8 @@ fn io_error(error: io::Error) -> String {
 
 /// Render complete, oriented pixels using the same native window pipeline as
 /// the desktop renderer, with finite scratch independent of image area.
+pub(super) const AI_EXPORT_UNAVAILABLE: &str = "Export AI-denoised photos on desktop.";
+
 pub fn render(
     renderer: &CpuRenderer,
     raw: &Arc<DecodedRaw>,
@@ -142,7 +144,7 @@ pub fn render(
     progress: impl Fn(f32),
 ) -> Result<Output, String> {
     if settings.ai_denoise.requested() {
-        return Err("Export AI-denoised photos on desktop.".into());
+        return Err(AI_EXPORT_UNAVAILABLE.into());
     }
     if !viewport::supports(settings) {
         return Err(

@@ -127,6 +127,23 @@ fn fit_uses_transferred_plate_and_rejects_missing_or_corrupt_results() {
         .unwrap()
         .unwrap();
     assert_eq!(actual.rgba, expected.rgba);
+    // The worker rejects unsupported AI export before releasing the fit head.
+    let worker = super::RenderWorker {
+        mailbox: std::sync::Arc::default(),
+        thread: None,
+    };
+    let job = worker.start_export(settings.clone(), "photo.raw".into(), 100);
+    assert!(
+        matches!(job.poll(), Some(Err(error)) if error == super::export::AI_EXPORT_UNAVAILABLE)
+    );
+    assert!(worker.mailbox.queue.lock().unwrap().export.is_none());
+    settings.exposure = 0.5;
+    let edited = fit
+        .render(&renderer, &head, &raw, &settings, None)
+        .unwrap()
+        .unwrap();
+    assert_ne!(edited.rgba, actual.rgba);
+
     std::fs::write(&path, &bytes[..bytes.len() - 1]).unwrap();
     assert!(
         matches!(prepare(&source,&mut fit,&renderer,&raw,&settings,&cancel), Err(error) if error == MISSING)
