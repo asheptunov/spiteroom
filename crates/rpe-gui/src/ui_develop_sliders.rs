@@ -1,8 +1,11 @@
 //! Develop histogram, profile, white balance, tone and detail controls.
 
 use super::*;
+use rpe_core::develop::controls::Adjustment;
 #[path = "ui_denoise_controls.rs"]
 pub(crate) mod denoise;
+#[path = "ui_develop_light_color.rs"]
+mod light_color;
 #[path = "ui_adaptive_tone.rs"]
 mod tone;
 
@@ -117,11 +120,18 @@ impl RpeApp {
             ui,
             "Temp (K)",
             &mut temp,
-            2000.0..=50000.0,
+            Adjustment::Temperature.range(),
             label_temp,
             fine,
         );
-        let tint_changed = wb_slider(ui, "Tint", &mut tint, -150.0..=150.0, label_tint, fine);
+        let tint_changed = wb_slider(
+            ui,
+            "Tint",
+            &mut tint,
+            Adjustment::Tint.range(),
+            label_tint,
+            fine,
+        );
         if (temp_changed || tint_changed) && !is_custom {
             is_custom = true; // editing WB while As-shot converts to Custom, like Lightroom
         }
@@ -147,106 +157,6 @@ impl RpeApp {
         ui.strong("Color Grading");
         changed | self.grade_controls(ui, fine)
     }
-    pub(crate) fn light_controls(&mut self, ui: &mut egui::Ui, fine: bool) -> bool {
-        let d = DevelopSettings::default();
-        let w = self.develop.working_mut();
-        let mut edited = false;
-        let (exposure_changed, exposure_resp) = slider_with_response(
-            ui,
-            "Exposure",
-            &mut w.exposure,
-            -5.0..=5.0,
-            d.exposure,
-            fine,
-        );
-        edited |= exposure_changed;
-        if w.process_version == rpe_core::ProcessVersion::V2 {
-            edited |= tone::controls(ui, w);
-        }
-        edited |= slider(
-            ui,
-            "Contrast",
-            &mut w.contrast,
-            -100.0..=100.0,
-            d.contrast,
-            fine,
-        );
-        edited |= slider(
-            ui,
-            "Highlights",
-            &mut w.highlights,
-            -100.0..=100.0,
-            d.highlights,
-            fine,
-        );
-        edited |= slider(
-            ui,
-            "Shadows",
-            &mut w.shadows,
-            -100.0..=100.0,
-            d.shadows,
-            fine,
-        );
-        let (whites_changed, whites_resp) =
-            slider_with_response(ui, "Whites", &mut w.whites, -100.0..=100.0, d.whites, fine);
-        edited |= whites_changed;
-        let (blacks_changed, blacks_resp) =
-            slider_with_response(ui, "Blacks", &mut w.blacks, -100.0..=100.0, d.blacks, fine);
-        edited |= blacks_changed;
-
-        // Alt-drag Whites/Blacks/Exposure previews the clipping overlay
-        // (Lightroom-style): Whites -> highlight only, Blacks -> shadow only,
-        // Exposure -> both (it can push either end). Transient, recomputed
-        // every frame this panel runs - stored in `ClipOverlayState`'s alt inputs
-        // (not resolved into final visibility here) because this panel is
-        // skipped entirely in Develop fullscreen mode (no sidebar), while the
-        // hold hotkey and sticky toggle must still work there; the final
-        // `ClipOverlayState::resolve` call happens unconditionally in
-        // `develop_view` instead, reading these as inputs.
-        let clip_gesture = ui.input(|i| {
-            self.settings_flow
-                .keymap
-                .gesture_active(MouseGesture::ClippingPreview, i.modifiers)
-        });
-        let exposure_dragging = clip_gesture && exposure_resp.is_pointer_button_down_on();
-        self.preview_state.clip_mut().set_alt(
-            (clip_gesture && whites_resp.is_pointer_button_down_on()) || exposure_dragging,
-            (clip_gesture && blacks_resp.is_pointer_button_down_on()) || exposure_dragging,
-        );
-        if !crate::v2::enabled(ui.ctx()) {
-            ui.separator();
-        }
-        edited
-    }
-    pub(crate) fn color_controls(&mut self, ui: &mut egui::Ui, fine: bool) -> bool {
-        let w = self.develop.working_mut();
-        let d = DevelopSettings::default();
-        let mut edited = false;
-        // Vibrance/Saturation span −100..+100 — −100 fully desaturates (the
-        // standard Lightroom/Capture One convention), not a 0 floor.
-        edited |= crate::ui_process::photo_vibrance(ui, w);
-        edited |= slider(
-            ui,
-            "Vibrance",
-            &mut w.vibrance,
-            -100.0..=100.0,
-            d.vibrance,
-            fine,
-        );
-        edited |= slider(
-            ui,
-            "Saturation",
-            &mut w.saturation,
-            -100.0..=100.0,
-            d.saturation,
-            fine,
-        );
-        edited |= crate::ui_process::adaptive_dehaze(ui, w);
-        edited |= slider(ui, "Dehaze", &mut w.dehaze, -100.0..=100.0, d.dehaze, fine);
-
-        edited
-    }
-
     pub(crate) fn grade_controls(&mut self, ui: &mut egui::Ui, fine: bool) -> bool {
         color_grading_controls(
             ui,

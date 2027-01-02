@@ -24,7 +24,6 @@ fn settles_edits_and_renders_exact_native_tiles() {
     assert_eq!((cold.full_width, cold.full_height), (8640, 5760));
     assert_eq!((cold.width, cold.height), (2160, 1440));
     assert!(cold.timing.cold_ms.is_some());
-    drop(cold);
 
     let native = DetailKey {
         window: (2048, 1536, DETAIL_TILE_SIDE, DETAIL_TILE_SIDE),
@@ -36,7 +35,21 @@ fn settles_edits_and_renders_exact_native_tiles() {
     };
     let stale = worker.request_tiles(0, &[native]);
     let (exposure, contrast) = (0.75, -20.0);
-    let edit_id = worker.submit(exposure, contrast);
+    let mut recipe = edit(exposure, contrast);
+    use rpe_core::develop::controls::Adjustment;
+    assert!(cold.as_shot.0 > 2000.0);
+    let as_shot = cold.as_shot;
+    drop(cold);
+    Adjustment::Highlights.set(&mut recipe, -25.0, as_shot);
+    Adjustment::Shadows.set(&mut recipe, 30.0, as_shot);
+    Adjustment::Whites.set(&mut recipe, 15.0, as_shot);
+    Adjustment::Blacks.set(&mut recipe, -10.0, as_shot);
+    Adjustment::Temperature.set(&mut recipe, as_shot.0 + 320.0, as_shot);
+    Adjustment::Tint.set(&mut recipe, as_shot.1 + 8.0, as_shot);
+    Adjustment::Vibrance.set(&mut recipe, 20.0, as_shot);
+    Adjustment::Saturation.set(&mut recipe, -5.0, as_shot);
+    let recipe = DevelopSettings::from_json(&recipe.to_json().unwrap()).unwrap();
+    let edit_id = worker.submit(recipe.clone());
     let fast = fit(&worker);
     assert_eq!(
         (fast.id, fast.exposure, fast.contrast),
@@ -53,7 +66,7 @@ fn settles_edits_and_renders_exact_native_tiles() {
     assert_eq!((settled.width, settled.height), (2160, 1440));
     assert!(worker.try_recv_detail().is_none());
 
-    let exact_id = worker.submit_final(exposure, contrast);
+    let exact_id = worker.submit_final(recipe.clone());
     let exact = fit(&worker);
     assert_eq!(exact.id, exact_id);
     assert_eq!(exact.rgba, settled.rgba);
@@ -79,7 +92,7 @@ fn settles_edits_and_renders_exact_native_tiles() {
     }
     drop(worker);
 
-    assert_tile_references(&path, &reduced_patch, &native_patch, exposure, contrast);
+    assert_tile_references(&path, &reduced_patch, &native_patch, &recipe);
     eprintln!(
         "interactive {:?} ms, peak {:?} MiB, first reduced tile {:.2} ms, native tile {:.2} ms",
         fast.timing.slider_ms,
@@ -102,7 +115,7 @@ fn interrupted_generation_cannot_publish_and_fresh_generation_renders() {
         lifecycle.request().unwrap(),
     );
     assert_eq!(fit(&worker).id, 0);
-    worker.submit(0.75, -20.0);
+    worker.submit(edit(0.75, -20.0));
     lifecycle.set_active(false);
     lifecycle.set_active(true);
     poll(|| worker.finished().then_some(()));
@@ -114,6 +127,14 @@ fn interrupted_generation_cannot_publish_and_fresh_generation_renders() {
         lifecycle.request().unwrap(),
     );
     assert_eq!(fit(&fresh).id, 0);
+}
+
+fn edit(exposure: f32, contrast: f32) -> DevelopSettings {
+    let mut settings = DevelopSettings::default();
+    settings.upgrade_process();
+    settings.exposure = exposure;
+    settings.contrast = contrast;
+    settings
 }
 
 fn fit(worker: &RenderWorker) -> Preview {
@@ -138,19 +159,14 @@ fn assert_tile_references(
     path: &Path,
     reduced: &Detail,
     patch: &Detail,
-    exposure: f32,
-    contrast: f32,
+    settings: &DevelopSettings,
 ) {
     let raw = decode_editable(path, 0).unwrap();
     let renderer = CpuRenderer::default();
-    let mut settings = DevelopSettings::default();
-    settings.upgrade_process();
-    settings.exposure = exposure;
-    settings.contrast = contrast;
     let direct = renderer
         .render(
             &raw,
-            &settings,
+            settings,
             &RenderParams {
                 region: Some(reduced.key.window),
                 downsample: reduced.key.scale,
@@ -167,12 +183,12 @@ fn assert_tile_references(
         "tile did not match reduced reference"
     );
 
-    let params = viewport::params(&raw, &settings, patch.key.window).unwrap();
+    let params = viewport::params(&raw, settings, patch.key.window).unwrap();
     let head = renderer
-        .working_image_for_settings(&raw, &params, &settings, None)
+        .working_image_for_settings(&raw, &params, settings, None)
         .unwrap();
     let reference =
-        viewport::render_checked(&renderer, &head, &raw, &settings, patch.key.window, None)
+        viewport::render_checked(&renderer, &head, &raw, settings, patch.key.window, None)
             .unwrap()
             .unwrap();
     assert_eq!(
@@ -184,4 +200,15 @@ fn assert_tile_references(
         reference.rgba == patch.rgba,
         "tile did not match native reference"
     );
+}
+
+#[test]
+#[ignore = "requires samples/DSC00121.ARW from scripts/fetch-sample.sh"]
+fn shutdown_during_raw_open_retires_without_publishing() {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../samples/DSC00121.ARW");
+    let worker = RenderWorker::spawn(path, eframe::egui::Context::default());
+    worker.shutdown();
+    poll(|| worker.finished().then_some(()));
+    assert!(worker.try_recv().is_none());
+    assert!(worker.try_recv_detail().is_none());
 }
