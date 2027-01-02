@@ -90,9 +90,10 @@ The iPadOS 27.3 simulator build loaded the photo and exercised progress and the
 recoverable selection error; Vision foreground inference failed there.
 
 The overlay uses the shared geometry rasterizer and the same photo rectangle
-as the fit and native tile textures. Existing range-refined and Auto Mask
-brush coverage needs a pixel-aware preview, so its overlay control is disabled
-on iPad for now. Existing mask effects still use the shared renderer. Local
+as the fit and native tile textures. During this device run, range-refined and Auto Mask brush overlays were
+unavailable because they require a pixel-aware preview. The later Masking
+work adds exact bounded Fit coverage for both. Existing mask effects use
+the shared renderer. Local
 scalar adjustment controls share the global Develop slider implementation;
 mask color grading, response settings, reordering and catalog persistence
 are separate outstanding parity checks. This device run used Device Hub input

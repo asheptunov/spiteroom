@@ -16,6 +16,8 @@ mod brush_controls;
 mod component_controls;
 #[path = "masking_controls.rs"]
 mod controls;
+#[path = "masking_range.rs"]
+mod range;
 #[path = "masking_shape.rs"]
 mod shape;
 use brush::{BrushOptions, BrushTarget, Draft};
@@ -37,6 +39,7 @@ pub(super) struct Masking {
     shape_target: Option<ShapeTarget>,
     shape_draft: Option<ShapeDraft>,
     selected_component: usize,
+    pixel_overlay: Option<(u64, usize, egui::TextureHandle)>,
 }
 
 impl Masking {
@@ -101,6 +104,49 @@ impl Masking {
         }
     }
 
+    pub fn pixel_overlay_request(&self, edit: &DevelopSettings) -> Option<usize> {
+        if !self.overlay {
+            return None;
+        }
+        self.selected.filter(|&index| {
+            edit.masks
+                .get(index)
+                .is_some_and(|mask| !coverage_available(mask))
+        })
+    }
+
+    pub fn accept_pixel_overlay(
+        &mut self,
+        ctx: &egui::Context,
+        id: u64,
+        result: Option<(usize, rpe_core::render::RenderedMaskCoverage)>,
+    ) {
+        self.pixel_overlay = result.map(|(index, coverage)| {
+            let pixels = coverage
+                .coverage
+                .into_iter()
+                .map(|value| {
+                    egui::Color32::from_rgba_unmultiplied(
+                        255,
+                        0,
+                        0,
+                        (127.5 * value).clamp(0., 255.) as u8,
+                    )
+                })
+                .collect();
+            let image = egui::ColorImage::new([coverage.width, coverage.height], pixels);
+            (
+                id,
+                index,
+                ctx.load_texture(
+                    "Pixel-aware mask coverage",
+                    image,
+                    egui::TextureOptions::LINEAR,
+                ),
+            )
+        });
+    }
+
     pub fn dragging(&self) -> bool {
         self.dragging
     }
@@ -109,6 +155,7 @@ impl Masking {
         self.cancel_brush();
         self.cancel_shape();
         self.texture = None;
+        self.pixel_overlay = None;
         if std::mem::take(&mut self.dragging) {
             history.commit();
             true
@@ -121,34 +168,66 @@ impl Masking {
         self.texture_dirty = true;
     }
 
+    fn overlay_mask<'a>(&'a self, edit: &'a DevelopSettings) -> Option<&'a Mask> {
+        if !self.overlay {
+            return None;
+        }
+        if let Some(draft) = &self.shape_draft {
+            Some(&draft.mask)
+        } else if let Some(draft) = &self.draft {
+            Some(&draft.mask)
+        } else if self.brush_target == Some(BrushTarget::New)
+            || matches!(self.shape_target, Some(ShapeTarget::New(_)))
+        {
+            None
+        } else {
+            edit.masks.get(self.selected?)
+        }
+    }
+
+    fn pixel_texture(&self, shown_id: u64, latest_id: u64) -> Option<&egui::TextureHandle> {
+        let (id, index, texture) = self.pixel_overlay.as_ref()?;
+        (*id == shown_id && shown_id == latest_id && Some(*index) == self.selected)
+            .then_some(texture)
+    }
+
+    pub fn overlay_status(
+        &self,
+        edit: &DevelopSettings,
+        shown_id: u64,
+        latest_id: u64,
+    ) -> Option<&'static str> {
+        let mask = self.overlay_mask(edit)?;
+        if coverage_available(mask) {
+            return None;
+        }
+        if self.draft.is_some() || self.shape_draft.is_some() {
+            Some("Approximate mask")
+        } else if self.pixel_texture(shown_id, latest_id).is_none() {
+            Some("Updating mask…")
+        } else {
+            None
+        }
+    }
+
     pub fn texture(
         &mut self,
         ctx: &egui::Context,
         edit: &DevelopSettings,
         source: [usize; 2],
         oriented: (usize, usize),
+        shown_id: u64,
+        latest_id: u64,
     ) -> Option<&egui::TextureHandle> {
-        let mask = if let Some(draft) = &self.shape_draft {
-            &draft.mask
-        } else if let Some(draft) = &self.draft {
-            &draft.mask
-        } else {
-            if self.brush_target == Some(BrushTarget::New)
-                || matches!(self.shape_target, Some(ShapeTarget::New(_)))
-            {
-                return None;
-            }
-            edit.masks.get(self.selected?)?
-        };
-        if !self.overlay || !coverage_available(mask) {
-            return None;
+        let mask = self.overlay_mask(edit)?;
+        let drafting = self.draft.is_some() || self.shape_draft.is_some();
+        if !coverage_available(mask) && !drafting {
+            return self.pixel_texture(shown_id, latest_id);
         }
+        // While drawing, use the same geometric proxy as the desktop. Pixel
+        // gates need the worker's pre-local image and replace it after release.
         if self.texture_dirty || self.texture.is_none() {
-            let resolution = if self.draft.is_some() || self.shape_draft.is_some() {
-                256.0
-            } else {
-                768.0
-            };
+            let resolution = if drafting { 256.0 } else { 768.0 };
             let scale = (resolution / source[0].max(source[1]) as f32).min(1.0);
             let width = (source[0] as f32 * scale).round().max(1.0) as usize;
             let height = (source[1] as f32 * scale).round().max(1.0) as usize;
