@@ -246,6 +246,22 @@ mod tests {
             frame(&ctx, &mut state, &mut history, width, vec![]);
             assert!(history.working().masks[0].components[1].range.is_none());
             click(&ctx, &mut state, &mut history, width, "›");
+            click(&ctx, &mut state, &mut history, width, "Red");
+            assert_eq!(
+                history.working().masks[0].components[1]
+                    .range
+                    .unwrap()
+                    .channel,
+                RangeChannel::Red
+            );
+            click(&ctx, &mut state, &mut history, width, "Luma");
+            assert_eq!(
+                history.working().masks[0].components[1]
+                    .range
+                    .unwrap()
+                    .channel,
+                RangeChannel::Luminance
+            );
             click(&ctx, &mut state, &mut history, width, "Green");
             click(&ctx, &mut state, &mut history, width, "Blue");
             let range = history.working().masks[0].components[1].range.unwrap();
