@@ -1,5 +1,6 @@
 #import "DragDrop.h"
 #import "DropCopy.h"
+#import "DropAdmission.h"
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #import <objc/runtime.h>
 
@@ -8,16 +9,27 @@ extern bool spiteroom_drop_accepts_name(const char *name);
 extern bool spiteroom_dropped_file(const char *path);
 extern void spiteroom_drop_finished(const char *error);
 
-// Session bookkeeping is main-thread-only. Provider completion handlers
-// read the atomic cancellation flag while copying their temporary files.
-@interface SpiteroomDropBatch : NSObject
+// Session bookkeeping is main-thread-only. The admission gate lets provider
+// callbacks reserve local copying work while cancellation seals new work out.
+@interface SpiteroomDropBatch : NSObject {
+@public
+    SpiteroomDropAdmission admission;
+}
 @property(nonatomic) NSUInteger remaining;
 @property(nonatomic) NSUInteger failed;
-@property(atomic) BOOL cancelled;
+@property(nonatomic, readonly) BOOL cancelled;
 @property(nonatomic, strong) NSMutableArray<NSProgress *> *progress;
 @property(nonatomic, strong) NSMutableArray<NSURL *> *files;
 @end
 @implementation SpiteroomDropBatch
+- (instancetype)init {
+    self = [super init];
+    if (self != nil) spiteroom_drop_admission_init(&admission);
+    return self;
+}
+- (BOOL)cancelled {
+    return spiteroom_drop_is_sealed(&admission);
+}
 @end
 
 static BOOL dropEnabled;
@@ -95,40 +107,63 @@ static void removeStagedFile(NSURL *url) {
     if (url != nil) [NSFileManager.defaultManager removeItemAtURL:url.URLByDeletingLastPathComponent error:NULL];
 }
 
-static void receivedFile(SpiteroomDropBatch *batch, NSURL *url) {
-    if (activeDrop != batch) {
+static void finishCancelledDrop(SpiteroomDropBatch *batch) {
+    if (activeDrop != batch || !spiteroom_drop_is_drained(&batch->admission)) return;
+    activeDrop = nil;
+    spiteroom_drop_finished("Drop cancelled.");
+}
+
+static void receivedFile(SpiteroomDropBatch *batch, NSURL *url, BOOL admitted) {
+    if (activeDrop != batch || batch.cancelled) {
         removeStagedFile(url);
+        if (admitted) spiteroom_drop_leave(&batch->admission);
+        finishCancelledDrop(batch);
         return;
     }
-    if (batch.cancelled) removeStagedFile(url);
-    else if (url != nil) [batch.files addObject:url];
+    if (url != nil) [batch.files addObject:url];
     else batch.failed++;
+    // A local transfer remains admitted until this main-thread handoff has
+    // either taken ownership of its file or completed cancellation cleanup.
+    if (admitted) spiteroom_drop_leave(&batch->admission);
     if (--batch.remaining != 0) return;
-    if (!batch.cancelled) {
-        for (NSURL *file in batch.files) {
-            if (!spiteroom_dropped_file(file.fileSystemRepresentation)) {
-                removeStagedFile(file);
-                batch.failed++;
-            }
+    for (NSURL *file in batch.files) {
+        if (!spiteroom_dropped_file(file.fileSystemRepresentation)) {
+            removeStagedFile(file);
+            batch.failed++;
         }
     }
     [batch.files removeAllObjects];
     [batch.progress removeAllObjects];
+    spiteroom_drop_seal(&batch->admission);
     activeDrop = nil;
-    spiteroom_drop_finished(batch.cancelled ? "Drop cancelled." : (batch.failed == 0 ? NULL :
-        "Couldn't copy some items as RAW files. Choose Open photos, Open folder or Copy to library."));
+    spiteroom_drop_finished(batch.failed == 0 ? NULL :
+        "Couldn't copy some items as RAW files. Choose Open photos, Open folder or Copy to library.");
+}
+
+static void providerCompleted(SpiteroomDropBatch *batch, NSURL *url, NSError *error,
+    NSString *suggestedName, NSString *identifier) {
+    // iPadOS deletes this URL as soon as the completion block returns.
+    // A sealed batch ignores even a very late provider callback, before any
+    // access to the URL or temporary staging directory.
+    if (!spiteroom_drop_admit(&batch->admission)) return;
+    NSURL *copy = error == nil ? stageFile(batch, url, suggestedName, identifier) : nil;
+    dispatch_async(dispatch_get_main_queue(), ^{ receivedFile(batch, copy, YES); });
 }
 
 void spiteroom_drop_cancel(void) {
     SpiteroomDropBatch *batch = activeDrop;
-    if (batch == nil || batch.cancelled) return;
+    if (batch == nil || !spiteroom_drop_seal(&batch->admission)) return;
     dropEnabled = NO;
-    batch.cancelled = YES;
-    // Keep this batch active until every provider callback has returned and
-    // its staged file has been removed. A retry cannot overlap draining work.
-    for (NSProgress *progress in batch.progress) [progress cancel];
+    // Providers may never call back. Cancel their requests and wait only for
+    // callbacks that already reserved local copying work before the seal.
+    NSArray<NSProgress *> *progresses = [batch.progress copy];
+    [batch.progress removeAllObjects];
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+        for (NSProgress *progress in progresses) [progress cancel];
+    });
     for (NSURL *file in batch.files) removeStagedFile(file);
     [batch.files removeAllObjects];
+    finishCancelledDrop(batch);
 }
 
 @interface SpiteroomDrop : NSObject <UIDropInteractionDelegate>
@@ -163,14 +198,12 @@ void spiteroom_drop_cancel(void) {
         NSItemProvider *provider = item.itemProvider;
         NSString *identifier = fileRepresentation(provider);
         if (identifier == nil) {
-            dispatch_async(dispatch_get_main_queue(), ^{ receivedFile(batch, nil); });
+            dispatch_async(dispatch_get_main_queue(), ^{ receivedFile(batch, nil, NO); });
             continue;
         }
         NSString *suggestedName = [provider.suggestedName copy];
         NSProgress *progress = [provider loadFileRepresentationForTypeIdentifier:identifier completionHandler:^(NSURL *url, NSError *error) {
-            // iPadOS deletes this URL as soon as the completion block returns.
-            NSURL *copy = error == nil && !batch.cancelled ? stageFile(batch, url, suggestedName, identifier) : nil;
-            dispatch_async(dispatch_get_main_queue(), ^{ receivedFile(batch, copy); });
+            providerCompleted(batch, url, error, suggestedName, identifier);
         }];
         if (progress != nil) [batch.progress addObject:progress];
     }

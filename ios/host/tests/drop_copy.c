@@ -1,6 +1,8 @@
 #define _DARWIN_C_SOURCE
 #define _POSIX_C_SOURCE 200809L
 #include "../DropCopy.h"
+#include "../DropAdmission.h"
+#include <pthread.h>
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
@@ -23,7 +25,46 @@ static bool cancelled(void *context) {
     return false;
 }
 
+static void *try_admit(void *context) {
+    SpiteroomDropAdmission *gate = context;
+    if (spiteroom_drop_admit(gate)) spiteroom_drop_leave(gate);
+    return NULL;
+}
+
+static void test_admission(void) {
+    SpiteroomDropAdmission old, next;
+    spiteroom_drop_admission_init(&old);
+    // A provider that never responds has reserved no local work.
+    assert(spiteroom_drop_seal(&old));
+    assert(spiteroom_drop_is_drained(&old));
+    spiteroom_drop_admission_init(&next);
+    assert(spiteroom_drop_admit(&next));
+    // A late callback belongs to its own sealed gate, even during a retry.
+    assert(!spiteroom_drop_admit(&old));
+    assert(spiteroom_drop_is_drained(&old));
+    assert(!spiteroom_drop_is_sealed(&next));
+    assert(spiteroom_drop_seal(&next));
+    assert(!spiteroom_drop_is_drained(&next));
+    assert(!spiteroom_drop_admit(&next));
+    spiteroom_drop_leave(&next);
+    assert(spiteroom_drop_is_drained(&next));
+
+    // Exercise the callback/seal race with actual concurrent admissions. The
+    // gate must drain regardless of which thread linearizes first.
+    for (int attempt = 0; attempt < 100; attempt++) {
+        SpiteroomDropAdmission gate;
+        spiteroom_drop_admission_init(&gate);
+        pthread_t callback;
+        assert(pthread_create(&callback, NULL, try_admit, &gate) == 0);
+        assert(spiteroom_drop_seal(&gate));
+        assert(pthread_join(callback, NULL) == 0);
+        assert(!spiteroom_drop_admit(&gate));
+        assert(spiteroom_drop_is_drained(&gate));
+    }
+}
+
 int main(void) {
+    test_admission();
     char root[] = "/tmp/spiteroom-drop-copy-XXXXXX";
     assert(mkdtemp(root));
     char source[256], destination[256], symlink_path[256];
@@ -67,5 +108,5 @@ int main(void) {
     assert(!spiteroom_copy_drop_file(symlink_path, destination, cancelled, &state));
     assert(access(destination, F_OK) != 0);
     assert(unlink(symlink_path) == 0 && unlink(source) == 0 && rmdir(root) == 0);
-    puts("drop-copy: cancellation, exclusive copy and symlink checks passed");
+    puts("drop-copy: admission, cancellation, exclusive copy and symlink checks passed");
 }
