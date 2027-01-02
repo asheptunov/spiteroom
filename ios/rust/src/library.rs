@@ -20,6 +20,8 @@ use rpe_catalog::{AssetId, Catalog, PhotoSummary};
 
 #[path = "library_cull.rs"]
 mod cull;
+#[path = "gallery_filters.rs"]
+mod filters;
 #[path = "gallery_grid.rs"]
 mod grid;
 #[path = "gallery_selection.rs"]
@@ -48,6 +50,8 @@ pub struct EmptyApp {
     retiring: Option<RenderWorker>,
     thumbs: Thumbnails<CatalogPhoto>,
     selection: selection::Selection<AssetId>,
+    browse: filters::Browse,
+    total_assets: usize,
 }
 
 impl EmptyApp {
@@ -92,6 +96,7 @@ impl EmptyApp {
             preview.can_go_back = true;
             preview
         });
+        let total_assets = assets.len();
         Self {
             catalog,
             assets,
@@ -107,6 +112,8 @@ impl EmptyApp {
             retiring: None,
             thumbs: Thumbnails::new(Arc::new(gallery_thumbs::decode)),
             selection: selection::Selection::default(),
+            browse: filters::Browse::default(),
+            total_assets,
         }
     }
 
@@ -159,17 +166,30 @@ impl EmptyApp {
             }
         }
         self.thumbs.reset();
+        if let Some(catalog) = &self.catalog {
+            match missing_registry_entries(&self.registry, catalog) {
+                Ok(unresolved) => self.unresolved_legacy = unresolved,
+                Err(error) => self.error = Some(error),
+            }
+            match catalog.visible_photo_count() {
+                Ok(count) => self.total_assets = count,
+                Err(error) => self.error = Some(error.to_string()),
+            }
+        }
+        self.browse.invalidate();
         self.refresh_assets();
     }
 
     fn refresh_assets(&mut self) {
         if let Some(catalog) = &self.catalog {
-            match catalog_session::assets(catalog) {
+            match self
+                .browse
+                .query(catalog, &self.registry)
+                .map_err(|error| error.to_string())
+            {
                 Ok(assets) => {
-                    match missing_registry_entries(&self.registry, catalog) {
-                        Ok(unresolved) => self.unresolved_legacy = unresolved,
-                        Err(error) => self.error = Some(error),
-                    }
+                    let visible = assets.iter().map(|photo| photo.id).collect::<HashSet<_>>();
+                    self.selection.retain(|id| visible.contains(id));
                     self.assets = assets;
                 }
                 Err(error) => self.error = Some(error),
@@ -282,6 +302,7 @@ impl eframe::App for EmptyApp {
                         worker.shutdown();
                         self.retiring = Some(worker);
                     }
+                    self.browse.invalidate();
                     self.refresh_assets();
                 }
             }
@@ -327,7 +348,23 @@ impl eframe::App for EmptyApp {
                 if let Some(error) = &self.error {
                     ui.label(error);
                 }
-                self.show_assets(ui, ready);
+                let browse_changed = ui.add_enabled_ui(ready, |ui| self.browse.show(ui)).inner;
+                if browse_changed {
+                    self.refresh_assets();
+                }
+                if self.assets.is_empty() && self.browse.is_filtered() {
+                    ui.label("No photos match your filters.");
+                }
+                if self.browse.is_filtered() {
+                    ui.label(format!(
+                        "{} of {} photos",
+                        self.assets.len(),
+                        self.total_assets
+                    ));
+                } else {
+                    ui.label(format!("{} photos", self.assets.len()));
+                }
+                self.show_assets(ui, ready, browse_changed);
             });
     }
 }
@@ -367,11 +404,12 @@ impl EmptyApp {
             if let Err(error) = cull::apply(catalog, &self.selection, change) {
                 self.error = Some(error.to_string());
             }
+            self.browse.invalidate();
             self.refresh_assets();
         }
     }
 
-    fn show_assets(&mut self, ui: &mut egui::Ui, ready: bool) {
+    fn show_assets(&mut self, ui: &mut egui::Ui, ready: bool, reset_scroll: bool) {
         if !self.unresolved_legacy.is_empty() {
             ui.collapsing("Reconnect photos", |ui| {
                 egui::ScrollArea::vertical()
@@ -402,6 +440,7 @@ impl EmptyApp {
                     &self.registry,
                     &mut self.thumbs,
                     &mut self.selection,
+                    reset_scroll,
                 )
             })
             .inner;
