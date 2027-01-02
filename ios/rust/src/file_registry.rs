@@ -1,10 +1,11 @@
 //! Device-local identities and opaque Files grants.
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, HashMap},
     path::{Path, PathBuf},
+    sync::Arc,
 };
 
-#[derive(Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct Grant {
     pub name: String,
     pub bookmark: Vec<u8>,
@@ -13,7 +14,7 @@ pub struct Grant {
 
 #[derive(Clone, PartialEq, Eq)]
 pub struct PhotoSource {
-    pub grant: Grant,
+    pub grant: Arc<Grant>,
     pub relative: PathBuf,
     pub hash: String,
 }
@@ -36,7 +37,7 @@ struct Entry {
 
 #[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
 pub struct Registry {
-    sources: Vec<Grant>,
+    sources: Vec<Arc<Grant>>,
     photos: Vec<Entry>,
 }
 
@@ -70,12 +71,11 @@ impl Registry {
             updated.insert(photo.hash.clone(), photo);
         }
         let mut registry = Self::default();
+        let mut source_indices = HashMap::new();
         for (_, photo) in updated {
-            let source = registry
-                .sources
-                .iter()
-                .position(|grant| grant == &photo.grant)
-                .unwrap_or_else(|| {
+            let source = *source_indices
+                .entry(photo.grant.clone())
+                .or_insert_with(|| {
                     registry.sources.push(photo.grant);
                     registry.sources.len() - 1
                 });

@@ -3,6 +3,7 @@ use std::{
     cell::RefCell,
     ffi::{c_char, CStr},
     path::{Path, PathBuf},
+    sync::Arc,
 };
 
 pub use crate::file_registry::{Grant, PhotoSource};
@@ -90,9 +91,10 @@ pub fn enumerate(
     request: &spiteroom_ios_bridge::Request,
 ) -> Result<Vec<PhotoSource>, String> {
     use spiteroom_ios_bridge::{resolver::ReadableLease, Provider};
+    let grant = Arc::new(grant);
     let lease = spiteroom_ios_bridge::native::NativeProvider
         .acquire(&grant.bookmark, Path::new(""), request)
-        .map_err(|error| format!("Could not open {}: {error:?}", grant.name))?;
+        .map_err(|_| format!("Could not open {}. Choose the source again.", grant.name))?;
     if !grant.folder {
         if !rpe_core::is_supported(lease.path()) {
             return Ok(Vec::new());
