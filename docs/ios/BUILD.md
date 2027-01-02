@@ -283,3 +283,24 @@ one decode at a time. The tests exercise the iPad grid and renderer but do
 not measure physical-device scroll frame rate. Hardware Magic Keyboard,
 trackpad scrolling, large-catalog Instruments verification and persistent
 thumbnail storage remain separate parity checks.
+
+### Gallery search, filters and sorting
+
+The Gallery can combine rating comparisons, flag, label, tag, camera make,
+camera model, file type and capture date, with filename search and six sort
+fields in either direction. It displays the filtered count and total count.
+The shared catalog projects the visible rows without loading Develop recipes
+for these criteria. The Gallery refreshes the result when criteria or catalog
+state change and retains its browse settings across navigation to Develop.
+
+Host tests cover all six sort keys and both directions with pagination,
+combined catalog predicates, exclusion of hidden photos, filename and extension
+matching after source rebind (including roll frame names), cached search, date and rating composition, filter reset, keyboard text entry and
+focus, and idle control rendering at widths of 320, 768 and 1194 points. The
+app launched on the iPadOS 27.3 A16 simulator in an isolated debug container.
+The Gallery header rendered with search, filters, sort and count controls.
+Interactive simulator input was unavailable while the Mac was locked. Verify
+combined filters and empty results with a populated catalog, opening Develop
+from a filtered result, return scroll position and the keyboard and touch
+controls on iPad. Grouping and folder, import and collection scopes are tracked
+separately and remain open.

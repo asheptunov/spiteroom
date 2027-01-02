@@ -1642,7 +1642,7 @@ const COLS: &str = "assets.id AS id, assets.path AS path, assets.frame_index AS 
 /// cleanly to an indexed column. They're applied in memory by `QuerySpec::apply`.
 /// String matches use `NOCASE`, which is ASCII-case-insensitive and so agrees
 /// with the in-memory `eq_ignore_ascii_case`.
-fn build_where(f: &crate::query::Filter) -> (String, Vec<rusqlite::types::Value>) {
+pub(crate) fn build_where(f: &crate::query::Filter) -> (String, Vec<rusqlite::types::Value>) {
     use rusqlite::types::Value;
     let mut clauses: Vec<String> = Vec::new();
     let mut params: Vec<Value> = Vec::new();
@@ -1702,7 +1702,7 @@ fn build_where(f: &crate::query::Filter) -> (String, Vec<rusqlite::types::Value>
 /// The filename tie-break uses the column's default `BINARY` collation, which
 /// equals Rust's `str` byte ordering; SQLite orders NULLs first on `ASC` / last
 /// on `DESC`, matching `Option::cmp` (`None < Some`) and its reversal.
-fn pushable_order(
+pub(crate) fn pushable_order(
     sort: Option<(crate::query::SortKey, crate::query::SortOrder)>,
 ) -> Option<&'static str> {
     use crate::query::SortKey::*;
