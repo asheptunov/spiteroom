@@ -54,6 +54,10 @@ impl NamePrompt {
 }
 
 impl VersionsUi {
+    pub fn is_open(&self) -> bool {
+        self.open
+    }
+
     pub fn open(&mut self, edits: &EditHistory) {
         self.open = true;
         self.reload(edits);

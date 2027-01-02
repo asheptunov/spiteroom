@@ -231,7 +231,7 @@ impl TabletLayout {
         };
         let mut tools_ui = ui.new_child(UiBuilder::new().id_salt("develop-tools").max_rect(tools));
         tools_ui.spacing_mut().interact_size = tools.size();
-        tools_ui.menu_button(format!("{label} ▾"), |ui| {
+        tools_ui.menu_button(format!("{label} ..."), |ui| {
             for (label, enabled, selected) in [
                 (
                     "Adjust",

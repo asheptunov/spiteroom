@@ -210,7 +210,7 @@ fn tools_menu_reaches_each_action_in_compact_header() {
             ("Export", HeaderAction::Export),
         ] {
             frame(vec![], false);
-            let menu = point(frame(vec![], false).1, "Tools ▾");
+            let menu = point(frame(vec![], false).1, "Tools ...");
             click(menu, false);
             frame(vec![], false);
             let option = point(frame(vec![], false).1, label);
