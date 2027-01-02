@@ -864,9 +864,11 @@ run. The host also checked touch-sized proof controls at 240, 300 and 600
 points, keyboard activation, profile load errors, explicit alternate intent,
 independent picker callbacks, stale render rejection, edit history, mask
 coverage and byte-identical JPEG exports with proof enabled or disabled.
-The rebased four iPad host suites passed 129 tests (eight sample-dependent
-checks ignored). Physical iPad Files picking, display accuracy, touch,
-accessibility and sustained proof performance still require acceptance.
+At code revision `b25df2f9`, the four iPad host suites passed 137 tests
+(eight sample-dependent checks ignored). The Debug application built and
+launched to the empty Photos view on the isolated simulator. Physical iPad
+Files picking, display accuracy, touch, accessibility and sustained proof
+performance still require acceptance.
 
 ```sh
 cargo test --locked --manifest-path ios/rust/Cargo.toml --release \
