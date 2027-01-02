@@ -30,7 +30,7 @@ pub struct EmptyApp {
 }
 
 impl EmptyApp {
-    pub fn new(context: &eframe::CreationContext<'_>) -> Self {
+    pub fn new(sample: Option<PathBuf>, context: &eframe::CreationContext<'_>) -> Self {
         tablet::style(&context.egui_ctx);
         extern "C" {
             fn spiteroom_library_path() -> *const c_char;
@@ -48,13 +48,18 @@ impl EmptyApp {
             .ok_or_else(|| "Photo library storage is unavailable.".to_owned())
             .and_then(|path| Registry::load(path));
         let error = result.as_ref().err().cloned();
+        let preview = sample.map(|path| {
+            let mut preview = PreviewApp::new(path, context);
+            preview.can_go_back = true;
+            preview
+        });
         Self {
             registry: Arc::new(result.unwrap_or_default()),
             registry_path: if error.is_none() { path } else { None },
             pending: Vec::new(),
             importing: None,
             error,
-            preview: None,
+            preview,
             edits: EditSessions::default(),
         }
     }

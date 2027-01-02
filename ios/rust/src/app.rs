@@ -34,6 +34,7 @@ pub struct PreviewApp {
     path: PathBuf,
     source: Option<crate::file_registry::PhotoSource>,
     go_back: bool,
+    can_go_back: bool,
     photo: Photo,
     filename: String,
     edits: EditHistory,
@@ -81,6 +82,7 @@ impl PreviewApp {
             path,
             source: None,
             go_back: false,
+            can_go_back: false,
             photo: Photo::default(),
             filename,
             edits: EditHistory::default(),
@@ -101,6 +103,7 @@ impl PreviewApp {
         let mut app = Self::from_path(PathBuf::new());
         app.filename = source.name().to_owned();
         app.source = Some(source);
+        app.can_go_back = true;
         app.edits = edits;
         app.benchmark = None;
         app
@@ -322,7 +325,7 @@ impl eframe::App for PreviewApp {
                     self.photo.source,
                     self.photo.viewport.zoom,
                     scale,
-                    self.source.is_some(),
+                    self.can_go_back,
                 ) {
                     match action {
                         HeaderAction::Back => self.go_back = true,
