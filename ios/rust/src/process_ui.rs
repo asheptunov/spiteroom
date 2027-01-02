@@ -122,7 +122,7 @@ impl ProcessUi {
             ui.horizontal(|ui| {
                 ui.heading(if busy { "Upgrading to V2" } else { "Upgrade to V2?" });
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    close = ui.add_enabled(!busy && !reload_pending, Button::new("Close")).clicked();
+                    close = super::tablet::controls::dialog_close(ui, !busy && !reload_pending);
                 });
             });
             if busy {
