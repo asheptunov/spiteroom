@@ -41,7 +41,7 @@ rpe-touchpad = { path = "crates/rpe-touchpad" }
 rawler = "0.7"
 image = { version = "0.25", default-features = false, features = ["jpeg"] }
 # ICC transforms use the same CMS version and default features as image.
-moxcms = "0.8.1"
+moxcms = "0.9.3"
 
 # Serialization / persistence
 serde = { version = "1", features = ["derive"] }

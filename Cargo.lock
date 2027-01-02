@@ -2136,7 +2136,7 @@ checksum = "85ab80394333c02fe689eaf900ab500fbd0c2213da414687ebf995a65d5a6104"
 dependencies = [
  "bytemuck",
  "byteorder-lite",
- "moxcms",
+ "moxcms 0.8.2",
  "num-traits",
  "png",
  "tiff",
@@ -2697,9 +2697,19 @@ dependencies = [
 
 [[package]]
 name = "moxcms"
-version = "0.8.1"
+version = "0.8.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "bb85c154ba489f01b25c0d36ae69a87e4a1c73a72631fc6c0eb6dde34a73e44b"
+checksum = "c43bc72de2af4ccf9054523f29f90a5d5358c7fa55b10cbed92de2208ba71191"
+dependencies = [
+ "num-traits",
+ "pxfm",
+]
+
+[[package]]
+name = "moxcms"
+version = "0.9.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4f3bde630df94effd8757e7c27b9d9871141a5f79f1b39727c7ace2e47c5a0bf"
 dependencies = [
  "num-traits",
  "pxfm",
@@ -3733,9 +3743,9 @@ checksum = "3d595e54a326bc53c1c197b32d295e14b169e3cfeaa8dc82b529f947fba6bcf5"
 
 [[package]]
 name = "pxfm"
-version = "0.1.29"
+version = "0.2.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e0c5ccf5294c6ccd63a74f1565028353830a9c2f5eb0c682c355c471726a6e3f"
+checksum = "740e594f0899d249fa3a476bb2bdb6e1854ab64aa7729113a19b16db138a0a1c"
 
 [[package]]
 name = "quick-error"
@@ -4042,7 +4052,7 @@ dependencies = [
  "assert_cmd",
  "clap",
  "image",
- "moxcms",
+ "moxcms 0.9.3",
  "ort",
  "predicates",
  "rawler",
@@ -4103,7 +4113,7 @@ dependencies = [
  "egui_kittest",
  "flate2",
  "image",
- "moxcms",
+ "moxcms 0.9.3",
  "open",
  "pollster",
  "rfd",
@@ -4129,7 +4139,7 @@ dependencies = [
 name = "rpe-icc"
 version = "0.6.1"
 dependencies = [
- "moxcms",
+ "moxcms 0.9.3",
  "objc2 0.6.4",
  "objc2-app-kit 0.3.2",
  "raw-window-handle",
@@ -4143,7 +4153,7 @@ version = "0.6.1"
 dependencies = [
  "chrono",
  "image",
- "moxcms",
+ "moxcms 0.9.3",
  "serde",
  "serde_json",
  "sha2",
