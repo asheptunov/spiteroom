@@ -108,6 +108,66 @@ fn jpeg_matches_desktop_with_rotated_crop_and_two_saved_raster_masks() {
     assert!(!path.exists());
 }
 
+fn auto_mask_recipe() -> DevelopSettings {
+    use rpe_core::{BrushStroke, StrokePoint};
+    let mut s = DevelopSettings::default();
+    s.upgrade_process();
+    s.sharpen.amount = 30.;
+    s.exposure = 0.35;
+    let make_stroke = |start, end, erase| BrushStroke {
+        points: [start, end]
+            .map(|pos| StrokePoint { pos, pressure: 1. })
+            .to_vec(),
+        size: 0.035,
+        feather: 0.35,
+        flow: 0.6,
+        density: 0.9,
+        erase,
+        auto_mask: true,
+    };
+    let mut mask = Mask::from_geometry(MaskGeometry::Brush {
+        strokes: vec![
+            make_stroke([0.06, 0.12], [0.96, 0.95], false),
+            make_stroke([0.96, 0.95], [0.2, 0.3], true),
+        ],
+    });
+    mask.adjustments.exposure = 1.0;
+    mask.components[0].anchor = Some(Crop::default());
+    s.masks.push(mask);
+    s.crop = Some(Crop {
+        x: 0.02,
+        y: 0.03,
+        width: 0.95,
+        height: 0.92,
+        angle: 2.1,
+    });
+    serde_json::from_slice(&serde_json::to_vec(&s).unwrap()).unwrap()
+}
+
+#[test]
+fn tiled_jpeg_matches_desktop_with_persisted_auto_mask_brush() {
+    let raw = raw();
+    let cpu = CpuRenderer::default();
+    let settings = auto_mask_recipe();
+    let desktop = cpu
+        .render(&raw, &settings, &RenderParams::full())
+        .unwrap()
+        .image;
+    let expected =
+        rpe_core::export::encode_profiled_jpeg(&desktop, 87, srgb_profile().unwrap()).unwrap();
+    let output = render(
+        &cpu,
+        &raw,
+        &settings,
+        "auto-mask.ARW",
+        87,
+        &AtomicBool::default(),
+        |_| {},
+    )
+    .unwrap();
+    assert_profiled_export(output.path(), &expected);
+}
+
 #[test]
 fn cancellation_during_render_does_not_publish_a_jpeg() {
     let raw = raw();
@@ -176,6 +236,39 @@ fn fifty_megapixel_export_matches_desktop() {
         rpe_core::export::encode_profiled_jpeg(&desktop, 100, srgb_profile().unwrap()).unwrap();
     assert_profiled_export(output.path(), &expected);
     crate::render::log_footprint("50mp_after_desktop");
+}
+
+#[test]
+#[ignore = "requires 50 MP samples/DSC00121.ARW"]
+fn fifty_megapixel_auto_mask_export_matches_desktop() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../samples/DSC00121.ARW");
+    let raw = Arc::new(rpe_core::raw::decode_editable(&path, 0).unwrap());
+    let mut settings = auto_mask_recipe();
+    // Exercise the complete 50 MP native frame.
+    settings.crop = None;
+    let cpu = CpuRenderer::default();
+    crate::render::log_footprint("50mp_auto_mask_before_export");
+    let started = std::time::Instant::now();
+    let output = render(
+        &cpu,
+        &raw,
+        &settings,
+        "auto-mask.ARW",
+        100,
+        &AtomicBool::default(),
+        |_| {},
+    )
+    .unwrap();
+    crate::render::log_footprint("50mp_auto_mask_after_export");
+    eprintln!("50 MP Auto Mask export elapsed: {:?}", started.elapsed());
+    let desktop = cpu
+        .render(&raw, &settings, &RenderParams::full())
+        .unwrap()
+        .image;
+    let expected =
+        rpe_core::export::encode_profiled_jpeg(&desktop, 100, srgb_profile().unwrap()).unwrap();
+    assert_profiled_export(output.path(), &expected);
+    crate::render::log_footprint("50mp_auto_mask_after_desktop");
 }
 
 #[test]

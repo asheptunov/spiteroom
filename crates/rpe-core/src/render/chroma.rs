@@ -33,6 +33,7 @@ pub fn render_chroma_working(
         preview_filter: Default::default(),
         denoise: None,
         ai_plate: None,
+        auto_mask_references: Default::default(),
         highlight_cache: working.highlight_cache.clone(),
         haze_cache: Default::default(),
         ..*working

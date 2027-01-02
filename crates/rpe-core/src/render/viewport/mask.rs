@@ -3,7 +3,7 @@ use super::*;
 
 /// Use a head built from [params] for the requested window and pass the
 /// selected mask's index in the same settings. Cancellation drops all planes.
-/// Like [render_checked], this rejects Auto Mask and AI plates.
+/// Like [render_checked], this rejects AI plates.
 pub fn render_mask_checked(
     renderer: &CpuRenderer,
     head: &WorkingImage,
@@ -21,6 +21,23 @@ pub fn render_mask_checked(
         .masks
         .get(index)
         .ok_or_else(|| CoreError::Decode("The selected mask is unavailable.".into()))?;
+    let Some(head) = demosaic::matching(renderer, head, raw, settings, cancel) else {
+        return Ok(None);
+    };
+    let head = head.as_ref();
+    let pipeline = DisplayPipeline::new(raw, settings, renderer)?;
+    let Some(references) = head.auto_mask_references.resolve(
+        renderer,
+        head,
+        raw,
+        settings,
+        &pipeline,
+        Some(index),
+        cancel,
+    )?
+    else {
+        return Ok(None);
+    };
     let (image, screen, values) = if mask_preview::needs_separate(head, settings, mask) {
         let (image, screen) = if let Some(f) = convert {
             let Some((image, screen)) =
@@ -35,14 +52,29 @@ pub fn render_mask_checked(
             };
             (image, None)
         };
-        let Some(values) = mask_preview::coverage(renderer, head, raw, settings, mask, cancel)
-        else {
+        let Some(values) = mask_preview::coverage(
+            renderer,
+            head,
+            raw,
+            settings,
+            mask,
+            Some(&references),
+            cancel,
+        ) else {
             return Ok(None);
         };
         (image, screen, values)
     } else {
-        let Some(planes) =
-            mask_preview::planes(renderer, head, raw, settings, index, convert, cancel)?
+        let Some(planes) = mask_preview::planes(
+            renderer,
+            head,
+            raw,
+            settings,
+            index,
+            convert,
+            Some(&references),
+            cancel,
+        )?
         else {
             return Ok(None);
         };

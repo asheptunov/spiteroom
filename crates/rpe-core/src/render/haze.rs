@@ -223,6 +223,19 @@ pub(super) struct Pass {
     global: f32,
 }
 
+/// Local coverage doesn't enter pre-local RGB, but the presence and sign of
+/// masked Dehaze select the shared atmosphere model.
+pub(super) fn mask_dehaze_flags(settings: &DevelopSettings) -> [bool; 3] {
+    let mut flags = [false; 3];
+    for mask in settings.masks.iter().filter(|m| m.opacity > 0.) {
+        let amount = mask.adjustments.dehaze;
+        flags[0] |= amount != 0.;
+        flags[1] |= amount < 0.;
+        flags[2] |= amount > 0.;
+    }
+    flags
+}
+
 impl Pass {
     pub(super) fn prepare(
         head: &WorkingImage,
@@ -231,29 +244,14 @@ impl Pass {
         pipeline: &DisplayPipeline,
         cancel: Option<&AtomicBool>,
     ) -> Option<Option<Self>> {
-        if !settings.uses_spatial_dehaze()
-            || (settings.dehaze == 0.
-                && !settings
-                    .masks
-                    .iter()
-                    .any(|m| m.opacity > 0. && m.adjustments.dehaze != 0.))
-        {
+        let [local, negative, positive] = mask_dehaze_flags(settings);
+        if !settings.uses_spatial_dehaze() || (settings.dehaze == 0. && !local) {
             return Some(None);
         }
         let (_, _, w, h) = roi(raw);
-        let adding = settings.scene_haze
-            && (settings.dehaze < 0.
-                || settings
-                    .masks
-                    .iter()
-                    .any(|m| m.opacity > 0. && m.adjustments.dehaze < 0.));
-        let clearing = settings.scene_dehaze
-            && settings.scene_haze
-            && (settings.dehaze > 0.
-                || settings
-                    .masks
-                    .iter()
-                    .any(|m| m.opacity > 0. && m.adjustments.dehaze > 0.));
+        let adding = settings.scene_haze && (settings.dehaze < 0. || negative);
+        let clearing =
+            settings.scene_dehaze && settings.scene_haze && (settings.dehaze > 0. || positive);
         let scene = adding || clearing;
         let kind = Kind::of(settings, scene);
         let cache = &head.haze_cache;
