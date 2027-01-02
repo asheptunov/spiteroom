@@ -185,6 +185,30 @@ impl Registry {
             .collect()
     }
 
+    pub(crate) fn has_unmatched_hashes(&self, hashes: &HashMap<String, PathBuf>) -> bool {
+        self.photos
+            .iter()
+            .chain(&self.alternatives)
+            .any(|entry| !hashes.contains_key(&entry.hash))
+    }
+
+    /// Keep the bindings of every surviving content identity, preserving
+    /// candidate order and compacting unused private Files grants.
+    pub(crate) fn retain_hashes(&mut self, hashes: &HashMap<String, PathBuf>) {
+        self.photos.retain(|entry| hashes.contains_key(&entry.hash));
+        self.alternatives
+            .retain(|entry| hashes.contains_key(&entry.hash));
+        let mut indices = HashMap::new();
+        let mut sources = Vec::new();
+        for entry in self.photos.iter_mut().chain(&mut self.alternatives) {
+            entry.source = *indices.entry(entry.source).or_insert_with(|| {
+                sources.push(self.sources[entry.source].clone());
+                sources.len() - 1
+            });
+        }
+        self.sources = sources;
+    }
+
     pub fn len(&self) -> usize {
         self.photos.len()
     }

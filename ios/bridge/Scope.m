@@ -29,6 +29,7 @@ static int32_t classifyError(NSError *error) {
             case NSFileReadNoSuchFileError:
                 return ScopeMissing;
             case NSFileReadNoPermissionError:
+            case NSFileWriteNoPermissionError:
                 return ScopePermission;
             case NSUserCancelledError:
                 return ScopeCancelled;
@@ -95,7 +96,7 @@ static void finishAccessor(SpiteroomScope *lease) {
     [scope stopAccessingSecurityScopedResource];
 }
 
-static void exposePath(SpiteroomScope *lease, NSURL *root, NSURL *url, NSString *suffix) {
+static void exposePath(SpiteroomScope *lease, NSURL *root, NSURL *url, NSString *suffix, BOOL writable) {
     NSError *error = nil;
     if (![url checkResourceIsReachableAndReturnError:&error]) {
         fail(lease, classifyError(error));
@@ -109,6 +110,13 @@ static void exposePath(SpiteroomScope *lease, NSURL *root, NSURL *url, NSString 
         fail(lease, ScopePermission);
         return;
     }
+    if (writable) {
+        NSNumber *directory = nil;
+        if (![url getResourceValue:&directory forKey:NSURLIsDirectoryKey error:&error] || !directory.boolValue) {
+            fail(lease, ScopePermission);
+            return;
+        }
+    }
     const char *filesystemPath = path.fileSystemRepresentation;
     lease.path = filesystemPath == NULL ? NULL : strdup(filesystemPath);
     if (lease.path == NULL) {
@@ -121,7 +129,7 @@ static void exposePath(SpiteroomScope *lease, NSURL *root, NSURL *url, NSString 
     dispatch_semaphore_wait(lease.released, DISPATCH_TIME_FOREVER);
 }
 
-static void beginAccess(SpiteroomScope *lease, NSData *data, NSString *suffix) {
+static void beginAccess(SpiteroomScope *lease, NSData *data, NSString *suffix, BOOL writable) {
     BOOL stale = NO;
     NSError *failure = nil;
     NSURL *root = [NSURL URLByResolvingBookmarkData:data
@@ -138,7 +146,8 @@ static void beginAccess(SpiteroomScope *lease, NSData *data, NSString *suffix) {
         return;
     }
     NSURL *file = suffix.length == 0 ? root : [root URLByAppendingPathComponent:suffix];
-    NSFileAccessIntent *intent = [NSFileAccessIntent readingIntentWithURL:file options:0];
+    NSFileAccessIntent *intent = writable ? [NSFileAccessIntent writingIntentWithURL:file options:0] :
+        [NSFileAccessIntent readingIntentWithURL:file options:0];
     NSOperationQueue *queue = [NSOperationQueue new];
     // Scheduling async coordination and publishing its coordinator happen
     // under one lock. Cancellation either prevents scheduling or can cancel
@@ -158,7 +167,7 @@ static void beginAccess(SpiteroomScope *lease, NSData *data, NSString *suffix) {
                 } else if (error != nil) {
                     fail(lease, classifyError(error));
                 } else {
-                    exposePath(lease, root, intent.URL, suffix);
+                    exposePath(lease, root, intent.URL, suffix, writable);
                 }
                 finishAccessor(lease);
             }
@@ -166,7 +175,7 @@ static void beginAccess(SpiteroomScope *lease, NSData *data, NSString *suffix) {
     }
 }
 
-void *spiteroom_scope_acquire(const uint8_t *bookmark, size_t length, const char *relative, int32_t *error, int (*cancelled)(const void *), const void *context) {
+static void *acquire(const uint8_t *bookmark, size_t length, const char *relative, BOOL writable, int32_t *error, int (*cancelled)(const void *), const void *context) {
     NSCAssert(!NSThread.isMainThread, @"Storage access must run on a worker");
     @autoreleasepool {
         NSData *data = [NSData dataWithBytes:bookmark length:length];
@@ -180,7 +189,7 @@ void *spiteroom_scope_acquire(const uint8_t *bookmark, size_t length, const char
         lease.released = dispatch_semaphore_create(0);
         dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
             @autoreleasepool {
-                beginAccess(lease, data, suffix);
+                beginAccess(lease, data, suffix, writable);
             }
         });
         while (dispatch_semaphore_wait(lease.ready, dispatch_time(DISPATCH_TIME_NOW, 50 * NSEC_PER_MSEC)) != 0) {
@@ -201,6 +210,14 @@ void *spiteroom_scope_acquire(const uint8_t *bookmark, size_t length, const char
         }
         return (__bridge_retained void *)lease;
     }
+}
+
+void *spiteroom_scope_acquire(const uint8_t *bookmark, size_t length, const char *relative, int32_t *error, int (*cancelled)(const void *), const void *context) {
+    return acquire(bookmark, length, relative, NO, error, cancelled, context);
+}
+
+void *spiteroom_destination_scope_acquire(const uint8_t *bookmark, size_t length, int32_t *error, int (*cancelled)(const void *), const void *context) {
+    return acquire(bookmark, length, "", YES, error, cancelled, context);
 }
 
 const char *spiteroom_scope_path(void *handle) {

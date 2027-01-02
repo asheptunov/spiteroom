@@ -349,7 +349,7 @@ static void cancelFilesPicker(void) {
     [activePicker finish:NULL];
 }
 
-static bool pickFiles(bool folders, bool profile) {
+static bool pickFiles(bool folders, bool profile, bool single) {
     if (activePicker != nil) return false;
     UIViewController *presenter = winitWindow.rootViewController;
     if (spiteroom_drop_loading() || spiteroom_export_sharing() || presenter == nil ||
@@ -367,7 +367,7 @@ static bool pickFiles(bool folders, bool profile) {
         types = @[UTTypeData];
     }
     UIDocumentPickerViewController *picker = [[UIDocumentPickerViewController alloc] initForOpeningContentTypes:types asCopy:NO];
-    picker.allowsMultipleSelection = !profile;
+    picker.allowsMultipleSelection = !single;
     picker.delegate = activePicker;
     picker.presentationController.delegate = activePicker;
     [presenter presentViewController:picker animated:YES completion:nil];
@@ -376,9 +376,10 @@ static bool pickFiles(bool folders, bool profile) {
 
 void spiteroom_pick_files(bool folders) {
     if (activePicker != nil) return;
-    if (!pickFiles(folders, false)) spiteroom_picker_finished("Files is unavailable. Try again.");
+    if (!pickFiles(folders, false, false)) spiteroom_picker_finished("Files is unavailable. Try again.");
 }
-bool spiteroom_pick_profile(void) { return pickFiles(false, true); }
+bool spiteroom_pick_profile(void) { return pickFiles(false, true, true); }
+bool spiteroom_pick_copy_destination(void) { return pickFiles(true, false, true); }
 
 const char *spiteroom_library_path(void) {
     static NSString *path;

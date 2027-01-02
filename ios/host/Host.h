@@ -15,6 +15,8 @@ void spiteroom_cancel_requests(void);
 // Completion returns a whole batch of bookmark records, or zero records on cancel.
 void spiteroom_pick_files(bool folders);
 bool spiteroom_pick_profile(void);
+// One folder for this explicit, ephemeral original-copy destination.
+bool spiteroom_pick_copy_destination(void);
 void spiteroom_picker_record(const char *name, const unsigned char *bytes, unsigned long length, bool folder);
 void spiteroom_picker_finished(const char *error);
 

@@ -183,13 +183,15 @@ impl CatalogPhoto {
         &self.catalog_path
     }
 
-    pub fn display_name(&self) -> String {
-        let name = self
-            .sources
+    pub fn original_name(&self) -> &str {
+        self.sources
             .first()
             .map(PhotoSource::name)
-            .unwrap_or(&self.asset.filename);
-        frame_name(name, self.asset.frame_index)
+            .unwrap_or(&self.asset.filename)
+    }
+
+    pub fn display_name(&self) -> String {
+        frame_name(self.original_name(), self.asset.frame_index)
     }
 
     pub fn resolve<P: Provider + Send + Sync + 'static>(

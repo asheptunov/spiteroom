@@ -71,7 +71,7 @@ fn fill(
 /// Whether `path` leads to the file behind this open handle. No other file can
 /// take over its id while the handle is open, so this holds even on filesystems
 /// whose ids do not last.
-fn holds(path: &Path, file: &File) -> io::Result<bool> {
+pub(super) fn holds(path: &Path, file: &File) -> io::Result<bool> {
     if !std::fs::symlink_metadata(path)?.is_file() {
         return Ok(false);
     }

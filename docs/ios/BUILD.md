@@ -926,6 +926,44 @@ requires a separate recovery design. Physical iPad termination, storage-full,
 permissions, touch, keyboard and relaunch acceptance remains outstanding.
 This feature uses the existing local catalog only, within shared formats 8/9.
 
+### Remove photos from the catalog
+
+Select photos in the Gallery and choose **Remove from catalog…**. Confirmation
+lists the affected photo count, catalog edits and organization, preservation of
+original files, and the recovery path. Restoring this backup rolls back later
+catalog changes as well as recovering the removed photos. Each confirmed removal
+creates a complete
+private backup marked **Before removal** in Settings → Catalog backups. This uses
+additional storage for the catalog and editing resources; all original files,
+including private managed copies, are preserved. Backups are retained under the
+same policy as manual backups. A failed pre-publication change leaves both live
+stores, the selected batch, active library scope and undo state intact.
+
+The operation stages the selected row removals and remaining Files bindings in
+private app storage, then uses the same verified two-store installation and
+startup replay as restore. Every binding candidate for a file survives as long
+as the catalog contains a frame of that file, including a hidden frame. An
+explicit empty registry can accompany remaining photos with missing bindings;
+backups count those sources, while a missing registry file is refused for a
+nonempty catalog. Completed private copies do not reimport during launch.
+Opening or copying their originals again explicitly can create new catalog rows.
+
+Synthetic host tests exercise multiple selected IDs, a duplicate selection ID,
+hidden sibling frames, alternative offline grants, removal of the final frame,
+restore of edits, History, snapshots, ratings, tags, albums and grants, and
+reimport of identical original bytes. Interruption tests cover unpublished
+staging, every durable database/registry installation boundary, and both marker
+renames during finalization. A corrupt finalized-but-unacknowledged store blocks
+reopening during worker recovery and startup, preserving the transaction and
+rollback backup. Tests cover storage-full
+failure, unresolved grants, pending published imports and pending edit recovery.
+Offscreen Gallery controls exercise the confirmation's full consent text, Cancel,
+Escape and captured selection at 300 and 820 points in dark and light appearances,
+with keyboard Cancel and the single-photo footer at 240, 300 and 720 points in a
+short landscape layout. The simulator-target
+app type-check passed. Physical iPad interaction, scoped-storage acceptance and
+native original deletion remain open under #366.
+
 ### RGB output soft proof (DEV-22)
 
 In Develop, open **Tools → Soft proof** and choose an RGB ICC or ICM profile
@@ -979,3 +1017,52 @@ xcrun simctl launch "$sim" com.spiteroom.simulator-tests.proof
 result=$(xcrun simctl get_app_container "$sim" com.spiteroom.simulator-tests.proof data)/Documents
 cat "$result/engine-tests.log"
 ```
+
+### Copy originals to a Files folder (LIB-15)
+
+In Photos, select the originals and choose **Copy originals to folder**.
+Choose one destination folder in Files. A selected RAW roll contributes one
+physical file, including all its frames. Copies include the original bytes and
+metadata. A duplicate name receives a numbered suffix. The operation needs
+space on the iPad for one temporary original at a time, and enough space in
+the destination for the completed copies. The result lists failed originals
+and counts copies skipped when copying is cancelled. Originals are published
+under their final filenames only through an exclusive atomic rename. Choose a
+different folder when its filesystem or Files provider lacks this operation.
+
+Synthetic host checks exercise same-folder copies, collisions, byte and
+timestamp verification, selection deduplication, catalog and registry
+invariance, damaged sources, disappearing destinations, low-space messages,
+cancellation and independent Files picker routing. Shared publication tests
+also simulate an unsupported exclusive rename and replacement of the private
+staging path, confirming that an existing file is preserved:
+
+```sh
+cargo test --locked --manifest-path ios/rust/Cargo.toml --test copy_originals --test files_selection
+cargo test --locked -p rpe-catalog --lib file_ops::publish::tests
+python3 scripts/ios/run_parity.py /tmp/ipad-copy-originals --capability LIB-15
+```
+
+On a dedicated synthetic iPad simulator, the native destination-scope probe
+checks the selected folder path and rejects a different folder or a file as a
+write destination. The existing source read path still admits a file.
+
+```sh
+xcrun --sdk iphonesimulator clang -target arm64-apple-ios17.0-simulator \
+  -fobjc-arc -Wall -Wextra -Werror ios/bridge/tests/destination_scope.m \
+  -framework Foundation -o /tmp/ipad-destination-scope
+xcrun simctl spawn "$simulator" /tmp/ipad-destination-scope
+```
+
+On an isolated iPad (A16) iPadOS 27.3 simulator, the Debug application
+opened a generated two-photo managed catalog. Both selected DNGs were copied
+through the native Files folder picker to On My iPad. Cancelling the first
+picker preserved both selected photos. Repeating the copy created `-1`
+suffixes while preserving all earlier copies and matching source SHA-256
+hashes. With one original temporarily offline, the result reported one copy
+and one failed original, and the Files provider contained only the one new
+copy. The registry bytes and the logical SQLite catalog dump were identical
+before and after copying. The synthetic original was restored afterward.
+
+Moving originals and physical iPad acceptance across external drives and
+Files providers remain open in LIB-15.

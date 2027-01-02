@@ -24,7 +24,7 @@ successfully shut down and deleted its dedicated simulator. The repository
 also passed `scripts/ci-local.sh gate arch fmt --base origin/main`.
 
 Independent review confirmed that the executed scenarios satisfy the full
-META-01 criterion. The parity inventory records this capability as Matched.
+META-01 criterion at the tested revision.
 The test scope covers hardware-independent rating behavior using taps
 synthesized by XCTest. Other inventory rows remain subject to their own
 acceptance criteria.

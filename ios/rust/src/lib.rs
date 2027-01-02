@@ -9,6 +9,8 @@ mod card_import;
 #[cfg(target_os = "ios")]
 mod catalog_session;
 #[cfg(target_os = "ios")]
+mod copy_originals;
+#[cfg(target_os = "ios")]
 mod diagnostics;
 #[cfg(target_os = "ios")]
 mod file_registry;

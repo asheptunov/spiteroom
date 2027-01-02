@@ -15,6 +15,7 @@ use std::{cell::Cell, ffi::c_char};
 thread_local! {
     static PICK_COUNT: Cell<usize> = const { Cell::new(0) };
     static PROFILE_COUNT: Cell<usize> = const { Cell::new(0) };
+    static DESTINATION_COUNT: Cell<usize> = const { Cell::new(0) };
     static DROP_ENABLED: Cell<bool> = const { Cell::new(false) };
     static DROP_LOADING: Cell<bool> = const { Cell::new(false) };
 }
@@ -27,6 +28,12 @@ extern "C" fn spiteroom_pick_files(_: bool) {
 #[no_mangle]
 extern "C" fn spiteroom_pick_profile() -> bool {
     PROFILE_COUNT.set(PROFILE_COUNT.get() + 1);
+    true
+}
+
+#[no_mangle]
+extern "C" fn spiteroom_pick_copy_destination() -> bool {
+    DESTINATION_COUNT.set(DESTINATION_COUNT.get() + 1);
     true
 }
 
@@ -117,4 +124,39 @@ fn profile_selection_is_independent_of_gallery_import_and_drop() {
     }
     assert!(files::take_profile_selection().is_none());
     assert!(files::take_selection().is_some());
+}
+
+#[test]
+fn copy_destination_is_single_use_and_never_a_photo_import() {
+    assert!(files::pick_copy_destination());
+    assert!(!files::pick_profile());
+    files::pick(true, files::Mode::Open);
+    assert_eq!(PICK_COUNT.get(), 0);
+    unsafe {
+        spiteroom_picker_record(c"destination".as_ptr(), [7u8, 8].as_ptr(), 2, true);
+        spiteroom_picker_finished(std::ptr::null());
+        spiteroom_picker_finished(std::ptr::null());
+    }
+    assert!(files::take_selection().is_none());
+    assert!(files::take_profile_selection().is_none());
+    assert!(files::busy());
+    assert!(!files::pick_copy_destination());
+    files::set_drop_enabled(true);
+    assert!(!DROP_ENABLED.get());
+    let selected = files::take_copy_destination().unwrap().unwrap().unwrap();
+    assert_eq!(selected.bookmark, vec![7, 8]);
+    assert!(!files::busy());
+    assert!(files::take_copy_destination().is_none());
+    assert!(files::pick_copy_destination());
+    unsafe { spiteroom_picker_finished(std::ptr::null()) };
+    assert!(files::take_copy_destination().unwrap().unwrap().is_none());
+    assert!(files::take_selection().is_none());
+    assert!(files::pick_copy_destination());
+    unsafe {
+        spiteroom_picker_record(c"not-folder".as_ptr(), [1u8].as_ptr(), 1, false);
+        spiteroom_picker_finished(std::ptr::null());
+    }
+    assert!(files::take_copy_destination().unwrap().is_err());
+    assert!(!files::busy());
+    assert_eq!(DESTINATION_COUNT.get(), 3);
 }
