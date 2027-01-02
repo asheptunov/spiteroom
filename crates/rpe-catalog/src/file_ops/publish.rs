@@ -21,6 +21,7 @@ const MAX_SUFFIX: u32 = 10_000;
 struct Steps<'a> {
     rename: &'a dyn Fn(&Path, &Path) -> Result<(), RenameError>,
     copy: CopyStep<'a>,
+    cancelled: &'a dyn Fn() -> bool,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -157,9 +158,21 @@ impl PendingFile {
         name: &OsStr,
         on_collision: OnCollision,
     ) -> Result<Publication, PublishError> {
+        self.publish_until(name, on_collision, || false)
+    }
+
+    /// Like [`Self::publish`], with cancellation during the staged content
+    /// verification and before each publication attempt.
+    pub fn publish_until(
+        self,
+        name: &OsStr,
+        on_collision: OnCollision,
+        cancelled: impl Fn() -> bool,
+    ) -> Result<Publication, PublishError> {
         let steps = Steps {
             rename: &rename_noreplace,
             copy: &copy_contents,
+            cancelled: &cancelled,
         };
         self.publish_with(name, on_collision, &steps)
     }
@@ -181,12 +194,15 @@ impl PendingFile {
             .write(true)
             .open(&self.path)
             .and_then(|file| flush(&file))
-            .and_then(|()| FileIdentity::read_with_hash(&self.path))
+            .and_then(|()| FileIdentity::read_with_hash_until(&self.path, steps.cancelled))
             .map_err(|source| self.io(source))?;
         if self.expected.is_some() && self.expected.as_deref() != identity.sha256() {
             return Err(self.verification_failed());
         }
         for n in 0..MAX_SUFFIX {
+            if (steps.cancelled)() {
+                return Err(self.io(io::ErrorKind::Interrupted.into()));
+            }
             let path = self.path.with_file_name(suffixed(name, n));
             let published = match (steps.rename)(&self.path, &path) {
                 Ok(()) => Ok(identity.clone()),
@@ -204,7 +220,9 @@ impl PendingFile {
                     }))
                 }
                 Err(PublishError::Rename(RenameError::DestinationExists { .. })) => {
-                    if on_collision == OnCollision::ReuseIdentical && same_bytes(&path, &identity) {
+                    if on_collision == OnCollision::ReuseIdentical
+                        && same_bytes(&path, &identity, steps.cancelled)
+                    {
                         return Ok(Publication::Existing(path));
                     }
                 }
@@ -321,9 +339,10 @@ fn suffixed(name: &OsStr, n: u32) -> OsString {
 
 /// Whether `path` is a regular file with these contents. An unreadable file
 /// counts as different, which only costs another suffix.
-fn same_bytes(path: &Path, identity: &FileIdentity) -> bool {
+fn same_bytes(path: &Path, identity: &FileIdentity, cancelled: impl Fn() -> bool) -> bool {
     FileIdentity::read(path).is_ok_and(|found| found.size() == identity.size())
-        && FileIdentity::read_with_hash(path).is_ok_and(|found| found.sha256() == identity.sha256())
+        && FileIdentity::read_with_hash_until(path, cancelled)
+            .is_ok_and(|found| found.sha256() == identity.sha256())
 }
 
 #[cfg(test)]

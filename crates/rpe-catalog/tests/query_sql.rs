@@ -569,3 +569,65 @@ fn photo_summaries_match_visible_assets_in_default_order() {
         .collect();
     assert_eq!(catalog.photo_summaries().unwrap(), expected);
 }
+
+#[test]
+fn filtered_photo_summaries_match_visible_query_for_each_sort_and_page() {
+    let catalog = seeded_catalog();
+    let assets = catalog.all_assets().unwrap();
+    catalog.hide_assets(&[assets[0].id]).unwrap();
+    for key in SortKey::ALL {
+        for order in [SortOrder::Asc, SortOrder::Desc] {
+            for page in [
+                None,
+                Some(Page {
+                    offset: 1,
+                    limit: 2,
+                }),
+            ] {
+                let spec = QuerySpec {
+                    filter: Filter {
+                        min_rating: Some(2),
+                        ..Default::default()
+                    },
+                    sort: Some((key, order)),
+                    page,
+                };
+                let expected = spec
+                    .apply(catalog.all_assets().unwrap())
+                    .iter()
+                    .map(rpe_catalog::PhotoSummary::from)
+                    .collect::<Vec<_>>();
+                assert_eq!(
+                    catalog.query_photo_summaries(&spec).unwrap(),
+                    expected,
+                    "{key:?} {order:?} {page:?}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn photo_summary_query_combines_catalog_filter_criteria() {
+    let catalog = seeded_catalog();
+    let filter = Filter {
+        min_rating: Some(4),
+        flag: Some(Flag::Pick),
+        label: Some(ColorLabel::Red),
+        tag: Some("PORTRAIT".into()),
+        make: Some("sony".into()),
+        model: Some("ilce-1".into()),
+        ..Default::default()
+    };
+    let spec = QuerySpec {
+        filter,
+        ..Default::default()
+    };
+    let photos = catalog.query_photo_summaries(&spec).unwrap();
+    assert_eq!(photos.len(), 1);
+    assert_eq!(photos[0].filename, "img_02.arw");
+    assert_eq!(catalog.visible_photo_count().unwrap(), 6);
+    catalog.hide_assets(&[photos[0].id]).unwrap();
+    assert!(catalog.query_photo_summaries(&spec).unwrap().is_empty());
+    assert_eq!(catalog.visible_photo_count().unwrap(), 5);
+}

@@ -191,7 +191,7 @@ impl EditHistory {
         self.commit_as(DevelopAction::Auto)
     }
 
-    fn commit_as(&mut self, action: DevelopAction) -> bool {
+    pub(super) fn commit_as(&mut self, action: DevelopAction) -> bool {
         if let Some(before) = self.pending.take() {
             if before != self.working {
                 let previous = self.snapshot(&before);
@@ -206,6 +206,13 @@ impl EditHistory {
             }
         }
         true
+    }
+
+    /// Abort an uncommitted pointer gesture, including ancillary recipe edits.
+    pub fn cancel_pending(&mut self) {
+        if let Some(before) = self.pending.take() {
+            self.working = before;
+        }
     }
 
     pub fn can_undo(&self) -> bool {

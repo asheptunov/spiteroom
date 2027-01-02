@@ -16,6 +16,7 @@ pub(super) fn show<'a>(
     registry: &Registry,
     thumbs: &mut Thumbnails<CatalogPhoto>,
     selection: &mut Selection<AssetId>,
+    reset_scroll: bool,
 ) -> (Option<AssetId>, Vec<&'a PhotoSummary>) {
     let spacing = 10.0;
     let width = (ui.available_width() - 12.0).max(1.0);
@@ -27,42 +28,44 @@ pub(super) fn show<'a>(
     let mut prefetch = Vec::new();
     let mut opened = None;
     ui.spacing_mut().item_spacing = vec2(spacing, spacing);
-    egui::ScrollArea::vertical()
-        .id_salt("photos-grid")
-        .show_rows(ui, cell_height, row_count, |ui, rows| {
-            for row in rows.clone() {
-                ui.horizontal(|ui| {
-                    for index in row * columns..((row + 1) * columns).min(photos.len()) {
-                        let photo = &photos[index];
-                        let (response, visible) = cell(
-                            ui,
-                            photo,
-                            &catalog_session::source_display_name(registry, photo),
-                            thumbs,
-                            selection.active().then(|| selection.contains(&photo.id)),
-                            vec2(cell_width, cell_height),
-                        );
-                        if response.clicked() {
-                            if selection.active() {
-                                selection.toggle(photo.id);
-                            } else {
-                                opened = Some(photo.id);
-                            }
-                        }
-                        if visible {
-                            wanted.push(photo);
+    let mut scroll = egui::ScrollArea::vertical().id_salt("photos-grid");
+    if reset_scroll {
+        scroll = scroll.vertical_scroll_offset(0.0);
+    }
+    scroll.show_rows(ui, cell_height, row_count, |ui, rows| {
+        for row in rows.clone() {
+            ui.horizontal(|ui| {
+                for index in row * columns..((row + 1) * columns).min(photos.len()) {
+                    let photo = &photos[index];
+                    let (response, visible) = cell(
+                        ui,
+                        photo,
+                        &catalog_session::source_display_name(registry, photo),
+                        thumbs,
+                        selection.active().then(|| selection.contains(&photo.id)),
+                        vec2(cell_width, cell_height),
+                    );
+                    if response.clicked() {
+                        if selection.active() {
+                            selection.toggle(photo.id);
                         } else {
-                            prefetch.push(photo);
+                            opened = Some(photo.id);
                         }
                     }
-                });
-            }
-            if rows.start > 0 {
-                for index in (rows.start - 1) * columns..rows.start * columns {
-                    prefetch.push(&photos[index]);
+                    if visible {
+                        wanted.push(photo);
+                    } else {
+                        prefetch.push(photo);
+                    }
                 }
+            });
+        }
+        if rows.start > 0 {
+            for index in (rows.start - 1) * columns..rows.start * columns {
+                prefetch.push(&photos[index]);
             }
-        });
+        }
+    });
     wanted.extend(prefetch);
     (opened, wanted)
 }
@@ -203,6 +206,7 @@ mod tests {
         PhotoSummary {
             id,
             filename: format!("photo-{id}.ARW"),
+            captured_at: None,
             content_hash: format!("hash-{id}"),
             frame_index: 0,
             rating: 0,
@@ -227,7 +231,7 @@ mod tests {
         let mut selection = Selection::default();
         let _ = ctx.run_ui(input(), |ui| {
             egui::CentralPanel::default().show_inside(ui, |ui| {
-                let (_, wanted) = show(ui, &photos, &registry, &mut thumbs, &mut selection);
+                let (_, wanted) = show(ui, &photos, &registry, &mut thumbs, &mut selection, false);
                 assert!(!wanted.is_empty());
                 assert!(wanted.len() < 32, "requested {} thumbnails", wanted.len());
             });
