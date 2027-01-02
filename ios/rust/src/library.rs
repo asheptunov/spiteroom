@@ -11,7 +11,7 @@ use std::{
 use eframe::egui;
 use spiteroom_ios_bridge::Request;
 
-use super::{tablet, PreviewApp};
+use super::{edit_history::EditSessions, tablet, PreviewApp};
 use crate::files::{self, Grant};
 
 struct Import {
@@ -26,6 +26,7 @@ pub struct EmptyApp {
     importing: Option<Import>,
     error: Option<String>,
     preview: Option<PreviewApp>,
+    edits: EditSessions,
 }
 
 impl EmptyApp {
@@ -54,6 +55,7 @@ impl EmptyApp {
             importing: None,
             error,
             preview: None,
+            edits: EditSessions::default(),
         }
     }
 
@@ -133,7 +135,12 @@ impl eframe::App for EmptyApp {
         if let Some(preview) = &mut self.preview {
             preview.ui(ui, frame);
             if preview.go_back {
-                self.preview = None;
+                if let Some(mut preview) = self.preview.take() {
+                    if let Some(source) = preview.source.take() {
+                        self.edits
+                            .close(source.hash, std::mem::take(&mut preview.edits));
+                    }
+                }
             }
             return;
         }
@@ -191,7 +198,8 @@ impl eframe::App for EmptyApp {
                                 .add_sized([ui.available_width(), 44.0], egui::Button::new(label))
                                 .clicked()
                             {
-                                self.preview = Some(PreviewApp::from_source(photo));
+                                let edits = self.edits.open(&photo.hash);
+                                self.preview = Some(PreviewApp::from_source(photo, edits));
                             }
                         }
                     },

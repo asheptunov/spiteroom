@@ -95,10 +95,11 @@ impl PreviewApp {
         }
     }
 
-    fn from_source(source: crate::file_registry::PhotoSource) -> Self {
+    fn from_source(source: crate::file_registry::PhotoSource, edits: EditHistory) -> Self {
         let mut app = Self::from_path(PathBuf::new());
         app.filename = source.name().to_owned();
         app.source = Some(source);
+        app.edits = edits;
         app.benchmark = None;
         app
     }

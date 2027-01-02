@@ -1,4 +1,5 @@
 use rpe_core::DevelopSettings;
+use std::collections::HashMap;
 
 /// A working recipe, with one history step per completed gesture.
 pub struct EditHistory {
@@ -103,4 +104,38 @@ fn gestures_reset_and_branching() {
     assert!(!h.can_redo());
     assert!(h.undo());
     assert_eq!(h.working().contrast, 0.0);
+}
+
+/// Session-local edit state follows the content identity rather than a Files
+/// bookmark, filename, or transient grid index.
+#[derive(Default)]
+pub struct EditSessions(HashMap<String, EditHistory>);
+
+impl EditSessions {
+    pub fn open(&mut self, hash: &str) -> EditHistory {
+        self.0.remove(hash).unwrap_or_default()
+    }
+
+    pub fn close(&mut self, hash: String, mut history: EditHistory) {
+        history.commit();
+        self.0.insert(hash, history);
+    }
+}
+
+#[test]
+fn photo_identity_owns_working_recipe_and_undo_state() {
+    let mut sessions = EditSessions::default();
+    let mut first = sessions.open("first");
+    first.working_mut().exposure = 1.25;
+    sessions.close("first".into(), first);
+    let mut other = sessions.open("other");
+    assert_eq!(other.working().exposure, 0.0);
+    other.working_mut().saturation = -30.0;
+    sessions.close("other".into(), other);
+    let mut first = sessions.open("first");
+    assert_eq!(first.working().exposure, 1.25);
+    assert_eq!(first.working().saturation, 0.0);
+    assert!(first.undo());
+    assert_eq!(first.working().exposure, 0.0);
+    assert_eq!(sessions.open("other").working().saturation, -30.0);
 }
