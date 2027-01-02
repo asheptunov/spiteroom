@@ -174,6 +174,7 @@ impl EmptyApp {
                 Err(error) => self.error = Some(error.to_string()),
             }
         }
+        self.browse.invalidate();
         self.refresh_assets();
     }
 
@@ -295,6 +296,7 @@ impl eframe::App for EmptyApp {
                         worker.shutdown();
                         self.retiring = Some(worker);
                     }
+                    self.browse.invalidate();
                     self.refresh_assets();
                 }
             }
@@ -396,6 +398,7 @@ impl EmptyApp {
             if let Err(error) = cull::apply(catalog, &self.selection, change) {
                 self.error = Some(error.to_string());
             }
+            self.browse.invalidate();
             self.refresh_assets();
         }
     }

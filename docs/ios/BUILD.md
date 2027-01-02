@@ -295,7 +295,7 @@ state change and retains its browse settings across navigation to Develop.
 
 Host tests cover all six sort keys and both directions with pagination,
 combined catalog predicates, exclusion of hidden photos, filename and extension
-matching, date and rating composition, filter reset, keyboard text entry and
+matching after source rebind (including roll frame names), cached search, date and rating composition, filter reset, keyboard text entry and
 focus, and idle control rendering at widths of 320, 768 and 1194 points. The
 app launched on the iPadOS 27.3 A16 simulator in an isolated debug container.
 The Gallery header rendered with search, filters, sort and count controls.

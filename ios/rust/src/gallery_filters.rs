@@ -29,20 +29,51 @@ pub(super) struct Criteria {
     capture_date: String,
 }
 
-#[derive(Clone, Default, PartialEq, Eq)]
+#[derive(Default)]
 pub(super) struct Browse {
     criteria: Criteria,
     search: String,
     sort: Option<(SortKey, SortOrder)>,
     filters_open: bool,
+    cache: Option<BrowseCache>,
+}
+
+struct BrowseCache {
+    criteria: Criteria,
+    sort: Option<(SortKey, SortOrder)>,
+    photos: Vec<(PhotoSummary, String)>,
 }
 
 impl Browse {
     pub fn query(
-        &self,
+        &mut self,
         catalog: &Catalog,
         registry: &Registry,
     ) -> rpe_catalog::Result<Vec<PhotoSummary>> {
+        if self
+            .cache
+            .as_ref()
+            .is_none_or(|cache| cache.criteria != self.criteria || cache.sort != self.sort)
+        {
+            self.rebuild_cache(catalog, registry)?;
+        }
+        let search = self.search.trim().to_lowercase();
+        Ok(self
+            .cache
+            .as_ref()
+            .unwrap()
+            .photos
+            .iter()
+            .filter(|(_, name)| name.contains(&search))
+            .map(|(photo, _)| photo.clone())
+            .collect())
+    }
+
+    pub fn invalidate(&mut self) {
+        self.cache = None;
+    }
+
+    fn rebuild_cache(&mut self, catalog: &Catalog, registry: &Registry) -> rpe_catalog::Result<()> {
         let c = &self.criteria;
         let spec = QuerySpec {
             filter: Filter {
@@ -56,13 +87,34 @@ impl Browse {
                 model: nonempty(&c.model),
                 ..Default::default()
             },
-            sort: self.sort,
+            sort: self.sort.filter(|(key, _)| *key != SortKey::Filename),
             page: None,
         };
-        let mut photos = catalog.query_photo_summaries(&spec)?;
-        let search = self.search.trim().to_lowercase();
-        photos.retain(|photo| self.matches_summary(photo, registry, &search));
-        Ok(photos)
+        let photos = catalog.query_photo_summaries(&spec)?;
+        self.cache_photos(photos, registry);
+        Ok(())
+    }
+
+    fn cache_photos(&mut self, photos: Vec<PhotoSummary>, registry: &Registry) {
+        let mut photos: Vec<_> = photos
+            .into_iter()
+            .filter(|photo| self.matches_summary(photo, registry, ""))
+            .map(|photo| {
+                let name = catalog_session::source_display_name(registry, &photo).to_lowercase();
+                (photo, name)
+            })
+            .collect();
+        if let Some((SortKey::Filename, direction)) = self.sort {
+            photos.sort_by(|(_, a), (_, b)| match direction {
+                SortOrder::Asc => a.cmp(b),
+                SortOrder::Desc => b.cmp(a),
+            });
+        }
+        self.cache = Some(BrowseCache {
+            criteria: self.criteria.clone(),
+            sort: self.sort,
+            photos,
+        });
     }
 
     fn matches_summary(&self, photo: &PhotoSummary, registry: &Registry, search: &str) -> bool {
@@ -88,10 +140,14 @@ impl Browse {
                     .to_lowercase()
                     .contains(search))
             && (file_type.is_empty()
-                || std::path::Path::new(&photo.filename)
-                    .extension()
-                    .and_then(|ext| ext.to_str())
-                    .is_some_and(|ext| ext.eq_ignore_ascii_case(file_type)))
+                || std::path::Path::new(
+                    registry
+                        .preferred_name(&photo.content_hash)
+                        .unwrap_or(&photo.filename),
+                )
+                .extension()
+                .and_then(|ext| ext.to_str())
+                .is_some_and(|ext| ext.eq_ignore_ascii_case(file_type)))
     }
 
     pub fn is_filtered(&self) -> bool {
@@ -254,7 +310,11 @@ impl Criteria {
             field(ui, &mut self.make, "Camera make");
             field(ui, &mut self.model, "Camera model");
             field(ui, &mut self.file_type, "File type (e.g. DNG)");
-            field(ui, &mut self.capture_date, "Date (YYYY-MM-DD)");
+            field(
+                ui,
+                &mut self.capture_date,
+                "Date (YYYY, YYYY-MM or YYYY-MM-DD)",
+            );
         });
     }
 }
@@ -357,6 +417,91 @@ mod tests {
         assert!(!browse.is_filtered());
         assert!(browse.matches_summary(&photo, &registry, ""));
         assert_eq!(browse.sort, Some((SortKey::Rating, SortOrder::Desc)));
+    }
+
+    #[test]
+    fn rebound_roll_names_control_sort_search_and_extension() {
+        use crate::file_registry::{Grant, PhotoSource};
+        let dir = tempfile::tempdir().unwrap();
+        let registry_path = dir.path().join("Library.json");
+        let grant = std::sync::Arc::new(Grant {
+            name: "Files".into(),
+            bookmark: vec![1],
+            folder: true,
+        });
+        let source = |name: &str| PhotoSource {
+            grant: grant.clone(),
+            relative: name.into(),
+            hash: "roll".into(),
+        };
+        let registry = Registry::default()
+            .prepare(&registry_path, vec![source("Zebra.CR3")])
+            .unwrap();
+        let registry = registry
+            .prepare(&registry_path, vec![source("Apple.DNG")])
+            .unwrap();
+        let photo = PhotoSummary {
+            id: 1,
+            filename: "Zebra.CR3".into(),
+            frame_index: 2,
+            content_hash: "roll".into(),
+            captured_at: None,
+            rating: 0,
+            flag: Flag::Unflagged,
+            label: ColorLabel::None,
+        };
+        let middle = PhotoSummary {
+            id: 2,
+            filename: "Middle.DNG".into(),
+            content_hash: "middle".into(),
+            frame_index: 0,
+            ..photo.clone()
+        };
+        let mut browse = Browse {
+            sort: Some((SortKey::Filename, SortOrder::Asc)),
+            criteria: Criteria {
+                file_type: "DNG".into(),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        assert!(browse.matches_summary(&photo, &registry, "apple.dng#2"));
+        assert!(!browse.matches_summary(&photo, &registry, "zebra"));
+        browse.cache_photos(vec![middle, photo], &registry);
+        assert_eq!(
+            browse
+                .cache
+                .as_ref()
+                .unwrap()
+                .photos
+                .iter()
+                .map(|(p, _)| p.id)
+                .collect::<Vec<_>>(),
+            vec![1, 2]
+        );
+        let ctx = egui::Context::default();
+        let mut input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(600.0, 800.0),
+            )),
+            ..Default::default()
+        };
+        let _ = ctx.run_ui(input.clone(), |ui| {
+            egui::CentralPanel::default().show_inside(ui, |ui| browse.show(ui));
+        });
+        ctx.memory_mut(|memory| memory.request_focus(egui::Id::new("gallery-search")));
+        input.events.push(egui::Event::Text("apple".into()));
+        let _ = ctx.run_ui(input, |ui| {
+            egui::CentralPanel::default().show_inside(ui, |ui| browse.show(ui));
+        });
+        assert_eq!(browse.search, "apple");
+        let catalog = Catalog::open_in_memory().unwrap();
+        assert_eq!(
+            browse.query(&catalog, &registry).unwrap().len(),
+            1,
+            "search reuses projected rows"
+        );
     }
 
     #[test]
