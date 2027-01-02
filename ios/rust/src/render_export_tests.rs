@@ -228,3 +228,20 @@ fn assert_profiled_export(path: &Path, expected: &[u8]) {
     );
     assert_eq!(decoder.exif_metadata().unwrap(), None);
 }
+
+#[test]
+fn ai_denoise_never_exports_ordinary_raw() {
+    let mut settings = DevelopSettings::default();
+    settings.ai_denoise.enabled = true;
+    settings.ai_denoise.amount = 50.;
+    let result = render(
+        &CpuRenderer::default(),
+        &raw(),
+        &settings,
+        "ai.ARW",
+        100,
+        &AtomicBool::default(),
+        |_| panic!("export must stop before rendering"),
+    );
+    assert!(matches!(result, Err(error) if error.contains("AI-denoised")));
+}

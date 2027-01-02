@@ -167,6 +167,8 @@ fn check_space(root: &Path, width: usize, height: usize) -> Result<(), String> {
 
 /// Render complete, oriented pixels using the same native window pipeline as
 /// the desktop renderer, with finite scratch independent of image area.
+pub(crate) const AI_EXPORT_UNAVAILABLE: &str = "Export AI-denoised photos on desktop.";
+
 pub fn render(
     renderer: &CpuRenderer,
     raw: &Arc<DecodedRaw>,
@@ -176,6 +178,9 @@ pub fn render(
     cancel: &AtomicBool,
     progress: impl Fn(f32),
 ) -> Result<Output, String> {
+    if settings.ai_denoise.requested() {
+        return Err(AI_EXPORT_UNAVAILABLE.into());
+    }
     if !viewport::supports(settings) {
         return Err(
             "Some edits require whole-photo rendering. Export this photo on desktop.".into(),

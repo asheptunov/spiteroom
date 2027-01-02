@@ -216,8 +216,10 @@ An outside tap left the report open. Explicit Discard removed all staging.
 
 Verification on macOS arm64 used the checksum-verified 49.77 MP
 `DSC00121.ARW` (8640 × 5760) with Exposure +0.75 and Contrast −20.
-The optimized tiled output was byte-identical to the same full-resolution
-desktop renderer and quality-100 JPEG. The tiled export took 7.41 seconds.
+The original optimized tiled output was byte-identical to the same full-resolution
+desktop renderer and quality-100 JPEG before ICC embedding was added. The
+updated host test compares against the profiled desktop encoder and inspects
+the embedded ICC and absent EXIF independently. The tiled export took 7.41 seconds.
 The process's kernel peak physical footprint was 446.5 MiB through the tiled
 export, and 1814.6 MiB after the whole-frame desktop reference. These are
 sequential peak readings from one process, including RAW decode. The synthetic
@@ -255,3 +257,11 @@ checksum-verified fixture staged in `samples/`:
 cargo test --locked --release --manifest-path ios/rust/Cargo.toml --test interaction \
   render::export::tests::fifty_megapixel_export_matches_desktop -- --ignored --nocapture
 ```
+
+For batch archive validation after integrating the release-readiness lane, build an
+unsigned device archive and a separate generic iOS Simulator Debug app from
+the same clean commit. Verify the archive privacy manifest includes disk-space
+reason E174.1: the export worker reads available capacity exclusively to size
+its on-device temporary output. Install only the simulator app in an isolated
+fixture catalog and repeat selected RAW export, AI-denoised refusal, Files
+retry and cleanup. Record the exact build revision.

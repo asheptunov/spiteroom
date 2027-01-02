@@ -70,6 +70,9 @@ fn render_item(
         .ok_or("Photo is unavailable.")?;
     let settings = edit.develop;
     drop(catalog);
+    if settings.ai_denoise.requested() {
+        return Err(export::AI_EXPORT_UNAVAILABLE.into());
+    }
     let lease = source.resolve_until(NativeProvider, request.clone(), || {
         cancel.load(Ordering::Relaxed)
     })?;

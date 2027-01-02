@@ -458,3 +458,27 @@ processing switch may delay the newest preview until that preparation
 finishes. Request-level cancellation needs a transactional head, renderer
 and reduced-preview replacement so interrupted preparation cannot publish
 inconsistent processing state.
+
+### Manual Brush simulator evidence
+
+On an isolated iPad Air 11-inch (M4), iPadOS 27.3, the checksum-verified
+`DSC00121.ARW` fixture opened in Develop. Opening Masking and selecting Brush
+left the mask list empty. A finger-simulated drag made a red coverage overlay
+and created one Brush mask. Erase removed coverage from the upper part of the
+stroke. One Undo restored that coverage, a second removed the new mask, and
+two Redo actions restored the painted and erased coverage. Rotating the
+simulator preserved the overlay and presented the brush options in two columns.
+Changing Size and painting again produced a visibly narrower stroke. The
+final compact layout exposes a visible scrollbar. Navigating to Adjustments
+and setting local Exposure to +4 EV visibly brightened the painted portion
+of the photo. The bracket-key commands are covered by host tests; the
+simulator keyboard did not demonstrate a visible size change.
+
+The host interaction tests cover pressure samples, continuous shared-rasterizer
+coverage across sparse samples, cancellation on an additional contact, anchored
+coordinates and brush size after recropping, one history step per completed
+stroke, and catalog reopen, Undo and Redo. The input path batches all samples
+delivered by winit for a frame. The current winit iOS backend does not expose
+UIKit's additional historical coalesced samples. Real Apple Pencil pressure
+and fine detail, physical multitouch navigation, Magic Keyboard and VoiceOver
+require the hardware acceptance run.

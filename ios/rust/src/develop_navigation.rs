@@ -61,11 +61,18 @@ pub(super) enum Command {
     ToggleZoom,
     ZoomIn,
     ZoomOut,
+    BrushSmaller,
+    BrushLarger,
 }
 
 /// Mirror the Develop defaults in the desktop keymap. Route commands before
 /// egui's focus pass, while retaining normal widget navigation and editing.
-pub(super) fn keyboard(ctx: &Context, canvas: Option<Id>, raw: &mut RawInput) -> Vec<Command> {
+pub(super) fn keyboard(
+    ctx: &Context,
+    canvas: Option<Id>,
+    raw: &mut RawInput,
+    brushing: bool,
+) -> Vec<Command> {
     let mut commands = Vec::new();
     let mut allowed = canvas
         .is_none_or(|canvas| ctx.memory(|memory| memory.focused().is_none_or(|id| id == canvas)));
@@ -86,6 +93,20 @@ pub(super) fn keyboard(ctx: &Context, canvas: Option<Id>, raw: &mut RawInput) ->
             egui::Event::Text(text) if text == " " && consumed.contains(&Key::Space) => {
                 return false
             }
+            // iPad UIKeyInput delivers ordinary character input as text.
+            egui::Event::Text(text)
+                if allowed && brushing && matches!(text.as_str(), "[" | "]") =>
+            {
+                let (key, command) = if text == "[" {
+                    (Key::OpenBracket, Command::BrushSmaller)
+                } else {
+                    (Key::CloseBracket, Command::BrushLarger)
+                };
+                if !consumed.contains(&key) {
+                    commands.push(command);
+                }
+                return false;
+            }
             egui::Event::Key {
                 key,
                 pressed: true,
@@ -97,6 +118,8 @@ pub(super) fn keyboard(ctx: &Context, canvas: Option<Id>, raw: &mut RawInput) ->
                         Key::ArrowLeft => Some(Command::Navigate(Direction::Previous)),
                         Key::ArrowRight => Some(Command::Navigate(Direction::Next)),
                         Key::Space => Some(Command::ToggleZoom),
+                        Key::OpenBracket if brushing => Some(Command::BrushSmaller),
+                        Key::CloseBracket if brushing => Some(Command::BrushLarger),
                         _ => None,
                     }
                 } else if modifiers.command && !modifiers.alt {
@@ -171,15 +194,36 @@ mod tests {
             ..Default::default()
         };
         context.memory_mut(|memory| memory.request_focus(field));
-        assert_eq!(keyboard(&context, Some(canvas), &mut raw), vec![]);
+        assert_eq!(keyboard(&context, Some(canvas), &mut raw, false), vec![]);
         assert_eq!(raw.events, vec![event]);
         context.memory_mut(|memory| memory.request_focus(canvas));
         assert_eq!(
-            keyboard(&context, Some(canvas), &mut raw),
+            keyboard(&context, Some(canvas), &mut raw, false),
             vec![Command::Navigate(Direction::Next)]
         );
         assert!(raw.events.is_empty());
     }
+    #[test]
+    fn brush_character_keys_are_scoped_to_the_canvas_and_brush_tool() {
+        let context = Context::default();
+        let canvas = Id::new("canvas");
+        context.memory_mut(|memory| memory.request_focus(canvas));
+        let mut raw = RawInput {
+            events: vec![egui::Event::Text("[".into()), egui::Event::Text("]".into())],
+            ..Default::default()
+        };
+        assert!(keyboard(&context, Some(canvas), &mut raw, false).is_empty());
+        assert_eq!(
+            keyboard(&context, Some(canvas), &mut raw, true),
+            vec![Command::BrushSmaller, Command::BrushLarger]
+        );
+        assert!(raw.events.is_empty());
+        raw.events.push(egui::Event::Text("[".into()));
+        context.memory_mut(|memory| memory.request_focus(Id::new("field")));
+        assert!(keyboard(&context, Some(canvas), &mut raw, true).is_empty());
+        assert_eq!(raw.events.len(), 1);
+    }
+
     #[test]
     fn batches_preserve_repeats_and_stop_after_focus_changes() {
         let context = Context::default();
@@ -202,7 +246,7 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(
-            keyboard(&context, Some(canvas), &mut raw),
+            keyboard(&context, Some(canvas), &mut raw, false),
             vec![Command::Navigate(Direction::Next); 2]
         );
         assert_eq!(raw.events, vec![key(Key::Tab), key(Key::ArrowLeft)]);
@@ -221,7 +265,7 @@ mod tests {
             modifiers: Modifiers::NONE,
         };
         raw.events = vec![pointer.clone(), key(Key::ArrowRight)];
-        assert!(keyboard(&context, Some(canvas), &mut raw).is_empty());
+        assert!(keyboard(&context, Some(canvas), &mut raw, false).is_empty());
         assert_eq!(raw.events, vec![pointer, key(Key::ArrowRight)]);
     }
 }
