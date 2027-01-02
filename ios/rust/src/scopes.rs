@@ -218,14 +218,19 @@ impl Scopes {
                     "Show highlight clipping",
                 ),
             ] {
-                if ui
-                    .add_sized(
-                        [button_width, 44.0],
-                        egui::Button::selectable(*value, label),
+                let response = ui.add_sized(
+                    [button_width, 44.0],
+                    egui::Button::selectable(*value, label),
+                );
+                response.widget_info(|| {
+                    egui::WidgetInfo::selected(
+                        egui::WidgetType::Button,
+                        ui.is_enabled(),
+                        *value,
+                        help,
                     )
-                    .on_hover_text(help)
-                    .clicked()
-                {
+                });
+                if response.on_hover_text(help).clicked() {
                     *value = !*value;
                     ui.ctx().request_repaint();
                 }
@@ -233,6 +238,13 @@ impl Scopes {
             let response = ui
                 .add_sized([button_width, 44.0], egui::Button::new("Hold both"))
                 .on_hover_text("Hold to show both clipping overlays (J)");
+            response.widget_info(|| {
+                egui::WidgetInfo::labeled(
+                    egui::WidgetType::Button,
+                    ui.is_enabled(),
+                    "Hold both clipping overlays",
+                )
+            });
             let holding = response.is_pointer_button_down_on()
                 || (response.has_focus() && ui.input(|input| input.key_down(egui::Key::Space)));
             if holding != self.holding {
