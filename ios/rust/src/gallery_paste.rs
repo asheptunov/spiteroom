@@ -2,6 +2,20 @@ use super::*;
 use egui::Button;
 
 impl EmptyApp {
+    fn paste_result(&self, count: usize, failures: &[(AssetId, String)]) -> String {
+        let mut message = format!("Updated {count} photos.");
+        for (id, error) in failures {
+            let name = self
+                .assets
+                .iter()
+                .find(|photo| photo.id == *id)
+                .map(|photo| photo.filename.as_str())
+                .unwrap_or("Unavailable photo");
+            message.push_str(&format!("\n{name}: {error}"));
+        }
+        message
+    }
+
     pub(super) fn paste_controls(&mut self, ui: &mut egui::Ui) {
         let Some(catalog) = self.catalog.as_ref().map(Rc::clone) else {
             return;
@@ -24,9 +38,7 @@ impl EmptyApp {
                     for edit in &self.paste_history {
                         self.thumbs.invalidate(edit.asset);
                     }
-                    self.error = failures.first().map(|error| {
-                        format!("{} photos could not be updated. {error}", failures.len())
-                    });
+                    self.error = (!failures.is_empty()).then(|| self.paste_result(0, &failures));
                     self.refresh_assets();
                 }
             }
@@ -66,12 +78,7 @@ impl EmptyApp {
                 if count != 0 {
                     self.paste_history = result.edits;
                 }
-                self.error = result.failures.first().map(|error| {
-                    format!(
-                        "Updated {count} photos. Skipped {}. {error}",
-                        result.failures.len()
-                    )
-                });
+                self.error = Some(self.paste_result(count, &result.failures));
                 self.refresh_assets();
             }
         } else if modal.inner.0 || modal.should_close() {

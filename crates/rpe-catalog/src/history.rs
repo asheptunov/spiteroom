@@ -90,6 +90,11 @@ pub fn create_version_from_history(
         )
         .optional()?
         .ok_or(CatalogError::DevelopHistoryNotFound(history))?;
+    crate::compatibility::require_process(
+        &tx,
+        catalog.path(),
+        &DevelopSettings::from_json(&json)?,
+    )?;
     let result = crate::store::add_version(&tx, asset, None, &format!("{name}: {label}"), &json)?;
     tx.commit()?;
     Ok(result)

@@ -144,6 +144,7 @@ impl VersionsUi {
                             for step in &lists.steps {
                                 ui.push_id(step.id, |ui| {
                                     ui.strong(&step.label);
+                                    ui.small(&step.created_at);
                                     ui.horizontal_wrapped(|ui| {
                                         if ui.button("Restore").clicked() {
                                             action = Some(VersionAction::Restore(Source::History(

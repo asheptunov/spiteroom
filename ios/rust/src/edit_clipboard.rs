@@ -137,7 +137,7 @@ pub struct Pasted {
 #[derive(Default)]
 pub struct Batch {
     pub edits: Vec<Pasted>,
-    pub failures: Vec<String>,
+    pub failures: Vec<(AssetId, String)>,
 }
 
 pub fn paste_many(
@@ -180,15 +180,15 @@ pub fn paste_many(
         match paste {
             Ok(Some(edit)) => result.edits.push(edit),
             Ok(None) => {}
-            Err(error) => result.failures.push(error),
+            Err(error) => result.failures.push((asset, error)),
         }
     }
     result
 }
 
-pub fn replay(catalog: &Catalog, edits: &mut [Pasted], undo: bool) -> Vec<String> {
+pub fn replay(catalog: &Catalog, edits: &mut Vec<Pasted>, undo: bool) -> Vec<(AssetId, String)> {
     let mut failures = Vec::new();
-    for edit in edits {
+    for edit in edits.iter_mut() {
         if edit.undone == undo {
             continue;
         }
@@ -215,9 +215,10 @@ pub fn replay(catalog: &Catalog, edits: &mut [Pasted], undo: bool) -> Vec<String
         })();
         match result {
             Ok(()) => edit.undone = undo,
-            Err(error) => failures.push(error),
+            Err(error) => failures.push((edit.asset, error)),
         }
     }
+    edits.retain(|edit| !failures.iter().any(|(asset, _)| *asset == edit.asset));
     failures
 }
 
@@ -308,7 +309,10 @@ mod tests {
             }
         });
         assert_eq!(result.edits.len(), 2, "{:?}", result.failures);
-        assert_eq!(result.failures, ["Profile camera mismatch"]);
+        assert_eq!(
+            result.failures,
+            [(targets[1], "Profile camera mismatch".into())]
+        );
         assert_eq!(
             catalog
                 .primary_version(targets[0])
@@ -358,7 +362,7 @@ mod tests {
             .unwrap();
         assert_eq!(
             replay(&catalog, &mut result.edits, true),
-            ["Photo has newer edits"]
+            [(targets[2], "Photo has newer edits".into())]
         );
         assert_eq!(
             catalog
