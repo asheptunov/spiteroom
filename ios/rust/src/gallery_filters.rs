@@ -114,16 +114,26 @@ impl Browse {
             };
             ui.add(
                 egui::TextEdit::singleline(&mut self.search)
-                    .id_salt("gallery-search")
+                    .id(egui::Id::new("gallery-search"))
                     .hint_text("Search filenames")
-                    .desired_width(width - 12.0),
+                    .desired_width((width - 12.0).max(44.0))
+                    .min_size(egui::vec2(44.0, 44.0))
+                    .margin(egui::Margin::symmetric(10, 15))
+                    .vertical_align(egui::Align::Center),
             );
             let label = if self.criteria.count() == 0 {
                 "Filters".into()
             } else {
                 format!("Filters ({})", self.criteria.count())
             };
-            if ui.selectable_label(self.filters_open, label).clicked() {
+            if ui
+                .add(
+                    egui::Button::new(label)
+                        .selected(self.filters_open)
+                        .min_size(egui::vec2(92.0, 44.0)),
+                )
+                .clicked()
+            {
                 self.filters_open = !self.filters_open;
             }
             let (mut key, mut order) = self.sort.unwrap_or((SortKey::CaptureTime, SortOrder::Asc));
@@ -135,7 +145,7 @@ impl Browse {
                             .selectable_value(&mut key, value, sort_name(value))
                             .clicked()
                         {
-                            self.sort = Some((value, order));
+                            self.sort = sort_spec(value, order);
                         }
                     }
                 });
@@ -146,7 +156,7 @@ impl Browse {
             };
             if ui.button(direction).clicked() {
                 order = order.toggled();
-                self.sort = Some((key, order));
+                self.sort = sort_spec(key, order);
             }
             if self.is_filtered() && ui.button("Clear filters").clicked() {
                 self.reset();
@@ -255,7 +265,10 @@ fn field(ui: &mut egui::Ui, value: &mut String, label: &str) {
         ui.add(
             egui::TextEdit::singleline(value)
                 .id_salt(label)
-                .desired_width(150.0),
+                .desired_width(150.0)
+                .min_size(egui::vec2(44.0, 44.0))
+                .margin(egui::Margin::symmetric(10, 15))
+                .vertical_align(egui::Align::Center),
         )
         .labelled_by(description.id);
     });
@@ -283,6 +296,12 @@ fn flag_name(flag: Flag) -> &'static str {
         Flag::Reject => "Reject",
         Flag::Unflagged => "No flag",
     }
+}
+
+// Preserve the catalog's initial capture-time order, including unknown dates,
+// when the user returns to its default sort choice.
+fn sort_spec(key: SortKey, order: SortOrder) -> Option<(SortKey, SortOrder)> {
+    (key != SortKey::CaptureTime || order != SortOrder::Asc).then_some((key, order))
 }
 
 fn sort_name(key: SortKey) -> &'static str {
@@ -338,6 +357,31 @@ mod tests {
         assert!(!browse.is_filtered());
         assert!(browse.matches_summary(&photo, &registry, ""));
         assert_eq!(browse.sort, Some((SortKey::Rating, SortOrder::Desc)));
+    }
+
+    #[test]
+    fn keyboard_search_updates_the_query_and_preserves_focus() {
+        let ctx = egui::Context::default();
+        let mut browse = Browse::default();
+        let run = |input, browse: &mut Browse| {
+            let _ = ctx.run_ui(input, |ui| {
+                egui::CentralPanel::default().show_inside(ui, |ui| browse.show(ui));
+            });
+        };
+        let mut input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(600.0, 800.0),
+            )),
+            ..Default::default()
+        };
+        run(input.clone(), &mut browse);
+        let id = egui::Id::new("gallery-search");
+        ctx.memory_mut(|memory| memory.request_focus(id));
+        input.events.push(egui::Event::Text("sunset".into()));
+        run(input, &mut browse);
+        assert_eq!(browse.search, "sunset");
+        assert!(ctx.memory(|memory| memory.has_focus(id)));
     }
 
     #[test]

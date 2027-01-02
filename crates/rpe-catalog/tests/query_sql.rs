@@ -606,3 +606,28 @@ fn filtered_photo_summaries_match_visible_query_for_each_sort_and_page() {
         }
     }
 }
+
+#[test]
+fn photo_summary_query_combines_catalog_filter_criteria() {
+    let catalog = seeded_catalog();
+    let filter = Filter {
+        min_rating: Some(4),
+        flag: Some(Flag::Pick),
+        label: Some(ColorLabel::Red),
+        tag: Some("PORTRAIT".into()),
+        make: Some("sony".into()),
+        model: Some("ilce-1".into()),
+        ..Default::default()
+    };
+    let spec = QuerySpec {
+        filter,
+        ..Default::default()
+    };
+    let photos = catalog.query_photo_summaries(&spec).unwrap();
+    assert_eq!(photos.len(), 1);
+    assert_eq!(photos[0].filename, "img_02.arw");
+    assert_eq!(catalog.visible_photo_count().unwrap(), 6);
+    catalog.hide_assets(&[photos[0].id]).unwrap();
+    assert!(catalog.query_photo_summaries(&spec).unwrap().is_empty());
+    assert_eq!(catalog.visible_photo_count().unwrap(), 5);
+}
