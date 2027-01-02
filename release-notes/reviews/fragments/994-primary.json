@@ -1,0 +1,15 @@
+{
+  "schema_version": 1,
+  "rubric_version": 1,
+  "subject": {
+    "kind": "fragment",
+    "id": "994-primary",
+    "sha256": "a2c6766f8d57c80b24ded903a7bc42d248b3121c77fb91b5d377b6de2220ff90",
+    "context_sha256": "b157a5dcaab763dccd542bd26017fde2d75b3457687391f816ed2a0a6f851c7c"
+  },
+  "reviewed_entries": [
+    "994-primary"
+  ],
+  "verdict": "pass",
+  "findings": []
+}

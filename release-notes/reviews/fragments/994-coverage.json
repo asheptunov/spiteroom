@@ -1,0 +1,15 @@
+{
+  "schema_version": 1,
+  "rubric_version": 1,
+  "subject": {
+    "kind": "fragment",
+    "id": "994-coverage",
+    "sha256": "7118bf073c7077c5dd0dc302190d5640eca8e0ff6c995d2cd0ebe9d2ef688f83",
+    "context_sha256": "73246a4d58411c910748ff0a298ad045599c0b9f4dd2dcf2f638c482f12b1e3f"
+  },
+  "reviewed_entries": [
+    "994-coverage"
+  ],
+  "verdict": "pass",
+  "findings": []
+}

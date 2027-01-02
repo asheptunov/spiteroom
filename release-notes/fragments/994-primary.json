@@ -1,0 +1,1 @@
+{"schema_version": 1, "id": "994-primary", "section": "Changed", "area": "Develop", "surface": "app", "platforms": ["all"], "summary": "Choose a surviving version to become Primary before deleting the current Primary version."}
