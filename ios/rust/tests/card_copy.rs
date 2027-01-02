@@ -135,3 +135,22 @@ fn startup_recovers_only_unregistered_verified_files_and_cleans_partials() {
         2
     );
 }
+
+#[test]
+fn completed_copy_without_registry_binding_is_not_recovered() {
+    let root = tempfile::tempdir().unwrap();
+    let original = root.path().join("source.dng");
+    fs::write(&original, b"completed photo").unwrap();
+    let hash = hash_file(&original).unwrap();
+    let relative = copy_to_library(root.path(), &original, &hash, || false).unwrap();
+    card_copy::finish_import(root.path(), &hash).unwrap();
+    let staging = PendingFile::create(&root.path().join(ORIGINALS).join(&hash)).unwrap();
+    let partial = staging.path().to_owned();
+    fs::write(&partial, b"partial").unwrap();
+    std::mem::forget(staging);
+    assert!(recover_published(root.path(), |_, _| false, || false)
+        .unwrap()
+        .is_empty());
+    assert_eq!(hash_file(&root.path().join(relative)).unwrap(), hash);
+    assert!(!partial.exists());
+}

@@ -15,6 +15,8 @@ use std::{
 use eframe::egui;
 use rpe_catalog::{AssetId, Catalog, PhotoSummary};
 
+#[path = "library_backup.rs"]
+mod backup;
 #[path = "library_export.rs"]
 mod batch_export;
 #[path = "gallery_compare.rs"]
@@ -74,6 +76,7 @@ pub struct EmptyApp {
         PathBuf,
         std::sync::mpsc::Receiver<crate::pending_journal::ReadResult>,
     )>,
+    backups: backup::CatalogBackups,
 }
 
 impl EmptyApp {
@@ -94,6 +97,7 @@ impl EmptyApp {
             let path = path
                 .as_ref()
                 .ok_or("Photo library storage is unavailable.")?;
+            crate::local_backup::resume_restore(path).map_err(|error| error.to_string())?;
             let registry = Registry::load(path)?;
             let catalog = catalog_session::open_local(path)?;
             let assets = catalog_session::assets(&catalog)?;
@@ -163,6 +167,7 @@ impl EmptyApp {
             settings,
             recovery_conflict: None,
             recovery_read: None,
+            backups: Default::default(),
         };
         if app.preview.is_none() {
             app.recover_edit();
@@ -237,6 +242,10 @@ impl eframe::App for EmptyApp {
             self.imports.select(selection);
         }
         self.finish_import();
+        if self.preview.is_none() && self.proof_session.work_pending() {
+            self.proof_session.poll(ctx);
+        }
+        self.poll_backups(ctx);
         let in_gallery = self.preview.is_none() && self.inspection.is_none();
         self.batch_export.poll(
             ctx,
@@ -249,6 +258,7 @@ impl eframe::App for EmptyApp {
             && self.recovery_ready()
             && self.inspection_thumbs.idle()
             && !self.batch_export.active()
+            && !self.backups.running()
         {
             if let (Some(path), Some(request)) =
                 (self.registry_path.clone(), crate::lifecycle::request())
@@ -319,12 +329,23 @@ impl eframe::App for EmptyApp {
             .inner_margin(24)
             .show(ui, |ui| {
                 ui.set_min_size(ui.available_size());
-                if self.info.is_open() || self.settings.open || !self.recovery_ready() {
+                if self.info.is_open()
+                    || self.settings.open
+                    || self.backups.confirming()
+                    || !self.recovery_ready()
+                {
                     ui.disable();
                 }
                 let ready = self.gallery_ready();
                 self.gallery_header(ui, ready);
                 self.imports.show(ui, ready);
+                if !self.settings.open {
+                    if self.backups.active() {
+                        self.backups.show_progress(ui);
+                    } else {
+                        self.backups.show_notice(ui);
+                    }
+                }
                 if let Some(error) = &self.error {
                     ui.label(error);
                 }
@@ -368,7 +389,19 @@ impl eframe::App for EmptyApp {
                 self.batch_export.show(ui.ctx());
             });
         if self.settings.open && self.recovery_ready() {
-            self.settings.show(ui.ctx(), self.registry_path.is_some());
+            let ready = self.backup_ready();
+            let path = self.registry_path.as_deref();
+            self.settings.show(ui.ctx(), self.catalog.is_some(), |ui| {
+                self.backups.show(ui, path, ready)
+            });
+        }
+        if self.recovery_ready() {
+            let ready = self.backup_ready();
+            self.backups.show_confirmation(
+                ui.ctx(),
+                ready,
+                tablet::dialog("catalog-restore-confirm", ui.ctx()),
+            );
         }
         if self.recovery_read.is_some() {
             tablet::dialog("read-recovery", ui.ctx()).show(ui.ctx(), |ui| {
@@ -429,6 +462,8 @@ impl EmptyApp {
             && self.preview.is_none()
             && self.inspection.is_none()
             && self.registry_path.is_some()
+            && self.catalog.is_some()
+            && !self.backups.active()
             && self.imports.ready()
             && !files::busy()
             && !self.batch_export.active()
@@ -438,6 +473,7 @@ impl EmptyApp {
         self.gallery_ready()
             && !self.info.is_open()
             && !self.settings.open
+            && !self.backups.confirming()
             && !self.organization.modal_open()
             && !self.paste_pending
             && crate::lifecycle::request().is_some()

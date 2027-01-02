@@ -879,6 +879,53 @@ launch recovery grace period applies. Native and Rust regression probes cover
 refused presentation, disconnect with a pending activity, stale completion after
 reconnect, and marker and byte retention after retry or report disposal.
 
+### Local catalog backups
+
+Open **Settings → Catalog backups** in the Gallery. Create a backup and select
+Restore beside its date to return the local catalog and Files grants to that
+point. Photos added and edits made since the chosen backup are removed from
+the restored catalog. Restore confirmation creates a verified backup of the
+current catalog first, which is also listed. Backups are private to the app's
+Application Support directory. Only complete, atomically published backups are
+listed. Each backup includes the database, device-local grant registry, and
+verified camera profiles and creative looks. An interrupted restore replays
+prepared file renames before opening either store, with no additional full
+database copy required. Keep separate backups of
+original photo files. The local original store and denoise attachments are
+outside the catalog snapshot. Reopened grants still require ordinary original
+verification. The backup lists sources that already lack a grant so the
+photographer can reconnect those files after restoring. A nonempty local
+catalog with no grant registry is refused until access is restored.
+
+Host tests exercise an online SQLite snapshot containing saved versions,
+History and named snapshots, a changed catalog and managed copies, interrupted
+publication before and after each prepared database/registry rename, and
+restoration of the safety backup. Tests simulate storage-full errors before
+the restore intent and after installing a resource, reject a damaged backup
+or missing source registry, block recoverable unresolved imports, allow
+empty or damaged copy remnants, merge verified immutable editing resources,
+and confirm that a completed copy outside the restored catalog is kept out
+of automatic import. Unmatched registry entries require successful source
+reconnection before backup or restore, since they represent imports that have
+not committed. A roll with permanently unreadable frames can remain pending
+when retry cannot finish the import. Explicit durable partial-import resolution
+is tracked in [#1027](https://github.com/asheptunov/spiteroom/issues/1027).
+Pending Develop recovery and output profile preparation must also finish
+before a backup or restore starts. Offscreen interaction exercises Create,
+Restore and Cancel at 300- and 820-point widths, including disabled actions.
+The iPad simulator-target app
+type-check passed. A temporary Debug startup probe on a dedicated iPad Air
+11-inch (M4) simulator running iPadOS 27.3 displayed the backup list and restore
+confirmation with two empty, synthetic catalog backups. The probe was removed
+from the source before delivery. Native taps and keyboard input were not
+exercised on that simulator.
+
+Restoration requires a healthy current catalog that can produce a verified
+safety backup. Rescue of a catalog that cannot open or pass integrity checks
+requires a separate recovery design. Physical iPad termination, storage-full,
+permissions, touch, keyboard and relaunch acceptance remains outstanding.
+This feature uses the existing local catalog only, within shared formats 8/9.
+
 ### RGB output soft proof (DEV-22)
 
 In Develop, open **Tools → Soft proof** and choose an RGB ICC or ICM profile

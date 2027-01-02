@@ -82,6 +82,22 @@ pub(super) struct Proof {
 }
 
 impl Proof {
+    /// A chosen profile may still be arriving from Files or being prepared
+    /// after leaving Develop. Keep catalog operations outside this work.
+    pub(super) fn work_pending(&self) -> bool {
+        if self.picking || self.pending.is_some() {
+            return true;
+        }
+        #[cfg(target_os = "ios")]
+        {
+            self.grant.is_some()
+        }
+        #[cfg(not(target_os = "ios"))]
+        {
+            false
+        }
+    }
+
     /// Carry one preparation and the current choice across photo navigation.
     /// The render generation is local to the departing photo.
     pub fn take_session(&mut self) -> Self {

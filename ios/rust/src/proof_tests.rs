@@ -249,6 +249,8 @@ fn pending_profile_preparation_follows_the_session_between_photos() {
     });
     let mut next = proof.take_session();
     assert!(proof.pending.is_none());
+    assert!(!proof.work_pending());
+    assert!(next.work_pending());
     assert_eq!(next.min_id, 0);
     let started = std::time::Instant::now();
     while !next.poll(&ctx) {
@@ -256,6 +258,7 @@ fn pending_profile_preparation_follows_the_session_between_photos() {
         std::thread::sleep(std::time::Duration::from_millis(5));
     }
     assert_eq!(next.choice.selected.as_ref().unwrap().name, "Output.icc");
+    assert!(!next.work_pending());
 }
 
 #[test]
