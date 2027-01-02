@@ -1,6 +1,7 @@
 //! Persistent identity and advisory lock beside the catalog. The lock file
 //! is never unlinked: replacing it could let another session own a different
 //! lock at the same pathname while this session still operates.
+use super::Coordination;
 use crate::{file_ops::FileIdentity, CatalogError, Result};
 use rusqlite::Connection;
 use std::{
@@ -17,10 +18,20 @@ pub(super) struct CatalogAccess {
     // Drop the lock before releasing native permission to the directory.
     _lock: File,
     _grant: Box<dyn Send + Sync>,
+    valid: Box<dyn Fn() -> bool + Send + Sync>,
+    coordinate: Box<dyn Fn() -> Result<Coordination> + Send + Sync>,
 }
 
 impl CatalogAccess {
-    pub(super) fn acquire(path: &Path, grant: impl Send + Sync + 'static) -> Result<Self> {
+    pub(super) fn acquire(
+        path: &Path,
+        grant: impl Send + Sync + 'static,
+        valid: impl Fn() -> bool + Send + Sync + 'static,
+        coordinate: impl Fn() -> Result<Coordination> + Send + Sync + 'static,
+    ) -> Result<Self> {
+        if !valid() {
+            return Err(invalid("The catalog folder permission expired."));
+        }
         regular(path)?;
         let path = path.canonicalize()?;
         regular_sidecars(&path)?;
@@ -39,7 +50,16 @@ impl CatalogAccess {
             live_file,
             _lock: lock,
             _grant: Box::new(grant),
+            valid: Box::new(valid),
+            coordinate: Box::new(coordinate),
         })
+    }
+
+    pub(super) fn coordinate(&self) -> Result<Coordination> {
+        self.check_grant()?;
+        let coordination = (self.coordinate)()?;
+        self.check_grant()?;
+        Ok(coordination)
     }
 
     pub(super) fn path(&self) -> &Path {
@@ -89,7 +109,15 @@ impl CatalogAccess {
         Ok(identity)
     }
 
+    pub(super) fn check_grant(&self) -> Result<()> {
+        if !(self.valid)() {
+            return Err(invalid("The catalog folder permission expired."));
+        }
+        Ok(())
+    }
+
     pub(super) fn verify(&self) -> Result<()> {
+        self.check_grant()?;
         regular(&self.path)?;
         regular_sidecars(&self.path)?;
         let current = FileIdentity::read(&self.path)?;

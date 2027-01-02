@@ -9,20 +9,22 @@
 //! Legacy readers opening the database directly do not know the session lock.
 //! Checking checkpoint results and sidecars cannot prove that such a reader
 //! will not reopen the database. All host entry points must participate.
-use crate::{
-    organization::locations::LocationResolver, Catalog, CatalogError, Result, MAX_READABLE_SCHEMA,
-    SCHEMA_VERSION,
-};
-use rusqlite::{Connection, ErrorCode, OpenFlags};
+use crate::{organization::locations::LocationResolver, Catalog, CatalogError, Result};
 use std::{
     io,
     path::Path,
     sync::{Arc, Mutex},
-    time::Duration,
 };
 
 #[path = "portable_session_access.rs"]
 mod access;
+#[path = "portable_session_connection.rs"]
+mod connection;
+use connection::{connect, contention, storage_fault};
+
+/// Native hosts can hold a per-operation file coordination lease that ends
+/// before the catalog is idle. Its destructor must finish coordination.
+pub type Coordination = Box<dyn Send>;
 
 /// A clean handoff requires both SQLite and the native directory grant to be
 /// closed. Waiting states allow the host to drain or cancel remaining workers.
@@ -73,11 +75,41 @@ impl PortableSession {
         grant: impl Send + Sync + 'static,
         resolver: Arc<dyn LocationResolver>,
     ) -> Result<Self> {
-        let mut access = access::CatalogAccess::acquire(path, grant)?;
+        Self::open_coordinated(
+            path,
+            expected_identity,
+            grant,
+            resolver,
+            || true,
+            || Ok(Box::new(())),
+        )
+    }
+
+    /// For native file-presenter hosts, coordinate bounded operations rather
+    /// than blocking other coordinated access for the entire session lifetime.
+    /// The validity predicate also guards worker operations and must be cheap
+    /// and independent of SQLite.
+    pub fn open_coordinated(
+        path: &Path,
+        expected_identity: Option<&str>,
+        grant: impl Send + Sync + 'static,
+        resolver: Arc<dyn LocationResolver>,
+        valid: impl Fn() -> bool + Send + Sync + 'static,
+        coordinate: impl Fn() -> Result<Coordination> + Send + Sync + 'static,
+    ) -> Result<Self> {
+        if !valid() {
+            return Err(closed());
+        }
+        let grant = Arc::new(grant);
+        let coordination = coordinate()?;
+        let mut access = access::CatalogAccess::acquire(path, grant.clone(), valid, coordinate)?;
         access.verify_expected(expected_identity)?;
         access.reject_renames()?;
+        access.check_grant()?;
         let catalog = connect(access.path(), &resolver, true)?;
+        access.check_grant()?;
         let identity = access.establish_identity(&catalog.conn)?;
+        drop(coordination);
         access.verify()?;
         let shared = Shared {
             access,
@@ -94,6 +126,20 @@ impl PortableSession {
         })
     }
 
+    /// Probe the live catalog identity and host grant while the UI is idle.
+    /// This also works during an orderly drain.
+    pub fn check_access(&self) -> Result<()> {
+        self.shared.as_ref().ok_or_else(closed)?.verify_access()
+    }
+
+    /// The host may release a failed session without falsely reporting that
+    /// it completed the clean close protocol.
+    pub fn failed(&self) -> bool {
+        self.shared
+            .as_ref()
+            .is_some_and(|shared| shared.state.lock().unwrap().phase == Phase::Failed)
+    }
+
     pub fn identity(&self) -> &str {
         &self.identity
     }
@@ -104,8 +150,12 @@ impl PortableSession {
     pub fn with_catalog<T>(&mut self, operation: impl FnOnce(&Catalog) -> Result<T>) -> Result<T> {
         let shared = self.shared.as_ref().ok_or_else(closed)?;
         shared.verify_active()?;
+        let coordination = shared.coordinate()?;
+        shared.verify_active()?;
         let catalog = self.catalog.as_ref().ok_or_else(closed)?;
-        shared.complete(operation(catalog))
+        let result = operation(catalog);
+        drop(coordination);
+        shared.complete(result)
     }
 
     /// Obtain a one-operation worker permit before starting a thread. The
@@ -144,6 +194,13 @@ impl PortableSession {
         if workers != 0 {
             return Ok(CloseStatus::DrainingWorkers(workers));
         }
+        // A Worker destructor decrements the counter before dropping its Arc.
+        // Observing zero alone cannot guarantee the native grant will release
+        // synchronously when this session discards its own shared reference.
+        if Arc::strong_count(shared) != 1 {
+            return Ok(CloseStatus::WaitingForConnections);
+        }
+        let coordination = shared.coordinate()?;
         shared.verify_access()?;
         shared.access.reject_renames()?;
         if let Some(catalog) = &self.catalog {
@@ -188,6 +245,7 @@ impl PortableSession {
         }
         shared.access.sync_closed().inspect_err(|_| shared.fail())?;
         shared.verify_access()?;
+        drop(coordination);
         self.shared = None;
         Ok(CloseStatus::Ready)
     }
@@ -210,15 +268,18 @@ impl Worker {
     /// FULL-synchronous connection owned by this worker.
     pub fn run<T>(self, operation: impl FnOnce(&Catalog) -> Result<T>) -> Result<T> {
         self.shared.verify_active()?;
+        let coordination = self.shared.coordinate()?;
+        self.shared.verify_active()?;
         let catalog = connect(self.shared.access.path(), &self.shared.resolver, false)
             .inspect_err(|error| {
                 if !contention(error) {
                     self.shared.fail();
                 }
             })?;
-        let result = self.shared.complete(operation(&catalog));
+        let result = operation(&catalog);
         drop(catalog);
-        result
+        drop(coordination);
+        self.shared.complete(result)
     }
 
     /// Hold the catalog directory grant for reads of its DCP, creative look,
@@ -226,7 +287,11 @@ impl Worker {
     /// All such reads must finish before returning from the operation.
     pub fn read_resources<T>(self, operation: impl FnOnce(&Path) -> Result<T>) -> Result<T> {
         self.shared.verify_active()?;
-        self.shared.complete(operation(self.shared.access.path()))
+        let coordination = self.shared.coordinate()?;
+        self.shared.verify_active()?;
+        let result = operation(self.shared.access.path());
+        drop(coordination);
+        self.shared.complete(result)
     }
 }
 
@@ -237,6 +302,10 @@ impl Drop for Worker {
 }
 
 impl Shared {
+    fn coordinate(&self) -> Result<Coordination> {
+        self.access.coordinate().inspect_err(|_| self.fail())
+    }
+
     fn verify_active(&self) -> Result<()> {
         if self.state.lock().unwrap().phase != Phase::Active {
             return Err(closed());
@@ -278,68 +347,6 @@ impl Shared {
         }
         result
     }
-}
-
-fn connect(path: &Path, resolver: &Arc<dyn LocationResolver>, main: bool) -> Result<Catalog> {
-    // READ_WRITE without CREATE cannot silently replace a missing catalog.
-    let conn = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
-    conn.busy_timeout(Duration::from_secs(2))?;
-    conn.pragma_update(None, "synchronous", "FULL")?;
-    conn.pragma_update(None, "foreign_keys", true)?;
-    let version: i32 = conn.query_row("PRAGMA user_version", [], |row| row.get(0))?;
-    if version > MAX_READABLE_SCHEMA {
-        return Err(CatalogError::SchemaTooNew(version, MAX_READABLE_SCHEMA));
-    }
-    if version < SCHEMA_VERSION {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            "Open this older catalog in a compatible version before using it on a portable drive.",
-        )
-        .into());
-    }
-    if main {
-        let mode: String = conn.query_row("PRAGMA journal_mode=WAL", [], |row| row.get(0))?;
-        if mode != "wal" {
-            return Err(io::Error::other("The catalog drive cannot use SQLite WAL.").into());
-        }
-        let report = crate::integrity::check_quick(&conn)?;
-        if !report.is_clean() {
-            return Err(CatalogError::IntegrityFailed(report));
-        }
-        crate::schema::index_links(&conn)?;
-    } else {
-        let mode: String = conn.query_row("PRAGMA journal_mode", [], |row| row.get(0))?;
-        if mode != "wal" {
-            return Err(io::Error::other(
-                "The catalog journaling mode changed. Reopen the catalog.",
-            )
-            .into());
-        }
-    }
-    crate::compatibility::attach(&conn, version)?;
-    Ok(Catalog {
-        conn,
-        path: Some(path.to_owned()),
-        resolver: Some(Arc::clone(resolver)),
-    })
-}
-
-fn contention(error: &CatalogError) -> bool {
-    matches!(error, CatalogError::Db(rusqlite::Error::SqliteFailure(failure, _))
-        if matches!(failure.code, ErrorCode::DatabaseBusy | ErrorCode::DatabaseLocked))
-}
-
-fn storage_fault(error: &CatalogError) -> bool {
-    // A missing original, invalid setting, or ordinary contention must not
-    // close the working catalog. Storage errors from SQLite require reopening.
-    matches!(
-        error,
-        CatalogError::Db(rusqlite::Error::SqliteFailure(failure, _))
-            if matches!(failure.code,
-                ErrorCode::SystemIoFailure | ErrorCode::DiskFull | ErrorCode::CannotOpen |
-                ErrorCode::ReadOnly | ErrorCode::PermissionDenied | ErrorCode::DatabaseCorrupt |
-                ErrorCode::NotADatabase | ErrorCode::FileLockingProtocolFailed)
-    ) || matches!(error, CatalogError::IntegrityFailed(_))
 }
 
 fn closed() -> CatalogError {

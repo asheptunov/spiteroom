@@ -458,3 +458,36 @@ processing switch may delay the newest preview until that preparation
 finishes. Request-level cancellation needs a transactional head, renderer
 and reduced-preview replacement so interrupted preparation cannot publish
 inconsistent processing state.
+## Portable-catalog host probes (#795)
+
+The writable external-catalog host is an opt-in adapter. It creates no local
+catalog copy and requires the opener to route all catalog operations and
+workers through the portable session. Production Files selection, grant
+persistence, app routing, and physical SSD validation remain gated.
+
+Run the synthetic Rust host integration tests or package the two isolated
+simulator probes. Select a dedicated test simulator and use its UUID for
+`simulator`; the probes create their own temporary catalogs and require no RAW
+samples or existing application data.
+
+```sh
+cargo test --locked --manifest-path ios/bridge/Cargo.toml --test portable_host
+export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer
+for suite in portable portable-native; do
+  app=$(scripts/ios/simulator-app.sh "$suite")
+  id="com.spiteroom.simulator-tests.$suite"
+  xcrun simctl install "$simulator" "$app"
+  xcrun simctl launch "$simulator" "$id"
+  # After the probe finishes:
+  result=$(xcrun simctl get_app_container "$simulator" "$id" data)/Documents
+  cat "$result/engine-tests.log"
+done
+```
+
+The Rust suite tests catalog edits and identity across close/reopen, original
+loss independently of catalog loss, and worker drain. The native standalone
+probe tests real iPadOS file coordination in its temporary app sandbox,
+competing accessors, queued cancellation, and simulated application background
+notifications. It uses a simulator-only local fixture entry point; security
+scope from a valid Files-picked bookmark, actual app suspension, and direct
+external-volume unplug/replug still require device validation.
