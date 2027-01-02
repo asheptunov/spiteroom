@@ -392,3 +392,45 @@ fn recent_actions_reports_slider_name_and_final_value() {
         .unwrap();
     assert!((value - h.state().develop.working().shadows).abs() < 0.01);
 }
+
+#[test]
+fn masked_color_grading_drag_suppresses_and_restores_tint() {
+    let (mut app, _) = app_in_develop();
+    app.set_develop_tool_mode(DevelopToolMode::Mask);
+    app.add_geometry_mask(default_linear_geometry());
+    let key = egui::Id::new("test tint opacity");
+    let mut h = Harness::new_ui_state(
+        move |ui, app: &mut RpeApp| {
+            app.masking_local_adjustments(ui, 0, false, "Color grading");
+            let opacity = guide_opacity(app, ui, egui::Rect::NOTHING);
+            ui.ctx().data_mut(|d| d.insert_temp(key, opacity));
+        },
+        app,
+    );
+    h.set_size(egui::vec2(420., 680.));
+    crate::v2::enable(&h.ctx, true);
+    h.run();
+
+    let wheel = h.get_by_label("Color wheel").rect();
+    let from = wheel.center();
+    let to = from + egui::vec2(wheel.width() * 0.25, 0.);
+    let button = |pos, pressed| egui::Event::PointerButton {
+        pos,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: egui::Modifiers::NONE,
+    };
+    let opacity = |h: &Editor| h.ctx.data(|d| d.get_temp::<f32>(key).unwrap());
+    for event in [
+        egui::Event::PointerMoved(from),
+        button(from, true),
+        egui::Event::PointerMoved(to),
+    ] {
+        h.event(event);
+        h.step();
+    }
+    assert_eq!(opacity(&h), 0.);
+    h.event(button(to, false));
+    h.step();
+    assert_eq!(opacity(&h), 1.);
+}

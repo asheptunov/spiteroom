@@ -305,8 +305,28 @@ pub(crate) fn slider_end(ui: &mut Ui, state: Option<(Id, f32)>, resp: &egui::Res
 pub(crate) fn slider_active(ctx: &Context) -> bool {
     ctx.input(|i| i.pointer.primary_down()) && ctx.data(|d| d.get_temp::<Id>(drag_key()).is_some())
 }
+/// Custom adjustment widgets can hide photo guides without floating the lens
+/// or claiming the slider's layout and opacity state.
+pub(crate) fn track_adjustment_drag(response: &egui::Response) {
+    if response.dragged_by(egui::PointerButton::Primary) {
+        response.ctx.data_mut(|data| {
+            data.insert_temp(Id::new("develop adjustment drag"), response.id);
+        });
+        if response.drag_started() {
+            response.ctx.request_repaint();
+        }
+    }
+}
+
+fn adjustment_active(ctx: &Context) -> bool {
+    slider_active(ctx)
+        || ctx.dragged_id().is_some_and(|id| {
+            ctx.data(|data| data.get_temp::<Id>(Id::new("develop adjustment drag"))) == Some(id)
+        })
+}
+
 pub(crate) fn guide_opacity(_: &RpeApp, ui: &Ui, _: egui::Rect) -> f32 {
-    if slider_active(ui.ctx()) {
+    if adjustment_active(ui.ctx()) {
         0.
     } else {
         1.
@@ -316,7 +336,7 @@ pub(crate) fn guide_opacity(_: &RpeApp, ui: &Ui, _: egui::Rect) -> f32 {
 /// The bright end ticks stay on the primary surface. Thin guide lines
 /// continue across the neutral matte, below all lens layers.
 pub(crate) fn extend_guides(app: &RpeApp, ui: &Ui, image: egui::Rect, area: egui::Rect) {
-    if slider_active(ui.ctx()) || app.mask_edit().is_some_and(|edit| edit.placement.is_some()) {
+    if adjustment_active(ui.ctx()) || app.mask_edit().is_some_and(|edit| edit.placement.is_some()) {
         return;
     }
     let Some((mi, ci)) = app.active_mask_component() else {
