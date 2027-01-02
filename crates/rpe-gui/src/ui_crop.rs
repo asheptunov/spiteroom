@@ -260,7 +260,10 @@ impl RpeApp {
         let Some(edit) = self.take_crop_edit() else {
             return;
         };
-        self.develop.working_mut().crop = settings_crop(edit.crop);
+        rpe_core::orientation_edit::set_recipe_crop(
+            self.develop.working_mut(),
+            settings_crop(edit.crop),
+        );
         self.stage_working(DevelopAction::Crop);
         self.commit_edit();
     }
@@ -270,7 +273,7 @@ impl RpeApp {
     /// revert is a real edit — itself undoable, like Lightroom.
     pub(crate) fn cancel_crop(&mut self) {
         if let Some(edit) = self.take_crop_edit() {
-            self.develop.working_mut().crop = edit.entered;
+            rpe_core::orientation_edit::set_recipe_crop(self.develop.working_mut(), edit.entered);
             self.stage_working(DevelopAction::Crop);
             self.commit_edit();
         }
