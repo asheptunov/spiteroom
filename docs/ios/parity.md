@@ -135,12 +135,23 @@ python3 scripts/ios/run_app_acceptance.py /tmp/ipad-app-acceptance
 
 The runner creates and deletes a dedicated iPad (A16) simulator. It builds the
 Debug application with a separate synthetic bundle ID and no bundled sample,
-then seeds two generated DNGs into its isolated catalog. The XCTest runner
-locates rendered text, performs taps, and checks the rating selection and grid
-captions. It terminates and reopens the app to exercise persistence. The host
-also verifies stored ratings, asset identities and original checksums. The
-new output directory contains command logs, screenshots, XCTest results and
-`report.json` including the source revision, simulator model and OS, observed
-checkpoints and catalog state. The currently implemented scenario covers
-META-01 only. Refer to the hardware-dependent acceptance requirements above
-for additional capabilities.
+then seeds two generated DNGs into its isolated catalog. The XCTest runner locates rendered text, performs taps and scrolls through the
+filter popup. It checks the editor selection, grid captions, color label marks,
+and filter membership, then terminates and reopens the app to exercise
+persistence. The host verifies stored ratings, flags and labels, asset identities
+and original checksums. The new output directory contains command logs,
+screenshots, XCTest results and `report.json` with the source revision, simulator
+model and OS, observed checkpoints and catalog state. It runs META-01,
+META-02 and META-03 in sequence by default. Use `--capability META-01`,
+`--capability META-02` or `--capability META-03` to run one scenario in a
+fresh simulator. These tests contribute evidence for the simulator-observable
+criteria. Refer to the physical-device acceptance requirements above and the
+[flag and label evidence](acceptance/meta-flags-labels.md) for outstanding
+criteria.
+
+To extract a compact evidence record from a passing run, including screenshot
+hashes and the catalog snapshots:
+
+```sh
+python3 scripts/ios/summarize_app_acceptance.py /tmp/ipad-app-acceptance /tmp/ipad-app-evidence.json
+```
