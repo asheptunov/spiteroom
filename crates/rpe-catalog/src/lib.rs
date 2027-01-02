@@ -15,6 +15,8 @@ pub mod compatibility;
 mod copy_out;
 pub mod dcp;
 pub mod deletion;
+pub mod denoise_attachment;
+pub mod denoise_cache;
 pub mod denoise_refs;
 pub mod error;
 pub mod external;
@@ -59,7 +61,10 @@ pub use deletion::{
     delete_from_disk, delete_from_disk_with_events, delete_from_disk_with_progress, DeletionReport,
 };
 pub use error::{CatalogError, Result};
-pub use history::{history_develop, history_steps, HistoryStep};
+pub use history::{
+    create_version_from_history, history_develop, history_steps, snapshot_names,
+    snapshot_reference, version_names, version_reference, HistoryStep, NamedSnapshot, NamedVersion,
+};
 pub use import::{
     import_dir, import_dir_with, import_files, insert_probed, probe_files, scan_dir,
     split_new_paths, FileHandling, ImportBackend, ImportOptions, ImportReport, LeftBehind,

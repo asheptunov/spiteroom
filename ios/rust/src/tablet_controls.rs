@@ -116,6 +116,7 @@ enum ValueFormat {
     Relative,
     Radius,
     Unsigned,
+    Percent,
 }
 
 struct SliderSpec {
@@ -136,10 +137,10 @@ pub(in crate::app) fn local_adjustment(
     fine: bool,
 ) -> bool {
     let center_tick = *range.start() < 0.0;
-    let format = if title == "Exposure" {
-        ValueFormat::Exposure
-    } else {
-        ValueFormat::Relative
+    let format = match title {
+        "Exposure" => ValueFormat::Exposure,
+        "Size" | "Feather" | "Flow" | "Density" => ValueFormat::Percent,
+        _ => ValueFormat::Relative,
     };
     draw_adjustment(
         ui,
@@ -176,7 +177,7 @@ fn draw_adjustment(
         ValueFormat::Exposure => (2, 0.01, 0.01),
         ValueFormat::Kelvin => (0, 10.0, 10.0),
         ValueFormat::Radius => (1, 0.01, 0.1),
-        ValueFormat::Relative | ValueFormat::Unsigned => (0, 0.3, 1.0),
+        ValueFormat::Relative | ValueFormat::Unsigned | ValueFormat::Percent => (0, 0.3, 1.0),
     };
     // Display rounding is not an edit. In particular, merely opening Color
     // while as-shot is selected must preserve the camera's exact estimate.
@@ -250,7 +251,7 @@ fn draw_adjustment(
             egui::Slider::new(&mut display, range.clone())
                 .show_value(false)
                 .fixed_decimals(decimals)
-                .logarithmic(format == ValueFormat::Kelvin)
+                .logarithmic(format == ValueFormat::Kelvin || title == "Size")
                 .trailing_fill(false),
         );
         response.widget_info(|| WidgetInfo::slider(ui.is_enabled(), display as f64, title));
@@ -273,11 +274,20 @@ fn draw_adjustment(
                 format!("{value:.1}")
             } else if format == ValueFormat::Unsigned {
                 format!("{value:.0}")
+            } else if format == ValueFormat::Percent {
+                format!("{value:.0}%")
             } else {
                 format!("{value:+.0}")
             }
         })
-        .custom_parser(|text| text.trim().trim_end_matches("EV").trim().parse().ok());
+        .custom_parser(|text| {
+            text.trim()
+                .trim_end_matches("EV")
+                .trim_end_matches('%')
+                .trim()
+                .parse()
+                .ok()
+        });
     let numeric = numeric.add_sized(field.size(), number);
     if original != display {
         *value = display;
