@@ -46,7 +46,9 @@ impl ProcessUi {
                 }
             });
         });
-        profiles(ui, history);
+        if !self.open && !history.save_failed() {
+            profiles(ui, history);
+        }
     }
 
     fn open(&mut self, history: &mut EditHistory) {
@@ -57,6 +59,10 @@ impl ProcessUi {
         self.error = None;
         match history.process_target() {
             Ok(target) => self.target = Some(target),
+            Err(_) if history.save_failed() => {
+                self.open = false;
+                self.restore_focus = true;
+            }
             Err(error) => self.error = Some(error),
         }
     }
@@ -98,7 +104,7 @@ impl ProcessUi {
     }
 
     pub fn show(&mut self, ctx: &Context, history: &mut EditHistory) -> bool {
-        if !self.open {
+        if !self.open || history.save_failed() {
             return false;
         }
         if let Some(result) = self.poll() {
@@ -232,8 +238,16 @@ fn profiles(ui: &mut Ui, history: &mut EditHistory) {
         });
     });
     if choice != before {
-        history.working_mut().set_profile(choice);
+        apply_profile(history, choice);
     }
+}
+
+fn apply_profile(history: &mut EditHistory, choice: Profile) -> bool {
+    if !history.commit() {
+        return false;
+    }
+    history.working_mut().set_profile(choice);
+    history.commit()
 }
 
 fn profile_name(profile: Profile) -> &'static str {

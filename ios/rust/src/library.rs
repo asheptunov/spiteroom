@@ -68,6 +68,11 @@ pub struct EmptyApp {
     inspection: Option<inspection::Inspection>,
     inspection_thumbs: Thumbnails<CatalogPhoto>,
     settings: super::app_settings::Settings,
+    recovery_conflict: Option<(PathBuf, String)>,
+    recovery_read: Option<(
+        PathBuf,
+        std::sync::mpsc::Receiver<crate::pending_journal::ReadResult>,
+    )>,
 }
 
 impl EmptyApp {
@@ -128,7 +133,7 @@ impl EmptyApp {
             &context.egui_ctx,
             path.as_ref().map(|p| p.with_file_name("interface-size")),
         );
-        Self {
+        let mut app = Self {
             catalog,
             assets,
             unresolved_legacy,
@@ -154,7 +159,13 @@ impl EmptyApp {
                 2,
             ),
             settings,
+            recovery_conflict: None,
+            recovery_read: None,
+        };
+        if app.preview.is_none() {
+            app.recover_edit();
         }
+        app
     }
 
     fn finish_import(&mut self) {
@@ -217,6 +228,7 @@ impl eframe::App for EmptyApp {
     }
 
     fn logic(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
+        self.poll_recovery();
         self.settings.apply_motion(ctx);
         if let Some(selection) = files::take_selection() {
             self.error = selection.error.clone();
@@ -231,7 +243,11 @@ impl eframe::App for EmptyApp {
                 && self.inspection_thumbs.idle()
                 && self.retiring.is_none(),
         );
-        if in_gallery && self.inspection_thumbs.idle() && !self.batch_export.active() {
+        if in_gallery
+            && self.recovery_ready()
+            && self.inspection_thumbs.idle()
+            && !self.batch_export.active()
+        {
             if let (Some(path), Some(request)) =
                 (self.registry_path.clone(), crate::lifecycle::request())
             {
@@ -254,6 +270,10 @@ impl eframe::App for EmptyApp {
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
+        if self.take_resolved_leave() {
+            ui.ctx().request_repaint();
+            return;
+        }
         if self.preview.is_some() {
             let order = match &self.inspection {
                 Some(inspection::Inspection::Compare(pair)) => pair.ids.to_vec(),
@@ -269,7 +289,9 @@ impl eframe::App for EmptyApp {
             let preview = self.preview.as_mut().unwrap();
             preview.navigation = neighbors.as_ref().map(|neighbors| neighbors.availability());
             preview.ui(ui, frame);
-            if preview.go_back {
+            if preview.ready_leave.is_some() {
+                self.take_resolved_leave();
+            } else if preview.go_back {
                 preview.go_back = false;
                 self.close_photo();
             } else if !preview.navigation_steps.is_empty() {
@@ -295,7 +317,7 @@ impl eframe::App for EmptyApp {
             .inner_margin(24)
             .show(ui, |ui| {
                 ui.set_min_size(ui.available_size());
-                if self.info.is_open() || self.settings.open {
+                if self.info.is_open() || self.settings.open || !self.recovery_ready() {
                     ui.disable();
                 }
                 let ready = self.gallery_ready();
@@ -343,10 +365,50 @@ impl eframe::App for EmptyApp {
                 self.show_assets(ui, ready, browse_changed || scope_changed);
                 self.batch_export.show(ui.ctx());
             });
-        if self.settings.open {
+        if self.settings.open && self.recovery_ready() {
             self.settings.show(ui.ctx(), self.registry_path.is_some());
         }
-        if self.info.show(ui.ctx()) {
+        if self.recovery_read.is_some() {
+            tablet::dialog("read-recovery", ui.ctx()).show(ui.ctx(), |ui| {
+                ui.heading("Recovering edit");
+                ui.spinner();
+            });
+        } else if crate::pending_journal::clearing() {
+            super::pending_edit::cleanup_dialog(ui.ctx());
+        } else if let Some((path, problem)) = &self.recovery_conflict {
+            let response = tablet::dialog("recovery-conflict", ui.ctx()).show(ui.ctx(), |ui| {
+                ui.set_width(340.0_f32.min((ui.ctx().content_rect().width() - 48.0).max(200.0)));
+                ui.heading("Recovered edit unavailable");
+                ui.label(problem);
+                ui.label(
+                    "Retry reading the recovery file, or discard the recovered edit to continue.",
+                );
+                ui.horizontal_wrapped(|ui| {
+                    if ui
+                        .add(
+                            egui::Button::new("Discard recovery file")
+                                .stroke(egui::Stroke::new(1., egui::Color32::LIGHT_RED)),
+                        )
+                        .clicked()
+                    {
+                        return Some(false);
+                    }
+                    if ui.button("Retry").clicked() {
+                        return Some(true);
+                    }
+                    None
+                })
+                .inner
+            });
+            if let Some(retry) = response.inner {
+                if retry {
+                    self.recover_edit();
+                } else {
+                    crate::pending_journal::start_clear(path.clone(), false);
+                    self.recovery_conflict = None;
+                }
+            }
+        } else if self.info.show(ui.ctx()) {
             self.browse.invalidate();
             self.refresh_assets();
         }
@@ -355,8 +417,14 @@ impl eframe::App for EmptyApp {
 }
 
 impl EmptyApp {
+    fn recovery_ready(&self) -> bool {
+        self.recovery_read.is_none()
+            && self.recovery_conflict.is_none()
+            && !crate::pending_journal::clearing()
+    }
     fn gallery_ready(&self) -> bool {
-        self.preview.is_none()
+        self.recovery_ready()
+            && self.preview.is_none()
             && self.inspection.is_none()
             && self.registry_path.is_some()
             && self.imports.ready()

@@ -201,3 +201,39 @@ fn process_prompt_escape_returns_focus_and_profile_menu_commits() {
         );
     }
 }
+
+#[test]
+fn profile_change_settles_prior_gesture_and_respects_failed_save() {
+    let mut harness = Harness::new(390.);
+    let db = rusqlite::Connection::open(harness.catalog.path().unwrap()).unwrap();
+    db.execute_batch("CREATE TRIGGER refuse_history BEFORE INSERT ON develop_history BEGIN SELECT RAISE(ABORT, 'disk full'); END;").unwrap();
+    harness.edits.working_mut().exposure = 1.25;
+    assert!(!apply_profile(&mut harness.edits, Profile::Monochrome));
+    assert!(harness.edits.save_failed());
+    assert_eq!(harness.edits.working().exposure, 1.25);
+    assert_eq!(harness.edits.working().profile, Profile::Camera);
+    db.execute_batch("DROP TRIGGER refuse_history;").unwrap();
+    assert!(harness.edits.retry_failed());
+    assert!(apply_profile(&mut harness.edits, Profile::Monochrome));
+    assert!(harness.edits.undo());
+    assert_eq!(harness.edits.working().profile, Profile::Camera);
+    assert_eq!(harness.edits.working().exposure, 1.25);
+    assert!(harness.edits.undo());
+    assert_eq!(harness.edits.working().exposure, 0.0);
+    db.execute_batch("CREATE TRIGGER refuse_history BEFORE INSERT ON develop_history BEGIN SELECT RAISE(ABORT, 'disk full'); END;").unwrap();
+    assert!(!apply_profile(&mut harness.edits, Profile::Linear));
+    assert!(harness.edits.save_failed());
+    assert_eq!(harness.edits.working().profile, Profile::Linear);
+    assert_eq!(
+        harness
+            .catalog
+            .get(harness.photo)
+            .unwrap()
+            .unwrap()
+            .develop
+            .profile,
+        Profile::Camera
+    );
+    harness.edits.discard_failed().unwrap();
+    assert_eq!(harness.edits.working().profile, Profile::Camera);
+}

@@ -57,10 +57,16 @@ impl CropEdit {
         history.working().crop.unwrap_or_default()
     }
 
-    pub fn cancel(self, history: &mut EditHistory) {
-        history.commit_as(DevelopAction::Crop);
-        *history.working_mut() = self.entered;
-        history.commit_as(DevelopAction::Crop);
+    pub fn dirty(&self, history: &EditHistory) -> bool {
+        self.entered != *history.working()
+    }
+
+    pub fn cancel(&mut self, history: &mut EditHistory) -> bool {
+        if !history.commit_as(DevelopAction::Crop) {
+            return false;
+        }
+        *history.working_mut() = self.entered.clone();
+        history.commit_as(DevelopAction::Crop)
     }
 
     fn set(history: &mut EditHistory, crop: Crop) {

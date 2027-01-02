@@ -2801,6 +2801,7 @@ dependencies = [
  "moxcms",
  "rpe-catalog",
  "rpe-core",
+ "rusqlite",
  "serde",
  "serde_json",
  "spiteroom-ios-bridge",

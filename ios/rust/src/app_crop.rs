@@ -11,6 +11,9 @@ use eframe::egui;
 
 impl PreviewApp {
     pub(super) fn enter_crop(&mut self) {
+        if self.masking.has_draft() || !self.edits.commit() {
+            return;
+        }
         self.active_control = None;
         self.before = false;
         self.benchmark = None;
@@ -19,6 +22,7 @@ impl PreviewApp {
             self.masking.cancel(self.worker.as_ref());
             self.masking.finish(&mut self.edits);
         }
+        self.mask_entry = None;
         self.panel = super::PanelMode::Crop;
         self.crop_edit = Some(CropEdit::new(&mut self.edits));
         self.photo.select_zoom(Zoom::Fit);
@@ -26,7 +30,7 @@ impl PreviewApp {
     }
 
     pub(super) fn finish_crop(&mut self, cancel: bool) {
-        let Some(mut crop) = self.crop_edit.take() else {
+        let Some(crop) = self.crop_edit.as_mut() else {
             return;
         };
         if cancel {
@@ -35,9 +39,13 @@ impl PreviewApp {
             crop.finish_drag(&mut self.edits);
         }
         crop.finish_angle(&mut self.edits);
-        if cancel {
-            crop.cancel(&mut self.edits);
+        if cancel && !crop.cancel(&mut self.edits) {
+            return;
         }
+        if !self.edits.commit() {
+            return;
+        }
+        self.crop_edit = None;
         self.panel = super::PanelMode::Adjust;
         self.photo.crop_preview = false;
         self.photo.select_zoom(Zoom::Fit);
@@ -84,6 +92,9 @@ impl PreviewApp {
             {
                 if !events.is_empty() {
                     for event in events {
+                        if self.edits.save_failed() {
+                            break;
+                        }
                         edit.pointer(&mut self.edits, image, event);
                     }
                     ui.ctx().request_repaint();

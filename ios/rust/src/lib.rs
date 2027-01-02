@@ -21,6 +21,8 @@ mod gestures;
 #[cfg(target_os = "ios")]
 mod lifecycle;
 #[cfg(target_os = "ios")]
+mod pending_journal;
+#[cfg(target_os = "ios")]
 mod render;
 #[cfg(target_os = "ios")]
 mod render_denoise;

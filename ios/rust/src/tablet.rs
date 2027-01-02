@@ -170,6 +170,7 @@ impl TabletLayout {
         can_export: bool,
         crop_active: bool,
         can_show_info: bool,
+        staged_mask: bool,
     ) -> Option<HeaderAction> {
         let bar = self.header;
         let compact = bar.width() < 660.0;
@@ -282,7 +283,7 @@ impl TabletLayout {
             ] {
                 if ui
                     .add_enabled(
-                        enabled,
+                        enabled && !staged_mask,
                         egui::Button::new(label).min_size(vec2(120.0, CONTROL)),
                     )
                     .clicked()
@@ -432,6 +433,10 @@ impl LightPanel {
                 });
             }
         });
+        if history.save_failed() {
+            *active = None;
+            return false;
+        }
         let mut help = panel.data(|data| data.get_temp::<bool>(help_id).unwrap_or(false));
         panel.separator();
         if *lens == Lens::Color {
@@ -522,6 +527,9 @@ impl LightPanel {
                 } else {
                     if *lens == Lens::Color {
                         process.controls(ui, history);
+                        if history.save_failed() || process.is_open() {
+                            return;
+                        }
                     }
                     detail_controls::processing(ui, history.working_mut(), *lens);
                     detail_controls::rows(

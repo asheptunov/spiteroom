@@ -10,6 +10,8 @@ mod edit_history;
 mod file_registry;
 #[path = "../src/library_import_status.rs"]
 mod library_import_status;
+#[path = "../src/pending_journal.rs"]
+mod pending_journal;
 #[path = "../src/source_scan.rs"]
 mod source_scan;
 #[path = "../src/staged_drop.rs"]
