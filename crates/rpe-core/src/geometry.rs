@@ -183,6 +183,14 @@ pub fn apply_orientation_scalar(
     (out, out_w, out_h)
 }
 
+/// Exact final pixel dimensions of an already-oriented image and its crop.
+pub fn crop_output_size(width: usize, height: usize, crop: Option<&Crop>) -> (usize, usize) {
+    crop.filter(|crop| !crop.is_full_frame())
+        .map_or((width, height), |crop| {
+            CropSampler::new(width, height, crop).size
+        })
+}
+
 /// Shared output-pixel mapping. Evaluate at global pixel centers even
 /// when rendering a small window so subpixel rounding matches export.
 pub(crate) struct CropSampler {

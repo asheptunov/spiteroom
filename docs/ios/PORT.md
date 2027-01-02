@@ -156,3 +156,69 @@ A fixture-enabled Debug build on the iPad Pro 11-inch (M4), iPadOS 27.3
 simulator, rendered the bundled RAW, switched to Settings, then returned to
 the same app process. UIKit reported resignation, background, foreground and
 activation, and the Rust worker generated a fresh preview after resuming.
+
+## Full-size JPEG export (#370)
+
+In Develop, choose Export, set JPEG quality (1–100, default 100), then
+choose Continue. Return from Before to the edited photo before exporting. The worker captures the working edit recipe, including
+saved raster mask coverage, and renders 512-pixel native windows at the
+photo's full output size. It drops the preview working buffers before export,
+retains one native camera guide, and spools RGB in bands to an anonymous
+file in the app's temporary directory. The same JPEG encoder used on desktop
+reads eight RGB rows at a time. The output is a named JPEG in its own
+randomly named temporary directory. UIKit receives only its local file URL and
+owns cleanup after the chosen activity completes or the share sheet is dismissed.
+At startup the app removes abandoned render jobs in its dedicated temporary
+export directory. Previously shared files get a 24-hour grace period for
+an activity extension that may outlive an interrupted app process.
+The program opens RAW sources read-only. Cancellation or background interruption
+stops the render and removes unpublished output.
+
+The v1 tiled path supports rendered local adjustments and native geometry,
+including saved Subject and Background masks. Whole-photo AI denoise and
+Auto Mask brush rendering require separate bounded implementations. If an
+existing recipe needs either, export reports the unsupported operation and
+can be retried on desktop. Custom output ICC and metadata controls, batch
+export and resize presets are outside this single-JPEG flow.
+
+Verification on macOS arm64 used the checksum-verified 49.77 MP
+`DSC00121.ARW` (8640 × 5760) with Exposure +0.75 and Contrast −20.
+The optimized tiled output was byte-identical to the same full-resolution
+desktop renderer and quality-100 JPEG. The tiled export took 7.41 seconds.
+The process's kernel peak physical footprint was 446.5 MiB through the tiled
+export, and 1814.6 MiB after the whole-frame desktop reference. These are
+sequential peak readings from one process, including RAW decode. The synthetic
+parity test also checks rotated/cropped multi-tile output, sharpening, saved
+Subject and Background raster adjustments and output cleanup. Cancellation is
+covered by the interaction suite.
+
+On the iPad (A16) simulator with iPadOS 27.3, the fixture-enabled optimized
+Debug build exported the same RAW at Exposure +0.93 EV and quality 100.
+A cancelled run returned to Develop; a retry took 9.11 seconds with kernel
+peak footprint 324.0 MiB, including preview and renderer. The system share
+sheet showed a 28.3 MB JPEG. Saving to local Files copied the exact bytes
+of the temporary JPEG; Save Image showed the add-only Photos permission
+prompt and created an 8640 × 5760 photo. Photos added 192 container bytes
+while the decoded pixels matched the Files JPEG exactly (per-channel MAE,
+RMSE and maximum absolute difference were all zero). The temporary output
+was removed after both activity completions. No external transfer was made.
+A signed optimized Debug build at `373c8b08` was installed in place on an
+11-inch iPad Pro (M4), iPadOS 27.2.1, and opened the existing DebugCatalog
+with `DSC00121.ARW` and saved Subject Exposure +1.57 EV. The edit was
+confirmed before export. At 8640 × 5760 and quality 100, an active export
+was cancelled and retried; the complete retry took 8.46 seconds to reach
+JPEG handoff. Kernel peak footprint was 594.9 MiB (cold preview 524.0 MiB,
+first export start 548.7 MiB). The system share sheet presented a 26.3 MB
+JPEG with AirDrop and Save Image available. Dismissing the sheet returned
+to the same edited photo, Subject +1.57, in the same process. The device
+survived both runs without jetsam. No personal Photos write, recipient
+selection or external transfer was performed. Physical AirDrop recipient
+verification remains outstanding.
+
+Run the optional host parity check from the repository root with the
+checksum-verified fixture staged in `samples/`:
+
+```sh
+cargo test --locked --release --manifest-path ios/rust/Cargo.toml --test interaction \
+  render::export::tests::fifty_megapixel_export_matches_desktop -- --ignored --nocapture
+```
