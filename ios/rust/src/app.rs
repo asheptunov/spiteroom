@@ -41,10 +41,14 @@ mod viewport;
 use bench::{Benchmark, Command};
 use photo::Photo;
 use tablet::{HeaderAction, Knob, Lens, TabletLayout};
+#[path = "edit_clipboard.rs"]
+mod edit_clipboard;
 #[path = "edit_history.rs"]
 mod edit_history;
 #[path = "masking.rs"]
 mod masking;
+#[path = "versions_ui.rs"]
+mod versions_ui;
 use edit_history::EditHistory;
 use viewport::Zoom;
 
@@ -79,6 +83,7 @@ pub struct PreviewApp {
     error: Option<String>,
     panel: PanelMode,
     active_control: Option<Knob>,
+    versions: versions_ui::VersionsUi,
     crop_edit: Option<CropEdit>,
     benchmark: Option<Benchmark>,
     subject_benchmark: Option<bench_subject::SubjectBenchmark>,
@@ -162,6 +167,7 @@ impl PreviewApp {
             error: None,
             panel: PanelMode::Adjust,
             active_control: None,
+            versions: Default::default(),
             crop_edit: None,
             benchmark: Benchmark::from_arguments(),
             subject_benchmark: bench_subject::SubjectBenchmark::new(),
@@ -190,6 +196,10 @@ impl PreviewApp {
         };
     }
 
+    fn modal_open(&self) -> bool {
+        self.export_modal_open() || self.versions.is_open()
+    }
+
     fn toggle_panel(&mut self, target: PanelMode) {
         let next = self.panel.toggle(target);
         let finished = if self.panel == PanelMode::Masking {
@@ -215,7 +225,7 @@ impl PreviewApp {
         if self.crop_edit.is_some() {
             CropEdit::preview(self.edits.working())
         } else if self.before {
-            self.edits.initial().clone()
+            self.edits.before().clone()
         } else {
             self.edits.working().clone()
         }
@@ -311,7 +321,7 @@ impl PreviewApp {
 
 impl eframe::App for PreviewApp {
     fn raw_input_hook(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput) {
-        if self.export_modal_open() {
+        if self.modal_open() {
             self.keyboard_command.clear();
             self.trackpad = crate::gestures::route_trackpad(ctx, raw, None);
             return;
@@ -402,6 +412,8 @@ impl eframe::App for PreviewApp {
                 Err(error) => {
                     log(&format!("[ios-prototype] render failed: {error}"));
                     self.error = Some(error);
+                    self.photo = Photo::default();
+                    self.shown = None;
                     self.benchmark = None;
                 }
             }
@@ -444,7 +456,7 @@ impl eframe::App for PreviewApp {
         egui::Frame::central_panel(ui.style())
             .inner_margin(0)
             .show(ui, |ui| {
-                if self.export_modal_open() {
+                if self.modal_open() {
                     self.masking.cancel_brush();
                     self.masking.cancel_shape();
                     ui.disable();
@@ -465,14 +477,14 @@ impl eframe::App for PreviewApp {
                 let trackpad = std::mem::take(&mut self.trackpad);
                 self.photo.navigation = None;
                 self.advance_benchmark(ui.ctx(), layout.canvas);
-                let settled_edit = if self.export_modal_open() {
+                let settled_edit = if self.modal_open() {
                     None
                 } else {
                     self.settled_edit()
                 };
                 let brushing = self.panel == PanelMode::Masking
                     && (self.masking.brush_active() || self.masking.shape_active())
-                    && !self.export_modal_open();
+                    && !self.modal_open();
                 let mask_geometry_ready = self.shown.is_some_and(|shown| {
                     shown.crop == self.edits.working().crop
                         && shown.orientation == self.edits.working().orientation
@@ -519,7 +531,7 @@ impl eframe::App for PreviewApp {
                     self.brush_overlay(ui, layout.canvas, brush_ready);
                 }
                 if self.before {
-                    tablet::before_status(ui, layout.canvas);
+                    tablet::before_status(ui, layout.canvas, self.edits.before_name());
                 }
                 if self.photo.source.is_none()
                     || self.error.is_some()
@@ -567,7 +579,19 @@ impl eframe::App for PreviewApp {
                         HeaderAction::ToggleAdjustments => self.toggle_panel(PanelMode::Adjust),
                         HeaderAction::ToggleMasking => {
                             if !cropping {
-                                self.toggle_panel(PanelMode::Masking)
+                                self.toggle_panel(PanelMode::Masking);
+                            }
+                        }
+                        HeaderAction::Versions => {
+                            if cropping {
+                                self.finish_crop(true);
+                            }
+                            if self.panel == PanelMode::Masking {
+                                self.toggle_panel(PanelMode::Masking);
+                            }
+                            self.active_control = None;
+                            if self.edits.commit() {
+                                self.versions.open(&self.edits);
                             }
                         }
                     }
@@ -620,7 +644,7 @@ impl eframe::App for PreviewApp {
                     }
                 }
                 self.navigation_steps.clear();
-                if self.export_modal_open() {
+                if self.modal_open() {
                     self.keyboard_command.clear();
                     return;
                 }
@@ -651,6 +675,16 @@ impl eframe::App for PreviewApp {
                     }
                 }
             });
+        let outcome = self.versions.show(
+            ui.ctx(),
+            &mut self.edits,
+            &mut self.before,
+            self.source.as_ref(),
+        );
+        if outcome {
+            self.benchmark = None;
+            self.submit(true);
+        }
         self.export_dialog(ui.ctx());
     }
 }

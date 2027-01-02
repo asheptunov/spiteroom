@@ -1,8 +1,9 @@
 //! One atomically replaced result per catalog, original, frame and lens preparation.
 //! Amount and manual adjustments are downstream of this camera RGB result.
 use super::{Input, Stamp};
+use rpe_catalog::denoise_cache::{catalog_dir, source_id};
+use rpe_core::denoise_codec as codec;
 use rpe_core::AiPlate;
-use sha2::{Digest, Sha256};
 use std::{
     fs,
     io::{self, Read, Write},
@@ -10,8 +11,6 @@ use std::{
     sync::{Arc, Mutex},
     time::Instant,
 };
-#[path = "denoise_codec.rs"]
-mod codec;
 #[path = "denoise_prune.rs"]
 mod prune;
 const GIB: u64 = 1 << 30;
@@ -42,44 +41,21 @@ impl Default for Store {
         }
     }
 }
-fn digest(p: &Path, tag: u32) -> String {
-    let path: PathBuf = p.components().collect();
-    format!(
-        "{:x}",
-        Sha256::new()
-            .chain_update(path.as_os_str().as_encoded_bytes())
-            .chain_update(tag.to_le_bytes())
-            .finalize()
-    )
+fn target(root: &Path, input: &Input) -> Option<PathBuf> {
+    Some(legacy(input)?.path(root))
 }
-fn source_id(p: &Path, f: u32) -> String {
-    digest(p, f)
+
+fn legacy(input: &Input) -> Option<rpe_catalog::denoise_cache::Input<'_>> {
+    Some(rpe_catalog::denoise_cache::Input {
+        catalog: input.catalog.as_deref()?,
+        original: &input.path,
+        frame: input.frame,
+        stamp: input.stamp,
+        lens: input.lens,
+        detail: input.detail,
+    })
 }
-fn catalog_dir(root: &Path, p: &Path) -> PathBuf {
-    root.join(digest(p, 0))
-}
-fn target(root: &Path, i: &Input) -> Option<PathBuf> {
-    let dir = catalog_dir(root, i.catalog.as_deref()?);
-    Some(dir.join(format!(
-        "{}-{}.srnr",
-        source_id(&i.path, i.frame),
-        u8::from(i.lens) | (u8::from(i.detail) << 1)
-    )))
-}
-fn key(input: &Input, model: &[Stamp], size: (usize, usize)) -> Option<[u8; 32]> {
-    let mut file = fs::File::open(&input.path).ok()?;
-    let matches = |m: fs::Metadata| (m.len(), m.modified().ok()) == input.stamp;
-    if !matches(file.metadata().ok()?) {
-        return None;
-    }
-    let mut hash = Sha256::new()
-        .chain_update(if input.detail { b"srnr-v2" } else { b"srnr-v1" })
-        .chain_update(
-            serde_json::to_vec(&(input.stamp, input.frame, input.lens, model, size)).ok()?,
-        );
-    io::copy(&mut file, &mut hash).ok()?;
-    matches(file.metadata().ok()?).then(|| hash.finalize().into())
-}
+
 impl Store {
     pub fn usage(&self) -> Usage {
         self.state.lock().unwrap().usage
@@ -135,7 +111,8 @@ impl Store {
         let mut file = fs::File::open(target(&self.root, i)?).ok()?;
         let mut stored = [0; 32];
         file.read_exact(&mut stored).ok()?;
-        if stored != key(i, model, size)? {
+        let expected = legacy(i)?.key(model, size).ok()?;
+        if stored != expected {
             return None;
         }
         codec::read(&mut file, size).ok()
@@ -144,7 +121,9 @@ impl Store {
         let Some(catalog) = i.catalog.as_deref().filter(|p| p.is_file()) else {
             return false;
         };
-        let Some(k) = key(i, model, (plate.width, plate.height)) else {
+        let Some(k) =
+            legacy(i).and_then(|input| input.key(model, (plate.width, plate.height)).ok())
+        else {
             return false;
         };
         let result = (|| -> io::Result<bool> {
@@ -176,6 +155,55 @@ impl Store {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn desktop_cache_can_export_a_portable_result_on_request() {
+        use rpe_catalog::{denoise_attachment as attachment, denoise_cache};
+        let tmp = tempfile::tempdir().unwrap();
+        let catalog = tmp.path().join("desktop.rpedb");
+        let _db = rpe_catalog::Catalog::open(&catalog).unwrap();
+        let path = tmp.path().join("photo.raw");
+        fs::write(&path, b"raw").unwrap();
+        let input = Input {
+            catalog: Some(catalog.clone()),
+            path: path.clone(),
+            frame: 2,
+            stamp: (3, fs::metadata(&path).unwrap().modified().ok()),
+            lens: true,
+            detail: true,
+        };
+        let store = Store {
+            root: tmp.path().join("cache"),
+            state: Default::default(),
+        };
+        let plate = AiPlate::new(4, 3, vec![[4, 8, 12]; 12]).unwrap();
+        assert!(store.save(&input, &[], &plate));
+        assert!(!attachment::directory(&catalog).unwrap().exists());
+        let destination = tmp.path().join("Library.rpedb");
+        let exported = denoise_cache::export_attachment(
+            &store.root,
+            &legacy(&input).unwrap(),
+            &[],
+            (4, 3),
+            &destination,
+            None,
+        )
+        .unwrap();
+        let hash = rpe_catalog::import::hash_file(&path).unwrap();
+        let identity = attachment::Identity {
+            source_hash: &hash,
+            frame: 2,
+            lens: true,
+            detail: true,
+        };
+        let mut file = fs::File::open(exported).unwrap();
+        assert_eq!(
+            &*attachment::read(&mut file, identity, (4, 3), 2, 2, None)
+                .unwrap()
+                .rgb,
+            &[[4, 8, 12]; 2]
+        );
+    }
+
     #[test]
     fn denoise_restart_checks_original_model_and_integrity() {
         let tmp = tempfile::tempdir().unwrap();
