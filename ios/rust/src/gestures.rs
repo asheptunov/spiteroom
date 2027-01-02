@@ -138,6 +138,14 @@ extern "C" fn spiteroom_key_command(code: u32, flags: u32) {
         9 => Key::Equals,
         10 => Key::Plus,
         11 => Key::Minus,
+        100..=227 => {
+            let Some(key) = char::from_u32(code - 100)
+                .and_then(|character| Key::from_name(&character.to_string()))
+            else {
+                return;
+            };
+            key
+        }
         _ => return,
     };
     let modifiers = egui::Modifiers {

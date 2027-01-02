@@ -9,71 +9,38 @@ pub enum Cull {
     Label(ColorLabel),
 }
 
-/// The desktop defaults used by both the editor and gallery.
-pub fn shortcut(key: egui::Key) -> Option<Cull> {
-    use egui::Key;
-    Some(match key {
-        Key::Num0 => Cull::Rating(0),
-        Key::Num1 => Cull::Rating(1),
-        Key::Num2 => Cull::Rating(2),
-        Key::Num3 => Cull::Rating(3),
-        Key::Num4 => Cull::Rating(4),
-        Key::Num5 => Cull::Rating(5),
-        Key::Num6 => Cull::Label(ColorLabel::Red),
-        Key::Num7 => Cull::Label(ColorLabel::Yellow),
-        Key::Num8 => Cull::Label(ColorLabel::Green),
-        Key::Num9 => Cull::Label(ColorLabel::Blue),
-        Key::P => Cull::Flag(Flag::Pick),
-        Key::X => Cull::Flag(Flag::Reject),
-        Key::U => Cull::Flag(Flag::Unflagged),
-        _ => return None,
-    })
-}
+pub(crate) use super::keyboard::Bindings;
+use super::keyboard::{self, Action, InputContext};
 
-pub fn text_shortcut(text: &str) -> Option<(egui::Key, Cull)> {
-    if text.chars().count() != 1 {
-        return None;
+impl Cull {
+    pub fn from_action(action: Action) -> Option<Self> {
+        Some(match action {
+            Action::Rate(rating) => Cull::Rating(rating),
+            Action::Flag(flag) => Cull::Flag(flag),
+            Action::Label(label) => Cull::Label(label),
+            _ => return None,
+        })
     }
-    egui::Key::from_name(text).and_then(|key| shortcut(key).map(|change| (key, change)))
 }
 
-/// Cull shortcuts on a focused gallery tile. Keep the accompanying text
-/// event from applying the same key twice on platforms that emit both.
-pub fn gallery_shortcuts(ui: &egui::Ui) -> Vec<Cull> {
+/// Cull shortcuts on a focused gallery tile.
+pub fn gallery_shortcuts(ui: &egui::Ui, map: &Bindings) -> Vec<Cull> {
     let mut changes = Vec::new();
-    let mut consumed = std::collections::HashSet::new();
     ui.input_mut(|input| {
-        input.events.retain(|event| {
-            match event {
-                egui::Event::Key {
-                    key,
-                    pressed: true,
-                    modifiers,
-                    ..
-                } if !modifiers.any() => {
-                    if let Some(change) = shortcut(*key) {
-                        changes.push(change);
-                        consumed.insert(*key);
-                        return false;
-                    }
+        keyboard::take_actions(
+            &mut input.events,
+            map,
+            InputContext::Develop,
+            true,
+            |action, _| {
+                if let Some(change) = Cull::from_action(action) {
+                    changes.push(change);
+                    true
+                } else {
+                    false
                 }
-                egui::Event::Text(text) => {
-                    if let Some((key, change)) = text_shortcut(text) {
-                        if !consumed.contains(&key) {
-                            changes.push(change);
-                        }
-                        return false;
-                    }
-                }
-                egui::Event::Key {
-                    key,
-                    pressed: false,
-                    ..
-                } if consumed.remove(key) => return false,
-                _ => {}
-            }
-            true
-        });
+            },
+        );
     });
     changes
 }

@@ -470,7 +470,7 @@ fn rejects_overlapping_duplicate_chords() {
 #[test]
 fn reports_corrupt_config_and_recovers_from_backup() {
     let tmp = tempfile::tempdir().unwrap();
-    let path = tmp.path().join(CONFIG_FILE);
+    let path = tmp.path().join("keybindings.txt");
     let backup = backup_path(&path);
     std::fs::write(&path, "not valid").unwrap();
     std::fs::write(&backup, "develop.flag-pick = Q\n").unwrap();
@@ -645,7 +645,7 @@ fn focus_tag_field_binding_defaults_to_t_and_does_not_collide() {
 #[test]
 fn writes_config_via_temp_and_backup() {
     let tmp = tempfile::tempdir().unwrap();
-    let path = tmp.path().join(CONFIG_FILE);
+    let path = tmp.path().join("keybindings.txt");
     let km = Keymap::from_config("develop.flag-pick = Q\n").unwrap();
     km.save_to_path(&path).unwrap();
     assert!(path.is_file());

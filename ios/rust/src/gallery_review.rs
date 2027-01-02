@@ -1,7 +1,10 @@
 //! Frozen review order, independent of live gallery filters.
 use super::cull::{self, Cull};
-use eframe::egui::{InputState, Key};
-use rpe_catalog::{AssetId, Catalog, ColorLabel, Flag};
+use super::keyboard::{self, Action as Command, Bindings, InputContext};
+#[cfg(test)]
+use egui::InputState;
+use egui::{Context, Event, Id, RawInput};
+use rpe_catalog::{AssetId, Catalog};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Action {
@@ -10,53 +13,38 @@ pub enum Action {
     Undo,
 }
 
-pub fn keyboard(input: &InputState, navigation_allowed: bool) -> Option<Action> {
-    for event in &input.events {
-        let eframe::egui::Event::Key {
-            key,
-            pressed: true,
-            modifiers,
-            repeat,
-            ..
-        } = event
-        else {
-            continue;
-        };
-        if modifiers.command && !modifiers.shift && !modifiers.alt && *key == Key::Z && !repeat {
-            return Some(Action::Undo);
-        }
-        if modifiers.any() {
-            continue;
-        }
-        if navigation_allowed {
-            match key {
-                Key::ArrowLeft => return Some(Action::Step(false)),
-                Key::ArrowRight => return Some(Action::Step(true)),
-                _ => {}
+#[cfg(test)]
+pub fn keyboard(input: &InputState, navigation_allowed: bool, map: &Bindings) -> Option<Action> {
+    keyboard_events(&mut input.events.clone(), navigation_allowed, map)
+}
+
+fn keyboard_events(
+    events: &mut Vec<Event>,
+    navigation_allowed: bool,
+    map: &Bindings,
+) -> Option<Action> {
+    // Only one review decision per frame; suppress repeats for edits and undo.
+    let mut result = None;
+    keyboard::take_actions(
+        events,
+        map,
+        InputContext::Develop,
+        true,
+        |action, repeat| {
+            if result.is_some() {
+                return false;
             }
-        }
-        if *repeat {
-            continue;
-        }
-        let mark = match key {
-            Key::P => Cull::Flag(Flag::Pick),
-            Key::X => Cull::Flag(Flag::Reject),
-            Key::U => Cull::Flag(Flag::Unflagged),
-            Key::Num0 => Cull::Rating(0),
-            Key::Num1 => Cull::Rating(1),
-            Key::Num2 => Cull::Rating(2),
-            Key::Num3 => Cull::Rating(3),
-            Key::Num4 => Cull::Rating(4),
-            Key::Num5 => Cull::Rating(5),
-            Key::Num6 => Cull::Label(ColorLabel::Red),
-            Key::Num7 => Cull::Label(ColorLabel::Yellow),
-            Key::Num8 => Cull::Label(ColorLabel::Green),
-            Key::Num9 => Cull::Label(ColorLabel::Blue),
-            _ => continue,
-        };
-        return Some(Action::Mark(mark));
-    }
-    None
+            result = match action {
+                Command::Undo if !repeat => Some(Action::Undo),
+                Command::NavigatePrevious if navigation_allowed => Some(Action::Step(false)),
+                Command::NavigateNext if navigation_allowed => Some(Action::Step(true)),
+                _ if !repeat => Cull::from_action(action).map(Action::Mark),
+                _ => None,
+            };
+            result.is_some()
+        },
+    );
+    result
 }
 
 pub struct Review {
@@ -64,6 +52,8 @@ pub struct Review {
     index: usize,
     pub advance: bool,
     undo: Vec<(usize, Cull)>,
+    canvas: Option<Id>,
+    pending: Option<Action>,
 }
 
 impl Review {
@@ -73,7 +63,26 @@ impl Review {
             index: 0,
             advance: false,
             undo: Vec::new(),
+            canvas: None,
+            pending: None,
         })
+    }
+
+    pub fn raw_input(&mut self, ctx: &Context, raw: &mut RawInput, map: &Bindings) {
+        self.pending = None;
+        if !ctx.any_popup_open() && !ctx.text_edit_focused() {
+            let navigation_allowed =
+                ctx.memory(|memory| memory.focused().is_none_or(|id| Some(id) == self.canvas));
+            self.pending = keyboard_events(&mut raw.events, navigation_allowed, map);
+        }
+    }
+
+    pub fn canvas(&mut self, id: Id) {
+        self.canvas = Some(id);
+    }
+
+    pub fn take_keyboard(&mut self) -> Option<Action> {
+        self.pending.take()
     }
 
     pub fn current(&self) -> AssetId {

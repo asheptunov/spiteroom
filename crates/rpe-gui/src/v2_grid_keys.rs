@@ -1,5 +1,5 @@
 use super::{tiles::Row, *};
-use crate::keymap::grid::{self, GridAction, Step};
+use crate::keymap_grid::{self as grid, GridAction, Step};
 use egui::{Context, Id, Ui};
 fn key(import: bool) -> Id {
     Id::new(("thumbnail size", import))
@@ -324,7 +324,7 @@ pub(crate) fn marks(app: &mut RpeApp, ctx: &Context) {
         return;
     }
     let context = InputContext::Develop;
-    for action in crate::keymap::grid::unowned(&app.settings_flow.keymap, context, ctx) {
+    for action in crate::keymap_grid::unowned(&app.settings_flow.keymap, context, ctx) {
         if !is_mark(action) || super::marks_blocked(app) {
             continue;
         }

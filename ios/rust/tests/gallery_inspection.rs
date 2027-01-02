@@ -3,6 +3,8 @@
 mod compare;
 #[path = "../src/library_cull.rs"]
 mod cull;
+#[path = "../src/keyboard.rs"]
+mod keyboard;
 #[path = "../src/gallery_review.rs"]
 mod review;
 #[path = "../src/gallery_selection.rs"]
@@ -101,7 +103,11 @@ fn review_keyboard_does_not_repeat_cull_decisions_or_steal_focused_navigation() 
                 }],
                 ..Default::default()
             },
-            |ui| action = ui.input(|input| review::keyboard(input, navigation_allowed)),
+            |ui| {
+                action = ui.input(|input| {
+                    review::keyboard(input, navigation_allowed, &keyboard::Bindings::default())
+                })
+            },
         );
         // Release between key presses to reset egui's key-repeat detection.
         let _ = ctx.run_ui(
@@ -151,7 +157,10 @@ fn review_keyboard_does_not_repeat_cull_decisions_or_steal_focused_navigation() 
                 }],
                 ..Default::default()
             },
-            |ui| *result = ui.input(|input| review::keyboard(input, true)),
+            |ui| {
+                *result =
+                    ui.input(|input| review::keyboard(input, true, &keyboard::Bindings::default()))
+            },
         );
     }
     assert_eq!(

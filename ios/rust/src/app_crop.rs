@@ -52,12 +52,17 @@ impl PreviewApp {
         self.submit(true);
     }
 
-    pub(super) fn crop_keyboard(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput) -> bool {
+    pub(super) fn crop_keyboard(
+        &mut self,
+        ctx: &egui::Context,
+        raw: &mut egui::RawInput,
+        map: &super::keyboard::Bindings,
+    ) -> bool {
         let Some(command) = self
             .photo
             .source
             .is_some()
-            .then(|| crop_ui::keyboard(ctx, self.canvas_id, raw, self.crop_edit.is_some()))
+            .then(|| crop_ui::keyboard(ctx, self.canvas_id, raw, self.crop_edit.is_some(), map))
             .flatten()
         else {
             return false;

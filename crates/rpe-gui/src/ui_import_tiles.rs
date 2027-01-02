@@ -95,7 +95,7 @@ pub(super) fn grid(
     ov: &mut ImportOverlay,
     thumbs: &mut ThumbStore,
     pad: f32,
-    cmd: Option<crate::keymap::grid::GridAction>,
+    cmd: Option<crate::keymap_grid::GridAction>,
 ) {
     let ctx = ui.ctx().clone();
     let mut h = ctx
@@ -150,7 +150,7 @@ pub(super) fn grid(
     h.ids.retain(|i| visible.contains(i));
     let mut hovered = None;
     let target = cmd.and_then(|cmd| {
-        crate::keymap::grid::consume(&ctx);
+        crate::keymap_grid::consume(&ctx);
         keyboard(&mut h, ov, &layout, (cols, page), cmd)
     });
     if target.is_some() {

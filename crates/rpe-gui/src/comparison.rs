@@ -122,7 +122,7 @@ pub(crate) fn pair(
     compare.holding_before =
         keys && ctx.input(|i| keymap.action_active(InputContext::Develop, i, Action::HoldBefore));
     if keys {
-        for action in keymap::grid::asked(keymap, InputContext::Develop, &ctx) {
+        for action in crate::keymap_grid::asked(keymap, InputContext::Develop, &ctx) {
             match action {
                 Action::ToggleBeforeAfter if compare.shell == Single => {
                     compare.toggled_before ^= true

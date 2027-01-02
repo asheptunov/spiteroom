@@ -108,7 +108,7 @@ impl EmptyApp {
                             || "Photo unavailable".to_owned(),
                             |photo| catalog_session::source_display_name(registry, photo),
                         );
-                        let mut action = review_controls(ui, review);
+                        let mut action = review_controls(ui, review).or(review.take_keyboard());
                         if let Some(photo) = photo {
                             ui.label(format!(
                                 "{} ★ · {} · {}",
@@ -137,14 +137,7 @@ impl EmptyApp {
                                 &label,
                             )
                         });
-                        if action.is_none()
-                            && !ui.ctx().any_popup_open()
-                            && !ui.ctx().text_edit_focused()
-                        {
-                            let navigation_allowed = response.has_focus()
-                                || ui.ctx().memory(|memory| memory.focused().is_none());
-                            action = ui.input(|input| review::keyboard(input, navigation_allowed));
-                        }
+                        review.canvas(response.id);
                         let id = wanted[0];
                         let texture = self.inspection_thumbs.texture(id).cloned();
                         compare::paint(
