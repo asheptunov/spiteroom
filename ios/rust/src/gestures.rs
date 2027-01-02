@@ -7,16 +7,18 @@ pub(crate) enum TrackpadGesture {
     Pinch { anchor: Pos2, scale: f32 },
 }
 
-struct TrackpadInput {
+struct NativeInput {
     context: Option<Context>,
     pending: Vec<TrackpadGesture>,
+    keys: Vec<egui::Event>,
 }
 
 thread_local! {
     // UIKit gesture actions and eframe's UI both run on the main thread.
-    static INPUT: RefCell<TrackpadInput> = const { RefCell::new(TrackpadInput {
+    static INPUT: RefCell<NativeInput> = const { RefCell::new(NativeInput {
         context: None,
         pending: Vec::new(),
+        keys: Vec::new(),
     }) };
 }
 
@@ -75,6 +77,62 @@ extern "C" fn spiteroom_trackpad_pinch(x: f64, y: f64, scale: f64) {
     }
 }
 
+/// Restore physical keyboard commands that winit's iOS UIKeyInput path does
+/// not expose. Feed them before egui's input pass so focus and text widgets
+/// get the same events as the Develop command handler.
+pub(crate) fn append_key_events(raw: &mut egui::RawInput) {
+    INPUT.with_borrow_mut(|input| raw.events.append(&mut input.keys));
+}
+
+#[no_mangle]
+extern "C" fn spiteroom_key_command(code: u32, flags: u32) {
+    use egui::Key;
+    let key = match code {
+        1 => Key::ArrowLeft,
+        2 => Key::ArrowRight,
+        3 => Key::ArrowUp,
+        4 => Key::ArrowDown,
+        5 => Key::Tab,
+        6 => Key::Escape,
+        7 => Key::Enter,
+        8 => Key::Space,
+        9 => Key::Equals,
+        10 => Key::Plus,
+        11 => Key::Minus,
+        _ => return,
+    };
+    let modifiers = egui::Modifiers {
+        shift: flags & 1 != 0,
+        ctrl: flags & 2 != 0,
+        alt: flags & 4 != 0,
+        mac_cmd: flags & 8 != 0,
+        command: flags & 8 != 0,
+    };
+    let ctx = INPUT.with_borrow_mut(|input| {
+        input.keys.push(egui::Event::Key {
+            key,
+            physical_key: Some(key),
+            pressed: true,
+            repeat: false,
+            modifiers,
+        });
+        if key == Key::Space && modifiers == egui::Modifiers::NONE {
+            input.keys.push(egui::Event::Text(" ".into()));
+        }
+        input.keys.push(egui::Event::Key {
+            key,
+            physical_key: Some(key),
+            pressed: false,
+            repeat: false,
+            modifiers,
+        });
+        input.context.clone()
+    });
+    if let Some(ctx) = ctx {
+        ctx.request_repaint();
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -108,5 +166,55 @@ mod tests {
         };
         assert_eq!(*event_anchor, anchor);
         assert_eq!(*scale, 1.25);
+    }
+
+    #[test]
+    fn native_key_commands_enter_raw_input_as_balanced_key_events() {
+        let mut raw = egui::RawInput::default();
+        spiteroom_key_command(5, 1); // Shift-Tab
+        spiteroom_key_command(9, 8); // Command-Equals
+        append_key_events(&mut raw);
+        let keys = raw
+            .events
+            .iter()
+            .map(|event| {
+                let egui::Event::Key {
+                    key,
+                    pressed,
+                    modifiers,
+                    ..
+                } = event
+                else {
+                    panic!("expected key event");
+                };
+                (*key, *pressed, *modifiers)
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(
+            keys,
+            vec![
+                (egui::Key::Tab, true, egui::Modifiers::SHIFT),
+                (egui::Key::Tab, false, egui::Modifiers::SHIFT),
+                (
+                    egui::Key::Equals,
+                    true,
+                    egui::Modifiers {
+                        command: true,
+                        ..egui::Modifiers::MAC_CMD
+                    }
+                ),
+                (
+                    egui::Key::Equals,
+                    false,
+                    egui::Modifiers {
+                        command: true,
+                        ..egui::Modifiers::MAC_CMD
+                    }
+                ),
+            ]
+        );
+        raw.events.clear();
+        append_key_events(&mut raw);
+        assert!(raw.events.is_empty());
     }
 }

@@ -239,6 +239,13 @@ fn run_import(
 }
 
 impl eframe::App for EmptyApp {
+    fn raw_input_hook(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput) {
+        crate::gestures::append_key_events(raw);
+        if let Some(preview) = &mut self.preview {
+            preview.raw_input_hook(ctx, raw);
+        }
+    }
+
     fn logic(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
         if let Some(selection) = files::take_selection() {
             self.pending.extend(selection.grants);

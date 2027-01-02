@@ -11,6 +11,11 @@ use crate::{
 mod bench;
 #[path = "bench_subject.rs"]
 mod bench_subject;
+#[path = "canvas_input.rs"]
+mod canvas_input;
+#[path = "develop_navigation.rs"]
+mod develop_navigation;
+use develop_navigation::{Command as DevelopCommand, Navigation};
 #[path = "photo.rs"]
 mod photo;
 #[path = "photo_texture.rs"]
@@ -39,6 +44,9 @@ pub struct PreviewApp {
     source: Option<crate::catalog_session::CatalogPhoto>,
     go_back: bool,
     can_go_back: bool,
+    navigation: Option<Navigation>,
+    keyboard_command: Option<DevelopCommand>,
+    canvas_id: Option<egui::Id>,
     photo: Photo,
     filename: String,
     edits: EditHistory,
@@ -106,6 +114,9 @@ impl PreviewApp {
             source: None,
             go_back: false,
             can_go_back: false,
+            navigation: None,
+            keyboard_command: None,
+            canvas_id: None,
             photo: Photo::default(),
             filename,
             edits: EditHistory::default(),
@@ -257,6 +268,10 @@ impl PreviewApp {
 }
 
 impl eframe::App for PreviewApp {
+    fn raw_input_hook(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput) {
+        self.keyboard_command = develop_navigation::keyboard(ctx, self.canvas_id, raw);
+    }
+
     fn logic(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
         if self
             .request
@@ -369,7 +384,9 @@ impl eframe::App for PreviewApp {
             .show(ui, |ui| {
                 let content = ui.ctx().content_rect();
                 ui.set_min_size(content.size());
-                let layout = TabletLayout::new(content, self.panel != PanelMode::Closed);
+                let layout = TabletLayout::new(content, self.panel != PanelMode::Closed, self.navigation.is_some());
+                self.canvas_id = Some(ui.id().with("photo"));
+                self.photo.navigation = None;
                 self.advance_benchmark(ui.ctx(), layout.canvas);
                 let settled_edit = self.settled_edit();
                 let overlay = if self.panel == PanelMode::Masking && !self.before {
@@ -420,6 +437,11 @@ impl eframe::App for PreviewApp {
                     }
                     ui.ctx().request_repaint();
                 }
+                if let Some(navigation) = self.navigation {
+                    if let Some(direction) = layout.navigation(ui, navigation) {
+                        self.photo.navigation = Some(direction);
+                    }
+                }
                 if let Some(panel) = layout.panel.filter(|_| self.panel != PanelMode::Closed) {
                     if self.panel == PanelMode::Masking {
                         let was_active = self.masking.dragging();
@@ -440,6 +462,7 @@ impl eframe::App for PreviewApp {
                         }
                         return;
                     }
+
                     let was_active = self.active_control.is_some();
                     let changed = ui
                         .add_enabled_ui(self.photo.source.is_some(), |ui| {
@@ -458,6 +481,31 @@ impl eframe::App for PreviewApp {
                         self.submit(self.active_control.is_none());
                     }
                 }
+                if let Some(command) = self.keyboard_command.take() {
+                    match command {
+                        DevelopCommand::Navigate(direction) => {
+                            self.photo.navigation = Some(direction)
+                        }
+                        DevelopCommand::ToggleZoom if self.photo.source.is_some() => {
+                            let zoom = if self.photo.viewport.zoom == Zoom::Fit {
+                                Zoom::Actual
+                            } else {
+                                Zoom::Fit
+                            };
+                            self.photo.select_zoom(zoom);
+                            ui.ctx().request_repaint();
+                        }
+                        DevelopCommand::ZoomIn => self.photo.zoom_by(layout.canvas, ui.ctx(), 1.25),
+                        DevelopCommand::ZoomOut => {
+                            self.photo.zoom_by(layout.canvas, ui.ctx(), 1.0 / 1.25)
+                        }
+                        _ => {}
+                    }
+                }
+                self.photo.navigation = self.photo.navigation.filter(|direction| {
+                    self.navigation
+                        .is_some_and(|navigation| navigation.allows(*direction))
+                });
             });
     }
 }

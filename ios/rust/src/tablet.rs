@@ -3,7 +3,12 @@ use eframe::egui::{
     Ui, UiBuilder,
 };
 
-use super::{edit_history::EditHistory, photo::DetailState, viewport::Zoom};
+use super::{
+    develop_navigation::{Direction, Navigation},
+    edit_history::EditHistory,
+    photo::DetailState,
+    viewport::Zoom,
+};
 pub(super) use rpe_core::develop::controls::Adjustment as Knob;
 use rpe_core::{develop::controls::Adjustment, WhiteBalance};
 
@@ -22,6 +27,7 @@ pub(super) struct TabletLayout {
     header: Rect,
     pub canvas: Rect,
     pub panel: Option<LightPanel>,
+    navigation: Option<Rect>,
 }
 
 pub(super) struct LightPanel {
@@ -51,7 +57,7 @@ pub(super) enum HeaderAction {
 }
 
 impl TabletLayout {
-    pub fn new(content: Rect, adjustments_open: bool) -> Self {
+    pub fn new(content: Rect, adjustments_open: bool, navigate: bool) -> Self {
         let inset = if content.width() < 520.0 { 12.0 } else { 20.0 };
         let content = content.shrink2(vec2(inset, 10.0));
         let header_height = if content.width() < 460.0 { 100.0 } else { 54.0 };
@@ -86,10 +92,43 @@ impl TabletLayout {
                 side_by_side: false,
             }
         });
+        let navigation = navigate.then(|| {
+            let rect = Rect::from_center_size(
+                pos2(canvas.center().x, canvas.bottom() - CONTROL * 0.5),
+                vec2(canvas.width().min(248.0), CONTROL),
+            );
+            canvas.max.y = rect.top() - 8.0;
+            rect
+        });
         Self {
             header,
             canvas,
             panel,
+            navigation,
+        }
+    }
+
+    pub fn navigation(&self, ui: &mut Ui, navigation: Navigation) -> Option<Direction> {
+        let row = self.navigation?;
+        let half = (row.width() - 8.0) * 0.5;
+        let previous = Rect::from_min_size(row.min, vec2(half, CONTROL));
+        let next = Rect::from_min_size(pos2(row.right() - half, row.top()), vec2(half, CONTROL));
+        let previous_clicked = ui
+            .add_enabled_ui(navigation.previous, |ui| {
+                glass_button(ui, previous, "‹ Previous", "Previous photo", false, false)
+            })
+            .inner;
+        let next_clicked = ui
+            .add_enabled_ui(navigation.next, |ui| {
+                glass_button(ui, next, "Next ›", "Next photo", false, false)
+            })
+            .inner;
+        if previous_clicked {
+            Some(Direction::Previous)
+        } else if next_clicked {
+            Some(Direction::Next)
+        } else {
+            None
         }
     }
 

@@ -139,6 +139,55 @@ static NSString *viewAxes(UIView *view, id<UICoordinateSpace> space) {
 
 @end
 
+// Winit iOS provides UIKeyInput for inserted text and Backspace, but it
+// does not emit arrow, Tab, Escape or modified physical key events. UIKit's
+// key commands cover those inputs without stealing normal character entry.
+@interface UIViewController (SpiteroomKeyboard)
+- (void)spiteroomKeyCommand:(UIKeyCommand *)command;
+@end
+
+static NSArray<NSString *> *keyboardInputs(void) {
+    return @[UIKeyInputLeftArrow, UIKeyInputRightArrow, UIKeyInputUpArrow,
+             UIKeyInputDownArrow, @"\t", UIKeyInputEscape, @"\r", @" ", @"=", @"+", @"-"];
+}
+
+@implementation UIViewController (SpiteroomKeyboard)
+- (void)spiteroomKeyCommand:(UIKeyCommand *)command {
+    if (self.presentedViewController != nil) return;
+    NSUInteger index = [keyboardInputs() indexOfObject:command.input];
+    if (index == NSNotFound) return;
+    UIKeyModifierFlags flags = command.modifierFlags;
+    uint32_t modifiers = ((flags & UIKeyModifierShift) ? 1 : 0)
+        | ((flags & UIKeyModifierControl) ? 2 : 0)
+        | ((flags & UIKeyModifierAlternate) ? 4 : 0)
+        | ((flags & UIKeyModifierCommand) ? 8 : 0);
+    spiteroom_key_command((uint32_t)(index + 1), modifiers);
+}
+@end
+
+static void installKeyboardCommands(UIViewController *controller) {
+    if (controller == nil) return;
+    static char keyboardKey;
+    if (objc_getAssociatedObject(controller, &keyboardKey) != nil) return;
+    objc_setAssociatedObject(controller, &keyboardKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    NSArray<NSString *> *inputs = keyboardInputs();
+    for (NSUInteger index = 0; index < inputs.count; index++) {
+        NSString *input = inputs[index];
+        UIKeyModifierFlags modifiers = index >= 8 ? UIKeyModifierCommand : 0;
+        UIKeyCommand *command = [UIKeyCommand keyCommandWithInput:input
+                                                     modifierFlags:modifiers
+                                                            action:@selector(spiteroomKeyCommand:)];
+        [controller addKeyCommand:command];
+        if (index <= 4 || index == 9) {
+            // Shift-arrow supports text selection, Shift-Tab reverses focus,
+            // and the physical + key may include Shift.
+            [controller addKeyCommand:[UIKeyCommand keyCommandWithInput:input
+                                                           modifierFlags:modifiers | UIKeyModifierShift
+                                                                  action:@selector(spiteroomKeyCommand:)]];
+        }
+    }
+}
+
 @interface SpiteroomSceneDelegate : UIResponder <UIWindowSceneDelegate>
 @property(nonatomic, strong) UIWindow *window;
 @end
@@ -155,6 +204,7 @@ static void attachWindow(void) {
     window.windowScene = scene;
     window.frame = scene.coordinateSpace.bounds;
     [window makeKeyAndVisible];
+    installKeyboardCommands(window.rootViewController);
     spiteroom_scene_attached(true);
     spiteroom_scene_active(scene.activationState == UISceneActivationStateForegroundActive);
     NSLog(@"[ios-prototype] winit window attached, size %@, key %d",
