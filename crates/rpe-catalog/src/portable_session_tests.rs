@@ -68,8 +68,9 @@ fn one_session_drains_all_workers_and_releases_grant_only_when_ready() {
     let path = dir.path().join("Library.rpedb");
     let id = seed(&path);
     let released = Arc::new(AtomicUsize::new(0));
-    let mut session = Session::open(&path, None, Grant(released.clone()), resolver()).unwrap();
-    assert!(Session::open(&path, None, (), resolver()).is_err());
+    let mut session =
+        PortableSession::open(&path, None, Grant(released.clone()), resolver()).unwrap();
+    assert!(PortableSession::open(&path, None, (), resolver()).is_err());
     let identity = session.identity().to_owned();
     // Originals being offline is not a failure of the catalog drive.
     assert!(matches!(
@@ -112,7 +113,7 @@ fn one_session_drains_all_workers_and_releases_grant_only_when_ready() {
     assert_eq!(released.load(Ordering::SeqCst), 1);
     assert!(!dir.path().join("Library.rpedb-wal").exists());
     assert!(!dir.path().join("Library.rpedb-shm").exists());
-    let mut reopened = Session::open(&path, Some(&identity), (), resolver()).unwrap();
+    let mut reopened = PortableSession::open(&path, Some(&identity), (), resolver()).unwrap();
     reopened
         .with_catalog(|catalog| {
             let asset = catalog.get(id)?.unwrap();
@@ -132,7 +133,7 @@ fn wrong_drive_or_lost_grant_freezes_operations_and_requires_reopen() {
     fs::create_dir(&first).unwrap();
     let path = first.join("Library.rpedb");
     let id = seed(&path);
-    let mut session = Session::open(&path, None, (), resolver()).unwrap();
+    let mut session = PortableSession::open(&path, None, (), resolver()).unwrap();
     let identity = session.identity().to_owned();
     let marker = first.join("Library.rpedb.portable-id");
     fs::write(&marker, "00".repeat(16)).unwrap();
@@ -148,8 +149,8 @@ fn wrong_drive_or_lost_grant_freezes_operations_and_requires_reopen() {
     drop(session);
     fs::rename(&first, &second).unwrap();
     let path = second.join("Library.rpedb");
-    assert!(Session::open(&path, Some(&"00".repeat(16)), (), resolver()).is_err());
-    let mut reopened = Session::open(&path, Some(&identity), (), resolver()).unwrap();
+    assert!(PortableSession::open(&path, Some(&"00".repeat(16)), (), resolver()).is_err());
+    let mut reopened = PortableSession::open(&path, Some(&identity), (), resolver()).unwrap();
     assert_eq!(
         reopened
             .with_catalog(|catalog| Ok(catalog.get(id)?.unwrap().cull.rating))
@@ -169,7 +170,7 @@ fn refuses_incompatible_catalogs_without_upgrading_or_automatic_recovery() {
     let conn = Connection::open(&path).unwrap();
     for schema in [SCHEMA_VERSION - 1, MAX_READABLE_SCHEMA + 1] {
         conn.pragma_update(None, "user_version", schema).unwrap();
-        assert!(Session::open(&path, None, (), resolver()).is_err());
+        assert!(PortableSession::open(&path, None, (), resolver()).is_err());
         let unchanged: i32 = conn
             .query_row("PRAGMA user_version", [], |row| row.get(0))
             .unwrap();
@@ -182,7 +183,7 @@ fn refuses_incompatible_catalogs_without_upgrading_or_automatic_recovery() {
     fs::create_dir(&journal).unwrap();
     let record = journal.join("unfinished.json");
     fs::write(&record, b"untrusted originating-device record").unwrap();
-    assert!(Session::open(&path, None, (), resolver()).is_err());
+    assert!(PortableSession::open(&path, None, (), resolver()).is_err());
     assert_eq!(
         fs::read(record).unwrap(),
         b"untrusted originating-device record"
@@ -195,7 +196,7 @@ fn sqlite_storage_error_freezes_but_original_error_does_not() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("Library.rpedb");
     let id = seed(&path);
-    let mut session = Session::open(&path, None, (), resolver()).unwrap();
+    let mut session = PortableSession::open(&path, None, (), resolver()).unwrap();
     assert!(session.with_catalog(|c| c.resolve_original(id)).is_err());
     session.with_catalog(|c| c.set_rating(id, 2)).unwrap();
     let _: Result<()> = session.with_catalog(|_| {
@@ -219,7 +220,7 @@ fn rejects_symlinked_sqlite_sidecars() {
     let unrelated = dir.path().join("keep");
     fs::write(&unrelated, b"user data").unwrap();
     std::os::unix::fs::symlink(&unrelated, dir.path().join("Library.rpedb-wal")).unwrap();
-    assert!(Session::open(&path, None, (), resolver()).is_err());
+    assert!(PortableSession::open(&path, None, (), resolver()).is_err());
     assert_eq!(fs::read(unrelated).unwrap(), b"user data");
 }
 
@@ -260,7 +261,7 @@ fn interrupted_process_wal_is_recovered_with_a_new_session() {
     let wal = dir.path().join("Library.rpedb-wal");
     assert!(fs::metadata(&wal).unwrap().len() > 0);
     let identity = fs::read_to_string(dir.path().join("Library.rpedb.portable-id")).unwrap();
-    let mut reopened = Session::open(&path, Some(&identity), (), resolver()).unwrap();
+    let mut reopened = PortableSession::open(&path, Some(&identity), (), resolver()).unwrap();
     assert_eq!(
         reopened
             .with_catalog(|catalog| Ok(catalog.get(id)?.unwrap().cull.rating))
@@ -280,7 +281,7 @@ fn interrupted_child() {
         .unwrap()
         .parse()
         .unwrap();
-    let mut session = Session::open(Path::new(&path), None, (), resolver()).unwrap();
+    let mut session = PortableSession::open(Path::new(&path), None, (), resolver()).unwrap();
     session
         .with_catalog(|catalog| {
             catalog.conn.pragma_update(None, "wal_autocheckpoint", 0)?;
@@ -297,7 +298,7 @@ fn refuses_ready_while_another_sqlite_reader_keeps_sidecars_open() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("Library.rpedb");
     seed(&path);
-    let mut session = Session::open(&path, None, (), resolver()).unwrap();
+    let mut session = PortableSession::open(&path, None, (), resolver()).unwrap();
     // Simulate a legacy connection outside the session. Its idle connection
     // can keep the WAL/shm open even after a successful checkpoint.
     let other = Connection::open(&path).unwrap();
@@ -307,7 +308,7 @@ fn refuses_ready_while_another_sqlite_reader_keeps_sidecars_open() {
         })
         .unwrap();
     assert_eq!(session.close().unwrap(), CloseStatus::WaitingForConnections);
-    assert!(Session::open(&path, None, (), resolver()).is_err());
+    assert!(PortableSession::open(&path, None, (), resolver()).is_err());
     drop(other);
     assert_eq!(session.close().unwrap(), CloseStatus::Ready);
 }
@@ -318,7 +319,7 @@ fn detects_database_replacement_even_when_the_directory_identity_is_unchanged() 
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("Library.rpedb");
     seed(&path);
-    let mut session = Session::open(&path, None, (), resolver()).unwrap();
+    let mut session = PortableSession::open(&path, None, (), resolver()).unwrap();
     let old = dir.path().join("old.rpedb");
     fs::rename(&path, &old).unwrap();
     // Keep the old SQLite files together again before dropping the connection.
@@ -337,7 +338,7 @@ fn dropping_session_does_not_release_grant_while_a_worker_permit_exists() {
     let path = dir.path().join("Library.rpedb");
     seed(&path);
     let released = Arc::new(AtomicUsize::new(0));
-    let session = Session::open(&path, None, Grant(released.clone()), resolver()).unwrap();
+    let session = PortableSession::open(&path, None, Grant(released.clone()), resolver()).unwrap();
     let worker = session.worker().unwrap();
     drop(session);
     assert_eq!(released.load(Ordering::SeqCst), 0);
@@ -350,7 +351,7 @@ fn a_successful_operation_cannot_return_a_result_after_invalidation() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("Library.rpedb");
     seed(&path);
-    let session = Session::open(&path, None, (), resolver()).unwrap();
+    let session = PortableSession::open(&path, None, (), resolver()).unwrap();
     let permit = session.worker().unwrap();
     let (started_tx, started_rx) = mpsc::channel();
     let (finish_tx, finish_rx) = mpsc::channel();

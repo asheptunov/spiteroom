@@ -54,13 +54,13 @@ struct Shared {
 /// The main connection and the session-wide native directory lease.
 /// Background catalog work must request a [`Worker`] from this same session.
 /// Original resolution is verified by the supplied, independent host resolver.
-pub struct Session {
+pub struct PortableSession {
     catalog: Option<Catalog>,
     shared: Option<Arc<Shared>>,
     identity: String,
 }
 
-impl Session {
+impl PortableSession {
     /// Open an existing catalog without upgrading its schema or automatically
     /// recovering another device's original-file rename journals. The host's
     /// `grant` keeps a coordinated writable scope to the catalog directory
@@ -193,7 +193,7 @@ impl Session {
     }
 }
 
-impl Drop for Session {
+impl Drop for PortableSession {
     fn drop(&mut self) {
         self.invalidate();
     }
