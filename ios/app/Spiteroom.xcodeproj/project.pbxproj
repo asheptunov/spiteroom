@@ -6,6 +6,7 @@
     objects = {
 
 /* Begin PBXBuildFile section */
+        A00000000000000000000008 /* CatalogScope.m in Sources */ = {isa = PBXBuildFile; fileRef = A0000000000000000000001B; };
         A00000000000000000000001 /* main.m in Sources */ = {isa = PBXBuildFile; fileRef = A00000000000000000000011; };
         A00000000000000000000004 /* Host.m in Sources */ = {isa = PBXBuildFile; fileRef = A00000000000000000000017; };
         A00000000000000000000005 /* Assets in Resources */ = {isa = PBXBuildFile; fileRef = A00000000000000000000018; };
@@ -15,6 +16,7 @@
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
+        A0000000000000000000001B /* CatalogScope.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = ../bridge/CatalogScope.m; sourceTree = "<group>"; };
         A00000000000000000000011 /* main.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = main.m; sourceTree = "<group>"; };
         A00000000000000000000014 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
         A00000000000000000000015 /* App.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = App.xcconfig; sourceTree = "<group>"; };
@@ -33,6 +35,7 @@
                 A00000000000000000000011 /* main.m */,
                 A00000000000000000000017 /* Host.m */,
                 A00000000000000000000019 /* Scope.m */,
+                A0000000000000000000001B /* CatalogScope.m */,
                 A0000000000000000000001A /* Subject.m */,
                 A00000000000000000000014 /* Info.plist */,
                 A0000000000000000000001C /* PrivacyInfo.xcprivacy */,
@@ -91,7 +94,7 @@
         A00000000000000000000041 /* Sources */ = {
             isa = PBXSourcesBuildPhase;
             buildActionMask = 2147483647;
-            files = (A00000000000000000000001 /* main.m in Sources */, A00000000000000000000004 /* Host.m in Sources */, A00000000000000000000006 /* Scope.m in Sources */, A00000000000000000000007 /* Subject.m in Sources */);
+            files = (A00000000000000000000001 /* main.m in Sources */, A00000000000000000000004 /* Host.m in Sources */, A00000000000000000000006 /* Scope.m in Sources */, A00000000000000000000007 /* Subject.m in Sources */, A00000000000000000000008 /* CatalogScope.m in Sources */);
             runOnlyForDeploymentPostprocessing = 0;
         };
 /* End PBXSourcesBuildPhase section */

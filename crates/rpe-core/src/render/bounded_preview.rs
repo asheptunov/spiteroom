@@ -1,7 +1,7 @@
 //! Whole-photo fit rendering with limited output size and scratch concurrency.
 //! The decoded sensor mosaic is borrowed and can still supply native detail.
 use super::{is_cancelled, roi, CpuRenderer, RenderParams, RenderedImage, WorkingImage};
-use crate::{CoreError, DecodedRaw, DevelopSettings, Result};
+use crate::{AiPlate, CoreError, DecodedRaw, DevelopSettings, Result};
 use rayon::{ThreadPool, ThreadPoolBuilder};
 use std::sync::atomic::AtomicBool;
 
@@ -14,6 +14,11 @@ const WORKERS: usize = 4;
 pub struct PreviewHead(WorkingImage);
 
 impl PreviewHead {
+    /// Attach a result already reduced to this head's camera dimensions.
+    pub fn set_ai_plate(&mut self, renderer: &CpuRenderer, plate: AiPlate) -> bool {
+        renderer.set_ai_plate(&mut self.0, Some(plate))
+    }
+
     pub fn dimensions(&self) -> (usize, usize) {
         (self.0.width, self.0.height)
     }
@@ -101,7 +106,10 @@ impl BoundedPreview {
         settings: &DevelopSettings,
         cancel: Option<&AtomicBool>,
     ) -> Option<PreviewHead> {
-        if is_cancelled(cancel) || !head.0.matches_demosaic(raw, settings) {
+        if is_cancelled(cancel)
+            || settings.ai_denoise.requested()
+            || !head.0.matches_demosaic(raw, settings)
+        {
             return None;
         }
         let scale = head
@@ -144,6 +152,9 @@ impl BoundedPreview {
         let (width, height) = head.dimensions();
         if width.max(height) > self.max_dim || width.saturating_mul(height) > self.max_pixels {
             return Err(CoreError::Decode("Preview head exceeds size limits".into()));
+        }
+        if settings.ai_denoise.requested() && head.0.ai_plate.is_none() {
+            return Err(CoreError::Decode("AI denoise result is unavailable".into()));
         }
         if !head.0.matches_demosaic(raw, settings) {
             return Err(CoreError::Decode("Preview head needs to be rebuilt".into()));
@@ -195,5 +206,35 @@ mod tests {
         assert!(preview
             .render(&renderer, &head, &raw, &settings, None)
             .is_err());
+    }
+    #[test]
+    fn requested_ai_requires_a_matching_plate_and_disables_unplated_reduction() {
+        let renderer = CpuRenderer::default();
+        let raw = synth_raw(143, 97, 4095, [1.9, 1., 1.2, 1.], None, |x, y| {
+            ((x + y * 11) % 2048) as u16
+        });
+        let mut settings = DevelopSettings::default();
+        settings.upgrade_process();
+        settings.ai_denoise.enabled = true;
+        settings.ai_denoise.amount = 100.;
+        let mut preview = BoundedPreview::new(100, 2000).unwrap();
+        let mut head = preview.prepare(&renderer, &raw, &settings, None).unwrap();
+        assert!(preview
+            .render(&renderer, &head, &raw, &settings, None)
+            .is_err());
+        assert!(!head.set_ai_plate(&renderer, AiPlate::new(1, 1, vec![[100; 3]]).unwrap()));
+        let (w, h) = head.dimensions();
+        assert!(head.set_ai_plate(
+            &renderer,
+            AiPlate::new(w, h, vec![[100; 3]; w * h]).unwrap()
+        ));
+        let result = preview
+            .render(&renderer, &head, &raw, &settings, None)
+            .unwrap()
+            .unwrap();
+        assert!(!result.rgba.is_empty());
+        assert!(preview
+            .reduced(&renderer, &head, &raw, &settings, None)
+            .is_none());
     }
 }
