@@ -154,6 +154,8 @@ static void attachWindow(void) {
     window.windowScene = scene;
     window.frame = scene.coordinateSpace.bounds;
     [window makeKeyAndVisible];
+    spiteroom_scene_attached(true);
+    spiteroom_scene_active(scene.activationState == UISceneActivationStateForegroundActive);
     NSLog(@"[ios-prototype] winit window attached, size %@, key %d",
           NSStringFromCGSize(window.bounds.size), window.isKeyWindow);
 }
@@ -175,20 +177,31 @@ static void attachWindow(void) {
 }
 
 - (void)sceneWillResignActive:(UIScene *)scene {
+    if (connectedScene == scene) {
+        spiteroom_scene_active(false);
+    }
     NSLog(@"[spiteroom-ios] window scene resigning active");
 }
 
 - (void)sceneDidEnterBackground:(UIScene *)scene {
+    if (connectedScene == scene) {
+        spiteroom_scene_active(false);
+    }
     NSLog(@"[spiteroom-ios] window scene entered background");
 }
 
 - (void)sceneDidBecomeActive:(UIScene *)scene {
+    if (connectedScene == scene) {
+        spiteroom_scene_active(true);
+    }
     NSLog(@"[spiteroom-ios] window scene active");
 }
 
 - (void)sceneDidDisconnect:(UIScene *)scene {
     NSLog(@"[spiteroom-ios] window scene disconnected");
     if (connectedScene == scene) {
+        spiteroom_scene_active(false);
+        spiteroom_scene_attached(false);
         connectedScene = nil;
     }
     self.window = nil;
@@ -198,6 +211,15 @@ static void attachWindow(void) {
 
 // The winit view and scene can arrive in either order on the main thread.
 void spiteroom_attach_view(void *ui_view) {
+    static dispatch_once_t memoryWarning;
+    dispatch_once(&memoryWarning, ^{
+        [NSNotificationCenter.defaultCenter addObserverForName:UIApplicationDidReceiveMemoryWarningNotification
+                                                       object:nil
+                                                        queue:NSOperationQueue.mainQueue
+                                                   usingBlock:^(NSNotification *notification) {
+            spiteroom_cancel_requests();
+        }];
+    });
     UIView *view = (__bridge UIView *)ui_view;
     static char trackpadKey;
     if (objc_getAssociatedObject(view, &trackpadKey) == nil) {

@@ -7,6 +7,8 @@ mod diagnostics;
 #[cfg(target_os = "ios")]
 mod gestures;
 #[cfg(target_os = "ios")]
+mod lifecycle;
+#[cfg(target_os = "ios")]
 mod render;
 
 #[cfg(target_os = "ios")]
@@ -79,6 +81,7 @@ pub unsafe extern "C" fn spiteroom_main(raw_path: *const std::ffi::c_char) {
 
             log("[spiteroom-ios] eframe window and Metal surface created");
             gestures::set_context(&context.egui_ctx);
+            lifecycle::set_context(&context.egui_ctx);
             if let Ok(handle) = context.window_handle() {
                 if let RawWindowHandle::UiKit(handle) = handle.as_raw() {
                     // The current eframe window owns this UIView through the call.

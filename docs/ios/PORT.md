@@ -99,3 +99,61 @@ Both release apps passed on an 11-inch iPad Pro (M4) simulator running
 iPadOS 27.3. The catalog app passed 276 tests in 5.17 seconds. The parity app
 checked all 65 cases against the unchanged baseline in 3.83 seconds. Neither
 run reported ignored or filtered tests.
+
+## Native service boundary
+
+The UIKit host and Rust app communicate through a small C ABI. Objective-C
+uses UIKit and Foundation directly, and Rust owns the catalog, editing and
+rendering. No additional binding generator or Objective-C runtime dependency
+is required. The hand-written declarations are limited to the host and
+`ios/bridge/src/native.rs`.
+
+| Entry or handle | Thread and ownership |
+| --- | --- |
+| `spiteroom_main` | UIKit main thread. The optional C filesystem path is borrowed for the synchronous initial copy, and may be null. winit owns the event loop. |
+| `spiteroom_attach_view` | UIKit main thread. The UIView pointer is borrowed from winit during the call. UIKit retains its window and recognizers, and the host tracks scene/window references weakly. |
+| `spiteroom_scene_attached`, `spiteroom_scene_active`, `spiteroom_cancel_requests` | UIKit main thread. No transferred memory. Scene interruption, disconnection and memory warnings invalidate the Rust request generation and signal existing renderer cancellation flags. The active scene must have a window before new work can start. |
+| `spiteroom_scope_acquire` | Rust worker only. Bookmark bytes and the NUL-terminated relative path are borrowed during the call and copied by Foundation. The cancellation callback and its request pointer are borrowed until the call returns. On success a single owned opaque lease is returned, or null with a typed error on failure. |
+| `spiteroom_scope_path` | Worker only. The lease owns the returned C path. Rust copies it before returning the lease to catalog callers. |
+| `spiteroom_scope_release` | Any worker. Consumes the acquired handle exactly once and releases the coordination accessor, which then stops security-scoped access. Rust `Drop` owns this obligation. |
+
+Native bookmark grants are device-local. Managed library grants identify the
+selected drive or library parent. The resolver checks that parent's
+`.library-id` marker against the portable library token before resolving
+originals. It rejects traversal, absolute path components and symlink indirection, and
+checks the canonical original stays inside the managed `Originals` directory.
+Enumeration ignores hidden files and folders, and combines duplicate locations
+in a deterministic order across grants. File coordination
+and security-scoped access stay open until the catalog releases its
+`ResolvedFile`, including deferred reads that retain the lease. Bookmark
+resolution failures report stale grant, permission, offline, missing,
+cancelled or other failure. Rust maps these to the catalog availability
+model. Stale grants require renewing the grant through the Files picker.
+
+UIKit's memory-pressure and interruption callbacks do not join workers or run
+file reads. Outstanding requests become cancelled before any later generation
+can publish. The bundled preview worker forwards cooperative cancellation to
+the renderer and checks its generation before presenting results. An already
+running decode may finish at its next safe boundary. On returning to the
+foreground the preview worker can resume with the current edit settings. This
+phase supports one active scene. Files picking and persisting grants are
+owned by #366.
+
+Run the independent desktop bridge suite with:
+
+```sh
+cargo test --locked --manifest-path ios/bridge/Cargo.toml
+cargo clippy --locked --manifest-path ios/bridge/Cargo.toml --all-targets -- -D warnings
+```
+
+It covers successful reads and lease release, stale and denied grants,
+interruption during an outstanding read, invalidated completion and a generated
+DNG fixture imported, queried, edited and rendered through the bridge resolver
+before reopening on desktop and comparing pixels. Additional resolver tests
+cover path escape, missing originals, hidden imports, multi-grant deduplication
+and cancellation during candidate acquisition.
+
+A fixture-enabled Debug build on the iPad Pro 11-inch (M4), iPadOS 27.3
+simulator, rendered the bundled RAW, switched to Settings, then returned to
+the same app process. UIKit reported resignation, background, foreground and
+activation, and the Rust worker generated a fresh preview after resuming.
