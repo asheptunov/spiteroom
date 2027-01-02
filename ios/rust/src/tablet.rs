@@ -51,6 +51,7 @@ pub(super) enum Lens {
     Detail,
 }
 
+#[derive(Debug, PartialEq, Eq)]
 pub(super) enum HeaderAction {
     Back,
     Export,
@@ -58,6 +59,7 @@ pub(super) enum HeaderAction {
     Actual,
     ToggleAdjustments,
     ToggleMasking,
+    Versions,
     ToggleCrop,
 }
 
@@ -113,6 +115,10 @@ impl TabletLayout {
         }
     }
 
+    pub fn has_navigation(&self) -> bool {
+        self.navigation.is_some()
+    }
+
     pub fn navigation(&self, ui: &mut Ui, navigation: Navigation) -> Option<Direction> {
         let row = self.navigation?;
         glass(ui.painter(), row, 22);
@@ -159,49 +165,14 @@ impl TabletLayout {
         } else {
             bar.center().y - CONTROL * 0.5
         };
-        let narrow = bar.width() < 336.0;
-        let gap = if narrow { 4.0 } else { 8.0 };
-        let lens_size = if compact { CONTROL } else { 101.0 };
-        let mask_size = if compact { CONTROL } else { 90.0 };
-        let mask_lens = Rect::from_min_size(
-            pos2(bar.right() - mask_size, controls_y),
-            vec2(mask_size, CONTROL),
+        let tools_width = 128.0;
+        let tools = Rect::from_min_size(
+            pos2(bar.right() - tools_width, controls_y),
+            vec2(tools_width, CONTROL),
         );
-        let zoom_size = if narrow {
-            88.0
-        } else if compact {
-            100.0
-        } else {
-            120.0
-        };
-        let crop_size = if narrow {
-            CONTROL
-        } else if compact {
-            52.0
-        } else {
-            76.0
-        };
-        let crop_lens = Rect::from_min_size(
-            pos2(mask_lens.left() - gap - crop_size, controls_y),
-            vec2(crop_size, CONTROL),
-        );
-        let lens = Rect::from_min_size(
-            pos2(crop_lens.left() - gap - lens_size, controls_y),
-            vec2(lens_size, CONTROL),
-        );
-        let export_width = if narrow {
-            CONTROL
-        } else if compact {
-            52.0
-        } else {
-            78.0
-        };
-        let export = Rect::from_min_size(
-            pos2(lens.left() - gap - export_width, lens.top()),
-            vec2(export_width, CONTROL),
-        );
+        let zoom_size = if compact { 100.0 } else { 120.0 };
         let selector = Rect::from_min_size(
-            pos2(export.left() - gap - zoom_size, lens.top()),
+            pos2(tools.left() - 8.0 - zoom_size, controls_y),
             vec2(zoom_size, CONTROL),
         );
         let back_width = if can_go_back {
@@ -267,61 +238,43 @@ impl TabletLayout {
                 action = Some(HeaderAction::Actual);
             }
         });
-        ui.add_enabled_ui(can_export, |ui| {
-            glass(ui.painter(), export, 22);
-            if glass_button(
-                ui,
-                export,
-                "Export",
-                "Export edited photo as JPEG",
-                false,
-                false,
-            ) {
-                action = Some(HeaderAction::Export);
-            }
-        });
-        ui.add_enabled_ui(size.is_some(), |ui| {
-            if ui
-                .add_enabled_ui(!crop_active, |ui| {
-                    glass_button(
-                        ui,
-                        lens,
-                        if compact { "" } else { "Adjust" },
-                        "Adjust",
-                        self.panel.is_some() && !crop_active && !masking,
-                        true,
+        let label = if crop_active {
+            "Crop"
+        } else if masking {
+            "Masking"
+        } else if self.panel.is_some() {
+            "Adjust"
+        } else {
+            "Tools"
+        };
+        let mut tools_ui = ui.new_child(UiBuilder::new().id_salt("develop-tools").max_rect(tools));
+        tools_ui.spacing_mut().interact_size = tools.size();
+        tools_ui.menu_button(format!("{label} ..."), |ui| {
+            for (label, enabled, selected) in [
+                (
+                    "Adjust",
+                    size.is_some() && !crop_active,
+                    HeaderAction::ToggleAdjustments,
+                ),
+                (
+                    "Masking",
+                    size.is_some() && !crop_active,
+                    HeaderAction::ToggleMasking,
+                ),
+                ("Crop", size.is_some(), HeaderAction::ToggleCrop),
+                ("Versions", !crop_active, HeaderAction::Versions),
+                ("Export", can_export, HeaderAction::Export),
+            ] {
+                if ui
+                    .add_enabled(
+                        enabled,
+                        egui::Button::new(label).min_size(vec2(120.0, CONTROL)),
                     )
-                })
-                .inner
-            {
-                action = Some(HeaderAction::ToggleAdjustments);
-            }
-            glass(ui.painter(), crop_lens, 22);
-            if glass_button(
-                ui,
-                crop_lens,
-                "Crop",
-                "Crop and straighten",
-                crop_active,
-                false,
-            ) {
-                action = Some(HeaderAction::ToggleCrop);
-            }
-            glass(ui.painter(), mask_lens, 22);
-            if ui
-                .add_enabled_ui(!crop_active, |ui| {
-                    glass_button(
-                        ui,
-                        mask_lens,
-                        if compact { "◉" } else { "Masking" },
-                        "Masking",
-                        self.panel.is_some() && masking,
-                        false,
-                    )
-                })
-                .inner
-            {
-                action = Some(HeaderAction::ToggleMasking);
+                    .clicked()
+                {
+                    action = Some(selected);
+                    ui.close();
+                }
             }
         });
         action
@@ -426,7 +379,7 @@ impl LightPanel {
             }
             if ui
                 .add_sized([48.0, CONTROL], egui::Button::selectable(*before, "Before"))
-                .on_hover_text("Compare with the imported photo")
+                .on_hover_text("Compare with the selected reference")
                 .clicked()
             {
                 *before = !*before;
@@ -566,15 +519,26 @@ pub(super) fn dialog(id: &'static str, ctx: &egui::Context) -> egui::Modal {
     egui::Modal::new(egui::Id::new(id)).frame(frame)
 }
 
-pub(super) fn before_status(ui: &Ui, area: Rect) {
+pub(super) fn before_status(ui: &Ui, area: Rect, name: &str) {
     let painter = ui.painter();
-    let rect = Rect::from_min_size(area.left_top() + vec2(12.0, 12.0), vec2(74.0, 32.0));
+    let text = if name == "Original" {
+        "Before".into()
+    } else {
+        format!("Before · {name}")
+    };
+    let font = FontId::proportional(14.0);
+    let galley = painter.layout_no_wrap(text, font, INK);
+    let rect = Rect::from_min_size(
+        area.left_top() + vec2(12.0, 12.0),
+        vec2(
+            (galley.size().x + 24.0).min((area.width() - 24.0).max(0.0)),
+            32.0,
+        ),
+    );
     glass(painter, rect, 14);
-    painter.text(
-        rect.center(),
-        egui::Align2::CENTER_CENTER,
-        "Before",
-        FontId::proportional(14.0),
+    painter.with_clip_rect(rect).galley(
+        rect.left_center() + vec2(12.0, -galley.size().y * 0.5),
+        galley,
         INK,
     );
 }
@@ -670,6 +634,20 @@ fn glass(painter: &Painter, rect: Rect, radius: u8) {
     );
 }
 
+pub(super) fn paint_glass(painter: &Painter, rect: Rect) {
+    glass(painter, rect, 22);
+}
+
+pub(super) fn dock_button(
+    ui: &Ui,
+    rect: Rect,
+    label: &str,
+    accessible: &str,
+    selected: bool,
+) -> bool {
+    glass(ui.painter(), rect, 22);
+    glass_button(ui, rect, label, accessible, selected, false)
+}
 #[cfg(test)]
 #[path = "tablet_navigation_tests.rs"]
 mod navigation_tests;

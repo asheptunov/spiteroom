@@ -6,17 +6,23 @@ impl PreviewApp {
         let events = self.photo.take_tool_events();
         if !ready {
             self.masking.cancel_brush();
+            self.masking.cancel_shape();
             return;
         }
         let (Some(image), Some(shown)) = (self.photo.image_rect(area, ui.ctx()), self.shown) else {
             self.masking.cancel_brush();
+            self.masking.cancel_shape();
             return;
         };
         let had_events = !events.is_empty();
-        if self
-            .masking
-            .brush_events(&mut self.edits, image, shown.oriented_size, events)
-        {
+        let changed = if self.masking.shape_active() {
+            self.masking
+                .shape_events(&mut self.edits, image, shown.oriented_size, events)
+        } else {
+            self.masking
+                .brush_events(&mut self.edits, image, shown.oriented_size, events)
+        };
+        if changed {
             self.submit(true);
         }
         if had_events {
@@ -33,6 +39,11 @@ impl PreviewApp {
                 Color32::WHITE,
             );
         }
-        self.masking.brush_cursor(ui, area, image);
+        if self.masking.shape_active() {
+            self.masking
+                .shape_handles(ui, area, image, self.edits.working(), shown.oriented_size);
+        } else {
+            self.masking.brush_cursor(ui, area, image);
+        }
     }
 }

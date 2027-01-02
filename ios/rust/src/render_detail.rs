@@ -179,6 +179,9 @@ pub(super) fn render(
     if request.cancelled() {
         return Ok(None);
     }
+    if settings.ai_denoise.requested() {
+        return Err("Native detail for AI denoise results is unavailable on iPad".into());
+    }
     let window = request
         .key
         .scaled_window(full_size)

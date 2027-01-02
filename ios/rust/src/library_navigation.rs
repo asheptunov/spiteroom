@@ -58,6 +58,7 @@ impl EmptyApp {
         if let Some(super::inspection::Inspection::Compare(pair)) = &mut self.inspection {
             pair.select(id);
         }
+        next.scopes.restore_options(self.scope_options);
         self.preview = Some(next);
     }
 
@@ -87,6 +88,7 @@ impl EmptyApp {
         let Some(mut preview) = self.preview.take() else {
             return;
         };
+        self.scope_options = preview.scopes.options();
         if let Some(source) = &preview.source {
             self.thumbs.invalidate(source.asset.id);
             self.inspection_thumbs.invalidate(source.asset.id);

@@ -8,6 +8,7 @@ use std::{
     },
 };
 
+use crate::render_denoise as denoise;
 use eframe::egui;
 use rpe_core::PreviewImage;
 use spiteroom_ios_bridge::Request;
@@ -206,8 +207,11 @@ fn decode_at(
         })
         .ok()?;
     decode_path_at(
-        lease.path(),
-        source.asset.frame_index,
+        &denoise::Source {
+            original: lease.path(),
+            catalog: Some(source.catalog_path()),
+            frame: source.asset.frame_index,
+        },
         &settings,
         cancel,
         side,
@@ -221,12 +225,20 @@ fn decode_path(
     settings: &rpe_core::DevelopSettings,
     cancel: &AtomicBool,
 ) -> Option<PreviewImage> {
-    decode_path_at(path, frame, settings, cancel, THUMB_SIDE)
+    decode_path_at(
+        &denoise::Source {
+            original: path,
+            catalog: None,
+            frame,
+        },
+        settings,
+        cancel,
+        THUMB_SIDE,
+    )
 }
 
 fn decode_path_at(
-    path: &std::path::Path,
-    frame: u32,
+    source: &denoise::Source<'_>,
     settings: &rpe_core::DevelopSettings,
     cancel: &AtomicBool,
     side: u32,
@@ -235,18 +247,22 @@ fn decode_path_at(
     if cancel.load(Ordering::Relaxed) {
         return None;
     }
-    if side == THUMB_SIDE && frame == 0 && settings.is_identity() {
-        if let Ok(Some(image)) = rpe_core::embedded_thumbnail(path, side) {
+    if side == THUMB_SIDE
+        && source.frame == 0
+        && settings.is_identity()
+        && !settings.ai_denoise.requested()
+    {
+        if let Ok(Some(image)) = rpe_core::embedded_thumbnail(source.original, side) {
             return Some(image);
         }
     }
     if cancel.load(Ordering::Relaxed) {
         return None;
     }
-    let raw = decode_editable(path, frame as usize).ok()?;
+    let raw = decode_editable(source.original, source.frame as usize).ok()?;
     let mut preview = BoundedPreview::new(side as usize, (side * side) as usize).ok()?;
     let renderer = CpuRenderer::default();
-    let head = preview.prepare(&renderer, &raw, settings, Some(cancel))?;
+    let head = denoise::prepare(source, &mut preview, &renderer, &raw, settings, cancel).ok()?;
     let image = preview
         .render(&renderer, &head, &raw, settings, Some(cancel))
         .ok()??;
@@ -284,11 +300,71 @@ mod tests {
         assert!(result.width.max(result.height) <= THUMB_SIDE);
         assert_ne!(result.rgba, original.rgba);
         assert!(decode_path(&paths[0], frame as u32, &settings, &cancel).is_none());
-        let large = decode_path_at(&paths[0], 1, &edited, &cancel, COMPARE_SIDE)
-            .expect("comparison preview");
+        let source = denoise::Source {
+            original: &paths[0],
+            catalog: None,
+            frame: 1,
+        };
+        let large =
+            decode_path_at(&source, &edited, &cancel, COMPARE_SIDE).expect("comparison preview");
         assert!(large.width.max(large.height) <= COMPARE_SIDE);
         assert!(large.width.max(large.height) > THUMB_SIDE);
         cancel.store(true, Ordering::Relaxed);
-        assert!(decode_path_at(&paths[0], 1, &edited, &cancel, COMPARE_SIDE).is_none());
+        assert!(decode_path_at(&source, &edited, &cancel, COMPARE_SIDE).is_none());
+    }
+
+    #[test]
+    fn both_gallery_sizes_require_and_use_the_transferred_denoise_plate() {
+        use rpe_catalog::{denoise_attachment as attachment, import::hash_file_until};
+        use rpe_core::{
+            raw::decode_editable, render::camera_dimensions, test_support::mosaic_dng, AiPlate,
+        };
+
+        let directory = tempfile::tempdir().unwrap();
+        let original = directory.path().join("test.dng");
+        let catalog = directory.path().join("Library.rpedb");
+        let (width, height) = (672, 448);
+        let samples = (0..width * height)
+            .map(|i| (1200 + i % 16000) as u16)
+            .collect::<Vec<_>>();
+        std::fs::write(&original, mosaic_dng(width, height, &samples)).unwrap();
+        let source = denoise::Source {
+            original: &original,
+            catalog: Some(&catalog),
+            frame: 0,
+        };
+        let cancel = AtomicBool::default();
+        let mut settings = rpe_core::DevelopSettings::default();
+        settings.upgrade_process();
+        let sides = [THUMB_SIDE, COMPARE_SIDE];
+        let ordinary = sides.map(|side| decode_path_at(&source, &settings, &cancel, side).unwrap());
+        settings.ai_denoise.enabled = true;
+        settings.ai_denoise.amount = 100.;
+        for side in sides {
+            assert!(decode_path_at(&source, &settings, &cancel, side).is_none());
+        }
+
+        let hash = hash_file_until(&original, || false).unwrap();
+        let identity = attachment::Identity::for_settings(&hash, 0, &settings);
+        let path = attachment::path(&catalog, identity).unwrap();
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let (w, h) = camera_dimensions(&decode_editable(&original, 0).unwrap());
+        let plate = AiPlate::new(w, h, vec![[4000, 5000, 6000]; w * h]).unwrap();
+        let mut bytes = Vec::new();
+        attachment::write(&mut bytes, identity, &plate).unwrap();
+        std::fs::write(&path, &bytes).unwrap();
+        for (side, original) in sides.into_iter().zip(ordinary) {
+            let denoised = decode_path_at(&source, &settings, &cancel, side).unwrap();
+            assert_eq!(
+                (denoised.width, denoised.height),
+                (original.width, original.height)
+            );
+            assert!(denoised.width.max(denoised.height) <= side);
+            assert_ne!(denoised.rgba, original.rgba);
+        }
+        std::fs::write(&path, &bytes[..bytes.len() - 1]).unwrap();
+        for side in sides {
+            assert!(decode_path_at(&source, &settings, &cancel, side).is_none());
+        }
     }
 }

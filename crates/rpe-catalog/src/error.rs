@@ -93,6 +93,9 @@ pub enum CatalogError {
 
     #[error("tag not found: {0}")]
     TagNotFound(String),
+
+    #[error("more than one tag matches {0}; enter the exact spelling")]
+    AmbiguousTagName(String),
 }
 
 fn left_files(files: &[(PathBuf, String)]) -> String {

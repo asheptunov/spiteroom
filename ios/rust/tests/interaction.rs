@@ -16,6 +16,8 @@ mod gestures;
 mod lifecycle;
 #[path = "../src/render.rs"]
 mod render;
+#[path = "../src/render_denoise.rs"]
+mod render_denoise;
 
 fn log(message: &str) {
     eprintln!("{message}");

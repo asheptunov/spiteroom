@@ -409,6 +409,39 @@ with the navigation controls outside the photograph and adjustment panel.
 Actual Magic Keyboard trackpad pan/pinch, VoiceOver, Apple Pencil, and
 multi-touch gestures require the physical acceptance run.
 
+### Gallery library organization
+
+The Library scope picker switches between all photos, catalog folders,
+imports and albums. Folder scopes include subfolders. Import and album
+labels use catalog aliases and membership. Search, filters and sort apply
+within the selected scope, and Develop navigation follows the resulting
+photo order. The scope count includes visible photos before cull filtering.
+
+New album creates an empty album or includes the selected photos. Select
+photos to add them to an album, remove them from the open album or add and
+remove tags. Folder hide and restore require confirmation and have an undo
+action. Hidden photos and their edits remain in the catalog. These actions
+use the released collection and visibility schema. Shoot management still
+requires the separately gated organization workflow.
+
+Host tests use synthetic DNGs and verify recursive folders versus similarly
+named sibling folders, import aliases, combined scope and rating filters,
+empty albums, membership after renaming and moving originals, tag changes,
+hide/restore and reopened catalog format. The catalog projection matches
+the desktop folder tree for visible and hidden photos. Host egui tests
+exercise album creation with keyboard text entry and folder hiding with
+confirmation and undo, and render controls at 320, 768 and 1194 points.
+
+The app also launched in an isolated iPadOS 27.3 A16 simulator with a
+historical fixture migrated from format 7 to 8, containing two catalog
+photos, separate folders, an import and an album. The Gallery rendered the
+count and scope controls. The fixture originals were offline. Complete the
+hands-on Files-backed album, folder and import scope switching, editing and
+return navigation, hidden-folder restore, and touch/keyboard checks on iPad.
+Grouping and the shoot workflow remain open. Folder identity follows the
+stored catalog path. A Windows-style path without native parent components
+is shown under Unknown folder until the catalog path is relinked.
+
 ### Crop and straighten simulator evidence
 
 A unique Debug build ran on iPad (A16) with iPadOS 27.3, opening the
@@ -483,6 +516,26 @@ UIKit's additional historical coalesced samples. Real Apple Pencil pressure
 and fine detail, physical multitouch navigation, Magic Keyboard and VoiceOver
 require the hardware acceptance run.
 
+### Geometric mask editing
+
+The iPad Masking panel offers Linear, Radial and Rectangle tools. Drag to
+place a component; subsequent gestures at the handles move, resize or rotate
+the geometry. Two-finger gestures cancel the pending edit and navigate the
+photo. The Components section supports selecting individual components,
+adding, subtracting and intersecting geometric and brush components, component
+and whole-mask inversion, feather steps, removal and mask/component order.
+Placement and handle editing stage a draft until release, using existing
+engine coverage against the component's authored crop. Host interaction tests
+cover one-step undo, gesture cancellation and exact remapping of existing
+component coordinates through a rotated crop. Device acceptance is pending.
+
+A temporary Debug fixture opened the radial mask on the isolated iPad (A16)
+simulator with the verified 50 MP RAW photo. The panel, tilted outer and inner
+ellipse boundaries, and three handles rendered at fit scale. The offscreen
+egui interaction test exercises component selection, both inversion controls,
+component reordering and undo at 270- and 620-point panel widths. Physical
+Pencil interaction and simulator touch placement still require acceptance.
+
 ### Gallery comparison and review
 
 Select two photos and open Compare for Split, Wipe (matching image proportions)
@@ -495,7 +548,9 @@ opens, so a rating or flag that changes filter membership cannot skip a photo.
 Both views use one serialized RAW decode lane with a two-texture cache and a
 1600-pixel maximum dimension. Gallery thumbnail and Develop workers drain
 before the next lane begins. Each inspection render reads the photo's active
-saved recipe, including the active version. Native-detail zoom is available
+saved recipe, including the active version and a valid transferred AI Denoise
+result. Missing or invalid denoise results display “Preview unavailable”.
+Native-detail zoom is available
 through Develop. The comparison surface itself displays the bounded Fit render.
 
 The iPad A16 simulator on iPadOS 27.3 displayed populated Split and Review

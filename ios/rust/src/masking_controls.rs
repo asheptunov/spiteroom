@@ -14,7 +14,7 @@ impl Masking {
         side_by_side: bool,
     ) -> bool {
         let Some(worker) = worker else { return false };
-        if self.draft.is_some() {
+        if self.draft.is_some() || self.shape_draft.is_some() {
             return ui
                 .add_enabled_ui(false, |ui| {
                     self.show_controls(ui, history, worker, side_by_side)
@@ -47,7 +47,9 @@ impl Masking {
                 .clicked()
             {
                 self.cancel_brush();
+                self.cancel_shape();
                 self.selected = None;
+                self.shape_target = None;
                 self.brush_target = Some(BrushTarget::New);
                 self.brush.erase = false;
                 self.invalidate_texture();
@@ -82,6 +84,7 @@ impl Masking {
                 }
             }
         });
+        self.shape_creation(ui, history.working());
         if let Some((_, target)) = self.pending {
             ui.horizontal(|ui| {
                 ui.spinner();
@@ -110,8 +113,9 @@ impl Masking {
                     .clicked()
                 {
                     self.cancel_brush();
+                    self.cancel_shape();
                     changed |= history.undo();
-                    self.sync_brush_selection(history.working());
+                    self.sync_selection(history.working());
                     self.invalidate_texture();
                 }
                 if ui
@@ -122,8 +126,9 @@ impl Masking {
                     .clicked()
                 {
                     self.cancel_brush();
+                    self.cancel_shape();
                     changed |= history.redo();
-                    self.sync_brush_selection(history.working());
+                    self.sync_selection(history.working());
                     self.invalidate_texture();
                 }
                 if ui
@@ -151,9 +156,14 @@ impl Masking {
                 .show(ui, |ui| {
                     let count = history.working().masks.len();
                     if self.brush_target != Some(BrushTarget::New)
+                        && !matches!(self.shape_target, Some(ShapeTarget::New(_)))
                         && self.selected.is_none_or(|index| index >= count)
                     {
                         self.selected = count.checked_sub(1);
+                        if let Some(index) = self.selected {
+                            self.select_component(history.working(), index, 0);
+                            self.overlay = true;
+                        }
                         self.invalidate_texture();
                     }
                     for (index, mask) in history.working().masks.iter().enumerate() {
@@ -166,7 +176,7 @@ impl Masking {
                             .clicked()
                         {
                             self.selected = Some(index);
-                            self.select_brush(history.working(), index);
+                            self.select_component(history.working(), index, 0);
                             self.overlay = true;
                             self.invalidate_texture();
                         }
@@ -175,6 +185,10 @@ impl Masking {
                         self.brush_controls(ui, side_by_side);
                     }
                     let Some(index) = self.selected else { return };
+                    if self.component_controls(ui, history, index) {
+                        changed = true;
+                        return;
+                    }
                     let mask = &history.working().masks[index];
                     let has_overlay = super::coverage_available(mask);
                     let mut values = mask.adjustments;
@@ -199,15 +213,18 @@ impl Masking {
                         {
                             self.overlay = !self.overlay;
                         }
-                        let delete = Button::new("Delete")
+                        let delete = Button::new("Delete mask")
                             .stroke(egui::Stroke::new(1.0, Color32::from_rgb(230, 90, 90)));
                         if ui
-                            .add_sized([66.0, TOUCH], delete)
+                            .add_sized([96.0, TOUCH], delete)
                             .on_hover_text("Delete mask and its adjustments. Undo to restore it.")
                             .clicked()
                         {
                             self.cancel_brush();
+                            self.cancel_shape();
                             self.brush_target = None;
+                            self.shape_target = None;
+                            self.selected_component = 0;
                             history.working_mut().masks.remove(index);
                             history.commit();
                             self.selected = history
@@ -216,6 +233,9 @@ impl Masking {
                                 .len()
                                 .checked_sub(1)
                                 .map(|last| index.min(last));
+                            if let Some(index) = self.selected {
+                                self.select_component(history.working(), index, 0);
+                            }
                             self.invalidate_texture();
                             changed = true;
                         }

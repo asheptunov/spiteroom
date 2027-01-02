@@ -50,7 +50,10 @@ impl Compare {
             .as_ref()
             .zip(textures[1].as_ref())
             .is_some_and(|(a, b)| compatible(a.size_vec2(), b.size_vec2()));
-        if self.state.mode == Layout::Wipe && textures.iter().all(Option::is_some) && !wipe {
+        if self.state.mode == Layout::Wipe
+            && (unavailable.into_iter().any(|missing| missing)
+                || (textures.iter().all(Option::is_some) && !wipe))
+        {
             self.state.mode = Layout::Split;
         }
         let mut edit = None;

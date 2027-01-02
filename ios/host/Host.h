@@ -1,6 +1,7 @@
 #pragma once
 #include <stdbool.h>
 #include <stdint.h>
+#include <stddef.h>
 
 // The optional path is borrowed only during entry. UIKit calls on the main thread.
 void spiteroom_main(const char *raw_path);
@@ -22,5 +23,7 @@ const char *spiteroom_library_path(void);
 void spiteroom_key_command(uint32_t code, uint32_t modifiers);
 // UIKit owns the isolated export directory on success, until activity completion.
 bool spiteroom_share_export(const char *path);
+bool spiteroom_save_exports(const char *const *paths, size_t count);
+int spiteroom_take_export_picker_result(void);
 bool spiteroom_export_sharing(void);
 const char *spiteroom_export_error(void);
