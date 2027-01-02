@@ -34,7 +34,7 @@ fn action_coverage(action: Action) -> Coverage {
         Action::CropCommit | Action::CropCancel | Action::CropFlipRatio | Action::EnterCropMode => {
             Unavailable("Crop and straighten are tracked in #900.")
         }
-        Action::ToggleMaskMode | Action::FinishMask => {
+        Action::ToggleMaskMode | Action::FinishMask | Action::BrushSmaller | Action::BrushLarger => {
             Unavailable("Mask edits are covered by edit_photos; these controls manage a manual editing session.")
         }
         Action::InterfaceLarger | Action::InterfaceSmaller => {

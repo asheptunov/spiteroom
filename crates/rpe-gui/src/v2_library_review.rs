@@ -191,6 +191,36 @@ pub(super) fn marks(app: &mut RpeApp, ui: &mut egui::Ui) {
 mod rate;
 pub(super) use rate::{evaluate, filter_controls};
 
+/// If the open photo is the lone target, remember where to go in the current
+/// filmstrip order before the mark can remove it from that order.
+pub(super) fn filtered_develop_neighbor(
+    app: &RpeApp,
+    ids: &[AssetId],
+    mark: Action,
+) -> Option<(AssetId, AssetId)> {
+    let active = app.session.active_id()?;
+    let filter = app.browse.cull_filter();
+    let filtered_mark = match mark {
+        Action::Rate(_) => filter.rating.is_some(),
+        Action::Label(_) => filter.label.is_some(),
+        _ => false,
+    };
+    if app.session.module() != Module::Develop
+        || app.review.reviewing()
+        || app.session.selection() != [active]
+        || ids != [active]
+        || !filtered_mark
+    {
+        return None;
+    }
+    let visible = app.visible_asset_ids();
+    let index = visible.iter().position(|&id| id == active)?;
+    let next = visible
+        .get(index + 1)
+        .or_else(|| index.checked_sub(1).and_then(|i| visible.get(i)))?;
+    Some((active, *next))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -289,5 +319,54 @@ mod tests {
         back(&mut app, &ctx);
         assert_eq!(title(&app, &ctx).0, "Library");
         assert!(app.browse.cull_filter().is_active());
+    }
+
+    #[test]
+    fn filtered_develop_rating_advances_and_label_uses_previous_at_the_end() {
+        let (mut app, ids) = app_with_photos(3);
+        for &id in &ids {
+            app.set_rating(id, 4);
+            app.set_label(id, ColorLabel::Red);
+        }
+        app.set_cull_filter(CullFilter {
+            rating: Some(RatingFilter::AtLeast(4)),
+            label: Some(ColorLabel::Red),
+            ..Default::default()
+        });
+        let order = app.visible_asset_ids();
+        app.session.select_single(order[1]);
+        app.session.enter_module(Module::Develop);
+
+        apply_mark(&mut app, Action::Rate(2));
+        assert_eq!(app.asset(order[1]).unwrap().cull.rating, 2);
+        assert_eq!(app.session.active_id(), Some(order[2]));
+        app.navigate(-1);
+        assert_eq!(app.session.active_id(), Some(order[0]));
+        app.navigate(1);
+        assert_eq!(app.session.active_id(), Some(order[2]));
+        apply_mark(&mut app, Action::Label(ColorLabel::Green));
+        assert_eq!(app.asset(order[2]).unwrap().cull.label, ColorLabel::Green);
+        assert_eq!(app.session.active_id(), Some(order[0]));
+
+        apply_mark(&mut app, Action::Rate(2));
+        assert!(app.visible_asset_ids().is_empty());
+        assert_eq!(app.session.active_id(), Some(order[0]));
+    }
+
+    #[test]
+    fn filtered_develop_batch_mark_keeps_the_existing_selection() {
+        let (mut app, ids) = app_with_photos(3);
+        app.set_cull_filter(CullFilter {
+            rating: Some(RatingFilter::Unrated),
+            ..Default::default()
+        });
+        app.session.select_single(ids[0]);
+        app.session.enter_module(Module::Develop);
+        app.session.select(ids[..2].to_vec());
+        let active = app.session.active_id();
+        apply_mark(&mut app, Action::Rate(4));
+        assert_eq!(app.visible_asset_ids(), [ids[2]]);
+        assert_eq!(app.session.selection(), &ids[..2]);
+        assert_eq!(app.session.active_id(), active);
     }
 }

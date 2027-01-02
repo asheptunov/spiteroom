@@ -39,9 +39,11 @@ pub(crate) use controls::{
 #[path = "v2_segments.rs"]
 mod segments;
 pub(crate) use segments::{channels, explained, segment, segment_icons, segment_preview};
+pub(crate) const SCROLL_INSET: f32 = 15.;
+
 // Keep the rail outside the controls even before overflow begins.
 pub(crate) fn scroll_inset(ui: &mut Ui) {
-    ui.set_width((ui.available_width() - 15.).max(1.));
+    ui.set_width((ui.available_width() - SCROLL_INSET).max(1.));
 }
 
 /// A button that deletes something, outlined in red in New UI.
@@ -87,6 +89,8 @@ pub(crate) fn enable(ctx: &egui::Context, value: bool) {
         } else {
             material::restore(ctx);
         }
+        #[cfg(target_os = "macos")]
+        crate::settings::appearance::sync_native_theme(ctx);
     }
     ctx.data_mut(|d| d.insert_temp(Id::new("gallery"), value));
     v2_glass::close(ctx);
@@ -354,6 +358,9 @@ fn header(app: &mut RpeApp, ui: &mut Ui, photo: bool) {
     utility.spacing_mut().interact_size.y = 38.;
     utility.spacing_mut().item_spacing.x = 5.;
     app.file_menu(&mut utility);
+    if photo {
+        crate::overlays::notices::develop_saved(&mut utility, &app.status);
+    }
 }
 
 #[path = "ui_crop_grid.rs"]

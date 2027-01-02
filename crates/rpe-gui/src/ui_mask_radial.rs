@@ -15,12 +15,13 @@ pub(super) fn gesture(
     let Some((mi, ci)) = app.active_mask_component() else {
         return false;
     };
+    let geometry = &app.develop.working().masks[mi].components[ci].geometry;
     let MaskGeometry::Radial {
         center,
         radius,
         angle,
-        ..
-    } = app.develop.working().masks[mi].components[ci].geometry
+        feather,
+    } = *geometry
     else {
         return false;
     };
@@ -45,13 +46,22 @@ pub(super) fn gesture(
         return true;
     }
 
+    let retained = app
+        .mask_edit()
+        .and_then(|edit| edit.review.radial_tip((mi, ci), geometry));
     let start = app
         .mask_edit()
         .and_then(|edit| edit.review.radial_rotation)
-        .unwrap_or(RadialRotation {
-            pointer_angle: (grab - pivot).angle(),
-            radius,
-            angle,
+        .unwrap_or_else(|| {
+            let stem = rotate_uv([0., -(radius[1] + RADIAL_ROTATE_GAP)], angle);
+            RadialRotation {
+                pointer_angle: (grab - pivot).angle(),
+                initial_stem: screen(
+                    retained.unwrap_or([center[0] + stem[0], center[1] + stem[1]]),
+                ) - pivot,
+                radius,
+                angle,
+            }
         });
     if pos.distance_sq(pivot) < 1.0 {
         return true;
@@ -70,9 +80,20 @@ pub(super) fn gesture(
         };
         principal_axes(axis([start.radius[0], 0.]), axis([0., start.radius[1]]))
     };
+    let tip = anchor(pivot + egui::emath::Rot2::from_angle(rotation) * start.initial_stem);
     if let Some(edit) = app.mask_edit_mut() {
         edit.handle_drag = Some(MaskHandle::RadialRotate);
         edit.review.radial_rotation = Some(start);
+        edit.review.remember_radial_tip(
+            (mi, ci),
+            MaskGeometry::Radial {
+                center,
+                radius: next_radius,
+                angle: next_angle,
+                feather,
+            },
+            tip,
+        );
     }
     if (radius, angle) != (next_radius, next_angle) {
         if let MaskGeometry::Radial { radius, angle, .. } =
@@ -200,6 +221,78 @@ mod tests {
             let coverage = rpe_core::coverage_for_edit(mask, 300, 150, (300, 150), edit);
             assert!(coverage[75 * 300 + 210] < 0.01);
             assert!(coverage[135 * 300 + 150] > 0.5);
+        }
+    }
+    #[test]
+    fn radial_rotate_stem_tracks_the_pointer_at_constant_screen_angle() {
+        let img = Rect::from_min_size(pos2(30., 30.), vec2(300., 150.));
+        let pivot = img.center();
+        let guide = vec2(0., -57.);
+        let (mut app, _) = app_with_photos(1);
+        app.enter_mask_mode();
+        app.add_geometry_mask(default_radial_geometry());
+        let mut h = egui_kittest::Harness::new_ui_state(
+            |ui, app: &mut RpeApp| {
+                let ctx = ui.ctx().clone();
+                crate::v2::enable(&ctx, true);
+                app.mask_interact_and_paint(ui, &ctx, img, img.expand(80.), None);
+            },
+            app,
+        );
+        let button = |pos, pressed| Event::PointerButton {
+            pos,
+            pressed,
+            button: PointerButton::Primary,
+            modifiers: egui::Modifiers::NONE,
+        };
+        let assert_stem = |h: &egui_kittest::Harness<'_, RpeApp>, expected: Pos2| {
+            let stem = h
+                .output()
+                .shapes
+                .iter()
+                .find_map(|shape| match &shape.shape {
+                    egui::Shape::LineSegment { points, .. } if points[0].distance(pivot) < 0.01 => {
+                        Some(points[1])
+                    }
+                    _ => None,
+                })
+                .expect("radial rotation stem");
+            assert!(
+                stem.distance(expected) < 0.05,
+                "stem {stem:?}, expected {expected:?}"
+            );
+        };
+        let from = pivot + guide;
+        h.event(Event::PointerMoved(from));
+        h.step();
+        h.event(button(from, true));
+        h.step();
+        for degrees in (5..=360).step_by(5) {
+            let expected =
+                pivot + egui::emath::Rot2::from_angle((degrees as f32).to_radians()) * guide;
+            h.event(Event::PointerMoved(expected));
+            h.step();
+            assert_stem(&h, expected);
+            if degrees == 35 {
+                let geometry = h.state().develop.working().masks[0].components[0]
+                    .geometry
+                    .clone();
+                h.event(button(expected, false));
+                h.step();
+                assert_stem(&h, expected);
+                assert!(h.state().mask_edit().unwrap().handle_drag.is_none());
+                h.event(button(expected, true));
+                h.step();
+                assert_stem(&h, expected);
+                assert!(matches!(
+                    h.state().mask_edit().unwrap().handle_drag,
+                    Some(MaskHandle::RadialRotate)
+                ));
+                assert_eq!(
+                    h.state().develop.working().masks[0].components[0].geometry,
+                    geometry
+                );
+            }
         }
     }
 }

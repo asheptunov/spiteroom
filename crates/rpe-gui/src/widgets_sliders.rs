@@ -104,14 +104,15 @@ pub(crate) fn color_grading_controls(
     };
     ui.vertical_centered(|ui| {
         let size = ui.available_width().clamp(80.0, 140.0);
-        changed |= color_wheel(
+        let response = color_wheel(
             ui,
             "grade_color_wheel",
             &mut wheel.hue,
             &mut wheel.sat,
             size,
-        )
-        .changed();
+        );
+        crate::v2_develop::track_adjustment_drag(&response);
+        changed |= response.changed();
     });
     changed |= slider(ui, "Grade Hue", &mut wheel.hue, 0.0..=360.0, 0.0, fine);
     changed |= slider(
@@ -223,10 +224,8 @@ fn slider_with_clamping(
     // Bipolar sliders (those that can go negative, e.g. ±100 adjustments) show an
     // explicit '+' on positives; unipolar ones (e.g. Temp in Kelvin) don't.
     let signed = lo < 0.0;
-    // Wide unipolar ranges (only Temp today) get a log mapping, like
-    // Lightroom's temperature control — linear would cram 2000–8000K, where
-    // photos actually live, into the first sliver of travel.
-    let logarithmic = label == "Temp (K)" && lo > 0.0;
+    // Temperature and brush size need more travel at the low end.
+    let logarithmic = matches!(label, "Temp (K)" | "Size") && lo > 0.0;
     // Per-slider key for the drag anchor we stash across frames.
     let anchor_id = ui.id().with(label);
     // Measure pointer travel in points, even after the cursor leaves the rail.

@@ -149,3 +149,175 @@ fn pasting_edits_onto_several_photos_is_one_undo() {
     redo(&mut h);
     assert_eq!(exposures(&h), [1.0, 1.0, 1.0]);
 }
+
+#[test]
+fn develop_label_and_exposure_undo_in_order_from_shortcut_and_toolbar() {
+    use egui::accesskit::Role;
+    for toolbar in [false, true] {
+        let (mut app, ids) = app_with_photos(1);
+        app.develop.working_mut().exposure = 1.25;
+        app.commit_edit();
+        let mut h = launch(app, true);
+        press(&mut h, Key::Num6);
+        let read = |h: &App| h.state().session.catalog.get(ids[0]).unwrap().unwrap();
+        assert_eq!(read(&h).cull.label, ColorLabel::Red);
+        let travel = |h: &mut App| {
+            if toolbar {
+                let button = h.get_by_role_and_label(Role::Button, "Undo").rect();
+                click_at(h, button.center());
+            } else {
+                undo(h);
+            }
+        };
+        travel(&mut h);
+        assert_eq!(read(&h).cull.label, ColorLabel::None);
+        assert_eq!(read(&h).develop.exposure, 1.25);
+        travel(&mut h);
+        assert_eq!(read(&h).develop.exposure, 0.);
+    }
+}
+
+#[test]
+fn develop_paste_undo_restores_every_affected_photo_as_one_edit() {
+    use egui::accesskit::Role;
+    for (batch, change_version, before_paste) in [
+        (false, false, 0.),
+        (true, false, 0.25),
+        (true, true, 0.25),
+        (true, false, 1.25),
+    ] {
+        let (mut app, ids) = app_with_photos(3);
+        app.develop.working_mut().exposure = 1.25;
+        app.commit_edit();
+        let mut h = launch(app, true);
+        let chord = Modifiers::COMMAND | Modifiers::SHIFT;
+        press_with(&mut h, Key::B, chord);
+        let copy = h.get_by_role_and_label(Role::Button, "Copy edits").rect();
+        click_at(&mut h, copy.center());
+        if batch {
+            h.state_mut().session.select(ids[1..].to_vec());
+        } else {
+            h.state_mut().session.select_single(ids[1]);
+        }
+        settle(&mut h);
+        h.state_mut().develop.working_mut().exposure = before_paste;
+        press_with(&mut h, Key::P, chord);
+        let exposures = |h: &App| {
+            ids.iter()
+                .map(|&id| {
+                    h.state()
+                        .session
+                        .catalog
+                        .get(id)
+                        .unwrap()
+                        .unwrap()
+                        .develop
+                        .exposure
+                })
+                .collect::<Vec<_>>()
+        };
+        let pasted = [1.25, 1.25, if batch { 1.25 } else { 0. }];
+        assert_eq!(exposures(&h), pasted, "paste: batch={batch}");
+        assert_eq!(h.state().develop.working().exposure, 1.25);
+        h.state_mut().develop.working_mut().exposure = 2.;
+        h.state_mut().commit_edit();
+        undo(&mut h);
+        assert_eq!(exposures(&h), pasted, "newer edit: batch={batch}");
+        undo(&mut h);
+        assert_eq!(
+            exposures(&h),
+            [1.25, before_paste, 0.],
+            "undo: batch={batch}"
+        );
+        assert_eq!(h.state().develop.working().exposure, before_paste);
+        if batch {
+            undo(&mut h);
+            assert_eq!(
+                exposures(&h),
+                [1.25, 0., 0.],
+                "pending edit undoes separately"
+            );
+        }
+        assert!(!crate::timeline::available(h.state())[0], "duplicate undo");
+        if batch {
+            redo(&mut h);
+            assert_eq!(exposures(&h), [1.25, before_paste, 0.]);
+        }
+        redo(&mut h);
+        assert_eq!(exposures(&h), pasted, "redo: batch={batch}");
+        assert_eq!(h.state().develop.working().exposure, 1.25);
+        if batch && before_paste != 1.25 {
+            let catalog = &h.state().session.catalog;
+            let version = catalog.active_develop_version(ids[2]).unwrap();
+            let preserved = if change_version {
+                let alternative = catalog.create_develop_version(ids[2]).unwrap();
+                assert_ne!(alternative.id, version.id);
+                alternative.develop.exposure
+            } else {
+                let mut changed = version.develop;
+                changed.exposure = -0.75;
+                catalog
+                    .commit_develop(version.id, &changed, DevelopAction::Auto)
+                    .unwrap();
+                changed.exposure
+            };
+            undo(&mut h);
+            assert_eq!(exposures(&h), [1.25, before_paste, preserved]);
+            assert!(h.state().status.contains("Could not undo 1 photo"));
+            redo(&mut h);
+            assert_eq!(exposures(&h), [1.25, 1.25, preserved]);
+        }
+    }
+}
+
+#[test]
+fn develop_paste_history_retries_undo_and_redo_after_transient_write_errors() {
+    use egui::accesskit::Role;
+
+    let (mut app, ids) = app_with_photos(3);
+    app.develop.working_mut().exposure = 1.25;
+    app.commit_edit();
+    let mut h = launch(app, true);
+    let chord = Modifiers::COMMAND | Modifiers::SHIFT;
+    press_with(&mut h, Key::B, chord);
+    let copy = h.get_by_role_and_label(Role::Button, "Copy edits").rect();
+    click_at(&mut h, copy.center());
+    h.state_mut().session.select(ids[1..].to_vec());
+    settle(&mut h);
+    press_with(&mut h, Key::P, chord);
+
+    let values = |h: &App| {
+        ids[1..]
+            .iter()
+            .map(|&id| {
+                h.state()
+                    .session
+                    .catalog
+                    .get(id)
+                    .unwrap()
+                    .unwrap()
+                    .develop
+                    .exposure
+            })
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(values(&h), [1.25, 1.25]);
+    for (act, before, after, verb) in [
+        (undo as fn(&mut App), [1.25; 2], [0.; 2], "undo"),
+        (redo as fn(&mut App), [0.; 2], [1.25; 2], "redo"),
+    ] {
+        // A transaction on this disposable connection allows reads but causes
+        // commit_develop's nested write transaction to fail deterministically.
+        rpe_catalog::batch::begin(&h.state().session.catalog).unwrap();
+        act(&mut h);
+        rpe_catalog::batch::commit(&h.state().session.catalog).unwrap();
+        assert_eq!(values(&h), before);
+        assert!(h
+            .state()
+            .status
+            .contains(&format!("Could not {verb} edits for 2 photos. Try again.")));
+        act(&mut h);
+        assert_eq!(values(&h), after);
+        assert!(!h.state().status.contains("Try again"));
+    }
+}
