@@ -1,0 +1,195 @@
+//! Whole-photo fit rendering with limited output size and scratch concurrency.
+//! The decoded sensor mosaic is borrowed and can still supply native detail.
+use super::{is_cancelled, roi, CpuRenderer, RenderParams, RenderedImage, WorkingImage};
+use crate::{CoreError, DecodedRaw, DevelopSettings, Result};
+use rayon::{ThreadPool, ThreadPoolBuilder};
+use std::sync::atomic::AtomicBool;
+
+// Edge-aware reconstruction needs roughly 22 MiB of temporary data per
+// 512-sensor-pixel Bayer tile. Limit simultaneous tiles independently of the
+// number of CPU cores on the host. The pool is reused for the whole session.
+const WORKERS: usize = 4;
+
+/// A prepared fit head. It can be reused across Develop slider requests.
+pub struct PreviewHead(WorkingImage);
+
+impl PreviewHead {
+    pub fn dimensions(&self) -> (usize, usize) {
+        (self.0.width, self.0.height)
+    }
+}
+
+/// Whole-photo preview with hard caps on the working dimensions, and a
+/// dedicated pool for bounded demosaic and tail scratch. The input RAW,
+/// caller-held heads, rendered outputs and edit data are independent costs.
+/// Mutable methods serialize work within a preview session.
+/// This API does not allocate a full-resolution camera plane to produce a
+/// smaller preview. The export and native-window render APIs are separate.
+pub struct BoundedPreview {
+    max_dim: usize,
+    max_pixels: usize,
+    pool: ThreadPool,
+}
+
+impl BoundedPreview {
+    /// `max_dim` and `max_pixels` must both be positive. Dimensions are in
+    /// sensor-oriented working pixels, before crop and orientation.
+    pub fn new(max_dim: usize, max_pixels: usize) -> Result<Self> {
+        if max_dim == 0 || max_pixels == 0 {
+            return Err(CoreError::Decode("Preview limits must be positive".into()));
+        }
+        let workers = std::thread::available_parallelism().map_or(1, usize::from);
+        let pool = ThreadPoolBuilder::new()
+            .num_threads(workers.min(WORKERS))
+            .thread_name(|i| format!("bounded-preview-{i}"))
+            .build()
+            .map_err(|error| CoreError::Decode(error.to_string()))?;
+        Ok(Self {
+            max_dim,
+            max_pixels,
+            pool,
+        })
+    }
+
+    /// Preserve the ordinary fit long-side scale and increase its integer
+    /// reduction if the total working pixels would exceed the cap.
+    pub fn params(&self, raw: &DecodedRaw) -> RenderParams {
+        let (_, _, width, height) = roi(raw);
+        let mut low = RenderParams::for_max_dim(raw, self.max_dim).downsample;
+        let mut high = width.max(height).max(low);
+        while low < high {
+            let mid = low + (high - low) / 2;
+            let pixels = (width / mid).max(1).saturating_mul((height / mid).max(1));
+            if pixels <= self.max_pixels {
+                high = mid;
+            } else {
+                low = mid + 1;
+            }
+        }
+        RenderParams {
+            downsample: low,
+            region: None,
+        }
+    }
+
+    pub fn prepare(
+        &mut self,
+        renderer: &CpuRenderer,
+        raw: &DecodedRaw,
+        settings: &DevelopSettings,
+        cancel: Option<&AtomicBool>,
+    ) -> Option<PreviewHead> {
+        self.pool.install(|| {
+            renderer
+                .working_image_for_settings(raw, &self.params(raw), settings, cancel)
+                .map(PreviewHead)
+        })
+    }
+
+    /// An additional 2x reduction for transient interaction. Reuse the
+    /// already-reconstructed camera samples when possible. Pass the same
+    /// RAW and reconstruction settings as used to prepare the head.
+    pub fn reduced(
+        &mut self,
+        renderer: &CpuRenderer,
+        head: &PreviewHead,
+        raw: &DecodedRaw,
+        settings: &DevelopSettings,
+        cancel: Option<&AtomicBool>,
+    ) -> Option<PreviewHead> {
+        if is_cancelled(cancel) || !head.0.matches_demosaic(raw, settings) {
+            return None;
+        }
+        let scale = head
+            .0
+            .downsample
+            .checked_mul(2)?
+            .max(self.params(raw).downsample);
+        self.pool.install(|| {
+            head.0
+                .zoom_background(scale, cancel)
+                .map(|(_, head)| head)
+                .or_else(|| {
+                    renderer.working_image_for_settings(
+                        raw,
+                        &RenderParams {
+                            downsample: scale,
+                            region: None,
+                        },
+                        settings,
+                        cancel,
+                    )
+                })
+                .map(PreviewHead)
+        })
+    }
+
+    /// Render against the same RAW and reconstruction settings used to
+    /// prepare the head. Re-prepare after changing reconstruction settings.
+    pub fn render(
+        &mut self,
+        renderer: &CpuRenderer,
+        head: &PreviewHead,
+        raw: &DecodedRaw,
+        settings: &DevelopSettings,
+        cancel: Option<&AtomicBool>,
+    ) -> Result<Option<RenderedImage>> {
+        if is_cancelled(cancel) {
+            return Ok(None);
+        }
+        let (width, height) = head.dimensions();
+        if width.max(height) > self.max_dim || width.saturating_mul(height) > self.max_pixels {
+            return Err(CoreError::Decode("Preview head exceeds size limits".into()));
+        }
+        if !head.0.matches_demosaic(raw, settings) {
+            return Err(CoreError::Decode("Preview head needs to be rebuilt".into()));
+        }
+        self.pool
+            .install(|| renderer.render_working_checked(&head.0, raw, settings, cancel))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::render::tests::synth_raw;
+
+    #[test]
+    fn sizing_and_reconstruction_identity_are_checked() {
+        let renderer = CpuRenderer::default();
+        let raw = synth_raw(143, 97, 4095, [1.9, 1., 1.2, 1.], None, |x, y| {
+            ((x + y * 11) % 2048) as u16
+        });
+        let mut settings = DevelopSettings::default();
+        settings.upgrade_process();
+        assert!(BoundedPreview::new(0, 10).is_err());
+        assert!(BoundedPreview::new(10, 0).is_err());
+        let mut preview = BoundedPreview::new(100, 2_000).unwrap();
+        assert_eq!(preview.params(&raw).downsample, 3);
+        let head = preview.prepare(&renderer, &raw, &settings, None).unwrap();
+        assert_eq!(head.dimensions(), (47, 32));
+        let reduced = preview
+            .reduced(&renderer, &head, &raw, &settings, None)
+            .unwrap();
+        assert_eq!(reduced.dimensions(), (23, 16));
+        let cancel = AtomicBool::new(true);
+        assert!(preview
+            .prepare(&renderer, &raw, &settings, Some(&cancel))
+            .is_none());
+        assert!(preview
+            .render(&renderer, &head, &raw, &settings, Some(&cancel))
+            .unwrap()
+            .is_none());
+        let mut smaller = BoundedPreview::new(40, 1000).unwrap();
+        assert!(smaller
+            .render(&renderer, &head, &raw, &settings, None)
+            .is_err());
+        settings.set_edge_demosaic(false);
+        assert!(preview
+            .reduced(&renderer, &head, &raw, &settings, None)
+            .is_none());
+        assert!(preview
+            .render(&renderer, &head, &raw, &settings, None)
+            .is_err());
+    }
+}

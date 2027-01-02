@@ -220,6 +220,43 @@ the 512 MiB goal. At 40%, each 512-pixel tile reconstructs 1024 sensor
 pixels per side before reduction. Neither tested change to demosaic work
 partitioning improved throughput, so that path remains unchanged.
 
+### Bounded fit (#363)
+
+The fit renderer now caps both its longest side (2160) and working pixel
+count (3,110,400), limits demosaic scratch to four workers and filters Color
+Levels in overlap-padded bands. Interaction keeps the 1080 × 720 proxy on a
+single grid. The settled fit retains the existing V2 reconstruction and
+sharpening. The native guide is reused across tiles and pans, then released
+before a new fit edit. See [preview and export verification](../TESTING.md#bounded-whole-photo-previews)
+for the engine allocation and pixel comparisons.
+
+A fresh physical run of the permanent Debug app, linked with optimized Rust,
+on the same 11-inch M4 (iPadOS 27.2.1) and Sony RAW used the issue-363
+working build on base revision `0bb57592`, before the lifecycle integration.
+The scripted benchmark measured the following kernel high-water marks:
+
+| Phase | Peak physical footprint (MiB) |
+| --- | ---: |
+| Decode | 327.4 |
+| Fit head | 427.3 |
+| First fit CPU render | 498.3 |
+| First texture | 510.0 |
+| Scrub and settle | 546.7 |
+| Intermediate zoom and pan | 563.3 |
+| Native 1:1 coverage | 675.1 |
+| Return to neutral Fit | 714.3 |
+
+The cold render reached texture enqueue in 2,331 ms. The worker accepted
+32 of 36 scrub frames, with a 16.67 ms median and 106.17 ms maximum. The
+settled result arrived in 195.20 ms (including the 120 ms quiet interval).
+All 20 intermediate and 15 native tiles completed. At least 12 tiles remained
+ready across all eight pan steps. The run isolated fit-stage improvement;
+physical footprint varies with allocator and GPU behavior. The scripted run
+before native guide eviction peaked at 733.8 MiB through return to Fit.
+The 512 MiB whole-app goal remains open in #977. Its next optimization target
+is the full-ROI native guide/target and Metal retention, followed by warm
+library, asset-switching, background-pressure and repeated-pan measurements.
+
 ## Integration findings
 
 The iPad reported a limit of 15 inter-stage shader variables. The default

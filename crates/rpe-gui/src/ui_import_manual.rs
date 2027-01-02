@@ -214,7 +214,7 @@ pub(super) fn menu(ui: &mut Ui, view: &mut View, s: &Section) {
         return;
     }
     let more = v2::icon(ui, "Edit grouping", "more").on_hover_text("Merge or split shoots");
-    egui::Popup::menu(&more).show(|ui| {
+    crate::mouse_click::menu(&more).show(|ui| {
         let prev = n
             .checked_sub(1)
             .and_then(|j| view.edits.proposals.get(j))
