@@ -44,6 +44,7 @@ pub struct EmptyApp {
     importing: Option<Import>,
     error: Option<String>,
     preview: Option<PreviewApp>,
+    scope_options: super::scopes::Options,
     retiring: Option<RenderWorker>,
     thumbs: Thumbnails<CatalogPhoto>,
     selection: selection::Selection<AssetId>,
@@ -102,6 +103,7 @@ impl EmptyApp {
             importing: None,
             error,
             preview,
+            scope_options: Default::default(),
             retiring: None,
             thumbs: Thumbnails::new(Arc::new(gallery_thumbs::decode)),
             selection: selection::Selection::default(),
@@ -197,7 +199,10 @@ impl EmptyApp {
             Ok(PreviewApp::from_source(photo, edits))
         });
         match result {
-            Ok(preview) => self.preview = Some(preview),
+            Ok(mut preview) => {
+                preview.scopes.restore_options(self.scope_options);
+                self.preview = Some(preview);
+            }
             Err(error) => self.error = Some(error),
         }
     }
@@ -265,6 +270,7 @@ impl eframe::App for EmptyApp {
             preview.ui(ui, frame);
             if preview.go_back {
                 if let Some(mut preview) = self.preview.take() {
+                    self.scope_options = preview.scopes.options();
                     preview.edits.commit();
                     if let Some(source) = &preview.source {
                         self.thumbs.invalidate(source.asset.id);

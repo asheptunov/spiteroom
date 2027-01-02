@@ -21,6 +21,8 @@ mod photo;
 mod photo_texture;
 #[path = "photo_tiles.rs"]
 mod photo_tiles;
+#[path = "scopes.rs"]
+mod scopes;
 #[path = "tablet.rs"]
 mod tablet;
 #[path = "viewport.rs"]
@@ -48,6 +50,7 @@ pub struct PreviewApp {
     go_back: bool,
     can_go_back: bool,
     photo: Photo,
+    scopes: scopes::Scopes,
     filename: String,
     edits: EditHistory,
     lens: Lens,
@@ -121,6 +124,7 @@ impl PreviewApp {
             go_back: false,
             can_go_back: false,
             photo: Photo::default(),
+            scopes: Default::default(),
             filename,
             edits: EditHistory::default(),
             lens: Lens::default(),
@@ -192,7 +196,7 @@ impl PreviewApp {
             .map(|shown| shown.id)
     }
 
-    fn accept(&mut self, ctx: &egui::Context, preview: Preview) {
+    fn accept(&mut self, ctx: &egui::Context, mut preview: Preview) {
         if self.require_latest && preview.id != self.latest_id {
             return;
         }
@@ -205,6 +209,10 @@ impl PreviewApp {
         self.require_latest = false;
         self.as_shot = preview.as_shot;
         self.photo.set_fit(ctx, &preview);
+        self.scopes.accept(
+            [preview.width, preview.height],
+            std::mem::take(&mut preview.rgba),
+        );
         self.shown = Some(Shown {
             id: preview.id,
             interactive: preview.interactive,
@@ -290,6 +298,7 @@ impl eframe::App for PreviewApp {
             self.photo = Photo::default();
             self.photo.viewport = viewport;
             self.shown = None;
+            self.scopes.clear();
             self.latest_id = 0;
             self.require_latest = false;
             self.error = None;
@@ -393,7 +402,14 @@ impl eframe::App for PreviewApp {
                 }
                 let content = ui.ctx().content_rect();
                 ui.set_min_size(content.size());
-                let layout = TabletLayout::new(content, self.panel != PanelMode::Closed);
+                let mut layout = TabletLayout::new(content, self.panel != PanelMode::Closed);
+                let scopes_enabled =
+                    self.panel != PanelMode::Masking && self.photo.source.is_some();
+                let dock = scopes_enabled.then(|| {
+                    let (canvas, dock) = self.scopes.layout(layout.canvas);
+                    layout.canvas = canvas;
+                    dock
+                });
                 self.advance_benchmark(ui.ctx(), layout.canvas);
                 let settled_edit = if self.export.is_some() {
                     None
@@ -407,9 +423,15 @@ impl eframe::App for PreviewApp {
                 } else {
                     None
                 };
+                let clipping = self.scopes.overlay(ui.ctx(), scopes_enabled);
                 if let Some(detail) = self.worker.as_ref().and_then(|worker| {
-                    self.photo
-                        .show(ui, layout.canvas, worker, settled_edit, overlay)
+                    self.photo.show(
+                        ui,
+                        layout.canvas,
+                        worker,
+                        settled_edit,
+                        overlay.or(clipping),
+                    )
                 }) {
                     if let Some(benchmark) = &mut self.benchmark {
                         benchmark.record_view(detail.coverage, ui.ctx());
@@ -428,6 +450,9 @@ impl eframe::App for PreviewApp {
                         layout.canvas,
                         self.edits.error().or(self.error.as_deref()),
                     );
+                }
+                if let Some(dock) = dock {
+                    self.scopes.show(ui, dock);
                 }
                 let scale = self.photo.scale(layout.canvas, ui.ctx());
                 if let Some(action) = layout.header(

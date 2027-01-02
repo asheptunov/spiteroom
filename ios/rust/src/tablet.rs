@@ -543,3 +543,18 @@ fn glass(painter: &Painter, rect: Rect, radius: u8) {
         StrokeKind::Inside,
     );
 }
+
+pub(super) fn paint_glass(painter: &Painter, rect: Rect) {
+    glass(painter, rect, 22);
+}
+
+pub(super) fn dock_button(
+    ui: &Ui,
+    rect: Rect,
+    label: &str,
+    accessible: &str,
+    selected: bool,
+) -> bool {
+    glass(ui.painter(), rect, 22);
+    glass_button(ui, rect, label, accessible, selected, false)
+}
