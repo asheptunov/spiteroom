@@ -23,6 +23,8 @@ mod lifecycle;
 #[cfg(target_os = "ios")]
 mod render;
 #[cfg(target_os = "ios")]
+mod render_denoise;
+#[cfg(target_os = "ios")]
 mod source_scan;
 
 #[cfg(target_os = "ios")]

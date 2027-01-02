@@ -15,16 +15,28 @@ use std::{
 use eframe::egui;
 use rpe_catalog::{AssetId, Catalog, PhotoSummary};
 
+#[path = "library_export.rs"]
+mod batch_export;
+#[path = "gallery_compare.rs"]
+mod compare;
 #[path = "library_cull.rs"]
 mod cull;
 #[path = "gallery_filters.rs"]
 mod filters;
 #[path = "gallery_grid.rs"]
 mod grid;
+#[path = "library_inspection.rs"]
+mod inspection;
 #[path = "library_import.rs"]
 mod library_import;
 #[path = "library_navigation.rs"]
 mod navigation;
+#[path = "gallery_organization.rs"]
+mod organization;
+#[path = "gallery_review.rs"]
+mod review;
+#[path = "gallery_scopes.rs"]
+mod scopes;
 #[path = "gallery_selection.rs"]
 mod selection;
 use library_import::Imports;
@@ -48,7 +60,12 @@ pub struct EmptyApp {
     paste_history: Vec<edit_clipboard::Pasted>,
     paste_pending: bool,
     browse: filters::Browse,
-    total_assets: usize,
+    organization: organization::Organization,
+    scope_assets: usize,
+    batch_export: batch_export::BatchExport,
+    inspection: Option<inspection::Inspection>,
+    inspection_thumbs: Thumbnails<CatalogPhoto>,
+    settings: super::app_settings::Settings,
 }
 
 impl EmptyApp {
@@ -97,7 +114,18 @@ impl EmptyApp {
             preview.can_go_back = true;
             preview
         });
-        let total_assets = assets.len();
+        let scope_assets = assets.len();
+        let mut organization = organization::Organization::default();
+        let mut error = error;
+        if let Some(catalog) = &catalog {
+            if let Err(problem) = organization.reload(catalog) {
+                error = Some(problem.to_string());
+            }
+        }
+        let settings = super::app_settings::Settings::new(
+            &context.egui_ctx,
+            path.as_ref().map(|p| p.with_file_name("interface-size")),
+        );
         Self {
             catalog,
             assets,
@@ -114,7 +142,15 @@ impl EmptyApp {
             paste_history: Vec::new(),
             paste_pending: false,
             browse: filters::Browse::default(),
-            total_assets,
+            organization,
+            scope_assets,
+            batch_export: Default::default(),
+            inspection: None,
+            inspection_thumbs: Thumbnails::with_capacity(
+                Arc::new(gallery_thumbs::decode_comparison),
+                2,
+            ),
+            settings,
         }
     }
 
@@ -137,9 +173,8 @@ impl EmptyApp {
                 Ok(unresolved) => self.unresolved_legacy = unresolved,
                 Err(error) => self.error = Some(error),
             }
-            match catalog.visible_photo_count() {
-                Ok(count) => self.total_assets = count,
-                Err(error) => self.error = Some(error.to_string()),
+            if let Err(error) = self.organization.reload(catalog) {
+                self.error = Some(error.to_string());
             }
         }
         self.browse.invalidate();
@@ -153,7 +188,11 @@ impl EmptyApp {
                 .query(catalog, &self.registry)
                 .map_err(|error| error.to_string())
             {
-                Ok(assets) => {
+                Ok(mut assets) => {
+                    self.scope_assets = self
+                        .organization
+                        .index
+                        .filter(&self.organization.scope, &mut assets);
                     let visible = assets.iter().map(|photo| photo.id).collect::<HashSet<_>>();
                     self.selection.retain(|id| visible.contains(id));
                     self.assets = assets;
@@ -175,12 +214,21 @@ impl eframe::App for EmptyApp {
     }
 
     fn logic(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
+        self.settings.apply_motion(ctx);
         if let Some(selection) = files::take_selection() {
             self.error = selection.error.clone();
             self.imports.select(selection);
         }
         self.finish_import();
-        if self.preview.is_none() {
+        let in_gallery = self.preview.is_none() && self.inspection.is_none();
+        self.batch_export.poll(
+            ctx,
+            in_gallery
+                && self.thumbs.idle()
+                && self.inspection_thumbs.idle()
+                && self.retiring.is_none(),
+        );
+        if in_gallery && self.inspection_thumbs.idle() && !self.batch_export.active() {
             if let (Some(path), Some(request)) =
                 (self.registry_path.clone(), crate::lifecycle::request())
             {
@@ -193,7 +241,8 @@ impl eframe::App for EmptyApp {
         }
         if let Some(preview) = &mut self.preview {
             self.thumbs.update(ctx, None, &[], |_| None);
-            if self.retiring.is_none() && self.thumbs.idle() {
+            self.inspection_thumbs.update(ctx, None, &[], |_| None);
+            if self.retiring.is_none() && self.thumbs.idle() && self.inspection_thumbs.idle() {
                 preview.logic(ctx, frame);
             }
         }
@@ -202,15 +251,16 @@ impl eframe::App for EmptyApp {
 
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
         if self.preview.is_some() {
+            let order = match &self.inspection {
+                Some(inspection::Inspection::Compare(pair)) => pair.ids.to_vec(),
+                _ => self.assets.iter().map(|asset| asset.id).collect(),
+            };
             let neighbors = self
                 .preview
                 .as_ref()
                 .and_then(|preview| preview.source.as_ref())
                 .map(|source| {
-                    develop_navigation::neighbors(
-                        self.assets.iter().map(|asset| asset.id),
-                        source.asset.id,
-                    )
+                    develop_navigation::neighbors(order.iter().copied(), source.asset.id)
                 });
             let preview = self.preview.as_mut().unwrap();
             preview.navigation = neighbors.as_ref().map(|neighbors| neighbors.availability());
@@ -220,7 +270,7 @@ impl eframe::App for EmptyApp {
                 self.close_photo();
             } else if !preview.navigation_steps.is_empty() {
                 if let Some(source) = &preview.source {
-                    let ids = self.assets.iter().map(|asset| asset.id).collect::<Vec<_>>();
+                    let ids = order;
                     if let Some(id) = develop_navigation::step_sequence(
                         &ids,
                         source.asset.id,
@@ -232,44 +282,85 @@ impl eframe::App for EmptyApp {
             }
             return;
         }
+        if self.inspection.is_some() {
+            self.show_inspection(ui);
+            return;
+        }
+        self.inspection_thumbs.update(ui.ctx(), None, &[], |_| None);
         egui::Frame::central_panel(ui.style())
             .inner_margin(24)
             .show(ui, |ui| {
                 ui.set_min_size(ui.available_size());
-                let ready = self.registry_path.is_some() && self.imports.ready();
-                ui.add_enabled_ui(ready, |ui| self.gallery_header(ui));
+                let ready = self.registry_path.is_some()
+                    && self.imports.ready()
+                    && !self.batch_export.active();
+                self.gallery_header(ui, ready);
                 self.imports.show(ui, ready);
                 if let Some(error) = &self.error {
                     ui.label(error);
                 }
+                let organization_change = ui
+                    .add_enabled_ui(ready, |ui| {
+                        let Some(catalog) = self.catalog.as_ref() else {
+                            return organization::ScopeChange::default();
+                        };
+                        match self.organization.show(ui, catalog, &self.selection) {
+                            Ok(changed) => changed,
+                            Err(error) => {
+                                self.error = Some(error.to_string());
+                                organization::ScopeChange::default()
+                            }
+                        }
+                    })
+                    .inner;
+                let scope_changed = organization_change.scope;
+                if organization_change.contents {
+                    self.browse.invalidate();
+                }
                 let browse_changed = ui.add_enabled_ui(ready, |ui| self.browse.show(ui)).inner;
-                if browse_changed {
+                if browse_changed || scope_changed || organization_change.contents {
                     self.refresh_assets();
                 }
                 if self.assets.is_empty() && self.browse.is_filtered() {
                     ui.label("No photos match your filters.");
+                } else if self.assets.is_empty() && self.organization.scope != scopes::Scope::All {
+                    ui.label("No photos in this library view.");
                 }
                 if self.browse.is_filtered() {
                     ui.label(format!(
                         "{} of {} photos",
                         self.assets.len(),
-                        self.total_assets
+                        self.scope_assets
                     ));
                 } else {
                     ui.label(format!("{} photos", self.assets.len()));
                 }
-                self.show_assets(ui, ready, browse_changed);
+                self.show_assets(ui, ready, browse_changed || scope_changed);
+                self.batch_export.show(ui.ctx());
             });
+        if self.settings.open {
+            self.settings.show(ui.ctx(), self.registry_path.is_some());
+        }
     }
 }
 
 impl EmptyApp {
-    fn gallery_header(&mut self, ui: &mut egui::Ui) {
+    fn gallery_header(&mut self, ui: &mut egui::Ui, ready: bool) {
+        let width = ui.available_width();
+        let compact = width < 980.0;
+        let review_inline = width >= 420.0;
         let mut change = None;
-        let compact = ui.available_width() < 520.0;
-        ui.horizontal(|ui| {
-            ui.heading("Photos");
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+        let actions = |ui: &mut egui::Ui| {
+            if ui
+                .add_enabled(
+                    !self.batch_export.active() && !self.paste_pending,
+                    egui::Button::new("Settings").min_size(egui::vec2(100.0, 44.0)),
+                )
+                .clicked()
+            {
+                self.settings.open = true;
+            }
+            ui.add_enabled_ui(ready, |ui| {
                 if self.selection.active() {
                     if ui
                         .add_sized([92.0, 44.0], egui::Button::new("Done"))
@@ -277,30 +368,85 @@ impl EmptyApp {
                     {
                         self.selection.done();
                     }
-                    if !compact {
-                        change = cull::controls(ui, self.selection.len());
-                    }
-                    ui.label(format!("{} selected", self.selection.len()));
                 } else if ui
                     .add_sized([92.0, 44.0], egui::Button::new("Select"))
                     .clicked()
                 {
                     self.selection.enter();
                 }
+                if self.selection.active() && !compact {
+                    change = self.selection_controls(ui);
+                } else if !self.selection.active() && review_inline {
+                    self.inspection_controls(ui);
+                }
             });
-        });
-        if compact && self.selection.active() {
-            ui.horizontal_wrapped(|ui| {
-                change = cull::controls(ui, self.selection.len());
+        };
+        if width < 330.0 {
+            ui.heading("Photos");
+            ui.horizontal_wrapped(actions);
+        } else {
+            ui.horizontal(|ui| {
+                ui.heading("Photos");
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), actions);
             });
         }
-        self.paste_controls(ui);
+        ui.add_enabled_ui(ready, |ui| {
+            if self.selection.active() && compact {
+                ui.horizontal_wrapped(|ui| {
+                    change = self.selection_controls(ui);
+                });
+            } else if !self.selection.active() && !review_inline {
+                self.inspection_controls(ui);
+            }
+            self.paste_controls(ui);
+        });
         if let (Some(change), Some(catalog)) = (change, self.catalog.as_ref()) {
             if let Err(error) = cull::apply(catalog, &self.selection, change) {
                 self.error = Some(error.to_string());
             }
             self.browse.invalidate();
             self.refresh_assets();
+        }
+    }
+
+    fn selection_controls(&mut self, ui: &mut egui::Ui) -> Option<cull::Cull> {
+        ui.label(format!("{} selected", self.selection.len()));
+        let change = cull::controls(ui, self.selection.len());
+        self.export_button(ui);
+        self.inspection_controls(ui);
+        change
+    }
+
+    fn inspection_controls(&mut self, ui: &mut egui::Ui) {
+        if self.selection.active()
+            && ui
+                .add_enabled(
+                    self.selection.len() == 2,
+                    egui::Button::new(if self.selection.len() == 2 {
+                        "Compare"
+                    } else {
+                        "Compare (select 2)"
+                    })
+                    .min_size(egui::vec2(100., 44.)),
+                )
+                .on_disabled_hover_text("Select exactly two photos to compare.")
+                .clicked()
+        {
+            self.start_compare();
+        }
+        let count = if self.selection.active() {
+            self.selection.len()
+        } else {
+            self.assets.len()
+        };
+        if ui
+            .add_enabled(
+                count > 0,
+                egui::Button::new("Review").min_size(egui::vec2(100., 44.)),
+            )
+            .clicked()
+        {
+            self.start_review();
         }
     }
 
@@ -347,7 +493,12 @@ impl EmptyApp {
                 )
             })
             .inner;
-        let request = if ready && opened.is_none() && self.retiring.is_none() {
+        let request = if ready
+            && opened.is_none()
+            && self.retiring.is_none()
+            && self.inspection_thumbs.idle()
+            && self.inspection.is_none()
+        {
             crate::lifecycle::request()
         } else {
             None

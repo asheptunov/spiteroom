@@ -7,6 +7,8 @@ use rpe_core::{
 
 #[path = "../src/render.rs"]
 mod render;
+#[path = "../src/render_denoise.rs"]
+mod render_denoise;
 use render::{Detail, DetailKey, Preview, RenderWorker, DETAIL_TILE_SIDE};
 
 fn log(message: &str) {

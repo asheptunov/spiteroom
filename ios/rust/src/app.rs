@@ -65,6 +65,7 @@ pub struct PreviewApp {
     source: Option<crate::catalog_session::CatalogPhoto>,
     go_back: bool,
     can_go_back: bool,
+    back_to_compare: bool,
     navigation: Option<Navigation>,
     keyboard_command: Vec<DevelopCommand>,
     navigation_steps: Vec<develop_navigation::Direction>,
@@ -150,6 +151,7 @@ impl PreviewApp {
             source: None,
             go_back: false,
             can_go_back: false,
+            back_to_compare: false,
             navigation: None,
             keyboard_command: Vec::new(),
             navigation_steps: Vec::new(),
@@ -611,6 +613,7 @@ impl eframe::App for PreviewApp {
                     self.photo.viewport.zoom,
                     scale,
                     self.can_go_back,
+                    self.back_to_compare,
                     self.panel == PanelMode::Masking,
                     !cropping && !self.before && self.settled_edit().is_some(),
                     cropping,
@@ -764,8 +767,14 @@ fn memory_label(mib: Option<f64>) -> String {
     mib.map_or_else(|| "unavailable".to_owned(), |mib| format!("{mib:.1} MiB"))
 }
 
+#[cfg(any(target_os = "ios", test))]
+#[path = "app_settings.rs"]
+mod app_settings;
 #[cfg(target_os = "ios")]
 #[path = "library.rs"]
 mod library;
+#[cfg(any(target_os = "ios", test))]
+#[path = "settings_preferences.rs"]
+mod settings_preferences;
 #[cfg(target_os = "ios")]
 pub use library::EmptyApp;

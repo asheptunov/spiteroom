@@ -1,13 +1,16 @@
 //! Persistent identity and advisory lock beside the catalog. The lock file
 //! is never unlinked: replacing it could let another session own a different
 //! lock at the same pathname while this session still operates.
+use super::Coordination;
 use crate::{file_ops::FileIdentity, CatalogError, Result};
 use rusqlite::Connection;
 use std::{
     fs::{self, File, OpenOptions},
     io::{self, Read, Write},
-    path::{Path, PathBuf},
+    path::{Component, Path, PathBuf},
 };
+
+type CoordinateResources = dyn Fn(&[PathBuf]) -> Result<Coordination> + Send + Sync;
 
 pub(super) struct CatalogAccess {
     path: PathBuf,
@@ -17,10 +20,20 @@ pub(super) struct CatalogAccess {
     // Drop the lock before releasing native permission to the directory.
     _lock: File,
     _grant: Box<dyn Send + Sync>,
+    valid: Box<dyn Fn() -> bool + Send + Sync>,
+    coordinate: Box<CoordinateResources>,
 }
 
 impl CatalogAccess {
-    pub(super) fn acquire(path: &Path, grant: impl Send + Sync + 'static) -> Result<Self> {
+    pub(super) fn acquire(
+        path: &Path,
+        grant: impl Send + Sync + 'static,
+        valid: impl Fn() -> bool + Send + Sync + 'static,
+        coordinate: impl Fn(&[PathBuf]) -> Result<Coordination> + Send + Sync + 'static,
+    ) -> Result<Self> {
+        if !valid() {
+            return Err(invalid("The catalog folder permission expired."));
+        }
         regular(path)?;
         let path = path.canonicalize()?;
         regular_sidecars(&path)?;
@@ -39,7 +52,50 @@ impl CatalogAccess {
             live_file,
             _lock: lock,
             _grant: Box::new(grant),
+            valid: Box::new(valid),
+            coordinate: Box::new(coordinate),
         })
+    }
+
+    pub(super) fn coordinate(&self, resources: &[PathBuf]) -> Result<Coordination> {
+        self.check_grant()?;
+        self.validate_resources(resources)?;
+        let coordination = (self.coordinate)(resources)?;
+        self.validate_resources(resources)?;
+        self.check_grant()?;
+        Ok(coordination)
+    }
+
+    fn validate_resources(&self, resources: &[PathBuf]) -> Result<()> {
+        let root = self
+            .path
+            .parent()
+            .ok_or_else(|| invalid("Missing catalog folder."))?;
+        for resource in resources {
+            if resource.as_os_str().is_empty()
+                || resource
+                    .components()
+                    .any(|part| !matches!(part, Component::Normal(_)))
+            {
+                return Err(invalid("Resource path must be catalog-relative."));
+            }
+            let path = root.join(resource);
+            let parent = path
+                .parent()
+                .ok_or_else(|| invalid("Missing resource parent."))?;
+            if parent.canonicalize()? != parent {
+                return Err(invalid("Resource parent cannot be redirected."));
+            }
+            match fs::symlink_metadata(&path) {
+                Ok(info) if !info.is_file() => {
+                    return Err(invalid("Resource must be a regular file."))
+                }
+                Ok(_) => {}
+                Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+                Err(error) => return Err(error.into()),
+            }
+        }
+        Ok(())
     }
 
     pub(super) fn path(&self) -> &Path {
@@ -62,7 +118,11 @@ impl CatalogAccess {
         Ok(())
     }
 
-    pub(super) fn establish_identity(&mut self, conn: &Connection) -> Result<String> {
+    pub(super) fn establish_identity(
+        &mut self,
+        conn: &Connection,
+        bounded: bool,
+    ) -> Result<String> {
         if let Some(identity) = &self.identity {
             return Ok(identity.clone());
         }
@@ -74,22 +134,51 @@ impl CatalogAccess {
             .identity_path
             .parent()
             .ok_or_else(|| invalid("Catalog parent is missing."))?;
-        let pending = crate::file_ops::PendingFile::create(parent).map_err(io::Error::other)?;
-        let mut file = OpenOptions::new().write(true).open(pending.path())?;
-        file.write_all(identity.as_bytes())?;
-        file.sync_all()?;
-        drop(file);
-        // Never publish a partially written identity. An interrupted write
-        // leaves an ignored private file, and a retry can create a fresh one.
-        crate::file_ops::rename_noreplace(pending.path(), &self.identity_path)
-            .map_err(io::Error::other)?;
+        if bounded {
+            // The iPad coordinator must know every mutation path before a
+            // batch begins. A deterministic private path is opened exclusively;
+            // a pre-existing file is never overwritten or deleted.
+            let pending = sidecar(&self.path, ".portable-id.pending");
+            let mut file = OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&pending)?;
+            let written = (|| -> Result<()> {
+                file.write_all(identity.as_bytes())?;
+                file.sync_all()?;
+                drop(file);
+                crate::file_ops::rename_noreplace(&pending, &self.identity_path)
+                    .map_err(io::Error::other)?;
+                Ok(())
+            })();
+            if written.is_err() {
+                let _ = fs::remove_file(&pending);
+            }
+            written?;
+        } else {
+            let pending = crate::file_ops::PendingFile::create(parent).map_err(io::Error::other)?;
+            let mut file = OpenOptions::new().write(true).open(pending.path())?;
+            file.write_all(identity.as_bytes())?;
+            file.sync_all()?;
+            drop(file);
+            crate::file_ops::rename_noreplace(pending.path(), &self.identity_path)
+                .map_err(io::Error::other)?;
+        }
         #[cfg(unix)]
         File::open(parent)?.sync_all()?;
         self.identity = Some(identity.clone());
         Ok(identity)
     }
 
+    pub(super) fn check_grant(&self) -> Result<()> {
+        if !(self.valid)() {
+            return Err(invalid("The catalog folder permission expired."));
+        }
+        Ok(())
+    }
+
     pub(super) fn verify(&self) -> Result<()> {
+        self.check_grant()?;
         regular(&self.path)?;
         regular_sidecars(&self.path)?;
         let current = FileIdentity::read(&self.path)?;
@@ -104,7 +193,7 @@ impl CatalogAccess {
                 "The catalog drive changed. Reconnect the original catalog.",
             ));
         }
-        Ok(())
+        self.check_grant()
     }
 
     pub(super) fn reject_renames(&self) -> Result<()> {
