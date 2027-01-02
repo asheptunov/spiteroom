@@ -141,3 +141,14 @@ pub fn coordinates(at: GpsCoord) -> String {
         at.longitude.abs()
     )
 }
+
+/// Human-readable file size for photo and import displays.
+pub fn fmt_bytes(b: u64) -> String {
+    const MB: f64 = 1_000_000.0;
+    let b = b as f64;
+    if b >= 1000.0 * MB {
+        format!("{:.2} GB", b / (1000.0 * MB))
+    } else {
+        format!("{:.1} MB", b / MB)
+    }
+}

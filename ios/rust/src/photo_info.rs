@@ -4,7 +4,7 @@ use eframe::egui::{self, Ui};
 use rpe_catalog::{Asset, AssetId, Catalog, ColorLabel, CullState, Flag};
 use rpe_core::{
     metadata::ImageMetadata,
-    metadata_display::{coordinates, place, rows},
+    metadata_display::{coordinates, fmt_bytes, place, rows},
 };
 use std::rc::Rc;
 
@@ -311,7 +311,14 @@ fn detail_row(ui: &mut Ui, name: &str, value: &str) {
 }
 
 fn details(ui: &mut Ui, metadata: &ImageMetadata, file_size: u64) {
-    detail_row(ui, "File size", &format!("{file_size} bytes"));
+    let size = if file_size < 1_000 {
+        format!("{file_size} bytes")
+    } else if file_size < 1_000_000 {
+        format!("{:.1} KB", file_size as f64 / 1_000.0)
+    } else {
+        fmt_bytes(file_size)
+    };
+    detail_row(ui, "File size", &size);
     let recorded = rows(metadata);
     let location = place(metadata);
     if recorded.is_empty() && location.is_none() {
@@ -325,7 +332,7 @@ fn details(ui: &mut Ui, metadata: &ImageMetadata, file_size: u64) {
         detail_row(ui, "Location", &text);
         let light = !ui.visuals().dark_mode;
         map::show(ui, location, &text, light);
-        ui.weak("Opening OpenStreetMap sends this location to openstreetmap.org.");
+        ui.label("OpenStreetMap will receive these GPS coordinates when you open the map in your browser.");
         if ui.button("Open in OpenStreetMap").clicked() {
             ui.ctx()
                 .open_url(egui::OpenUrl::new_tab(map::openstreetmap_url(location)));

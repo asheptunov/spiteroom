@@ -142,6 +142,7 @@ fn info_reads_offline_catalog_details_and_saves_metadata_independently() {
         size: egui::vec2(820., 1024.),
     };
     for text in [
+        "123.5 KB",
         "Canon EOS R5",
         "1/250 s",
         "4000 × 6000 (24.0 MP)",
