@@ -115,15 +115,16 @@ pub(crate) fn paint_placement_coverage(app: &RpeApp, ui: &Ui, image: Rect, geome
         .paint_at(ui, image);
 }
 
-pub(crate) fn paint_proxy(app: &mut RpeApp, ui: &Ui, idx: usize, image: Rect) {
+pub(crate) fn paint_proxy(app: &mut RpeApp, ui: &mut Ui, idx: usize, image: Rect) {
     let Some(edit) = app.mask_edit() else { return };
+    let Some(mask) = app.develop.working().masks.get(idx) else {
+        return;
+    };
+    let approximate = mask.coverage_needs_pixels();
     let tex = match &edit.review.proxy {
         Some((i, t)) if *i == idx => t.clone(),
         _ => {
             let working = app.develop.working();
-            let Some(mask) = working.masks.get(idx) else {
-                return;
-            };
             let proxy = coverage(mask, image.size(), working, 192.);
             let tex =
                 crate::textures::overlay(ui.ctx(), "mask-gesture", mask_overlay_image(&proxy));
@@ -136,6 +137,26 @@ pub(crate) fn paint_proxy(app: &mut RpeApp, ui: &Ui, idx: usize, image: Rect) {
     egui::Image::new(SizedTexture::new(tex.id(), image.size()))
         .tint(crate::v2::lenses::coverage_tint(ui.ctx()))
         .paint_at(ui, image);
+    if approximate {
+        let visible = image.intersect(ui.clip_rect()).shrink(6.);
+        if !visible.is_positive() {
+            return;
+        }
+        let size = egui::vec2(156., 20.).min(visible.size());
+        let badge =
+            Rect::from_center_size(visible.center_bottom() - egui::vec2(0., size.y * 0.5), size);
+        ui.painter()
+            .rect_filled(badge, 4., ui.visuals().extreme_bg_color);
+        let mut label_ui = ui.new_child(egui::UiBuilder::new().max_rect(badge));
+        label_ui.set_clip_rect(badge);
+        label_ui.put(
+            badge,
+            egui::Label::new(egui::RichText::new("Approximate mask coverage").small())
+                .selectable(false)
+                .truncate()
+                .halign(egui::Align::Center),
+        );
+    }
 }
 
 pub(super) fn thumbnail(app: &mut RpeApp, ui: &Ui, idx: usize, rect: Rect) {
@@ -253,5 +274,25 @@ mod tests {
         let extended = sample(&app);
         assert!(extended.coverage[start] > 0.);
         assert!(extended.coverage[start + 48] > 0.);
+    }
+
+    #[test]
+    fn only_pixel_dependent_proxy_announces_approximate_coverage() {
+        use egui_kittest::{kittest::Queryable, Harness};
+        for auto_mask in [false, true] {
+            let (mut app, _) = crate::smoke_helpers::app_in_develop();
+            app.enter_mask_mode();
+            app.add_geometry_mask(default_radial_geometry());
+            app.add_component(empty_brush_geometry(), CombineOp::Add);
+            app.mask_edit_mut().unwrap().brush.auto_mask = auto_mask;
+            let image = Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(300., 220.));
+            app.brush_begin(image, image.center());
+            let mut h = Harness::new_ui_state(move |ui, app| paint_proxy(app, ui, 0, image), app);
+            h.run();
+            assert_eq!(
+                h.query_by_label("Approximate mask coverage").is_some(),
+                auto_mask,
+            );
+        }
     }
 }
