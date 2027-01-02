@@ -65,6 +65,7 @@ pub struct EmptyApp {
     batch_export: batch_export::BatchExport,
     inspection: Option<inspection::Inspection>,
     inspection_thumbs: Thumbnails<CatalogPhoto>,
+    settings: super::app_settings::Settings,
 }
 
 impl EmptyApp {
@@ -121,6 +122,10 @@ impl EmptyApp {
                 error = Some(problem.to_string());
             }
         }
+        let settings = super::app_settings::Settings::new(
+            &context.egui_ctx,
+            path.as_ref().map(|p| p.with_file_name("interface-size")),
+        );
         Self {
             catalog,
             assets,
@@ -145,6 +150,7 @@ impl EmptyApp {
                 Arc::new(gallery_thumbs::decode_comparison),
                 2,
             ),
+            settings,
         }
     }
 
@@ -208,6 +214,7 @@ impl eframe::App for EmptyApp {
     }
 
     fn logic(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
+        self.settings.apply_motion(ctx);
         if let Some(selection) = files::take_selection() {
             self.error = selection.error.clone();
             self.imports.select(selection);
@@ -287,7 +294,7 @@ impl eframe::App for EmptyApp {
                 let ready = self.registry_path.is_some()
                     && self.imports.ready()
                     && !self.batch_export.active();
-                ui.add_enabled_ui(ready, |ui| self.gallery_header(ui));
+                self.gallery_header(ui, ready);
                 self.imports.show(ui, ready);
                 if let Some(error) = &self.error {
                     ui.label(error);
@@ -331,16 +338,29 @@ impl eframe::App for EmptyApp {
                 self.show_assets(ui, ready, browse_changed || scope_changed);
                 self.batch_export.show(ui.ctx());
             });
+        if self.settings.open {
+            self.settings.show(ui.ctx(), self.registry_path.is_some());
+        }
     }
 }
 
 impl EmptyApp {
-    fn gallery_header(&mut self, ui: &mut egui::Ui) {
+    fn gallery_header(&mut self, ui: &mut egui::Ui, ready: bool) {
+        let width = ui.available_width();
+        let compact = width < 980.0;
+        let review_inline = width >= 420.0;
         let mut change = None;
-        let compact = ui.available_width() < 860.0;
-        ui.horizontal(|ui| {
-            ui.heading("Photos");
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+        let actions = |ui: &mut egui::Ui| {
+            if ui
+                .add_enabled(
+                    !self.batch_export.active() && !self.paste_pending,
+                    egui::Button::new("Settings").min_size(egui::vec2(100.0, 44.0)),
+                )
+                .clicked()
+            {
+                self.settings.open = true;
+            }
+            ui.add_enabled_ui(ready, |ui| {
                 if self.selection.active() {
                     if ui
                         .add_sized([92.0, 44.0], egui::Button::new("Done"))
@@ -348,30 +368,38 @@ impl EmptyApp {
                     {
                         self.selection.done();
                     }
-                    if !compact {
-                        change = cull::controls(ui, self.selection.len());
-                        self.export_button(ui);
-                    }
-                    ui.label(format!("{} selected", self.selection.len()));
                 } else if ui
                     .add_sized([92.0, 44.0], egui::Button::new("Select"))
                     .clicked()
                 {
                     self.selection.enter();
                 }
-                if !compact || !self.selection.active() {
+                if self.selection.active() && !compact {
+                    change = self.selection_controls(ui);
+                } else if !self.selection.active() && review_inline {
                     self.inspection_controls(ui);
                 }
             });
-        });
-        if compact && self.selection.active() {
-            ui.horizontal_wrapped(|ui| {
-                change = cull::controls(ui, self.selection.len());
-                self.export_button(ui);
-                self.inspection_controls(ui);
+        };
+        if width < 330.0 {
+            ui.heading("Photos");
+            ui.horizontal_wrapped(actions);
+        } else {
+            ui.horizontal(|ui| {
+                ui.heading("Photos");
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), actions);
             });
         }
-        self.paste_controls(ui);
+        ui.add_enabled_ui(ready, |ui| {
+            if self.selection.active() && compact {
+                ui.horizontal_wrapped(|ui| {
+                    change = self.selection_controls(ui);
+                });
+            } else if !self.selection.active() && !review_inline {
+                self.inspection_controls(ui);
+            }
+            self.paste_controls(ui);
+        });
         if let (Some(change), Some(catalog)) = (change, self.catalog.as_ref()) {
             if let Err(error) = cull::apply(catalog, &self.selection, change) {
                 self.error = Some(error.to_string());
@@ -379,6 +407,14 @@ impl EmptyApp {
             self.browse.invalidate();
             self.refresh_assets();
         }
+    }
+
+    fn selection_controls(&mut self, ui: &mut egui::Ui) -> Option<cull::Cull> {
+        ui.label(format!("{} selected", self.selection.len()));
+        let change = cull::controls(ui, self.selection.len());
+        self.export_button(ui);
+        self.inspection_controls(ui);
+        change
     }
 
     fn inspection_controls(&mut self, ui: &mut egui::Ui) {

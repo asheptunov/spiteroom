@@ -402,6 +402,34 @@ bool spiteroom_share_export(const char *path) {
     return true;
 }
 
+bool spiteroom_reduce_motion(void) {
+    return UIAccessibilityIsReduceMotionEnabled();
+}
+
+const char *spiteroom_build_version(void) {
+    static NSString *version;
+    version = [NSString stringWithFormat:@"%@ (%@)",
+        [NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"],
+        [NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleVersion"]];
+    return version.UTF8String;
+}
+
+bool spiteroom_share_diagnostics(const char *report) {
+    UIViewController *presenter = winitWindow.rootViewController;
+    if (sharingExport || presenter == nil || presenter.presentedViewController != nil ||
+        connectedScene.activationState != UISceneActivationStateForegroundActive) {
+        return false;
+    }
+    NSString *text = [NSString stringWithUTF8String:report];
+    if (text == nil) return false;
+    UIActivityViewController *controller = [[UIActivityViewController alloc]
+        initWithActivityItems:@[text] applicationActivities:nil];
+    controller.popoverPresentationController.sourceView = presenter.view;
+    controller.popoverPresentationController.sourceRect = CGRectMake(
+        CGRectGetMidX(presenter.view.bounds), CGRectGetMidY(presenter.view.bounds), 1, 1);
+    [presenter presentViewController:controller animated:YES completion:nil];
+    return true;
+}
 
 @interface SpiteroomExportPicker : NSObject <UIDocumentPickerDelegate, UIAdaptivePresentationControllerDelegate>
 @property(nonatomic) NSUInteger expectedCount;

@@ -26,4 +26,7 @@ bool spiteroom_share_export(const char *path);
 bool spiteroom_save_exports(const char *const *paths, size_t count);
 int spiteroom_take_export_picker_result(void);
 bool spiteroom_export_sharing(void);
+bool spiteroom_reduce_motion(void);
+const char *spiteroom_build_version(void);
+bool spiteroom_share_diagnostics(const char *report);
 const char *spiteroom_export_error(void);
