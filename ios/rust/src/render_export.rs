@@ -193,7 +193,7 @@ pub fn render(
     name: &str,
     quality: u8,
     cancel: &AtomicBool,
-    progress: impl Fn(f32),
+    progress: impl Fn(f32) + Sync,
 ) -> Result<Output, String> {
     if !viewport::supports_ai(settings) {
         return Err(
@@ -206,12 +206,13 @@ pub fn render(
         return Err("Photo dimensions exceed JPEG limits.".into());
     }
     let mut ai = if settings.ai_denoise.requested() {
-        Some(crate::render_denoise::Native::open(
+        Some(crate::render_denoise::Native::open_with_progress(
             source.ok_or(crate::render_denoise::MISSING)?,
             renderer,
             raw,
             settings,
             cancel,
+            |fraction| progress(0.2 * fraction),
         )?)
     } else {
         None
@@ -229,6 +230,7 @@ pub fn render(
         .unwrap_or("Photo");
     let path = folder.path().join(format!("{filename}.jpg"));
     let mut spool = tempfile::tempfile_in(folder.path()).map_err(io_error)?;
+    let setup = if ai.is_some() { 0.2 } else { 0. };
     render_spool(
         renderer,
         raw,
@@ -237,7 +239,7 @@ pub fn render(
         &mut ai,
         &mut spool,
         cancel,
-        &progress,
+        &|fraction| progress(setup + (0.9 - setup) * fraction / 0.9),
     )?;
     check(cancel)?;
     spool.seek(SeekFrom::Start(0)).map_err(io_error)?;

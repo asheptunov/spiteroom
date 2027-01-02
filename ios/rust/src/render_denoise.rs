@@ -217,15 +217,27 @@ impl Native {
         settings: &DevelopSettings,
         cancel: &AtomicBool,
     ) -> Result<Self, String> {
+        Self::open_with_progress(source, renderer, raw, settings, cancel, |_| {})
+    }
+
+    pub(super) fn open_with_progress(
+        source: &Source<'_>,
+        renderer: &CpuRenderer,
+        raw: &Arc<DecodedRaw>,
+        settings: &DevelopSettings,
+        cancel: &AtomicBool,
+        progress: impl Fn(f32) + Sync,
+    ) -> Result<Self, String> {
         let hash = source.hash(cancel)?;
         let identity = attachment::Identity::for_settings(&hash, source.frame, raw, settings);
         let plate = PlateFile::open(source, identity, camera_dimensions(raw), cancel, true)?;
-        let render = AiWindowRender::new(
+        let render = AiWindowRender::new_with_progress(
             renderer,
             Arc::clone(raw),
             settings.clone(),
             plate,
             Some(cancel),
+            progress,
         )
         .map_err(|error| error.to_string())?
         .ok_or("Could not prepare AI denoise result")?;

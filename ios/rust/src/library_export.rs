@@ -64,7 +64,7 @@ fn render_item(
     request: &Request,
     cancel: &AtomicBool,
     quality: u8,
-    progress: impl Fn(f32),
+    progress: impl Fn(f32) + Sync,
 ) -> Result<(export::Output, String), String> {
     let catalog =
         rpe_catalog::v2_choice::connect(source.catalog_path()).map_err(|e| e.to_string())?;

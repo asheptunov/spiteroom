@@ -455,6 +455,27 @@ fn transferred_ai_denoise_matches_desktop_native_and_jpeg() {
             |_| panic!("cancelled export produced progress")
         )
         .is_err());
+        if modern {
+            let during_setup = AtomicBool::default();
+            assert!(render(
+                &cpu,
+                &raw,
+                &settings,
+                Some(&source),
+                "photo.raw",
+                87,
+                &during_setup,
+                |progress| {
+                    assert!(
+                        progress > 0. && progress < 0.2,
+                        "expected guide-band progress before tile rendering"
+                    );
+                    during_setup.store(true, Ordering::Relaxed);
+                }
+            )
+            .is_err());
+            assert!(during_setup.load(Ordering::Relaxed));
+        }
         // Damage the last strip while requesting a native area in the first.
         let last = bytes.len() - 1;
         bytes[last] ^= 0x80;

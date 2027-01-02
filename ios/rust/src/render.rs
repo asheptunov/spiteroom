@@ -789,6 +789,7 @@ fn run_worker(
             }
             Work::Detail(request) => {
                 mailbox.bind_cancellation(request.cancel_flag());
+                mailbox.bind_cancellation(request.setup_cancel_flag());
                 let result = detail::render(
                     &renderer,
                     &mut native,

@@ -28,8 +28,19 @@ impl<S: AiWindowSource> AiWindowRender<S> {
         renderer: &CpuRenderer,
         raw: Arc<DecodedRaw>,
         settings: DevelopSettings,
+        source: S,
+        cancel: Option<&AtomicBool>,
+    ) -> Result<Option<Self>> {
+        Self::new_with_progress(renderer, raw, settings, source, cancel, |_| {})
+    }
+
+    pub fn new_with_progress(
+        renderer: &CpuRenderer,
+        raw: Arc<DecodedRaw>,
+        settings: DevelopSettings,
         mut source: S,
         cancel: Option<&AtomicBool>,
+        progress: impl Fn(f32) + Sync,
     ) -> Result<Option<Self>> {
         let pool = rayon::ThreadPoolBuilder::new()
             .num_threads(
@@ -40,7 +51,7 @@ impl<S: AiWindowSource> AiWindowRender<S> {
             .build()
             .map_err(|error| CoreError::Decode(error.to_string()))?;
         let Some(session) =
-            pool.install(|| Session::new(renderer, raw, settings, &mut source, cancel))?
+            pool.install(|| Session::new(renderer, raw, settings, &mut source, cancel, &progress))?
         else {
             return Ok(None);
         };
@@ -83,6 +94,7 @@ impl Session {
         settings: DevelopSettings,
         plate: &mut impl AiWindowSource,
         cancel: Option<&AtomicBool>,
+        progress: &impl Fn(f32),
     ) -> Result<Option<Self>> {
         if !settings.ai_denoise.requested() || !supports_ai(&settings) {
             return Err(CoreError::Decode("Invalid AI native edit".into()));
@@ -123,6 +135,7 @@ impl Session {
                     if is_cancelled(cancel) {
                         return Ok(None);
                     }
+                    progress(0.85 * (y + height) as f32 / h as f32);
                     Ok(Some(means))
                 },
             )?
@@ -133,7 +146,8 @@ impl Session {
             guide.set_noise_model(noise, v2_0::noise_model(&session.raw, &frame));
             session.guide = Some(Arc::new(guide));
         }
-        Ok(Some(session))
+        progress(1.0);
+        Ok((!is_cancelled(cancel)).then_some(session))
     }
 
     fn camera(

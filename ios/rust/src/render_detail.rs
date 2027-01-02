@@ -48,11 +48,16 @@ pub(super) struct Request {
     key: DetailKey,
     issued_at: Instant,
     cancel: Arc<AtomicBool>,
+    setup_cancel: Arc<AtomicBool>,
 }
 
 impl Request {
     pub(super) fn cancel_flag(&self) -> &Arc<AtomicBool> {
         &self.cancel
+    }
+
+    pub(super) fn setup_cancel_flag(&self) -> &Arc<AtomicBool> {
+        &self.setup_cancel
     }
 
     pub(super) fn cancelled(&self) -> bool {
@@ -72,6 +77,7 @@ pub(super) struct Queue {
     batch: Option<Batch>,
     active: Option<Request>,
     ready: VecDeque<Detail>,
+    setup_cancel: Arc<AtomicBool>,
 }
 
 impl Queue {
@@ -116,6 +122,8 @@ impl Queue {
     }
 
     pub(super) fn clear(&mut self) {
+        self.setup_cancel.store(true, Ordering::Relaxed);
+        self.setup_cancel = Arc::default();
         self.cancel_active();
         self.batch = None;
         self.ready.clear();
@@ -131,6 +139,7 @@ impl Queue {
             key: batch.remaining.pop_front()?,
             issued_at: batch.issued_at,
             cancel: Arc::default(),
+            setup_cancel: Arc::clone(&self.setup_cancel),
         };
         self.active = Some(request.clone());
         Some(request)
@@ -202,8 +211,11 @@ pub(super) fn render(
                 renderer,
                 raw,
                 settings,
-                &request.cancel,
+                &request.setup_cancel,
             )?);
+        }
+        if request.cancelled() {
+            return Ok(None);
         }
         return ai_native
             .as_mut()
@@ -307,6 +319,21 @@ mod tests {
         assert!(third.cancelled());
         assert!(!queue.finish(&third, Some(image())));
         assert!(queue.pop().is_none());
+    }
+
+    #[test]
+    fn pan_cancels_stale_tile_but_preserves_shared_guide_setup() {
+        let mut queue = Queue::default();
+        queue.request(4, &[key(0)]);
+        let first = queue.take_ready(Some(4)).unwrap();
+        queue.request(4, &[key(1)]);
+        assert!(first.cancelled());
+        assert!(!first.setup_cancel.load(Ordering::Relaxed));
+        let replacement = queue.take_ready(Some(4)).unwrap();
+        assert!(Arc::ptr_eq(&first.setup_cancel, &replacement.setup_cancel));
+        queue.clear();
+        assert!(first.setup_cancel.load(Ordering::Relaxed));
+        assert!(replacement.cancelled());
     }
 
     #[test]
