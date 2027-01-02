@@ -535,3 +535,37 @@ ellipse boundaries, and three handles rendered at fit scale. The offscreen
 egui interaction test exercises component selection, both inversion controls,
 component reordering and undo at 270- and 620-point panel widths. Physical
 Pencil interaction and simulator touch placement still require acceptance.
+
+### Files drag and drop (SYS-11)
+
+Open Photos with Files beside Spiteroom in a multitasking window. Drag one
+or more supported RAW files onto Photos. Dropping makes a copy in this
+iPad's library for offline use. Open photos and Open folder use the existing
+in-place Files picker. Copy to library opens the picker for offline copies.
+If a provider exposes a folder, an image preview, a file URL without a RAW
+file representation, or another unsupported representation, use the picker.
+
+In Develop, choose Export JPEG and Continue. The JPEG ready sheet provides
+a draggable named JPEG, Save to Files (the system document export picker),
+and Share (the system activity sheet). Open Files beside Spiteroom and drag
+the JPEG to a writable folder. The export is a copy of the rendered JPEG.
+Close the sheet to return to Develop. The native export file provider can
+serve the file after the drag ends, with expired files recovered on launch.
+
+Host tests use generated DNG files, not repository camera originals. The
+staged drop adapter verifies that only regular RAW copies inside its private
+staging root are eligible, and that a provider lease keeps its file alive
+until released. The catalog test drops two identical staged files, imports
+one verified local original, removes temporary copies, preserves the source
+bytes, and reopens its catalog. All 16 catalog session tests passed on the host. An
+unsigned Debug build launched in an isolated iPad Air 11-inch (M4) simulator
+with iPadOS 27.3. Photos showed Open folder, Open photos, Copy to library and
+the copy instructions with an empty catalog. Run `cargo test --manifest-path
+ios/rust/Cargo.toml --test catalog_session`.
+
+Physical iPad acceptance remains outstanding. Verify single and multiple RAW
+file drags from Files across windows, duplicate detection, cancellation during
+provider delivery and copying, folder and unsupported-format picker fallback,
+and drag-out, Save to Files and Share using a generated photo. Check output
+bytes and confirm the external originals were not moved or deleted. Repeat
+with a disconnected or evicted provider, and with keyboard and VoiceOver.

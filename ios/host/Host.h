@@ -22,5 +22,6 @@ const char *spiteroom_library_path(void);
 void spiteroom_key_command(uint32_t code, uint32_t modifiers);
 // UIKit owns the isolated export directory on success, until activity completion.
 bool spiteroom_share_export(const char *path);
+bool spiteroom_show_export(const char *path);
 bool spiteroom_export_sharing(void);
 const char *spiteroom_export_error(void);

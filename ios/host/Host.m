@@ -5,6 +5,7 @@
 #include <stdlib.h>
 
 #import "Host.h"
+#import "DragDrop.h"
 extern void spiteroom_trackpad_pan(double x, double y, double dx, double dy);
 extern void spiteroom_trackpad_pinch(double x, double y, double scale);
 
@@ -237,6 +238,7 @@ static void attachWindow(void) {
 - (void)sceneDidEnterBackground:(UIScene *)scene {
     if (connectedScene == scene) {
         spiteroom_scene_active(false);
+        spiteroom_drop_cancel();
     }
     NSLog(@"[spiteroom-ios] window scene entered background");
 }
@@ -253,6 +255,7 @@ static void attachWindow(void) {
     if (connectedScene == scene) {
         spiteroom_scene_active(false);
         spiteroom_scene_attached(false);
+        spiteroom_drop_cancel();
         connectedScene = nil;
     }
     self.window = nil;
@@ -269,6 +272,7 @@ void spiteroom_attach_view(void *ui_view) {
                                                         queue:NSOperationQueue.mainQueue
                                                    usingBlock:^(NSNotification *notification) {
             spiteroom_cancel_requests();
+            spiteroom_drop_cancel();
         }];
     });
     UIView *view = (__bridge UIView *)ui_view;
@@ -277,6 +281,7 @@ void spiteroom_attach_view(void *ui_view) {
         SpiteroomTrackpad *trackpad = [[SpiteroomTrackpad alloc] initWithView:view];
         objc_setAssociatedObject(view, &trackpadKey, trackpad, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
+    spiteroom_install_drop(view);
     winitWindow = view.window;
     NSLog(@"[ios-prototype] Rust supplied UIKit view, window %s",
           winitWindow == nil ? "missing" : "resolved");
@@ -327,12 +332,13 @@ static SpiteroomFilesPicker *activePicker;
 @end
 
 void spiteroom_pick_files(bool folders) {
-    if (activePicker != nil) return;
+    if (activePicker != nil || spiteroom_drop_loading()) return;
     UIViewController *presenter = winitWindow.rootViewController;
     if (presenter == nil || presenter.presentedViewController != nil) {
         spiteroom_picker_finished("Files is unavailable. Try again.");
         return;
     }
+    spiteroom_drop_enabled(false);
     activePicker = [SpiteroomFilesPicker new];
     activePicker.folders = folders;
     NSArray<UTType *> *types = folders ? @[UTTypeFolder] : @[UTTypeImage];
@@ -374,7 +380,7 @@ const char *spiteroom_export_error(void) {
 }
 
 bool spiteroom_export_sharing(void) {
-    return sharingExport || CFAbsoluteTimeGetCurrent() - shareDismissedAt < 0.25;
+    return spiteroom_drag_export_visible() || sharingExport || CFAbsoluteTimeGetCurrent() - shareDismissedAt < 0.25;
 }
 
 bool spiteroom_share_export(const char *path) {
@@ -400,4 +406,11 @@ bool spiteroom_share_export(const char *path) {
     sharingExport = true;
     [presenter presentViewController:controller animated:YES completion:nil];
     return true;
+}
+
+// The existing direct share sheet remains available to other export workflows.
+bool spiteroom_show_export(const char *path) {
+    if (sharingExport || connectedScene.activationState != UISceneActivationStateForegroundActive) return false;
+    NSURL *url = [NSURL fileURLWithFileSystemRepresentation:path isDirectory:NO relativeToURL:nil];
+    return spiteroom_present_drag_export(winitWindow.rootViewController, url);
 }

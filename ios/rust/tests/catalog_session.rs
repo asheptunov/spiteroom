@@ -10,6 +10,8 @@ mod edit_history;
 mod file_registry;
 #[path = "../src/source_scan.rs"]
 mod source_scan;
+#[path = "../src/staged_drop.rs"]
+mod staged_drop;
 
 use catalog_session::{assets, catalog_path, reconcile, CatalogPhoto};
 use edit_history::EditHistory;
@@ -696,4 +698,55 @@ fn pending_roll_recovers_missing_frames_without_restoring_hidden_frame() {
     .unwrap()
     .is_empty());
     assert_eq!(assets(&catalog).unwrap().len(), frame_count - 1);
+}
+
+#[test]
+fn dropped_original_is_copied_and_reopens_without_temporary_provider() {
+    let app = tempfile::tempdir().unwrap();
+    let registry_path = app.path().join("FilesLibrary.json");
+    let catalog = catalog_session::open_local(&registry_path).unwrap();
+    let external = tempfile::tempdir().unwrap();
+    let original = external.path().join("IMG_0123.dng");
+    write_original(&original, 9000);
+    let hash = rpe_catalog::import::hash_file(&original).unwrap();
+    let root = app.path().join(staged_drop::DROP_ROOT);
+    let first_item = root.join("first");
+    let second_item = root.join("second");
+    std::fs::create_dir_all(&first_item).unwrap();
+    std::fs::create_dir_all(&second_item).unwrap();
+    let first_copy = first_item.join("IMG_0123.dng");
+    let second_copy = second_item.join("IMG_0123.dng");
+    std::fs::copy(&original, &first_copy).unwrap();
+    std::fs::copy(&original, &second_copy).unwrap();
+    let mut staged = staged_drop::StagedFiles::new(root);
+    assert!(staged.push(first_copy.clone()));
+    assert!(staged.push(second_copy.clone()));
+    assert!(!staged.is_empty());
+    assert!(card_import::run(
+        &registry_path,
+        Registry::default(),
+        staged.grants(),
+        &staged,
+        &request(),
+        |_| {},
+    )
+    .unwrap()
+    .is_empty());
+    drop(staged);
+    assert!(!first_copy.exists());
+    assert!(!second_copy.exists());
+    assert_eq!(rpe_catalog::import::hash_file(&original).unwrap(), hash);
+    let registry = Registry::load(&registry_path).unwrap();
+    assert_eq!(registry.len(), 1);
+    let local = registry.photo(0);
+    assert!(local.grant.managed);
+    assert!(local.grant.bookmark.is_empty());
+    assert_eq!(
+        rpe_catalog::import::hash_file(&app.path().join(local.relative)).unwrap(),
+        hash
+    );
+    drop(catalog);
+    let reopened = catalog_session::open_local(&registry_path).unwrap();
+    assert_eq!(assets(&reopened).unwrap().len(), 1);
+    assert_eq!(assets(&reopened).unwrap()[0].content_hash, hash);
 }

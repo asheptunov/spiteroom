@@ -49,7 +49,7 @@ impl Imports {
     }
 
     pub fn select(&mut self, selection: Selection) {
-        if !selection.grants.is_empty() {
+        if !selection.grants.is_empty() || !selection.staged.is_empty() {
             self.complete = false;
             self.pending = Some(selection);
         }
@@ -79,6 +79,17 @@ impl Imports {
         std::thread::spawn(move || {
             let result = match mode {
                 Mode::Open => run_open(&path, &registry, selection.grants, &request, recovering),
+                Mode::Copy if !selection.staged.is_empty() => card_import::run(
+                    &path,
+                    (*registry).clone(),
+                    selection.staged.grants(),
+                    &selection.staged,
+                    &request,
+                    |progress| {
+                        let _ = updates.send(progress);
+                        repaint.request_repaint();
+                    },
+                ),
                 Mode::Copy => card_import::run(
                     &path,
                     (*registry).clone(),
@@ -167,7 +178,23 @@ impl Imports {
             });
         });
         ui.label("Open photos from Files without copying originals.");
-        ui.label("Copy originals to this iPad for offline access, keeping the source files.");
+        ui.label("Drop RAW files or choose Copy to library to keep copies on this iPad.");
+        if files::drop_loading() {
+            ui.horizontal_wrapped(|ui| {
+                ui.spinner();
+                ui.label("Receiving photos…");
+                if ui
+                    .add_sized(
+                        [82.0, 44.0],
+                        egui::Button::new("Cancel")
+                            .stroke(egui::Stroke::new(1.0, egui::Color32::LIGHT_RED)),
+                    )
+                    .clicked()
+                {
+                    files::cancel_drop();
+                }
+            });
+        }
         if let Some(worker) = &mut self.worker {
             worker.show(ui);
         } else if self.complete {

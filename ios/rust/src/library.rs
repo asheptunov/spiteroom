@@ -213,6 +213,12 @@ impl eframe::App for EmptyApp {
                 preview.logic(ctx, frame);
             }
         }
+        files::set_drop_enabled(
+            self.preview.is_none()
+                && self.registry_path.is_some()
+                && self.imports.ready()
+                && !files::drop_loading(),
+        );
         ctx.request_repaint_after(std::time::Duration::from_millis(100));
     }
 
@@ -252,7 +258,8 @@ impl eframe::App for EmptyApp {
             .inner_margin(24)
             .show(ui, |ui| {
                 ui.set_min_size(ui.available_size());
-                let ready = self.registry_path.is_some() && self.imports.ready();
+                let ready =
+                    self.registry_path.is_some() && self.imports.ready() && !files::drop_loading();
                 ui.add_enabled_ui(ready, |ui| self.gallery_header(ui));
                 self.imports.show(ui, ready);
                 if let Some(error) = &self.error {

@@ -190,15 +190,15 @@ pub(super) fn sharing_export() -> bool {
 fn share_export(output: ExportOutput) -> Result<(), String> {
     use std::{ffi::CString, os::unix::ffi::OsStrExt};
     extern "C" {
-        fn spiteroom_share_export(path: *const std::ffi::c_char) -> bool;
+        fn spiteroom_show_export(path: *const std::ffi::c_char) -> bool;
     }
     let path = CString::new(output.path().as_os_str().as_bytes()).map_err(|e| e.to_string())?;
     output.mark_handoff()?;
-    if unsafe { spiteroom_share_export(path.as_ptr()) } {
+    if unsafe { spiteroom_show_export(path.as_ptr()) } {
         output.handoff();
         Ok(())
     } else {
-        Err("Could not open the share sheet. Try again.".into())
+        Err("Could not open the export. Try again.".into())
     }
 }
 
