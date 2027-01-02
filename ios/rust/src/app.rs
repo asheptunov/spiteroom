@@ -68,6 +68,8 @@ pub struct PreviewApp {
 struct Shown {
     id: u64,
     interactive: bool,
+    oriented_size: (usize, usize),
+    orientation: Option<rpe_core::Orientation>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -206,6 +208,8 @@ impl PreviewApp {
         self.shown = Some(Shown {
             id: preview.id,
             interactive: preview.interactive,
+            oriented_size: preview.oriented_size,
+            orientation: preview.orientation,
         });
         self.error = None;
 

@@ -43,6 +43,8 @@ pub struct Preview {
     pub height: usize,
     pub full_width: usize,
     pub full_height: usize,
+    pub oriented_size: (usize, usize),
+    pub orientation: Option<rpe_core::Orientation>,
     pub interactive: bool,
     pub rgba: Vec<u8>,
     pub timing: Timing,
@@ -683,6 +685,14 @@ fn render_fit(
         height: image.height,
         full_width,
         full_height,
+        oriented_size: viewport::full_size(
+            raw,
+            &DevelopSettings {
+                orientation: settings.orientation,
+                ..Default::default()
+            },
+        ),
+        orientation: settings.orientation,
         interactive: request.interactive,
         rgba: image.rgba,
         timing: Timing {

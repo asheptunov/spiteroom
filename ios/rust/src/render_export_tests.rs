@@ -87,6 +87,20 @@ fn jpeg_matches_desktop_with_rotated_crop_and_two_saved_raster_masks() {
         |_| {},
     )
     .unwrap();
+    let actual_size = image::image_dimensions(output.path()).unwrap();
+    let oriented_size = viewport::full_size(
+        &raw,
+        &DevelopSettings {
+            orientation: settings.orientation,
+            ..Default::default()
+        },
+    );
+    let (expected_width, expected_height) = rpe_core::geometry::crop_output_size(
+        oriented_size.0,
+        oriented_size.1,
+        settings.crop.as_ref(),
+    );
+    assert_eq!(actual_size, (expected_width as u32, expected_height as u32));
     assert_eq!(std::fs::read(output.path()).unwrap(), expected);
     assert_eq!(output.path().file_name().unwrap(), "photo.jpg");
     let path = output.path().to_path_buf();

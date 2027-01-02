@@ -5,12 +5,33 @@ use super::{tablet, PreviewApp};
 use crate::render::{ExportOutput, ExportTask};
 
 impl PreviewApp {
+    fn export_dimensions(&self) -> Option<(usize, usize)> {
+        let shown = self.shown?;
+        let recipe = self.edits.working();
+        let swaps = |orientation: Option<rpe_core::Orientation>| {
+            orientation.is_some_and(rpe_core::Orientation::swaps_dimensions)
+        };
+        let (mut width, mut height) = shown.oriented_size;
+        if swaps(shown.orientation) != swaps(recipe.orientation) {
+            std::mem::swap(&mut width, &mut height);
+        }
+        Some(rpe_core::geometry::crop_output_size(
+            width,
+            height,
+            recipe.crop.as_ref(),
+        ))
+    }
+
     fn start_export(&mut self) {
         if self.before || self.settled_edit().is_none() {
             return;
         }
         if let Some(worker) = &self.worker {
-            self.edits.commit();
+            if !self.edits.commit() {
+                self.export_error =
+                    Some(self.edits.error().unwrap_or("Could not save edits.").into());
+                return;
+            }
             self.photo.clear_detail(worker);
             self.export = Some(worker.start_export(
                 self.edits.working().clone(),
@@ -52,7 +73,7 @@ impl PreviewApp {
                 ui.set_width(300.0);
                 ui.heading("Export JPEG");
                 ui.add_space(12.0);
-                if let Some([width, height]) = self.photo.source {
+                if let Some((width, height)) = self.export_dimensions() {
                     ui.horizontal(|ui| {
                         ui.label("Size");
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -196,3 +217,7 @@ fn take_share_error() -> Option<String> {
 fn take_share_error() -> Option<String> {
     None
 }
+
+#[cfg(test)]
+#[path = "app_export_tests.rs"]
+mod tests;
