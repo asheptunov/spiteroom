@@ -151,7 +151,7 @@ impl Session {
         if region
             .2
             .checked_mul(region.3)
-            .is_none_or(|n| n > 4 * 1024 * 1024)
+            .is_none_or(|n| n > ai::NATIVE_MAX_PIXELS)
         {
             return Err(CoreError::Decode(
                 "AI camera window exceeds preview budget".into(),
@@ -160,7 +160,13 @@ impl Session {
         let Some(mut head) =
             renderer.ai_camera_window(&self.raw, params, &self.settings, self.noise, cancel)
         else {
-            return Ok(None);
+            return if is_cancelled(cancel) {
+                Ok(None)
+            } else {
+                Err(CoreError::Decode(
+                    "Could not prepare AI camera window within the preview budget".into(),
+                ))
+            };
         };
         let region = (
             head.origin.0 as usize,
@@ -239,4 +245,87 @@ impl Session {
         };
         Ok(plan.finish(image, window, cancel))
     }
+}
+
+#[test]
+fn lens_expanded_guide_band_respects_camera_allocation_budget() {
+    use crate::dng_opcodes::{DngLensOpcodes, WarpPlane, WarpRectilinear};
+    let (w, h) = (8640, 5760);
+    // Deliberately omit the large sensor allocation. A camera fill would panic
+    // if it reached the samples rather than rejecting the oversized source.
+    let mut raw = crate::render::tests::synth_raw(2, 2, 65535, [1.; 4], None, |_, _| 1000);
+    raw.width = w;
+    raw.height = h;
+    raw.metadata.width = w as u32;
+    raw.metadata.height = h as u32;
+    let opcode = DngLensOpcodes {
+        active_area: [0, 0, w as u32, h as u32],
+        vignette: None,
+        warp: Some(WarpRectilinear {
+            planes: [WarpPlane {
+                kr: [1.5, 0.5, 0.5, 0.5],
+                kt: [0.; 2],
+            }; 3],
+            center: [0.5; 2],
+        }),
+    };
+    let (x, y, width, height) = (0, 1312, w, 32);
+    let (_, _, sw, sh) = opcode.source_bounds((0, 0, w, h), (x, y, width, height), 1);
+    assert!(width * height < ai::NATIVE_MAX_PIXELS && sw * sh > ai::NATIVE_MAX_PIXELS);
+    raw.as_shot_estimate.lens_opcodes = Some(opcode);
+    let mut settings = DevelopSettings::default();
+    settings.upgrade_process();
+    crate::develop::set_ai_denoise(&mut settings, true);
+    assert!(raw.corrects_lens(&settings));
+    let cpu = CpuRenderer::default();
+    assert!(cpu
+        .ai_camera_window(
+            &raw,
+            &RenderParams::for_region(x, y, width, height),
+            &settings,
+            NoiseModel::from_iso(None),
+            None
+        )
+        .is_none());
+}
+
+#[test]
+#[ignore = "explicit synthetic 50 MP native AI memory probe"]
+fn fifty_megapixel_streamed_ai_guide_and_native_window() {
+    struct SyntheticPlate;
+    impl AiWindowSource for SyntheticPlate {
+        fn read(&mut self, (x, y, w, h): Window, _: Option<&AtomicBool>) -> Result<AiPlate> {
+            let rgb = (y..y + h)
+                .flat_map(|j| (x..x + w).map(move |i| [4000 + ((i + j) % 1000) as u16, 5000, 6000]))
+                .collect();
+            Ok(AiPlate::new(w, h, rgb).unwrap())
+        }
+    }
+    let raw = Arc::new(crate::render::tests::synth_raw(
+        8640,
+        5760,
+        65535,
+        [1.8, 1., 1.3, 1.],
+        None,
+        |x, y| (2000 + (x * 13 + y * 11) % 20000) as u16,
+    ));
+    let mut settings = DevelopSettings::default();
+    settings.upgrade_process();
+    crate::develop::set_ai_denoise(&mut settings, true);
+    settings.ai_denoise.amount = 52.;
+    settings.color_nr = 25.;
+    settings.luma_nr = 30.;
+    let cpu = CpuRenderer::default();
+    let start = std::time::Instant::now();
+    let mut native = AiWindowRender::new(&cpu, raw, settings, SyntheticPlate, None)
+        .unwrap()
+        .unwrap();
+    eprintln!("50 MP native AI guide elapsed: {:?}", start.elapsed());
+    let started = std::time::Instant::now();
+    let tile = native
+        .render(&cpu, (2048, 1536, 512, 512), None, None)
+        .unwrap()
+        .unwrap();
+    assert_eq!((tile.width, tile.height), (512, 512));
+    eprintln!("50 MP native AI tile elapsed: {:?}", started.elapsed());
 }

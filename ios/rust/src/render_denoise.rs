@@ -9,11 +9,13 @@ use rpe_core::{
     AiPlate, CoreError, CpuRenderer, DecodedRaw, DevelopSettings, RenderedImage,
 };
 use std::{
+    cell::RefCell,
     fs::{File, Metadata},
-    path::Path,
+    io::{Seek, SeekFrom},
+    path::{Path, PathBuf},
     sync::{
         atomic::{AtomicBool, Ordering},
-        Arc,
+        Arc, Mutex,
     },
 };
 
@@ -24,6 +26,7 @@ pub(super) struct Source<'a> {
     pub catalog: Option<&'a Path>,
     pub frame: u32,
     original_stamp: Option<Metadata>,
+    pinned: RefCell<Option<PlateFile>>,
 }
 
 impl<'a> Source<'a> {
@@ -33,6 +36,7 @@ impl<'a> Source<'a> {
             catalog,
             frame,
             original_stamp: std::fs::metadata(original).ok(),
+            pinned: RefCell::default(),
         }
     }
 
@@ -78,27 +82,19 @@ pub(super) fn prepare(
         .prepare(renderer, raw, settings, Some(cancel))
         .ok_or("Could not construct the sensor preview")?;
     if !settings.ai_denoise.requested() {
+        source.pinned.borrow_mut().take();
         return Ok(head);
     }
-    let catalog = source.catalog.ok_or(MISSING)?;
     let hash = source.hash(cancel)?;
     let identity = attachment::Identity::for_settings(&hash, source.frame, raw, settings);
-    let path = attachment::path(catalog, identity).ok_or(MISSING)?;
-    let mut file = File::open(path).map_err(|_| MISSING)?;
+    let snapshot = PlateFile::open(source, identity, camera_dimensions(raw), cancel, false)?;
     let (w, h) = head.dimensions();
-    let plate = attachment::read(
-        &mut file,
-        identity,
-        camera_dimensions(raw),
-        fit.params(raw).downsample,
-        w * h,
-        Some(cancel),
-    )
-    .map_err(|_| MISSING)?;
+    let plate = snapshot.reduced(identity, fit.params(raw).downsample, w * h, cancel)?;
     head.set_ai_neutral_gains(raw);
     if !head.set_ai_plate(renderer, plate) {
         return Err(MISSING.into());
     }
+    *source.pinned.borrow_mut() = Some(snapshot);
     Ok(head)
 }
 
@@ -112,53 +108,99 @@ fn unchanged(a: &Metadata, b: &Metadata) -> bool {
             .is_some_and(|(a, b)| a == b)
 }
 
+#[derive(Clone)]
 struct PlateFile {
-    file: File,
+    // A retained inode, shared by Fit, native detail, and both export paths.
+    // The lock also keeps all seeks on that handle serialized.
+    file: Arc<Mutex<File>>,
     stamp: Metadata,
-    index: rpe_core::denoise_codec::StripIndex,
+    index: Arc<rpe_core::denoise_codec::StripIndex>,
+    path: PathBuf,
+    dimensions: (usize, usize),
 }
 
 impl PlateFile {
     fn open(
         source: &Source<'_>,
-        raw: &DecodedRaw,
-        settings: &DevelopSettings,
+        identity: attachment::Identity<'_>,
+        dimensions: (usize, usize),
         cancel: &AtomicBool,
+        validate_all: bool,
     ) -> Result<Self, String> {
         let catalog = source.catalog.ok_or(MISSING)?;
-        let hash = source.hash(cancel)?;
-        let identity = attachment::Identity::for_settings(&hash, source.frame, raw, settings);
         let path = attachment::path(catalog, identity).ok_or(MISSING)?;
-        let mut file = File::open(path).map_err(|_| MISSING)?;
+        if let Some(snapshot) = source
+            .pinned
+            .borrow()
+            .as_ref()
+            .filter(|p| p.path == path && p.dimensions == dimensions)
+        {
+            snapshot.check(&snapshot.file.lock().unwrap())?;
+            return Ok(snapshot.clone());
+        }
+        let mut file = File::open(&path).map_err(|_| MISSING)?;
         let stamp = file.metadata().map_err(|_| MISSING)?;
-        let index = attachment::open_validated_index(
-            &mut file,
+        let index = if validate_all {
+            attachment::open_validated_index(&mut file, identity, dimensions, Some(cancel))
+        } else {
+            // Fit reduction itself checks every strip before pinning this file.
+            attachment::open_index(&mut file, identity, dimensions)
+        }
+        .map_err(|_| MISSING)?;
+        let snapshot = Self {
+            file: Arc::new(Mutex::new(file)),
+            stamp,
+            index: Arc::new(index),
+            path,
+            dimensions,
+        };
+        snapshot.check(&snapshot.file.lock().unwrap())?;
+        Ok(snapshot)
+    }
+
+    fn check(&self, file: &File) -> Result<(), String> {
+        if !unchanged(&self.stamp, &file.metadata().map_err(|_| MISSING)?) {
+            return Err(MISSING.into());
+        }
+        Ok(())
+    }
+
+    fn reduced(
+        &self,
+        identity: attachment::Identity<'_>,
+        downsample: usize,
+        max_pixels: usize,
+        cancel: &AtomicBool,
+    ) -> Result<AiPlate, String> {
+        let mut file = self.file.lock().unwrap();
+        self.check(&file)?;
+        file.seek(SeekFrom::Start(0)).map_err(|_| MISSING)?;
+        let plate = attachment::read(
+            &mut *file,
             identity,
-            camera_dimensions(raw),
+            self.dimensions,
+            downsample,
+            max_pixels,
             Some(cancel),
         )
         .map_err(|_| MISSING)?;
-        if !unchanged(&stamp, &file.metadata().map_err(|_| MISSING)?) {
-            return Err(MISSING.into());
-        }
-        Ok(Self { file, stamp, index })
+        self.check(&file)?;
+        Ok(plate)
     }
 }
 
 impl AiWindowSource for PlateFile {
     fn read(&mut self, region: Window, cancel: Option<&AtomicBool>) -> rpe_core::Result<AiPlate> {
-        // Bound every padded tile and guide band allocation to 4 million pixels.
         let error = |_| CoreError::Decode(MISSING.into());
-        if !unchanged(&self.stamp, &self.file.metadata().map_err(error)?) {
-            return Err(CoreError::Decode(MISSING.into()));
-        }
+        let mut file = self.file.lock().unwrap();
+        self.check(&file)
+            .map_err(|_| CoreError::Decode(MISSING.into()))?;
         let plate = self
             .index
-            .read_region(&mut self.file, region, 4 * 1024 * 1024, cancel)
+            .read_region(&mut *file, region, 4 * 1024 * 1024, cancel)
             .map_err(error)?;
-        if !unchanged(&self.stamp, &self.file.metadata().map_err(error)?) {
-            return Err(CoreError::Decode(MISSING.into()));
-        }
+        self.check(&file)
+            .map_err(|_| CoreError::Decode(MISSING.into()))?;
         Ok(plate)
     }
 }
@@ -175,7 +217,9 @@ impl Native {
         settings: &DevelopSettings,
         cancel: &AtomicBool,
     ) -> Result<Self, String> {
-        let plate = PlateFile::open(source, raw, settings, cancel)?;
+        let hash = source.hash(cancel)?;
+        let identity = attachment::Identity::for_settings(&hash, source.frame, raw, settings);
+        let plate = PlateFile::open(source, identity, camera_dimensions(raw), cancel, true)?;
         let render = AiWindowRender::new(
             renderer,
             Arc::clone(raw),

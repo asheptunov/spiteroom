@@ -2193,6 +2193,13 @@ fn build_working(
         Some(op) => op.source_bounds(full_roi, (x0, y0, out_w, out_h), ds),
         None => (x0, y0, out_w, out_h),
     };
+    if camera_noise.is_some()
+        && src_w
+            .checked_mul(src_h)
+            .is_none_or(|n| n > ai::NATIVE_MAX_PIXELS)
+    {
+        return None;
+    }
     let mut cam = vec![[0.0f32; 3]; src_w * src_h];
     let source = (src_x0, src_y0, src_w);
     if let Some(minor) = edge.filter(|_| ds > 1) {

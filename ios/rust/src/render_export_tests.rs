@@ -492,3 +492,99 @@ fn catalog_export_names_use_resolved_original_and_roll_frame() {
         "Preview.dng"
     );
 }
+
+#[test]
+fn fit_native_and_export_pin_same_result_through_atomic_replacement() {
+    use rpe_catalog::denoise_attachment as attachment;
+    use rpe_core::{
+        render::{bounded_preview::BoundedPreview, camera_dimensions},
+        AiPlate,
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let original = dir.path().join("photo.raw");
+    std::fs::write(&original, b"synthetic original").unwrap();
+    let catalog = dir.path().join("Library.rpedb");
+    let source = crate::render_denoise::Source::new(&original, Some(&catalog), 0);
+    let raw = raw();
+    let (w, h) = camera_dimensions(&raw);
+    let old = AiPlate::new(w, h, vec![[4000, 5000, 6000]; w * h]).unwrap();
+    let replacement = AiPlate::new(w, h, vec![[12000, 16000, 20000]; w * h]).unwrap();
+    let cancel = AtomicBool::default();
+    let mut settings = DevelopSettings::default();
+    settings.upgrade_process();
+    settings.ai_denoise.enabled = true;
+    settings.ai_denoise.amount = 100.;
+    let hash = rpe_catalog::import::hash_file(&original).unwrap();
+    let identity = attachment::Identity::for_settings(&hash, 0, &raw, &settings);
+    let path = attachment::path(&catalog, identity).unwrap();
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    attachment::write(&mut File::create(&path).unwrap(), identity, &old).unwrap();
+    let cpu = CpuRenderer::default();
+    let mut fit = BoundedPreview::new(256, 256 * 256).unwrap();
+    let head =
+        crate::render_denoise::prepare(&source, &mut fit, &cpu, &raw, &settings, &cancel).unwrap();
+    let fit_pixels = fit
+        .render(&cpu, &head, &raw, &settings, None)
+        .unwrap()
+        .unwrap();
+    // Simulate a desktop handoff publishing a different valid result with the same identity.
+    let new_path = path.with_extension("staged");
+    attachment::write(
+        &mut File::create(&new_path).unwrap(),
+        identity,
+        &replacement,
+    )
+    .unwrap();
+    std::fs::rename(&new_path, &path).unwrap();
+    let rebuilt =
+        crate::render_denoise::prepare(&source, &mut fit, &cpu, &raw, &settings, &cancel).unwrap();
+    assert_eq!(
+        fit.render(&cpu, &rebuilt, &raw, &settings, None)
+            .unwrap()
+            .unwrap()
+            .rgba,
+        fit_pixels.rgba
+    );
+    let desktop = cpu
+        .render_with_ai_plate(&raw, &settings, &RenderParams::full(), Some(old))
+        .unwrap()
+        .image;
+    let mut native =
+        crate::render_denoise::Native::open(&source, &cpu, &raw, &settings, &cancel).unwrap();
+    let (x, y, tw, th) = (10, 20, 77, 83);
+    let tile = native
+        .render(&cpu, (x, y, tw, th), None, &cancel)
+        .unwrap()
+        .unwrap();
+    for j in 0..th {
+        let start = ((y + j) * desktop.width + x) * 4;
+        assert_eq!(
+            &tile.rgba[j * tw * 4..(j + 1) * tw * 4],
+            &desktop.rgba[start..start + tw * 4]
+        );
+    }
+    let expected =
+        rpe_core::export::encode_profiled_jpeg(&desktop, 87, srgb_profile().unwrap()).unwrap();
+    let output = render(
+        &cpu,
+        &raw,
+        &settings,
+        Some(&source),
+        "photo.raw",
+        87,
+        &cancel,
+        |_| {},
+    )
+    .unwrap();
+    assert_profiled_export(output.path(), &expected);
+    let reopened = crate::render_denoise::Source::new(&original, Some(&catalog), 0);
+    let head = crate::render_denoise::prepare(&reopened, &mut fit, &cpu, &raw, &settings, &cancel)
+        .unwrap();
+    assert_ne!(
+        fit.render(&cpu, &head, &raw, &settings, None)
+            .unwrap()
+            .unwrap()
+            .rgba,
+        fit_pixels.rgba
+    );
+}

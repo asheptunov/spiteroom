@@ -3,6 +3,9 @@
 use super::*;
 use std::borrow::Cow;
 
+/// Maximum camera allocation for any padded AI region, before or after lens warp.
+pub(super) const NATIVE_MAX_PIXELS: usize = 4 * 1024 * 1024;
+
 #[inline]
 fn blend(source: [f32; 3], clean: [f32; 3], amount: f32, wb: [f32; 2]) -> [f32; 3] {
     if amount >= 1. {
