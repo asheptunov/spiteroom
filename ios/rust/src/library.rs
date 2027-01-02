@@ -9,31 +9,40 @@ use std::{
     ffi::{c_char, CStr},
     path::PathBuf,
     rc::Rc,
-    sync::{
-        mpsc::{self, Receiver},
-        Arc,
-    },
+    sync::Arc,
 };
 
 use eframe::egui;
 use rpe_catalog::{AssetId, Catalog, PhotoSummary};
 
+#[path = "library_export.rs"]
+mod batch_export;
+#[path = "gallery_compare.rs"]
+mod compare;
 #[path = "library_cull.rs"]
 mod cull;
 #[path = "gallery_filters.rs"]
 mod filters;
 #[path = "gallery_grid.rs"]
 mod grid;
+#[path = "library_inspection.rs"]
+mod inspection;
+#[path = "library_import.rs"]
+mod library_import;
+#[path = "library_navigation.rs"]
+mod navigation;
+#[path = "gallery_organization.rs"]
+mod organization;
+#[path = "gallery_review.rs"]
+mod review;
+#[path = "gallery_scopes.rs"]
+mod scopes;
 #[path = "gallery_selection.rs"]
 mod selection;
-use spiteroom_ios_bridge::Request;
+use library_import::Imports;
 
-use super::{edit_history::EditHistory, tablet, PreviewApp};
-use crate::files::{self, Grant};
-
-struct Import {
-    result: Receiver<Result<Vec<String>, String>>,
-}
+use super::{develop_navigation, edit_clipboard, tablet, PreviewApp};
+use crate::files::{self, Mode};
 
 pub struct EmptyApp {
     catalog: Option<Rc<Catalog>>,
@@ -41,16 +50,22 @@ pub struct EmptyApp {
     unresolved_legacy: Vec<PhotoSource>,
     registry: Arc<Registry>,
     registry_path: Option<PathBuf>,
-    pending: Vec<Grant>,
-    needs_reconcile: bool,
-    importing: Option<Import>,
+    imports: Imports,
     error: Option<String>,
     preview: Option<PreviewApp>,
+    scope_options: super::scopes::Options,
     retiring: Option<RenderWorker>,
     thumbs: Thumbnails<CatalogPhoto>,
     selection: selection::Selection<AssetId>,
+    paste_history: Vec<edit_clipboard::Pasted>,
+    paste_pending: bool,
     browse: filters::Browse,
-    total_assets: usize,
+    organization: organization::Organization,
+    scope_assets: usize,
+    batch_export: batch_export::BatchExport,
+    inspection: Option<inspection::Inspection>,
+    inspection_thumbs: Thumbnails<CatalogPhoto>,
+    settings: super::app_settings::Settings,
 }
 
 impl EmptyApp {
@@ -89,72 +104,61 @@ impl EmptyApp {
                 Some(error),
             ),
         };
-        let needs_reconcile = !unresolved_legacy.is_empty();
+        let needs_reconcile = !unresolved_legacy.is_empty()
+            || path
+                .as_ref()
+                .and_then(|path| path.parent())
+                .is_some_and(|root| root.join(crate::card_copy::ORIGINALS).exists());
         let preview = sample.map(|path| {
             let mut preview = PreviewApp::new(path, context);
             preview.can_go_back = true;
             preview
         });
-        let total_assets = assets.len();
+        let scope_assets = assets.len();
+        let mut organization = organization::Organization::default();
+        let mut error = error;
+        if let Some(catalog) = &catalog {
+            if let Err(problem) = organization.reload(catalog) {
+                error = Some(problem.to_string());
+            }
+        }
+        let settings = super::app_settings::Settings::new(
+            &context.egui_ctx,
+            path.as_ref().map(|p| p.with_file_name("interface-size")),
+        );
         Self {
             catalog,
             assets,
             unresolved_legacy,
             registry: Arc::new(registry),
             registry_path: if error.is_none() { path } else { None },
-            pending: Vec::new(),
-            needs_reconcile,
-            importing: None,
+            imports: Imports::new(needs_reconcile),
             error,
             preview,
+            scope_options: Default::default(),
             retiring: None,
             thumbs: Thumbnails::new(Arc::new(gallery_thumbs::decode)),
             selection: selection::Selection::default(),
+            paste_history: Vec::new(),
+            paste_pending: false,
             browse: filters::Browse::default(),
-            total_assets,
+            organization,
+            scope_assets,
+            batch_export: Default::default(),
+            inspection: None,
+            inspection_thumbs: Thumbnails::with_capacity(
+                Arc::new(gallery_thumbs::decode_comparison),
+                2,
+            ),
+            settings,
         }
-    }
-
-    fn start_import(&mut self, ctx: &egui::Context) {
-        let (Some(path), Some(request)) = (self.registry_path.clone(), crate::lifecycle::request())
-        else {
-            return;
-        };
-        if self.pending.is_empty() && !self.needs_reconcile {
-            return;
-        }
-        self.needs_reconcile = false;
-        let grants = std::mem::take(&mut self.pending);
-        let registry = Arc::clone(&self.registry);
-        let (sender, result) = mpsc::channel();
-        let repaint = ctx.clone();
-        std::thread::spawn(move || {
-            let result = run_import(&path, &registry, grants, &request);
-            let _ = sender.send(result);
-            repaint.request_repaint();
-        });
-        self.importing = Some(Import { result });
     }
 
     fn finish_import(&mut self) {
-        let Some(import) = &self.importing else {
+        let Some(result) = self.imports.finish() else {
             return;
         };
-        let result = match import.result.try_recv() {
-            Ok(result) => result,
-            Err(mpsc::TryRecvError::Empty) => return,
-            Err(mpsc::TryRecvError::Disconnected) => Err("Import interrupted".into()),
-        };
-        self.importing = None;
-        self.error = match result {
-            Ok(failures) if failures.is_empty() => None,
-            Ok(failures) => Some(format!(
-                "{} photo sources need attention. {}",
-                failures.len(),
-                failures[0]
-            )),
-            Err(error) => Some(error),
-        };
+        self.error = result.error;
         // Even a cancelled import may have committed earlier complete files.
         // Reload both stores, without rolling back their durable state.
         if let Some(path) = &self.registry_path {
@@ -169,9 +173,8 @@ impl EmptyApp {
                 Ok(unresolved) => self.unresolved_legacy = unresolved,
                 Err(error) => self.error = Some(error),
             }
-            match catalog.visible_photo_count() {
-                Ok(count) => self.total_assets = count,
-                Err(error) => self.error = Some(error.to_string()),
+            if let Err(error) = self.organization.reload(catalog) {
+                self.error = Some(error.to_string());
             }
         }
         self.browse.invalidate();
@@ -185,7 +188,11 @@ impl EmptyApp {
                 .query(catalog, &self.registry)
                 .map_err(|error| error.to_string())
             {
-                Ok(assets) => {
+                Ok(mut assets) => {
+                    self.scope_assets = self
+                        .organization
+                        .index
+                        .filter(&self.organization.scope, &mut assets);
                     let visible = assets.iter().map(|photo| photo.id).collect::<HashSet<_>>();
                     self.selection.retain(|id| visible.contains(id));
                     self.assets = assets;
@@ -194,86 +201,48 @@ impl EmptyApp {
             }
         }
     }
-
-    fn open_photo(&mut self, id: AssetId) {
-        let Some(catalog) = self.catalog.as_ref().map(Rc::clone) else {
-            return;
-        };
-        let asset = match catalog.get(id) {
-            Ok(Some(asset)) => asset,
-            Ok(None) => {
-                self.error = Some("Photo is unavailable.".into());
-                return;
-            }
-            Err(error) => {
-                self.error = Some(error.to_string());
-                return;
-            }
-        };
-        let photo = CatalogPhoto::new(&catalog, PhotoSummary::from(&asset), &self.registry);
-        let result = photo.and_then(|photo| {
-            let edits =
-                EditHistory::from_catalog(catalog, &asset).map_err(|error| error.to_string())?;
-            Ok(PreviewApp::from_source(photo, edits))
-        });
-        match result {
-            Ok(preview) => self.preview = Some(preview),
-            Err(error) => self.error = Some(error),
-        }
-    }
-}
-
-fn run_import(
-    path: &std::path::Path,
-    registry: &Registry,
-    grants: Vec<Grant>,
-    request: &Request,
-) -> Result<Vec<String>, String> {
-    let mut photos = Vec::new();
-    for grant in grants {
-        photos.extend(files::enumerate(grant, request)?);
-    }
-    let selected: HashSet<_> = photos.iter().map(|photo| photo.hash.clone()).collect();
-    let updated;
-    let registry = if photos.is_empty() {
-        registry
-    } else {
-        updated = registry.prepare(path, photos)?;
-        let mut result = Ok(());
-        if !request.complete((), |_| result = Registry::commit(path)) {
-            let _ = std::fs::remove_file(path.with_extension("tmp"));
-            return Err("Import interrupted. Open the photos again.".into());
-        }
-        result?;
-        &updated
-    };
-    let catalog = rpe_catalog::v2_choice::connect(&catalog_session::catalog_path(path))
-        .map_err(|error| error.to_string())?;
-    catalog_session::reconcile(
-        &catalog,
-        registry,
-        &spiteroom_ios_bridge::native::NativeProvider,
-        request,
-        &selected,
-    )
 }
 
 impl eframe::App for EmptyApp {
+    fn raw_input_hook(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput) {
+        crate::gestures::append_key_events(raw);
+        if let Some(preview) = &mut self.preview {
+            preview.raw_input_hook(ctx, raw);
+        } else {
+            crate::gestures::route_trackpad(ctx, raw, None);
+        }
+    }
+
     fn logic(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
+        self.settings.apply_motion(ctx);
         if let Some(selection) = files::take_selection() {
-            self.pending.extend(selection.grants);
-            self.error = selection.error;
+            self.error = selection.error.clone();
+            self.imports.select(selection);
         }
         self.finish_import();
-        if self.importing.is_none() && self.preview.is_none() {
-            self.start_import(ctx);
+        let in_gallery = self.preview.is_none() && self.inspection.is_none();
+        self.batch_export.poll(
+            ctx,
+            in_gallery
+                && self.thumbs.idle()
+                && self.inspection_thumbs.idle()
+                && self.retiring.is_none(),
+        );
+        if in_gallery && self.inspection_thumbs.idle() && !self.batch_export.active() {
+            if let (Some(path), Some(request)) =
+                (self.registry_path.clone(), crate::lifecycle::request())
+            {
+                self.imports
+                    .start(path, Arc::clone(&self.registry), request, ctx);
+            }
         }
         if self.retiring.as_ref().is_some_and(RenderWorker::finished) {
             self.retiring = None;
         }
         if let Some(preview) = &mut self.preview {
             self.thumbs.update(ctx, None, &[], |_| None);
-            if self.retiring.is_none() && self.thumbs.idle() {
+            self.inspection_thumbs.update(ctx, None, &[], |_| None);
+            if self.retiring.is_none() && self.thumbs.idle() && self.inspection_thumbs.idle() {
                 preview.logic(ctx, frame);
             }
         }
@@ -281,95 +250,117 @@ impl eframe::App for EmptyApp {
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
-        if let Some(preview) = &mut self.preview {
+        if self.preview.is_some() {
+            let order = match &self.inspection {
+                Some(inspection::Inspection::Compare(pair)) => pair.ids.to_vec(),
+                _ => self.assets.iter().map(|asset| asset.id).collect(),
+            };
+            let neighbors = self
+                .preview
+                .as_ref()
+                .and_then(|preview| preview.source.as_ref())
+                .map(|source| {
+                    develop_navigation::neighbors(order.iter().copied(), source.asset.id)
+                });
+            let preview = self.preview.as_mut().unwrap();
+            preview.navigation = neighbors.as_ref().map(|neighbors| neighbors.availability());
             preview.ui(ui, frame);
             if preview.go_back {
-                if let Some(mut preview) = self.preview.take() {
-                    preview.edits.commit();
-                    if let Some(source) = &preview.source {
-                        self.thumbs.invalidate(source.asset.id);
+                preview.go_back = false;
+                self.close_photo();
+            } else if !preview.navigation_steps.is_empty() {
+                if let Some(source) = &preview.source {
+                    let ids = order;
+                    if let Some(id) = develop_navigation::step_sequence(
+                        &ids,
+                        source.asset.id,
+                        preview.navigation_steps.drain(..),
+                    ) {
+                        self.open_photo(id);
                     }
-                    if let Some(error) = preview.edits.error() {
-                        self.error = Some(error.into());
-                    }
-                    if let Some(worker) = preview.worker.take() {
-                        worker.shutdown();
-                        self.retiring = Some(worker);
-                    }
-                    self.browse.invalidate();
-                    self.refresh_assets();
                 }
             }
             return;
         }
+        if self.inspection.is_some() {
+            self.show_inspection(ui);
+            return;
+        }
+        self.inspection_thumbs.update(ui.ctx(), None, &[], |_| None);
         egui::Frame::central_panel(ui.style())
             .inner_margin(24)
             .show(ui, |ui| {
                 ui.set_min_size(ui.available_size());
-                let ready = self.registry_path.is_some() && self.importing.is_none();
-                ui.add_enabled_ui(ready, |ui| self.gallery_header(ui));
-                ui.add_enabled_ui(ready, |ui| {
-                    ui.horizontal(|ui| {
-                        let width = ((ui.available_width() - ui.spacing().item_spacing.x) * 0.5)
-                            .clamp(44.0, 140.0);
-                        if ui
-                            .add_sized([width, 44.0], egui::Button::new("Open folder"))
-                            .clicked()
-                        {
-                            files::pick(true);
-                        }
-                        if ui
-                            .add_sized([width, 44.0], egui::Button::new("Open photos"))
-                            .clicked()
-                        {
-                            files::pick(false);
-                        }
-                    });
-                });
-                ui.label("Open photos from Files without copying originals.");
-                if self.importing.is_some() || !self.pending.is_empty() {
-                    ui.horizontal(|ui| {
-                        ui.spinner();
-                        ui.label("Importing photos…");
-                        let cancel = egui::Button::new("Cancel")
-                            .stroke(egui::Stroke::new(1.0, egui::Color32::LIGHT_RED));
-                        if ui.add_sized([82.0, 44.0], cancel).clicked() {
-                            self.pending.clear();
-                            crate::lifecycle::lifecycle().cancel();
-                        }
-                    });
-                }
+                let ready = self.registry_path.is_some()
+                    && self.imports.ready()
+                    && !self.batch_export.active();
+                self.gallery_header(ui, ready);
+                self.imports.show(ui, ready);
                 if let Some(error) = &self.error {
                     ui.label(error);
                 }
+                let organization_change = ui
+                    .add_enabled_ui(ready, |ui| {
+                        let Some(catalog) = self.catalog.as_ref() else {
+                            return organization::ScopeChange::default();
+                        };
+                        match self.organization.show(ui, catalog, &self.selection) {
+                            Ok(changed) => changed,
+                            Err(error) => {
+                                self.error = Some(error.to_string());
+                                organization::ScopeChange::default()
+                            }
+                        }
+                    })
+                    .inner;
+                let scope_changed = organization_change.scope;
+                if organization_change.contents {
+                    self.browse.invalidate();
+                }
                 let browse_changed = ui.add_enabled_ui(ready, |ui| self.browse.show(ui)).inner;
-                if browse_changed {
+                if browse_changed || scope_changed || organization_change.contents {
                     self.refresh_assets();
                 }
                 if self.assets.is_empty() && self.browse.is_filtered() {
                     ui.label("No photos match your filters.");
+                } else if self.assets.is_empty() && self.organization.scope != scopes::Scope::All {
+                    ui.label("No photos in this library view.");
                 }
                 if self.browse.is_filtered() {
                     ui.label(format!(
                         "{} of {} photos",
                         self.assets.len(),
-                        self.total_assets
+                        self.scope_assets
                     ));
                 } else {
                     ui.label(format!("{} photos", self.assets.len()));
                 }
-                self.show_assets(ui, ready, browse_changed);
+                self.show_assets(ui, ready, browse_changed || scope_changed);
+                self.batch_export.show(ui.ctx());
             });
+        if self.settings.open {
+            self.settings.show(ui.ctx(), self.registry_path.is_some());
+        }
     }
 }
 
 impl EmptyApp {
-    fn gallery_header(&mut self, ui: &mut egui::Ui) {
+    fn gallery_header(&mut self, ui: &mut egui::Ui, ready: bool) {
+        let width = ui.available_width();
+        let compact = width < 980.0;
+        let review_inline = width >= 420.0;
         let mut change = None;
-        let compact = ui.available_width() < 520.0;
-        ui.horizontal(|ui| {
-            ui.heading("Photos");
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+        let actions = |ui: &mut egui::Ui| {
+            if ui
+                .add_enabled(
+                    !self.batch_export.active() && !self.paste_pending,
+                    egui::Button::new("Settings").min_size(egui::vec2(100.0, 44.0)),
+                )
+                .clicked()
+            {
+                self.settings.open = true;
+            }
+            ui.add_enabled_ui(ready, |ui| {
                 if self.selection.active() {
                     if ui
                         .add_sized([92.0, 44.0], egui::Button::new("Done"))
@@ -377,29 +368,85 @@ impl EmptyApp {
                     {
                         self.selection.done();
                     }
-                    if !compact {
-                        change = cull::controls(ui, self.selection.len());
-                    }
-                    ui.label(format!("{} selected", self.selection.len()));
                 } else if ui
                     .add_sized([92.0, 44.0], egui::Button::new("Select"))
                     .clicked()
                 {
                     self.selection.enter();
                 }
+                if self.selection.active() && !compact {
+                    change = self.selection_controls(ui);
+                } else if !self.selection.active() && review_inline {
+                    self.inspection_controls(ui);
+                }
             });
-        });
-        if compact && self.selection.active() {
-            ui.horizontal_wrapped(|ui| {
-                change = cull::controls(ui, self.selection.len());
+        };
+        if width < 330.0 {
+            ui.heading("Photos");
+            ui.horizontal_wrapped(actions);
+        } else {
+            ui.horizontal(|ui| {
+                ui.heading("Photos");
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), actions);
             });
         }
+        ui.add_enabled_ui(ready, |ui| {
+            if self.selection.active() && compact {
+                ui.horizontal_wrapped(|ui| {
+                    change = self.selection_controls(ui);
+                });
+            } else if !self.selection.active() && !review_inline {
+                self.inspection_controls(ui);
+            }
+            self.paste_controls(ui);
+        });
         if let (Some(change), Some(catalog)) = (change, self.catalog.as_ref()) {
             if let Err(error) = cull::apply(catalog, &self.selection, change) {
                 self.error = Some(error.to_string());
             }
             self.browse.invalidate();
             self.refresh_assets();
+        }
+    }
+
+    fn selection_controls(&mut self, ui: &mut egui::Ui) -> Option<cull::Cull> {
+        ui.label(format!("{} selected", self.selection.len()));
+        let change = cull::controls(ui, self.selection.len());
+        self.export_button(ui);
+        self.inspection_controls(ui);
+        change
+    }
+
+    fn inspection_controls(&mut self, ui: &mut egui::Ui) {
+        if self.selection.active()
+            && ui
+                .add_enabled(
+                    self.selection.len() == 2,
+                    egui::Button::new(if self.selection.len() == 2 {
+                        "Compare"
+                    } else {
+                        "Compare (select 2)"
+                    })
+                    .min_size(egui::vec2(100., 44.)),
+                )
+                .on_disabled_hover_text("Select exactly two photos to compare.")
+                .clicked()
+        {
+            self.start_compare();
+        }
+        let count = if self.selection.active() {
+            self.selection.len()
+        } else {
+            self.assets.len()
+        };
+        if ui
+            .add_enabled(
+                count > 0,
+                egui::Button::new("Review").min_size(egui::vec2(100., 44.)),
+            )
+            .clicked()
+        {
+            self.start_review();
         }
     }
 
@@ -415,12 +462,20 @@ impl EmptyApp {
                             if ui
                                 .add_enabled(
                                     ready,
-                                    egui::Button::new(format!("Reconnect {}", source.name()))
-                                        .min_size(egui::vec2(ui.available_width(), 44.0)),
+                                    egui::Button::new(if source.grant.managed {
+                                        format!("Retry importing {}", source.name())
+                                    } else {
+                                        format!("Reconnect {}", source.name())
+                                    })
+                                    .min_size(egui::vec2(ui.available_width(), 44.0)),
                                 )
                                 .clicked()
                             {
-                                files::pick(source.grant.folder);
+                                if source.grant.managed {
+                                    self.imports.retry_reconciliation();
+                                } else {
+                                    files::pick(source.grant.folder, Mode::Open);
+                                }
                             }
                         }
                     });
@@ -438,7 +493,12 @@ impl EmptyApp {
                 )
             })
             .inner;
-        let request = if ready && opened.is_none() && self.retiring.is_none() {
+        let request = if ready
+            && opened.is_none()
+            && self.retiring.is_none()
+            && self.inspection_thumbs.idle()
+            && self.inspection.is_none()
+        {
             crate::lifecycle::request()
         } else {
             None
@@ -466,3 +526,6 @@ fn missing_registry_entries(
         .filter(|source| !known.contains_key(&source.hash))
         .collect())
 }
+
+#[path = "gallery_paste.rs"]
+mod gallery_paste;

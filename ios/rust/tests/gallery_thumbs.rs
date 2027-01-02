@@ -1,4 +1,6 @@
 #![allow(dead_code)]
+#[path = "../src/card_copy.rs"]
+mod card_copy;
 #[path = "../src/catalog_session.rs"]
 mod catalog_session;
 #[path = "../src/library_cull.rs"]
@@ -11,6 +13,8 @@ mod gallery_filters;
 mod gallery_grid;
 #[path = "../src/gallery_thumbs.rs"]
 mod gallery_thumbs;
+#[path = "../src/render_denoise.rs"]
+mod render_denoise;
 #[path = "../src/gallery_selection.rs"]
 mod selection;
 

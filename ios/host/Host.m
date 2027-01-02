@@ -139,6 +139,55 @@ static NSString *viewAxes(UIView *view, id<UICoordinateSpace> space) {
 
 @end
 
+// Winit iOS provides UIKeyInput for inserted text and Backspace, but it
+// does not emit arrow, Tab, Escape or modified physical key events. UIKit's
+// key commands cover those inputs without stealing normal character entry.
+@interface UIViewController (SpiteroomKeyboard)
+- (void)spiteroomKeyCommand:(UIKeyCommand *)command;
+@end
+
+static NSArray<NSString *> *keyboardInputs(void) {
+    return @[UIKeyInputLeftArrow, UIKeyInputRightArrow, UIKeyInputUpArrow,
+             UIKeyInputDownArrow, @"\t", UIKeyInputEscape, @"\r", @" ", @"=", @"+", @"-"];
+}
+
+@implementation UIViewController (SpiteroomKeyboard)
+- (void)spiteroomKeyCommand:(UIKeyCommand *)command {
+    if (self.presentedViewController != nil) return;
+    NSUInteger index = [keyboardInputs() indexOfObject:command.input];
+    if (index == NSNotFound) return;
+    UIKeyModifierFlags flags = command.modifierFlags;
+    uint32_t modifiers = ((flags & UIKeyModifierShift) ? 1 : 0)
+        | ((flags & UIKeyModifierControl) ? 2 : 0)
+        | ((flags & UIKeyModifierAlternate) ? 4 : 0)
+        | ((flags & UIKeyModifierCommand) ? 8 : 0);
+    spiteroom_key_command((uint32_t)(index + 1), modifiers);
+}
+@end
+
+static void installKeyboardCommands(UIViewController *controller) {
+    if (controller == nil) return;
+    static char keyboardKey;
+    if (objc_getAssociatedObject(controller, &keyboardKey) != nil) return;
+    objc_setAssociatedObject(controller, &keyboardKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    NSArray<NSString *> *inputs = keyboardInputs();
+    for (NSUInteger index = 0; index < inputs.count; index++) {
+        NSString *input = inputs[index];
+        UIKeyModifierFlags modifiers = index >= 8 ? UIKeyModifierCommand : 0;
+        UIKeyCommand *command = [UIKeyCommand keyCommandWithInput:input
+                                                     modifierFlags:modifiers
+                                                            action:@selector(spiteroomKeyCommand:)];
+        [controller addKeyCommand:command];
+        if (index <= 4 || index == 9) {
+            // Shift-arrow supports text selection, Shift-Tab reverses focus,
+            // and the physical + key may include Shift.
+            [controller addKeyCommand:[UIKeyCommand keyCommandWithInput:input
+                                                           modifierFlags:modifiers | UIKeyModifierShift
+                                                                  action:@selector(spiteroomKeyCommand:)]];
+        }
+    }
+}
+
 @interface SpiteroomSceneDelegate : UIResponder <UIWindowSceneDelegate>
 @property(nonatomic, strong) UIWindow *window;
 @end
@@ -155,6 +204,7 @@ static void attachWindow(void) {
     window.windowScene = scene;
     window.frame = scene.coordinateSpace.bounds;
     [window makeKeyAndVisible];
+    installKeyboardCommands(window.rootViewController);
     spiteroom_scene_attached(true);
     spiteroom_scene_active(scene.activationState == UISceneActivationStateForegroundActive);
     NSLog(@"[ios-prototype] winit window attached, size %@, key %d",
@@ -349,5 +399,84 @@ bool spiteroom_share_export(const char *path) {
     };
     sharingExport = true;
     [presenter presentViewController:controller animated:YES completion:nil];
+    return true;
+}
+
+bool spiteroom_reduce_motion(void) {
+    return UIAccessibilityIsReduceMotionEnabled();
+}
+
+const char *spiteroom_build_version(void) {
+    static NSString *version;
+    version = [NSString stringWithFormat:@"%@ (%@)",
+        [NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"],
+        [NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleVersion"]];
+    return version.UTF8String;
+}
+
+bool spiteroom_share_diagnostics(const char *report) {
+    UIViewController *presenter = winitWindow.rootViewController;
+    if (sharingExport || presenter == nil || presenter.presentedViewController != nil ||
+        connectedScene.activationState != UISceneActivationStateForegroundActive) {
+        return false;
+    }
+    NSString *text = [NSString stringWithUTF8String:report];
+    if (text == nil) return false;
+    UIActivityViewController *controller = [[UIActivityViewController alloc]
+        initWithActivityItems:@[text] applicationActivities:nil];
+    controller.popoverPresentationController.sourceView = presenter.view;
+    controller.popoverPresentationController.sourceRect = CGRectMake(
+        CGRectGetMidX(presenter.view.bounds), CGRectGetMidY(presenter.view.bounds), 1, 1);
+    [presenter presentViewController:controller animated:YES completion:nil];
+    return true;
+}
+
+@interface SpiteroomExportPicker : NSObject <UIDocumentPickerDelegate, UIAdaptivePresentationControllerDelegate>
+@property(nonatomic) NSUInteger expectedCount;
+@end
+static SpiteroomExportPicker *activeExportPicker;
+// 1 = all saved, 2 = cancelled, 3 = partially saved.
+static int exportPickerResult;
+int spiteroom_take_export_picker_result(void) {
+    if (spiteroom_export_sharing()) return 0;
+    int result = exportPickerResult;
+    exportPickerResult = 0;
+    return result;
+}
+@implementation SpiteroomExportPicker
+- (void)finish:(int)result {
+    if (activeExportPicker != self) return;
+    exportPickerResult = result;
+    sharingExport = false;
+    shareDismissedAt = CFAbsoluteTimeGetCurrent();
+    activeExportPicker = nil;
+}
+- (void)presentationControllerDidDismiss:(UIPresentationController *)presentationController {
+    [self finish:2];
+}
+- (void)documentPickerWasCancelled:(UIDocumentPickerViewController *)controller {
+    [self finish:2];
+}
+- (void)documentPicker:(UIDocumentPickerViewController *)controller didPickDocumentsAtURLs:(NSArray<NSURL *> *)urls {
+    [self finish:urls.count == self.expectedCount ? 1 : 3];
+}
+@end
+
+bool spiteroom_save_exports(const char *const *paths, size_t count) {
+    UIViewController *presenter = winitWindow.rootViewController;
+    if (count == 0 || sharingExport || presenter == nil || presenter.presentedViewController != nil ||
+        connectedScene.activationState != UISceneActivationStateForegroundActive) return false;
+    NSMutableArray<NSURL *> *urls = [NSMutableArray arrayWithCapacity:count];
+    for (size_t index = 0; index < count; index++) {
+        [urls addObject:[NSURL fileURLWithFileSystemRepresentation:paths[index] isDirectory:NO relativeToURL:nil]];
+    }
+    activeExportPicker = [SpiteroomExportPicker new];
+    activeExportPicker.expectedCount = count;
+    exportPickerResult = 0;
+    UIDocumentPickerViewController *picker = [[UIDocumentPickerViewController alloc] initForExportingURLs:urls asCopy:YES];
+    picker.delegate = activeExportPicker;
+    picker.presentationController.delegate = activeExportPicker;
+    sharingExport = true;
+    [presenter presentViewController:picker animated:YES completion:nil];
     return true;
 }

@@ -5,6 +5,13 @@ use super::{tablet, PreviewApp};
 use crate::render::{ExportOutput, ExportTask};
 
 impl PreviewApp {
+    pub(super) fn export_modal_open(&self) -> bool {
+        self.export_options
+            || self.export.is_some()
+            || self.export_error.is_some()
+            || sharing_export()
+    }
+
     fn export_dimensions(&self) -> Option<(usize, usize)> {
         let shown = self.shown?;
         let recipe = self.edits.working();
@@ -72,6 +79,8 @@ impl PreviewApp {
             let response = tablet::dialog("export-options", ctx).show(ctx, |ui| {
                 ui.set_width(300.0);
                 ui.heading("Export JPEG");
+                ui.label("Embedded sRGB profile");
+                ui.label("Original metadata will be omitted.");
                 ui.add_space(12.0);
                 if let Some((width, height)) = self.export_dimensions() {
                     ui.horizontal(|ui| {

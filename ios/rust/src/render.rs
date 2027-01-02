@@ -15,6 +15,7 @@ use rpe_core::{
     CpuRenderer, DecodedRaw, DevelopSettings,
 };
 
+use crate::render_denoise as denoise;
 #[path = "render_detail.rs"]
 mod detail;
 pub use detail::{Detail, DetailKey, DETAIL_TILE_SIDE};
@@ -24,7 +25,7 @@ pub use selection::enabled_benchmark as subject_benchmark_enabled;
 pub use selection::SelectionResult;
 use spiteroom_ios_bridge::subject::Target;
 #[path = "render_export.rs"]
-mod export;
+pub(crate) mod export;
 #[cfg(target_os = "ios")]
 pub(crate) use export::recover_exports;
 use export::ExportJob;
@@ -39,13 +40,16 @@ pub struct Preview {
     pub exposure: f32,
     pub contrast: f32,
     pub as_shot: (f32, f32),
+    pub fine_detail_supported: bool,
     pub width: usize,
     pub height: usize,
     pub full_width: usize,
     pub full_height: usize,
     pub oriented_size: (usize, usize),
+    pub crop: Option<rpe_core::Crop>,
     pub orientation: Option<rpe_core::Orientation>,
     pub interactive: bool,
+    pub supports_reduced_detail: bool,
     pub rgba: Vec<u8>,
     pub timing: Timing,
 }
@@ -343,6 +347,14 @@ impl RenderWorker {
         self.mailbox.bind_cancellation(&cancel);
         let progress = Arc::new(Mutex::new(0.0));
         let (sender, result) = std::sync::mpsc::channel();
+        if settings.ai_denoise.requested() {
+            let _ = sender.send(Err(export::AI_EXPORT_UNAVAILABLE.into()));
+            return ExportTask {
+                cancel,
+                progress,
+                result,
+            };
+        }
         let mut queue = self.mailbox.queue.lock().unwrap();
         queue.detail.clear();
         queue.selection.clear();
@@ -429,6 +441,20 @@ impl Drop for RenderWorker {
     }
 }
 
+#[test]
+fn ai_export_refused_before_releasing_fit_head() {
+    let worker = RenderWorker {
+        mailbox: Arc::default(),
+        thread: None,
+    };
+    let mut settings = initial_settings();
+    settings.ai_denoise.enabled = true;
+    settings.ai_denoise.amount = 100.;
+    let job = worker.start_export(settings, "photo.raw".into(), 100);
+    assert!(matches!(job.poll(), Some(Err(error)) if error == export::AI_EXPORT_UNAVAILABLE));
+    assert!(worker.mailbox.queue.lock().unwrap().export.is_none());
+}
+
 #[cfg(test)]
 fn initial_settings() -> DevelopSettings {
     let mut settings = DevelopSettings::default();
@@ -467,9 +493,12 @@ fn run_worker(
     mailbox.bind_cancellation(&cold_cancel);
     let mut fit = BoundedPreview::new(MAX_PREVIEW_DIM, MAX_PREVIEW_PIXELS)
         .map_err(|error| error.to_string())?;
-    let mut head = fit
-        .prepare(&renderer, &raw, &settings, Some(&cold_cancel))
-        .ok_or("Could not construct the sensor preview")?;
+    let source = denoise::Source {
+        original: &path,
+        catalog: catalog.as_deref(),
+        frame: frame as u32,
+    };
+    let mut head = denoise::prepare(&source, &mut fit, &renderer, &raw, &settings, &cold_cancel)?;
     if benchmark {
         log_footprint("fit_head");
     }
@@ -512,6 +541,7 @@ fn run_worker(
                 native = viewport::NativeHeadCache::progressive_preview();
                 let profile_changed = settings.profile != request.settings.profile
                     || settings.creative_look != request.settings.creative_look;
+                let denoise_changed = denoise::identity_changed(&settings, &request.settings);
                 settings = request.settings.clone();
                 if profile_changed {
                     renderer =
@@ -523,16 +553,16 @@ fn run_worker(
                     settings.sharpen.amount = 0.0;
                 }
                 full_size = viewport::full_size(&raw, &settings);
-                if profile_changed || !head.matches_settings(&raw, &settings) {
+                if profile_changed || denoise_changed || !head.matches_settings(&raw, &settings) {
                     drop(reduced.take());
-                    let Some(next) = fit.prepare(&renderer, &raw, &settings, Some(&cold_cancel))
-                    else {
-                        if mailbox.cancelled() {
-                            return Ok(());
-                        }
-                        return Err("Could not rebuild the sensor preview".into());
-                    };
-                    head = next;
+                    head = denoise::prepare(
+                        &source,
+                        &mut fit,
+                        &renderer,
+                        &raw,
+                        &settings,
+                        &cold_cancel,
+                    )?;
                     reduced = fit.reduced(&renderer, &head, &raw, &settings, Some(&cold_cancel));
                 }
                 let working = reduced.as_ref().filter(|_| request.interactive);
@@ -594,9 +624,8 @@ fn run_worker(
                 }
                 fit = BoundedPreview::new(MAX_PREVIEW_DIM, MAX_PREVIEW_PIXELS)
                     .map_err(|e| e.to_string())?;
-                head = fit
-                    .prepare(&renderer, &raw, &settings, Some(&cold_cancel))
-                    .ok_or("Could not restore photo preview")?;
+                head =
+                    denoise::prepare(&source, &mut fit, &renderer, &raw, &settings, &cold_cancel)?;
                 reduced = fit.reduced(&renderer, &head, &raw, &settings, Some(&cold_cancel));
             }
             Work::Selection(request) => {
@@ -681,6 +710,7 @@ fn render_fit(
         exposure: settings.exposure,
         contrast: settings.contrast,
         as_shot: raw.as_shot_wb_label(settings),
+        fine_detail_supported: rpe_core::render::demosaic::supported(&raw.metadata),
         width: image.width,
         height: image.height,
         full_width,
@@ -692,8 +722,10 @@ fn render_fit(
                 ..Default::default()
             },
         ),
+        crop: settings.crop,
         orientation: settings.orientation,
         interactive: request.interactive,
+        supports_reduced_detail: viewport::supports_reduced(settings),
         rgba: image.rgba,
         timing: Timing {
             cold_ms: (request.id == 0).then_some(elapsed_ms),

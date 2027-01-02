@@ -4,6 +4,8 @@
 
 #[path = "../src/app.rs"]
 mod app;
+#[path = "../src/card_copy.rs"]
+mod card_copy;
 #[path = "../src/catalog_session.rs"]
 mod catalog_session;
 #[path = "../src/file_registry.rs"]
@@ -14,6 +16,8 @@ mod gestures;
 mod lifecycle;
 #[path = "../src/render.rs"]
 mod render;
+#[path = "../src/render_denoise.rs"]
+mod render_denoise;
 
 fn log(message: &str) {
     eprintln!("{message}");

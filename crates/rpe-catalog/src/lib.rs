@@ -15,6 +15,8 @@ pub mod compatibility;
 mod copy_out;
 pub mod dcp;
 pub mod deletion;
+pub mod denoise_attachment;
+pub mod denoise_cache;
 pub mod denoise_refs;
 pub mod error;
 pub mod external;
@@ -22,6 +24,8 @@ pub mod file_ops;
 pub mod history;
 pub mod import;
 pub mod integrity;
+mod library_locations;
+pub use library_locations::{library_folder_tree, LibraryLocation};
 pub mod look;
 pub mod management;
 mod migration;
@@ -32,6 +36,8 @@ pub mod originals;
 mod path_state;
 mod photo_summary;
 pub mod portable;
+pub mod portable_session;
+pub mod portable_snapshot;
 pub mod query;
 pub mod recycle_bin;
 pub mod relink;
@@ -55,7 +61,10 @@ pub use deletion::{
     delete_from_disk, delete_from_disk_with_events, delete_from_disk_with_progress, DeletionReport,
 };
 pub use error::{CatalogError, Result};
-pub use history::{history_develop, history_steps, HistoryStep};
+pub use history::{
+    create_version_from_history, history_develop, history_steps, snapshot_names,
+    snapshot_reference, version_names, version_reference, HistoryStep, NamedSnapshot, NamedVersion,
+};
 pub use import::{
     import_dir, import_dir_with, import_files, insert_probed, probe_files, scan_dir,
     split_new_paths, FileHandling, ImportBackend, ImportOptions, ImportReport, LeftBehind,

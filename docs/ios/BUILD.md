@@ -205,7 +205,8 @@ reopened a copy with the verified matching RAW and read Subject and +1.57
 EV. During physical relaunch the 2160 × 1440 preview rendered in 4079 ms
 (4085 ms through texture enqueue), with a sampled process peak of 558.8 MiB
 and settled undo/redo frames at 86–151 ms through texture. Physical external
-drives, card ingest and iCloud eviction remain outstanding.
+drives and iCloud eviction remain outstanding. Card ingest evidence is
+recorded below.
 
 ### Isolated physical fixture catalog
 
@@ -224,6 +225,48 @@ Application Support. Subsequent launches with the same argument reopen that
 catalog, including after app upgrades that preserve the app container. The
 fixture staging never overwrites an existing copy. Release builds have no
 fixture setup or alternate test catalog launch mode.
+
+### Copy to library (#366)
+
+Use a test folder containing several RAW files and select Copy to library →
+Copy folder. The Photos view shows the current file, total file count and
+Cancel. Select the same files through Copy photos and confirm the library
+contains a single entry per original. For an interruption check, cancel during
+a larger batch; reopen the same source to finish the remaining copies. Move the
+test source outside Files, terminate and relaunch the app, and open a copied
+photo in Develop. The copy must render without the original source.
+
+Managed originals are kept in Application Support/Originals, grouped by their
+verified SHA-256 content identity and stored under their camera filenames.
+Each copy is flushed, read back and published exclusively before its
+directory entry is synced and registered. A durable pending marker supports
+recovery until all probed frames have been added to the catalog. Recovery
+adds missing frames without restoring previously hidden photos. Verified
+copies are recovered on the next launch even if the app terminated before
+their registry or catalog entries could be saved. Partial
+copies are never catalogued. Selecting these same bytes from a card or drive
+reuses the verified local binding. Source files are opened for reading only.
+
+In an isolated iPadOS 27.3 A16 simulator, the Files folder and multi-file
+pickers copied three synthetic DNGs and deduplicated a second selection of two.
+After removing the test source, relaunching rendered the first DNG at
+512 × 512. A 30-file batch (67.1 MB each) showed per-file progress, Cancel
+preserved seven completed catalog entries and one verified pending entry.
+Retry importing recovered the pending photo, and reselecting the folder
+finished the batch. All 33 resulting original files matched their source
+SHA-256 hashes, the catalog passed SQLite integrity checking, and no partial
+files or duplicate original files remained. A separate synthetic original
+staged in the published-file location without any registry row or source grant
+was automatically recovered into the registry and catalog on relaunch.
+On the physical iPad Pro M4, the product owner directly verified Copy to
+library → Copy photos from a connected camera card, disconnected the card
+and successfully opened the copied photo at 1:1 in the combined local
+development build. Physical disk-full behavior and selectable dated or
+external copy destinations remain outstanding.
+A hash-verified three-frame Canon CR3 fixture also confirmed that recovering
+a pending import after one frame was catalogued adds the other two frames
+and preserves the first frame’s hidden state and rating. The desktop roll
+import and extraction suite passed against the same fixture.
 
 ## Develop recipe parity
 
@@ -304,3 +347,278 @@ combined filters and empty results with a populated catalog, opening Develop
 from a filtered result, return scroll position and the keyboard and touch
 controls on iPad. Grouping and folder, import and collection scopes are tracked
 separately and remain open.
+
+## Verify Develop gestures and keyboard input (#369)
+
+Use a catalog with at least three RAW photos, ideally including a multi-frame
+file. Open the middle photo from the gallery.
+
+1. At Fit, swipe left and right on the picture. Each horizontal swipe steps
+   one photo in gallery order on release. A vertical drag or small movement
+   should leave the current photo open. Previous and Next provide the same
+   operation and are disabled at the respective end; arrow keys on the
+   Develop canvas use the same ordered identities.
+2. Double-tap the photo to switch between 1:1 and Fit. At a zoomed scale,
+   drag with a finger and Pencil to each edge; release a quickly moving
+   contact to check momentum. Pinch at different points and check that the
+   image follows the moving centroid. Lift one finger and move the other;
+   the remaining contact must neither pan nor switch photos.
+3. In portrait and both landscape orientations, use Magic Keyboard
+   two-finger scroll with the pointer over the photo and verify pan
+   directions. Pinch on the trackpad. Move the pointer over the adjustment
+   list or gallery and scroll; those surfaces receive the scroll instead.
+4. With the canvas focused, try Left/Right, Space (Fit/1:1) and Command Plus
+   and Minus. Use Tab and Shift+Tab to reach controls, and Space or Enter
+   to activate them. Enter an exact adjustment value and use arrow keys
+   within that field. Check Escape dismisses adjustment help. Verify the
+   native Files picker independently.
+5. Change exposure, step to an adjacent photo, return, and exercise Undo.
+   Rapidly step through several photos; the photo name, preview and edits
+   must all correspond. Select Photos and check gallery scroll and selection.
+6. When crop and brush controls are enabled, a single finger or Pencil
+   belongs to the editing tool. Adding another touch cancels the pending
+   tool gesture and starts a viewport transform. Lift both touches before
+   starting another edit. Trackpad navigation remains available in tool
+   modes. Exercise the crop and brush controls once their application
+   work lands.
+
+Run `cargo test --manifest-path ios/rust/Cargo.toml --test interaction` on the
+host to exercise input arbitration, physical key events at the egui input
+boundary, touch/mouse duplication, momentum, and touch-sized navigation
+controls. The native bridge and device target compile independently. Physical
+iPad Pencil and Magic Keyboard acceptance remains open until a recorded
+hardware run. No additional parity gaps are excluded by this change.
+
+### Simulator evidence
+
+An isolated Debug build `87f4f731` ran on the iPad Air 11-inch (M4) simulator
+with iPadOS 27.3. The Files picker imported the checksum-verified
+`DSC00121.ARW`, `nikon_d2h.NEF` and three-frame `canon_r6ii_roll.CR3` into five
+photo identities. A single tap opened frame #1, a horizontal swipe opened
+frame #2, Next opened the final Sony photo and another leftward swipe stopped
+at that end. Double-tap opened the 100% view of the Sony photo and a drag
+panned within it. Simulator keyboard capture delivered Left to frame #2 at
+100%, Space to Fit at 26%, and Command Equals/Minus to 32% and 26%.
+
+An exposure drag on frame #2 reached +1.70 EV. Next opened the untouched Sony
+photo at +0.00 EV. Swiping right reopened frame #2 with +1.70 EV and Undo
+restored +0.00 EV. A Left key with the numeric exposure control focused kept
+the same frame open. Return and Photos returned to the gallery, where Select
+allowed two photos to be highlighted. Portrait and landscape layouts rendered
+with the navigation controls outside the photograph and adjustment panel.
+Actual Magic Keyboard trackpad pan/pinch, VoiceOver, Apple Pencil, and
+multi-touch gestures require the physical acceptance run.
+
+### Gallery library organization
+
+The Library scope picker switches between all photos, catalog folders,
+imports and albums. Folder scopes include subfolders. Import and album
+labels use catalog aliases and membership. Search, filters and sort apply
+within the selected scope, and Develop navigation follows the resulting
+photo order. The scope count includes visible photos before cull filtering.
+
+New album creates an empty album or includes the selected photos. Select
+photos to add them to an album, remove them from the open album or add and
+remove tags. Folder hide and restore require confirmation and have an undo
+action. Hidden photos and their edits remain in the catalog. These actions
+use the released collection and visibility schema. Shoot management still
+requires the separately gated organization workflow.
+
+Host tests use synthetic DNGs and verify recursive folders versus similarly
+named sibling folders, import aliases, combined scope and rating filters,
+empty albums, membership after renaming and moving originals, tag changes,
+hide/restore and reopened catalog format. The catalog projection matches
+the desktop folder tree for visible and hidden photos. Host egui tests
+exercise album creation with keyboard text entry and folder hiding with
+confirmation and undo, and render controls at 320, 768 and 1194 points.
+
+The app also launched in an isolated iPadOS 27.3 A16 simulator with a
+historical fixture migrated from format 7 to 8, containing two catalog
+photos, separate folders, an import and an album. The Gallery rendered the
+count and scope controls. The fixture originals were offline. Complete the
+hands-on Files-backed album, folder and import scope switching, editing and
+return navigation, hidden-folder restore, and touch/keyboard checks on iPad.
+Grouping and the shoot workflow remain open. Folder identity follows the
+stored catalog path. A Windows-style path without native parent components
+is shown under Unknown folder until the catalog path is relinked.
+
+### Crop and straighten simulator evidence
+
+A unique Debug build ran on iPad (A16) with iPadOS 27.3, opening the
+checksum-verified `DSC00121.ARW` fixture. The Crop tool exposed all eight
+handles, dimmed the margin and retained the full oriented frame during
+editing. A bottom-right drag resized the frame, Undo restored the full
+frame, and Redo restored the drag. The 1:1 preset produced a square, the
+straighten control rotated by 30 degrees, and rotating right exchanged the
+source dimensions. Cancel restored the original 8640 × 5760 frame. A
+second crop applied at 5976 × 4874; reopening Crop showed its saved framing.
+Dragging the Ruler line set a 10.44-degree correction and device rotation
+preserved that framing while switching from the bottom sheet to the side
+panel. Screenshots with the private fixture are retained locally.
+
+Repeat in an imported photo and verify catalog persistence on reopening.
+Physical Pencil, multitouch and Magic Keyboard workflows require hardware
+acceptance; the host interaction tests cover cancellation on a second touch,
+keyboard scope, ratio constraints, ruler, orientation and gesture history.
+
+The final build expanded the straighten rail to the panel width. Another
+crop with a 6-degree correction applied at 5752 × 4440; Fit displayed the
+settled photo and 1:1 refined to Native detail. Cropped intermediate scales
+use the settled Fit texture until bounded reduced crop tiles are supported
+(#990). A synthetic RAW worker test verifies native cropped tile dimensions
+and data, and a temporary shared-catalog test verifies crop, rotate, cancel,
+Undo and Redo after reopening SQLite.
+
+### Develop Detail controls
+
+The iPad Detail lens uses the shared sharpening and manual noise-reduction
+parameter definitions, including fractional Radius, V2-only noise tuning,
+and the same noise processing revisions as desktop. Legacy processing
+options appear when the existing edit permits them. Recover fine detail
+also checks the RAW sensor layout.
+
+An iPadOS 27.3 simulator run (iPad A16) opened the verified 50 MP Sony RAW
+in landscape, with the Detail lens showing Amount 40, Radius 1.0,
+Detail 25 and Masking 0 on a side panel. Manual noise reduction was visible
+below Sharpening. The core regression test verifies parameter ranges,
+fractional values, noise revision updates and JSON round-trip. Gesture
+acceptance, edge-mask preview, rendered reference comparisons for the new
+controls and physical-device checks remain open.
+
+Expensive sensor-preview rebuilds retain lifecycle cancellation. A subsequent
+edit can supersede the result, though rebuilding the head for a legacy
+processing switch may delay the newest preview until that preparation
+finishes. Request-level cancellation needs a transactional head, renderer
+and reduced-preview replacement so interrupted preparation cannot publish
+inconsistent processing state.
+## Portable-catalog host probes (#795)
+
+The writable external-catalog host is an opt-in adapter. It creates no local
+catalog copy and requires the opener to route all catalog operations and
+workers through the portable session. Production Files selection, grant
+persistence, app routing, and physical SSD validation remain gated.
+
+Run the synthetic Rust host integration tests or package the two isolated
+simulator probes. Select a dedicated test simulator and use its UUID for
+`simulator`; the probes create their own temporary catalogs and require no RAW
+samples or existing application data.
+
+```sh
+cargo test --locked --manifest-path ios/bridge/Cargo.toml --test portable_host
+export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer
+for suite in portable portable-native; do
+  app=$(scripts/ios/simulator-app.sh "$suite")
+  id="com.spiteroom.simulator-tests.$suite"
+  xcrun simctl install "$simulator" "$app"
+  xcrun simctl launch "$simulator" "$id"
+  # After the probe finishes:
+  result=$(xcrun simctl get_app_container "$simulator" "$id" data)/Documents
+  cat "$result/engine-tests.log"
+done
+```
+
+The Rust suite tests catalog edits and identity across close/reopen, original
+loss independently of catalog loss, and worker drain. The native standalone
+probe tests real iPadOS file coordination in its temporary app sandbox,
+competing accessors, queued cancellation, and simulated application background
+notifications. It uses a simulator-only local fixture entry point; security
+scope from a valid Files-picked bookmark, actual app suspension, and direct
+external-volume unplug/replug still require device validation.
+
+Native coordination now uses bounded SQLite connections for every iPad
+catalog operation and explicit write access intents for the catalog, WAL,
+SHM, rollback and rename-journal paths, portable identity (including its
+exclusive publication file), and lock paths, plus explicit resource
+paths supplied using `with_catalog_declared`, `run_declared`, or
+`read_declared_resources`. Unspecified scoped resource reads are refused.
+Unstarted scoped worker tickets hold no grant, so revocation and clean close
+can release the scope without waiting for a stale ticket to be dropped.
+The ordinary-folder
+simulator probe exercises competing writes to several of these files, including
+while the app receives a simulated background notification. Presenters are
+invalidated on resignation and unregistered on background; the active intent
+interval remains held until its SQLite connection closes. Desktop sessions
+retain their existing connection lifecycle.
+
+Production activation remains gated. The native bookmark route additionally
+requires local and removable volume resource flags. These flags do not prove
+physical USB behavior. Existing ordinary directories are refused
+until local external-volume capability, all resource storage paths, and the
+scope of unknown future files are addressed. Operations that create additional
+files, such as migration, renaming originals, or arbitrary resource generation,
+require an explicit coordination design and must remain excluded from the
+scoped UI route. A directory's own file
+coordination does not protect its arbitrary children. The current package
+probe is only a synthetic `.bundle`; a future `.rpecatalog` type would require
+formal registration and desktop compatibility validation. No existing folder
+is renamed or converted. Physical USB grants, unplug/replug, real suspension,
+and background task expiration are still unverified.
+
+### Manual Brush simulator evidence
+
+On an isolated iPad Air 11-inch (M4), iPadOS 27.3, the checksum-verified
+`DSC00121.ARW` fixture opened in Develop. Opening Masking and selecting Brush
+left the mask list empty. A finger-simulated drag made a red coverage overlay
+and created one Brush mask. Erase removed coverage from the upper part of the
+stroke. One Undo restored that coverage, a second removed the new mask, and
+two Redo actions restored the painted and erased coverage. Rotating the
+simulator preserved the overlay and presented the brush options in two columns.
+Changing Size and painting again produced a visibly narrower stroke. The
+final compact layout exposes a visible scrollbar. Navigating to Adjustments
+and setting local Exposure to +4 EV visibly brightened the painted portion
+of the photo. The bracket-key commands are covered by host tests; the
+simulator keyboard did not demonstrate a visible size change.
+
+The host interaction tests cover pressure samples, continuous shared-rasterizer
+coverage across sparse samples, cancellation on an additional contact, anchored
+coordinates and brush size after recropping, one history step per completed
+stroke, and catalog reopen, Undo and Redo. The input path batches all samples
+delivered by winit for a frame. The current winit iOS backend does not expose
+UIKit's additional historical coalesced samples. Real Apple Pencil pressure
+and fine detail, physical multitouch navigation, Magic Keyboard and VoiceOver
+require the hardware acceptance run.
+
+### Geometric mask editing
+
+The iPad Masking panel offers Linear, Radial and Rectangle tools. Drag to
+place a component; subsequent gestures at the handles move, resize or rotate
+the geometry. Two-finger gestures cancel the pending edit and navigate the
+photo. The Components section supports selecting individual components,
+adding, subtracting and intersecting geometric and brush components, component
+and whole-mask inversion, feather steps, removal and mask/component order.
+Placement and handle editing stage a draft until release, using existing
+engine coverage against the component's authored crop. Host interaction tests
+cover one-step undo, gesture cancellation and exact remapping of existing
+component coordinates through a rotated crop. Device acceptance is pending.
+
+A temporary Debug fixture opened the radial mask on the isolated iPad (A16)
+simulator with the verified 50 MP RAW photo. The panel, tilted outer and inner
+ellipse boundaries, and three handles rendered at fit scale. The offscreen
+egui interaction test exercises component selection, both inversion controls,
+component reordering and undo at 270- and 620-point panel widths. Physical
+Pencil interaction and simulator touch placement still require acceptance.
+
+### Gallery comparison and review
+
+Select two photos and open Compare for Split, Wipe (matching image proportions)
+or Overlay. Select A or B and open its existing Develop editor to change the
+saved recipe. Back returns to the pair and refreshes the edited preview. Review
+starts with the selected photos or the current gallery order, with optional
+auto-advance, Previous/Next, and Undo decision. The order is captured when Review
+opens, so a rating or flag that changes filter membership cannot skip a photo.
+
+Both views use one serialized RAW decode lane with a two-texture cache and a
+1600-pixel maximum dimension. Gallery thumbnail and Develop workers drain
+before the next lane begins. Each inspection render reads the photo's active
+saved recipe, including the active version and a valid transferred AI Denoise
+result. Missing or invalid denoise results display “Preview unavailable”.
+Native-detail zoom is available
+through Develop. The comparison surface itself displays the bounded Fit render.
+
+The iPad A16 simulator on iPadOS 27.3 displayed populated Split and Review
+views with verified `DSC08132.ARW` and `DSC00121.ARW` fixtures. A temporary
+local startup hook opened each view for capture while the Mac was locked;
+the hook is absent from the source. Host tests exercise filtered queue order,
+marking and undo, failed writes, comparison geometry, and bounded edited RAW
+previews. Interactive layout switching, edit handoff, touch and keyboard
+workflows, and physical-device memory acceptance remain open.

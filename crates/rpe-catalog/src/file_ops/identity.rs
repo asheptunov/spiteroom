@@ -1,6 +1,6 @@
 //! Recording which file a path meant, and checking it again later.
 use super::sys;
-use crate::import::hash_file;
+use crate::import::{hash_file, hash_file_until};
 use serde::{Deserialize, Serialize};
 use std::{
     io,
@@ -100,6 +100,14 @@ impl FileIdentity {
         Self::hash_with(path, hash_file)
     }
 
+    /// The same identity check, allowing interruption during the content read.
+    pub(super) fn read_with_hash_until(
+        path: &Path,
+        cancelled: impl Fn() -> bool,
+    ) -> io::Result<Self> {
+        Self::hash_with(path, |path| hash_file_until(path, cancelled))
+    }
+
     fn hash_with(path: &Path, hash: impl FnOnce(&Path) -> io::Result<String>) -> io::Result<Self> {
         let before = Self::read(path)?;
         let sha256 = hash(path)?;
@@ -177,11 +185,14 @@ impl FileIdentity {
     /// Whether a lasting file id proves this is the same file, even if it was
     /// edited in place. `false` proves nothing.
     pub fn is_same_object(&self, current: &Self) -> bool {
-        self.volume == current.volume
-            && self.id_stable
-            && current.id_stable
-            && self.file_id.is_some()
-            && self.file_id == current.file_id
+        self.same_live_id(current) && self.id_stable && current.id_stable
+    }
+
+    /// Compare the filesystem's current volume/file numbers. Unlike
+    /// `is_same_object`, this is useful only within one live mount, where
+    /// even removable filesystems can distinguish a replaced file.
+    pub(crate) fn same_live_id(&self, current: &Self) -> bool {
+        self.volume == current.volume && self.file_id.is_some() && self.file_id == current.file_id
     }
 
     /// Check whether `path` still holds this file.
@@ -231,7 +242,7 @@ impl FileIdentity {
 /// filesystem ignores case or Unicode form. Hard links to one file also match.
 pub fn same_file(a: &Path, b: &Path) -> io::Result<bool> {
     let (a, b) = (FileIdentity::read(a)?, FileIdentity::read(b)?);
-    Ok(a.volume == b.volume && a.file_id.is_some() && a.file_id == b.file_id)
+    Ok(a.same_live_id(&b))
 }
 
 impl From<Snapshot> for FileIdentity {

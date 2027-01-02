@@ -2,14 +2,20 @@
 use std::{
     cell::RefCell,
     ffi::{c_char, CStr},
-    path::{Path, PathBuf},
-    sync::Arc,
 };
 
 pub use crate::file_registry::{Grant, PhotoSource};
 
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub enum Mode {
+    #[default]
+    Open,
+    Copy,
+}
+
 #[derive(Default)]
 pub struct Selection {
+    pub mode: Mode,
     pub grants: Vec<Grant>,
     pub error: Option<String>,
 }
@@ -23,7 +29,8 @@ extern "C" {
     fn spiteroom_pick_files(folders: bool);
 }
 
-pub fn pick(folders: bool) {
+pub fn pick(folders: bool, mode: Mode) {
+    PENDING.with_borrow_mut(|pending| pending.mode = mode);
     unsafe { spiteroom_pick_files(folders) }
 }
 
@@ -47,6 +54,7 @@ unsafe extern "C" fn spiteroom_picker_record(
             name,
             bookmark,
             folder,
+            managed: false,
         })
     });
 }
@@ -68,66 +76,13 @@ pub fn enumerate(
     grant: Grant,
     request: &spiteroom_ios_bridge::Request,
 ) -> Result<Vec<PhotoSource>, String> {
-    use spiteroom_ios_bridge::{resolver::ReadableLease, Provider};
-    let grant = Arc::new(grant);
-    let lease = spiteroom_ios_bridge::native::NativeProvider
-        .acquire(&grant.bookmark, Path::new(""), request)
-        .map_err(|_| format!("Could not open {}. Choose the source again.", grant.name))?;
-    if !grant.folder {
-        if !rpe_core::is_supported(lease.path()) {
-            return Ok(Vec::new());
-        }
+    use spiteroom_ios_bridge::{native::NativeProvider, resolver::ReadableLease};
+    let mut photos = Vec::new();
+    for candidate in crate::source_scan::discover(grant, &NativeProvider, request)? {
+        let lease = candidate.acquire(&NativeProvider, request)?;
         let hash = rpe_catalog::import::hash_file_until(lease.path(), || request.cancelled())
             .map_err(|error| error.to_string())?;
-        if request.cancelled() {
-            return Err("Import interrupted".into());
-        }
-        return Ok(vec![PhotoSource {
-            grant,
-            relative: PathBuf::new(),
-            hash,
-        }]);
-    }
-    let mut photos = Vec::new();
-    let mut directories = vec![lease.path().to_path_buf()];
-    while let Some(directory) = directories.pop() {
-        for entry in std::fs::read_dir(directory).map_err(|error| error.to_string())? {
-            if request.cancelled() {
-                return Err("Import interrupted".into());
-            }
-            let entry = entry.map_err(|error| error.to_string())?;
-            if entry.file_name().to_string_lossy().starts_with('.') {
-                continue;
-            }
-            let kind = entry.file_type().map_err(|error| error.to_string())?;
-            if kind.is_dir() {
-                directories.push(entry.path());
-            }
-            if kind.is_file() && rpe_core::is_supported(&entry.path()) {
-                let relative = entry
-                    .path()
-                    .strip_prefix(lease.path())
-                    .map_err(|error| error.to_string())?
-                    .to_owned();
-                photos.push(PhotoSource {
-                    grant: grant.clone(),
-                    relative,
-                    hash: String::new(),
-                });
-            }
-        }
-    }
-    drop(lease);
-    photos.sort_by(|left, right| left.relative.cmp(&right.relative));
-    for photo in &mut photos {
-        if request.cancelled() {
-            return Err("Import interrupted".into());
-        }
-        let file = spiteroom_ios_bridge::native::NativeProvider
-            .acquire(&grant.bookmark, &photo.relative, request)
-            .map_err(|_| format!("Could not read {}", photo.name()))?;
-        photo.hash = rpe_catalog::import::hash_file_until(file.path(), || request.cancelled())
-            .map_err(|error| error.to_string())?;
+        photos.push(candidate.with_hash(hash));
     }
     if request.cancelled() {
         return Err("Import interrupted".into());

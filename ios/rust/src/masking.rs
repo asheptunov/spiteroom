@@ -8,8 +8,18 @@ use spiteroom_ios_bridge::subject::{SelectionError, Target};
 use super::edit_history::EditHistory;
 use crate::render::{RenderWorker, SelectionResult};
 
+#[path = "masking_brush.rs"]
+mod brush;
+#[path = "masking_brush_controls.rs"]
+mod brush_controls;
+#[path = "masking_component_controls.rs"]
+mod component_controls;
 #[path = "masking_controls.rs"]
 mod controls;
+#[path = "masking_shape.rs"]
+mod shape;
+use brush::{BrushOptions, BrushTarget, Draft};
+use shape::{ShapeDraft, ShapeTarget};
 
 #[derive(Default)]
 pub(super) struct Masking {
@@ -18,12 +28,21 @@ pub(super) struct Masking {
     error: Option<String>,
     overlay: bool,
     texture: Option<egui::TextureHandle>,
+    texture_dirty: bool,
     dragging: bool,
     fine: bool,
+    brush: BrushOptions,
+    brush_target: Option<BrushTarget>,
+    draft: Option<Draft>,
+    shape_target: Option<ShapeTarget>,
+    shape_draft: Option<ShapeDraft>,
+    selected_component: usize,
 }
 
 impl Masking {
     pub fn cancel(&mut self, worker: Option<&RenderWorker>) {
+        self.cancel_brush();
+        self.cancel_shape();
         if self.pending.take().is_some() {
             if let Some(worker) = worker {
                 worker.cancel_selection();
@@ -36,6 +55,10 @@ impl Masking {
         if !history.commit() {
             return;
         }
+        self.cancel_brush();
+        self.cancel_shape();
+        self.brush_target = None;
+        self.shape_target = None;
         self.error = None;
         self.pending = Some((
             worker.request_selection(history.working().clone(), target),
@@ -63,8 +86,11 @@ impl Masking {
                     return false;
                 }
                 self.selected = Some(index);
+                self.selected_component = 0;
+                self.brush_target = None;
+                self.shape_target = None;
                 self.overlay = true;
-                self.texture = None;
+                self.invalidate_texture();
                 true
             }
             Err(SelectionError::Cancelled) => false,
@@ -80,6 +106,8 @@ impl Masking {
     }
 
     pub fn finish(&mut self, history: &mut EditHistory) -> bool {
+        self.cancel_brush();
+        self.cancel_shape();
         self.texture = None;
         if std::mem::take(&mut self.dragging) {
             history.commit();
@@ -89,25 +117,41 @@ impl Masking {
         }
     }
 
+    fn invalidate_texture(&mut self) {
+        self.texture_dirty = true;
+    }
+
     pub fn texture(
         &mut self,
         ctx: &egui::Context,
         edit: &DevelopSettings,
         source: [usize; 2],
+        oriented: (usize, usize),
     ) -> Option<&egui::TextureHandle> {
-        let mask = edit.masks.get(self.selected?)?;
+        let mask = if let Some(draft) = &self.shape_draft {
+            &draft.mask
+        } else if let Some(draft) = &self.draft {
+            &draft.mask
+        } else {
+            if self.brush_target == Some(BrushTarget::New)
+                || matches!(self.shape_target, Some(ShapeTarget::New(_)))
+            {
+                return None;
+            }
+            edit.masks.get(self.selected?)?
+        };
         if !self.overlay || !coverage_available(mask) {
             return None;
         }
-        if self.texture.is_none() {
-            let crop = edit.crop.unwrap_or_default();
-            let scale = (768.0 / source[0].max(source[1]) as f32).min(1.0);
+        if self.texture_dirty || self.texture.is_none() {
+            let resolution = if self.draft.is_some() || self.shape_draft.is_some() {
+                256.0
+            } else {
+                768.0
+            };
+            let scale = (resolution / source[0].max(source[1]) as f32).min(1.0);
             let width = (source[0] as f32 * scale).round().max(1.0) as usize;
             let height = (source[1] as f32 * scale).round().max(1.0) as usize;
-            let oriented = (
-                (source[0] as f32 / crop.width.max(1e-6)).round() as usize,
-                (source[1] as f32 / crop.height.max(1e-6)).round() as usize,
-            );
             let coverage = rpe_core::coverage_for_edit(mask, width, height, oriented, edit);
             let pixels = coverage
                 .into_iter()
@@ -120,11 +164,18 @@ impl Masking {
                     )
                 })
                 .collect();
-            self.texture = Some(ctx.load_texture(
-                "Mask coverage",
-                egui::ColorImage::new([width, height], pixels),
-                egui::TextureOptions::LINEAR,
-            ));
+            let image = egui::ColorImage::new([width, height], pixels);
+            if let Some(texture) = &mut self.texture {
+                if texture.size() == image.size {
+                    texture.set_partial([0, 0], image, egui::TextureOptions::LINEAR);
+                } else {
+                    texture.set(image, egui::TextureOptions::LINEAR);
+                }
+            } else {
+                self.texture =
+                    Some(ctx.load_texture("Mask coverage", image, egui::TextureOptions::LINEAR));
+            }
+            self.texture_dirty = false;
         }
         self.texture.as_ref()
     }

@@ -27,7 +27,14 @@ pub fn insert_probed(
     import_id: Option<ImportId>,
     report: &mut ImportReport,
 ) -> Result<()> {
-    insert_located(catalog, file, import_id, report, None, false)
+    insert_located(catalog, file, import_id, report, None, Incoming::Unbound)
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Incoming {
+    Unbound,
+    Bound,
+    Recovery,
 }
 
 pub(super) fn insert_located(
@@ -36,13 +43,13 @@ pub(super) fn insert_located(
     import_id: Option<ImportId>,
     report: &mut ImportReport,
     managed: Option<&ManagedOriginal>,
-    incoming_is_bound: bool,
+    incoming: Incoming,
 ) -> Result<()> {
     report.rolls_detected += usize::from(file.frames > 1);
     report.failed.append(&mut file.failed);
     report.not_extracted.append(&mut file.not_extracted);
 
-    let landed = match insert_frames(catalog, &file, import_id, managed, incoming_is_bound) {
+    let landed = match insert_frames(catalog, &file, import_id, managed, incoming) {
         Ok(landed) => landed,
         Err(e) => {
             let reason = format!("could not be added to the catalog: {e}");
@@ -86,7 +93,7 @@ fn insert_frames(
     file: &ProbedFile,
     import_id: Option<ImportId>,
     managed: Option<&ManagedOriginal>,
-    incoming_is_bound: bool,
+    incoming: Incoming,
 ) -> Result<Frames> {
     let v2 = crate::v2_choice::ready_for_import(catalog)?;
     let tx = Transaction::new_unchecked(&catalog.conn, TransactionBehavior::Immediate)?;
@@ -111,7 +118,7 @@ fn insert_frames(
         match existing {
             // Re-importing a hidden asset restores it in place (#231); its row
             // and develop state were never touched while hidden.
-            Some(existing) if existing.hidden => {
+            Some(existing) if existing.hidden && incoming != Incoming::Recovery => {
                 tx.execute(
                     "UPDATE assets SET hidden = 0 WHERE id = ?1",
                     params![existing.id],
@@ -121,7 +128,7 @@ fn insert_frames(
             // Calling this a duplicate would suggest that the photo is safely
             // in the library. A host that has already bound this exact input
             // can resolve the existing photo through its new local grant.
-            Some(existing) if !incoming_is_bound && !existing_available(catalog, &existing) => frames.unavailable = Some((
+            Some(existing) if incoming == Incoming::Unbound && !existing_available(catalog, &existing) => frames.unavailable = Some((
                 file.path.clone(),
                 format!(
                     "already in the catalog, but {} is unavailable. Reconnect its drive or locate the photo",

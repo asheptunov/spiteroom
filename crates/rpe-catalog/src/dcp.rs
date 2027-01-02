@@ -273,7 +273,7 @@ impl ProfileStore {
         Ok(())
     }
 
-    fn load(&self, id: ProfileId) -> Result<Vec<u8>> {
+    pub(crate) fn load(&self, id: ProfileId) -> Result<Vec<u8>> {
         let read = || -> Result<Vec<u8>> {
             self.check_root()?;
             let path = self.path(id);

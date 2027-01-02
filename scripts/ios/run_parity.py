@@ -1,0 +1,326 @@
+#!/usr/bin/env python3
+"""Collect repeatable functional parity evidence without promoting registry status."""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import os
+import platform
+import re
+import subprocess
+import time
+import tempfile
+import uuid
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from pathlib import Path
+
+from check_parity import ROOT, PARITY, PARITY_HEADER, read_csv
+
+
+@dataclass(frozen=True)
+class Check:
+    name: str
+    capabilities: tuple[str, ...]
+    manifest: str
+    suite: str
+    tests: tuple[str, ...]
+    evidence: str
+    raw_fixture: bool = False
+
+
+BRIDGE = "ios/bridge/Cargo.toml"
+TABLET = "ios/rust/Cargo.toml"
+CORE = "crates/rpe-core/Cargo.toml"
+CHECKS = (
+    Check("managed-guard", ("CAT-05",), BRIDGE,
+          "catalog_roundtrip", ("managed_catalog_creation_respects_shared_release_guard",),
+          "Released writer refuses experimental managed catalog format 11."),
+    Check("roundtrip", ("CAT-06", "IMP-03", "DEV-04"), BRIDGE,
+          "catalog_roundtrip", ("scoped_import_query_edit_render_and_desktop_reopen",),
+          "Experimental schema 11 prerequisite: generated DNG, desktop reopen, lease and pixel comparison. Released drive handoff requires application acceptance."),
+    Check("resolver", ("CAT-06", "CAT-07", "CAT-08", "IMP-01", "IMP-06"), BRIDGE,
+          "resolver", ("enumeration_is_sorted_deduplicated_and_skips_hidden_imports",
+                       "original_symlink_cannot_escape_originals_even_inside_grant",
+                       "missing_original_is_not_a_successful_lease",
+                       "cancellation_during_later_grant_discards_earlier_success_and_releases_all",
+                       "cancellation_during_directory_acquisition_returns_no_partial_enumeration"),
+          "Generated directories: scoped enumeration, errors, cancellation and leases."),
+    Check("lifecycle", ("PLAT-04", "CAT-06"), BRIDGE, "lifecycle",
+          ("lifecycle_cancels_and_rejects_late_completion",
+           "read_holds_lease_until_worker_finishes_despite_background",
+           "successful_failed_and_refused_reads_release_acquired_leases_only",
+           "attachment_and_memory_pressure_cancel_bound_work"),
+          "Synthetic lifecycle and lease transitions."),
+    Check("catalog", ("CAT-01", "CAT-02", "CAT-05", "CAT-06", "CAT-07", "CAT-08", "IMP-03", "META-01", "META-02",
+                      "META-03", "HIST-01", "HIST-02", "MASK-12"), TABLET, "catalog_session",
+          ("old_registry_imports_into_shared_catalog_then_rebinds_edits_and_culling",
+           "stale_grant_fails_migration_without_deleting_legacy_binding",
+           "durable_edit_history_reconstructs_undo_redo_and_preserves_other_controls",
+           "fresh_local_catalog_uses_released_v2_recipe_and_preserves_mask_on_desktop",
+           "existing_v1_local_catalog_keeps_its_import_process",
+           "same_path_different_bytes_cannot_replace_an_existing_photo",
+           "launch_reconciliation_preserves_hidden_photos_and_explicit_import_restores"),
+          "Released-format generated DNG catalog: migration, metadata, history, persisted masks and exact desktop pixels."),
+    Check("gallery", ("LIB-01", "LIB-02"), TABLET, "gallery_thumbs",
+          ("only_the_latest_viewport_is_queued_and_old_results_are_discarded",
+           "cache_capacity_and_source_rebind"), "Synthetic thumbnail queue/cache."),
+    Check("input", ("DEV-01", "DEV-02", "DEV-08", "HIST-01"), TABLET, "interaction",
+          ("native_zoom_uses_one_display_pixel_per_raw_pixel",
+           "adjacent_tiles_share_edges_at_fractional_zoom",
+           "pinch_keeps_the_same_source_point_under_the_moving_anchor",
+           "trackpad_pan_moves_the_photo_against_the_scroll_vector",
+           "displaying_a_fractional_as_shot_value_does_not_edit_it",
+           "gestures_reset_and_branching"), "Host input, viewport and history logic."),
+    Check("subject", ("MASK-08", "MASK-12"), BRIDGE, "subject",
+          ("subject_and_background_round_trip_with_exact_inverse_and_anchor",
+           "no_subject_and_invalid_output_do_not_create_a_mask",
+           "cancellation_before_and_during_inference_discards_output"),
+          "Synthetic coverage: inverse, cancellation."),
+    Check("subject-raw", ("MASK-08", "MASK-12"), BRIDGE, "subject",
+          ("final_frame_selection_uses_shared_orientation_crop_and_rendering",),
+          "Verified RAW: selection orientation, crop and rendering.", True),
+    Check("export", ("EXP-01", "EXP-02", "EXP-03", "EXP-04", "MASK-12"), TABLET, "interaction",
+          ("jpeg_matches_desktop_with_rotated_crop_and_two_saved_raster_masks",
+           "cancellation_during_render_does_not_publish_a_jpeg",
+           "cancellation_during_encoding_does_not_publish_a_jpeg",
+           "startup_reclaims_unpublished_jobs_and_keeps_recent_share_handoffs",
+           "truncated_rgb_spool_records_the_read_error",
+           "ai_denoise_never_exports_ordinary_raw",
+           "distinct_case_and_frame_names_preserve_existing_bytes"),
+          "Generated RAW, exact profiled JPEG bytes, ICC and omitted EXIF, cancellation, failed spool, AI refusal and staging collisions."),
+    Check("render", ("PLAT-08", "DEV-04", "DEV-05", "DEV-08", "DEV-09", "DEV-10", "DEV-12"),
+          TABLET, "render_worker", ("settles_edits_and_renders_exact_native_tiles",
+                                      "interrupted_generation_cannot_publish_and_fresh_generation_renders",
+                                      "shutdown_during_raw_open_retires_without_publishing"),
+          "Verified 50 MP RAW: worker timing, exact tile pixels and stale generation.", True),
+    Check("large-export", ("EXP-01",), TABLET, "interaction",
+          ("fifty_megapixel_export_matches_desktop",),
+          "Verified 50 MP RAW: exact desktop profiled JPEG comparison.", True),
+    Check("recipe", ("DEV-04", "DEV-08", "DEV-09", "DEV-10", "DEV-12", "DEV-14"),
+          CORE, "develop_recipe_parity", ("replays_tablet_develop_recipe",),
+          "Verified 50 MP RAW: shared serialized recipe and bounded rendering.", True),
+)
+SIM_CAPABILITIES = ("PLAT-02", "DEV-04", "DEV-08", "DEV-09", "DEV-10", "DEV-12", "DEV-14")
+RESULT = re.compile(r"test result: (\w+)\. (\d+) passed; (\d+) failed; (\d+) ignored;")
+PASSED = re.compile(r"^test ([\w:]+) \.\.\. ok$", re.MULTILINE)
+
+
+def validate_inventory(rows):
+    ids = {row["ID"] for row in rows}
+    assert len({check.name for check in CHECKS}) == len(CHECKS)
+    for check in CHECKS:
+        assert check.tests and len(set(check.tests)) == len(check.tests), check.name
+        assert set(check.capabilities) <= ids, check.name
+        assert (ROOT / check.manifest).is_file(), check.manifest
+        suite = Path(check.manifest).parent / "tests" / f"{check.suite}.rs"
+        assert (ROOT / suite).is_file(), suite
+    assert set(SIM_CAPABILITIES) <= ids
+
+
+def passing_tests(log: str, expected: tuple[str, ...]) -> bool:
+    summary = RESULT.findall(log)
+    passed = PASSED.findall(log)
+    return (len(summary) == 1 and summary[0][0] == "ok"
+            and int(summary[0][1]) == len(passed) > 0
+            and summary[0][2:4] == ("0", "0")
+            and all(any(name == test or name.endswith("::" + test) for name in passed)
+                    for test in expected))
+
+
+def capture(args, path, timeout, env=None):
+    with path.open("w", encoding="utf-8") as stream:
+        try:
+            return subprocess.run(args, cwd=ROOT, stdout=stream, stderr=subprocess.STDOUT,
+                                  timeout=timeout, env=env, check=False).returncode
+        except (OSError, subprocess.TimeoutExpired) as error:
+            stream.write(f"\n{error}\n")
+            return -1
+
+
+def verified_raw():
+    fixture = "DSC00121.ARW"
+    expected = dict((name, digest) for digest, name in
+                    (line.split() for line in (ROOT / "scripts/fixture-checksums.sha256").read_text().splitlines()))[fixture]
+    path = ROOT / "samples" / fixture
+    with path.open("rb") as stream:
+        digest = hashlib.sha256()
+        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+            digest.update(chunk)
+        actual = digest.hexdigest()
+    if actual != expected:
+        raise ValueError(f"Checksum mismatch for {fixture}")
+    return {"name": fixture, "sha256": actual}
+
+
+def cargo_command(check, test):
+    # Only the synthetic managed-catalog test opts into unreleased schema 11.
+    experimental = check.name == "roundtrip"
+    features = ["--features", "managed-catalog-test"] if experimental else []
+    return ["cargo", "test", "--locked", "--release", "--manifest-path", check.manifest,
+            *features, "--test", check.suite, test, "--", "--show-output", "--test-threads=1",
+            *(["--ignored"] if check.raw_fixture or experimental else [])]
+
+
+def run_check(check, output, timeout, env):
+    logs = []
+    success = True
+    for index, test in enumerate(check.tests):
+        path = output / f"{check.name}-{index + 1}.log"
+        command = cargo_command(check, test)
+        print(f"Running {check.name}: {test}", flush=True)
+        code = capture(command, path, timeout, env)
+        ok = code == 0 and passing_tests(path.read_text(errors="replace"), (test,))
+        logs.append({"command": command, "log": path.name, "returncode": code, "passed": ok})
+        success &= ok
+    return {"status": "passed" if success else "failed", "checks": logs}
+
+
+def simulator_replay(udid, output, timeout, env):
+    # flock is held through installation, execution, capture and replay.
+    import fcntl
+
+    try:
+        canonical = str(uuid.UUID(udid)).upper()
+        lock = Path(tempfile.gettempdir()) / f"spiteroom-develop-{canonical}.lock"
+        with lock.open("a") as stream:
+            fcntl.flock(stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return simulator_replay_locked(canonical, output, timeout, env)
+    except (OSError, ValueError) as error:
+        return {"status": "failed", "reason": f"Simulator lock or UDID: {error}"}
+
+
+def simulator_replay_locked(udid, output, timeout, env):
+    # Only touch the dedicated test app and its output. Never boot, erase, or
+    # otherwise alter the selected simulator or the production app.
+    bundle = "com.spiteroom.simulator-tests.develop"
+    commands = []
+
+    def run(args, name):
+        path = output / name
+        code = capture(args, path, timeout, env)
+        commands.append({"command": args, "log": path.name, "returncode": code})
+        if code:
+            raise RuntimeError(name)
+        return path.read_text(errors="replace").strip()
+
+    try:
+        devices = json.loads(run(["xcrun", "simctl", "list", "devices", "booted", "-j"], "sim-devices.log"))
+        if not any(device["udid"] == udid for group in devices["devices"].values() for device in group):
+            raise ValueError("Select an explicit booted simulator UDID")
+        text = run(["bash", "scripts/ios/simulator-app.sh", "develop"], "sim-build.log")
+        app = text.splitlines()[-1]
+        if not Path(app).is_dir():
+            raise ValueError("Simulator builder did not produce a test app")
+        run(["xcrun", "simctl", "install", udid, app], "sim-install.log")
+        container = Path(run(["xcrun", "simctl", "get_app_container", udid, bundle, "data"], "sim-container.log")) / "Documents"
+        # Installation may leave an earlier test launch running. Terminate only
+        # our dedicated bundle; simctl also reports an error if it already exited.
+        terminate = ["xcrun", "simctl", "terminate", udid, bundle]
+        termination = capture(terminate, output / "sim-terminate.log", timeout, env)
+        commands.append({"command": terminate, "log": "sim-terminate.log", "returncode": termination})
+        for filename in ("engine-tests.log", "develop.json", "render.png"):
+            (container / filename).unlink(missing_ok=True)
+        run(["xcrun", "simctl", "launch", "--terminate-running-process", udid, bundle], "sim-launch.log")
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            log = container / "engine-tests.log"
+            if log.is_file() and RESULT.search(log.read_text(errors="replace")):
+                break
+            time.sleep(2)
+        else:
+            raise RuntimeError("Simulator test did not complete")
+        evidence = output / "sim-engine.log"
+        evidence.write_bytes(log.read_bytes())
+        if not passing_tests(evidence.read_text(errors="replace"), ("replays_tablet_develop_recipe",)):
+            raise RuntimeError("Simulator test failed or did not run expected test")
+        for filename in ("develop.json", "render.png"):
+            (output / filename).write_bytes((container / filename).read_bytes())
+        replay_env = dict(env, RPE_IOS_PARITY_RESULT=str(output))
+        command = cargo_command(next(check for check in CHECKS if check.name == "recipe"), "replays_tablet_develop_recipe")
+        code = capture(command, output / "sim-replay.log", timeout, replay_env)
+        log = (output / "sim-replay.log").read_text(errors="replace")
+        if code or not passing_tests(log, ("replays_tablet_develop_recipe",)) or "Tablet recipe replay:" not in log:
+            raise RuntimeError("Desktop replay failed or lacks comparison metrics")
+        return {"status": "passed", "commands": commands, "log": "sim-replay.log",
+                "metric": next(line for line in log.splitlines() if "Tablet recipe replay:" in line)}
+    except (OSError, ValueError, RuntimeError, IndexError, KeyError) as error:
+        return {"status": "failed", "reason": str(error), "commands": commands}
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("output", type=Path, help="New directory for logs and report.json")
+    parser.add_argument("--capability", action="append", help="Filter to capability ID; repeatable")
+    parser.add_argument("--fixtures", action="store_true", help="Run verified RAW-based checks")
+    parser.add_argument("--simulator", help="Explicit booted simulator UDID for recipe replay (requires --fixtures)")
+    parser.add_argument("--timeout", type=int, default=900, help="Timeout in seconds per command")
+    args = parser.parse_args()
+    rows = read_csv(ROOT / PARITY, PARITY_HEADER)
+    validate_inventory(rows)
+    if args.simulator and not args.fixtures:
+        parser.error("--simulator requires --fixtures")
+    if args.timeout <= 0:
+        parser.error("--timeout must be positive")
+    if set(args.capability or ()) - {row["ID"] for row in rows}:
+        parser.error("Unknown capability ID")
+    git = lambda *cmd: subprocess.check_output(["git", *cmd], cwd=ROOT, text=True).strip()
+    if git("status", "--porcelain"):
+        parser.error("Commit source changes before collecting attributable evidence")
+    output = args.output.resolve()
+    if output.is_relative_to(ROOT):
+        parser.error("Choose an output directory outside the source checkout")
+    output.mkdir(parents=True, exist_ok=False)
+    report = {"revision": git("rev-parse", "HEAD"), "dirty": False,
+              "started_at": datetime.now(timezone.utc).isoformat(),
+              "host": platform.platform(), "fixture": None, "checks": {}, "capabilities": {}}
+    env = dict(os.environ, RPE_REQUIRE_SAMPLES="1", CARGO_TERM_COLOR="never")
+    env.pop("RPE_IOS_PARITY_RESULT", None)
+    fixture_error = None
+    if args.fixtures:
+        try:
+            report["fixture"] = verified_raw()
+        except (OSError, ValueError) as error:
+            fixture_error = str(error)
+    for check in CHECKS:
+        if args.capability and not set(check.capabilities).intersection(args.capability):
+            result = {"status": "skipped", "reason": "not selected"}
+        elif check.raw_fixture and not args.fixtures:
+            result = {"status": "skipped", "reason": "requires --fixtures"}
+        elif check.raw_fixture and fixture_error:
+            result = {"status": "failed", "reason": fixture_error}
+        else:
+            result = run_check(check, output, args.timeout, env)
+        report["checks"][check.name] = dict(result, scope="host", evidence=check.evidence)
+    if args.simulator and (not args.capability or set(SIM_CAPABILITIES).intersection(args.capability)):
+        if fixture_error:
+            result = {"status": "failed", "reason": fixture_error}
+        else:
+            result = simulator_replay(args.simulator, output, args.timeout, env)
+    else:
+        result = {"status": "skipped", "reason": "simulator replay not selected"}
+    report["checks"]["simulator-replay"] = dict(result, scope="simulator engine", udid=args.simulator)
+    source_changed = bool(git("status", "--porcelain")) or git("rev-parse", "HEAD") != report["revision"]
+    report["source_changed_during_run"] = source_changed
+    if source_changed:
+        for check in report["checks"].values():
+            if check["status"] == "passed":
+                check["status"] = "failed"
+                check["reason"] = "Source changed during evidence collection"
+    for row in rows:
+        id_ = row["ID"]
+        names = [check.name for check in CHECKS if id_ in check.capabilities]
+        if id_ in SIM_CAPABILITIES:
+            names.append("simulator-replay")
+        statuses = [report["checks"][name]["status"] for name in names]
+        status = "failed" if "failed" in statuses else "partial" if "passed" in statuses else "skipped"
+        report["capabilities"][id_] = {"status": status, "registry_status": row["iPad status"],
+                                        "checks": names, "application_acceptance": row["Acceptance"]}
+    (output / "report.json").write_text(json.dumps(report, indent=2) + "\n")
+    print(output / "report.json")
+    return int(any(check["status"] == "failed" for check in report["checks"].values()))
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
