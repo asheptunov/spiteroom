@@ -310,6 +310,59 @@ mod tests {
     }
 
     #[test]
+    fn proof_pair_preserves_unconverted_fit_and_selected_mask_after_crop() {
+        use crate::develop::{Mask, MaskGeometry};
+        let renderer = CpuRenderer::default();
+        let raw = synth_raw(143, 97, 4095, [1.9, 1., 1.2, 1.], None, |x, y| {
+            ((x * 17 + y * 31) % 2048) as u16
+        });
+        let mut settings = DevelopSettings::default();
+        settings.upgrade_process();
+        settings.crop = Some(crate::Crop {
+            x: 0.1,
+            y: 0.12,
+            width: 0.75,
+            height: 0.7,
+            angle: 4.,
+        });
+        settings.masks.push(Mask::from_geometry(MaskGeometry::Rect {
+            min: [0.1, 0.2],
+            max: [0.6, 0.7],
+            feather: 0.1,
+        }));
+        let mut preview = BoundedPreview::new(100, 2000).unwrap();
+        let head = preview.prepare(&renderer, &raw, &settings, None).unwrap();
+        let convert = |source: &[f32], destination: &mut [f32]| {
+            for (s, d) in source.iter().zip(destination) {
+                *d = s * 0.4;
+            }
+            Ok(())
+        };
+        let ordinary = preview
+            .render_with_mask(&renderer, &head, &raw, &settings, 0, None)
+            .unwrap()
+            .unwrap();
+        let profiled = preview
+            .render_with_mask_output(&renderer, &head, &raw, &settings, (0, Some(&convert)), None)
+            .unwrap()
+            .unwrap();
+        let (original, proof) = preview
+            .render_pair(&renderer, &head, &raw, &settings, &convert, None)
+            .unwrap()
+            .unwrap();
+        assert_eq!(ordinary.image, original);
+        assert_eq!(profiled.image, original);
+        assert_eq!(profiled.screen.unwrap(), proof);
+        assert_eq!(ordinary.coverage.coverage, profiled.coverage.coverage);
+        assert_ne!(proof.rgba, original.rgba);
+        let cancel = AtomicBool::new(true);
+        assert!(preview
+            .render_pair(&renderer, &head, &raw, &settings, &convert, Some(&cancel))
+            .unwrap()
+            .is_none());
+    }
+
+    #[test]
     fn requested_ai_requires_a_matching_plate_and_disables_unplated_reduction() {
         let renderer = CpuRenderer::default();
         let raw = synth_raw(143, 97, 4095, [1.9, 1., 1.2, 1.], None, |x, y| {

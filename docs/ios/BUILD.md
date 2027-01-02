@@ -844,3 +844,37 @@ or disposal if a disconnected recipient may still hold their URLs. The normal
 launch recovery grace period applies. Native and Rust regression probes cover
 refused presentation, disconnect with a pending activity, stale completion after
 reconnect, and marker and byte retention after retry or report disposal.
+
+### RGB output soft proof (DEV-22)
+
+In Develop, open **Tools → Soft proof** and choose an RGB ICC or ICM profile
+from Files. The selected profile, Relative or Perceptual intent and proof
+switch apply to the Develop session and follow the photo navigation. The
+preview uses the shared ICC transform on unquantized sRGB rows in Fit,
+reduced and native detail. Before comparison uses the same proof. Clipping,
+scopes and mask coverage use the ordinary sRGB pixels. JPEG export uses its
+own sRGB profile; custom output export is tracked by EXP-04.
+
+An isolated iPad (A16) simulator on iPadOS 27.3
+(`BDF6F774-2CDE-464C-9B4D-52F85C620B12`) ran the proof engine test with a
+locally generated 256 × 192 DNG and a deliberately narrow RGB profile. The
+bounded fit pair and native and reduced tiles matched the shared full-render
+pixel references exactly. All proof engine fixtures are generated during the
+run. The host also checked touch-sized proof controls at 240, 300 and 600
+points, keyboard activation, profile load errors, explicit alternate intent,
+independent picker callbacks, stale render rejection, edit history, mask
+coverage and byte-identical JPEG exports with proof enabled or disabled.
+The rebased four iPad host suites passed 129 tests (eight sample-dependent
+checks ignored). Physical iPad Files picking, display accuracy, touch,
+accessibility and sustained proof performance still require acceptance.
+
+```sh
+cargo test --locked --manifest-path ios/rust/Cargo.toml --release \
+  --test interaction --test render_worker --test proof_engine --test files_selection
+export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer
+app=$(scripts/ios/simulator-app.sh proof)
+xcrun simctl install "$sim" "$app"
+xcrun simctl launch "$sim" com.spiteroom.simulator-tests.proof
+result=$(xcrun simctl get_app_container "$sim" com.spiteroom.simulator-tests.proof data)/Documents
+cat "$result/engine-tests.log"
+```
