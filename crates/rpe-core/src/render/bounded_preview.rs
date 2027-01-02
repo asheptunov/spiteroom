@@ -146,12 +146,44 @@ impl BoundedPreview {
         index: usize,
         cancel: Option<&AtomicBool>,
     ) -> Result<Option<super::MaskPreview>> {
+        self.render_with_mask_output(renderer, head, raw, settings, (index, None), cancel)
+    }
+
+    /// Render exact coverage and the optional display conversion in the same bounded pool.
+    pub fn render_with_mask_output(
+        &mut self,
+        renderer: &CpuRenderer,
+        head: &PreviewHead,
+        raw: &DecodedRaw,
+        settings: &DevelopSettings,
+        (index, output): (usize, Option<&super::OutputTransform<'_>>),
+        cancel: Option<&AtomicBool>,
+    ) -> Result<Option<super::MaskPreview>> {
         if is_cancelled(cancel) {
             return Ok(None);
         }
         self.validate_head(head, raw, settings)?;
         self.pool.install(|| {
-            super::render_mask_preview(renderer, &head.0, raw, settings, index, None, cancel)
+            super::render_mask_preview(renderer, &head.0, raw, settings, index, output, cancel)
+        })
+    }
+
+    /// Produce bounded original sRGB and proof images with the same geometry.
+    pub fn render_pair(
+        &mut self,
+        renderer: &CpuRenderer,
+        head: &PreviewHead,
+        raw: &DecodedRaw,
+        settings: &DevelopSettings,
+        output: &super::OutputTransform<'_>,
+        cancel: Option<&AtomicBool>,
+    ) -> Result<Option<(RenderedImage, RenderedImage)>> {
+        if is_cancelled(cancel) {
+            return Ok(None);
+        }
+        self.validate_head(head, raw, settings)?;
+        self.pool.install(|| {
+            super::render_preview_pair(renderer, &head.0, raw, settings, None, output, cancel)
         })
     }
 

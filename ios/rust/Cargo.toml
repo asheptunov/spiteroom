@@ -15,6 +15,7 @@ wgpu = { version = "29.0.3", default-features = false, features = ["metal", "std
 log = "0.4"
 spiteroom-ios-bridge = { path = "../bridge" }
 rpe-core = { path = "../../crates/rpe-core" }
+rpe-icc = { path = "../../crates/rpe-icc" }
 rpe-catalog = { path = "../../crates/rpe-catalog" }
 serde = { version = "1", features = ["derive", "rc"] }
 serde_json = "1"

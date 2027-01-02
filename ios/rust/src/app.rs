@@ -37,6 +37,8 @@ mod photo_info;
 mod photo_texture;
 #[path = "photo_tiles.rs"]
 mod photo_tiles;
+#[path = "proof.rs"]
+mod proof;
 #[path = "scopes.rs"]
 mod scopes;
 #[path = "tablet.rs"]
@@ -81,6 +83,7 @@ pub struct PreviewApp {
     trackpad: Vec<crate::gestures::TrackpadGesture>,
     photo: Photo,
     scopes: scopes::Scopes,
+    proof: proof::Proof,
     filename: String,
     edits: EditHistory,
     lens: Lens,
@@ -105,6 +108,7 @@ pub struct PreviewApp {
 struct Shown {
     id: u64,
     interactive: bool,
+    screen_proof: bool,
     oriented_size: (usize, usize),
     crop: Option<rpe_core::Crop>,
     orientation: Option<rpe_core::Orientation>,
@@ -116,6 +120,7 @@ enum PanelMode {
     Adjust,
     Masking,
     Crop,
+    SoftProof,
 }
 
 impl PanelMode {
@@ -169,6 +174,7 @@ impl PreviewApp {
             trackpad: Vec::new(),
             photo: Photo::default(),
             scopes: Default::default(),
+            proof: Default::default(),
             filename,
             edits: EditHistory::default(),
             lens: Lens::default(),
@@ -208,11 +214,22 @@ impl PreviewApp {
         let mask = (self.panel == PanelMode::Masking)
             .then(|| self.masking.pixel_overlay_request(&settings))
             .flatten();
-        self.latest_id = match (mask, exact) {
-            (Some(index), _) => worker.submit_fit(settings, !exact, Some(index)),
-            (None, true) => worker.submit_final(settings),
-            (None, false) => worker.submit(settings),
-        };
+        self.latest_id =
+            worker.submit_fit_with_proof(settings, !exact, mask, self.proof.choice.transform());
+    }
+
+    fn change_proof(&mut self) {
+        self.benchmark = None;
+        self.shown = None;
+        self.photo.clear_fit();
+        self.scopes.clear();
+        self.error = None;
+        if self.worker.as_ref().is_some_and(RenderWorker::finished) {
+            self.worker = None;
+            self.request = None;
+        }
+        self.submit(true);
+        self.proof.min_id = self.latest_id;
     }
 
     fn modal_open(&self) -> bool {
@@ -267,7 +284,7 @@ impl PreviewApp {
     }
 
     fn accept(&mut self, ctx: &egui::Context, mut preview: Preview) {
-        if self.require_latest && preview.id != self.latest_id {
+        if preview.id < self.proof.min_id || (self.require_latest && preview.id != self.latest_id) {
             return;
         }
         if self.shown.is_some_and(|shown| {
@@ -289,6 +306,7 @@ impl PreviewApp {
         self.shown = Some(Shown {
             id: preview.id,
             interactive: preview.interactive,
+            screen_proof: preview.screen_rgba.is_some(),
             oriented_size: preview.oriented_size,
             crop: preview.crop,
             orientation: preview.orientation,
@@ -376,6 +394,9 @@ impl eframe::App for PreviewApp {
 
     fn logic(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
         self.poll_export();
+        if self.proof.poll(ctx) {
+            self.change_proof();
+        }
         if self
             .request
             .as_ref()
@@ -397,6 +418,7 @@ impl eframe::App for PreviewApp {
             self.shown = None;
             self.scopes.clear();
             self.latest_id = 0;
+            self.proof.min_id = 0;
             self.require_latest = false;
             self.error = None;
             self.subject_benchmark = None;
@@ -420,12 +442,16 @@ impl eframe::App for PreviewApp {
                 return;
             };
             let settings = self.render_settings();
+            self.latest_id = 0;
+            self.proof.min_id = 0;
+            self.require_latest = false;
             let worker = || {
                 RenderWorker::spawn_scoped_with_settings(
                     self.path.clone(),
                     ctx.clone(),
                     request.clone(),
                     settings.clone(),
+                    self.proof.choice.transform(),
                 )
             };
             #[cfg(target_os = "ios")]
@@ -435,6 +461,7 @@ impl eframe::App for PreviewApp {
                     ctx.clone(),
                     request.clone(),
                     settings.clone(),
+                    self.proof.choice.transform(),
                 )
             });
             #[cfg(not(target_os = "ios"))]
@@ -605,6 +632,18 @@ impl eframe::App for PreviewApp {
                         tablet::canvas_status(ui, layout.canvas, status);
                     }
                 }
+                if self.shown.is_some_and(|shown| shown.screen_proof) {
+                    let mut badge_area = layout.canvas;
+                    if self.before || self.panel == PanelMode::Masking {
+                        badge_area.min.y += 38.0;
+                    }
+                    tablet::canvas_status(ui, badge_area, "Soft proof");
+                } else if self.shown.is_none()
+                    && self.photo.source.is_some()
+                    && self.error.is_none()
+                {
+                    tablet::canvas_status(ui, layout.canvas, "Preparing preview…");
+                }
                 if self.photo.source.is_none()
                     || self.error.is_some()
                     || self.edits.error().is_some()
@@ -628,6 +667,7 @@ impl eframe::App for PreviewApp {
                     self.can_go_back,
                     self.back_to_compare,
                     self.panel == PanelMode::Masking,
+                    self.panel == PanelMode::SoftProof,
                     !cropping && !self.before && self.settled_edit().is_some(),
                     cropping,
                     self.info.available(),
@@ -670,6 +710,21 @@ impl eframe::App for PreviewApp {
                             self.masking.cancel_brush();
                             self.info.open();
                         }
+                        HeaderAction::ToggleSoftProof
+                            if self.panel == PanelMode::SoftProof
+                                && layout.panel.is_none()
+                                && self.scopes.open =>
+                        {
+                            self.scopes.open = false;
+                        }
+                        HeaderAction::ToggleSoftProof => {
+                            if !cropping {
+                                if layout.panel.is_none() && self.scopes.open {
+                                    self.scopes.open = false;
+                                }
+                                self.toggle_panel(PanelMode::SoftProof);
+                            }
+                        }
                         HeaderAction::Versions => {
                             if cropping {
                                 self.finish_crop(true);
@@ -693,6 +748,10 @@ impl eframe::App for PreviewApp {
                 if let Some(panel) = layout.panel.filter(|_| self.panel != PanelMode::Closed) {
                     if self.crop_edit.is_some() {
                         self.crop_panel(ui, panel, crop_ready);
+                    } else if self.panel == PanelMode::SoftProof {
+                        if panel.show_proof(ui, &mut self.proof) {
+                            self.change_proof();
+                        }
                     } else if self.panel == PanelMode::Masking {
                         let was_active = self.masking.dragging();
                         let prior_overlay =

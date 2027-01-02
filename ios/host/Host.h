@@ -14,6 +14,7 @@ void spiteroom_cancel_requests(void);
 // Main-thread Files picker. Mode 0 selects folders, mode 1 selects photos.
 // Completion returns a whole batch of bookmark records, or zero records on cancel.
 void spiteroom_pick_files(bool folders);
+bool spiteroom_pick_profile(void);
 void spiteroom_picker_record(const char *name, const unsigned char *bytes, unsigned long length, bool folder);
 void spiteroom_picker_finished(const char *error);
 

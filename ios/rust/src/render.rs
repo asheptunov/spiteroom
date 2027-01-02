@@ -52,6 +52,8 @@ pub struct Preview {
     pub supports_native_detail: bool,
     pub supports_reduced_detail: bool,
     pub rgba: Vec<u8>,
+    /// Optional proof plane for display; rgba is the ordinary sRGB scope input.
+    pub screen_rgba: Option<Vec<u8>>,
     pub mask_coverage: Option<(usize, rpe_core::render::RenderedMaskCoverage)>,
     pub timing: Timing,
 }
@@ -71,6 +73,7 @@ struct FitRequest {
     mask: Option<usize>,
     id: u64,
     settings: DevelopSettings,
+    proof: Option<rpe_icc::Transform>,
     issued_at: Instant,
     interactive: bool,
     cancel: Arc<AtomicBool>,
@@ -196,6 +199,7 @@ impl RenderWorker {
             repaint,
             None,
             initial_settings(),
+            None,
             0,
             None,
         )
@@ -207,7 +211,7 @@ impl RenderWorker {
         repaint: egui::Context,
         request: spiteroom_ios_bridge::Request,
     ) -> Self {
-        Self::spawn_scoped_with_settings(path, repaint, request, initial_settings())
+        Self::spawn_scoped_with_settings(path, repaint, request, initial_settings(), None)
     }
 
     pub fn spawn_scoped_with_settings(
@@ -215,12 +219,14 @@ impl RenderWorker {
         repaint: egui::Context,
         request: spiteroom_ios_bridge::Request,
         settings: DevelopSettings,
+        proof: Option<rpe_icc::Transform>,
     ) -> Self {
         Self::spawn_inner(
             move || Ok((path, ())),
             repaint,
             Some(request),
             settings,
+            proof,
             0,
             None,
         )
@@ -232,6 +238,7 @@ impl RenderWorker {
         repaint: egui::Context,
         request: spiteroom_ios_bridge::Request,
         settings: DevelopSettings,
+        proof: Option<rpe_icc::Transform>,
     ) -> Self {
         let access = request.clone();
         let frame = source.asset.frame_index as usize;
@@ -244,6 +251,7 @@ impl RenderWorker {
             repaint,
             Some(request),
             settings,
+            proof,
             frame,
             catalog,
         )
@@ -254,6 +262,7 @@ impl RenderWorker {
         repaint: egui::Context,
         lifecycle: Option<spiteroom_ios_bridge::Request>,
         settings: DevelopSettings,
+        proof: Option<rpe_icc::Transform>,
         frame: usize,
         catalog: Option<PathBuf>,
     ) -> Self {
@@ -267,8 +276,15 @@ impl RenderWorker {
             .name("raw-preview".into())
             .spawn(move || {
                 let result = open().and_then(|(path, lease)| {
-                    let result =
-                        run_worker(path, started, &worker, &repaint, settings, frame, catalog);
+                    let result = run_worker(
+                        path,
+                        started,
+                        &worker,
+                        &repaint,
+                        (settings, proof),
+                        frame,
+                        catalog,
+                    );
                     drop(lease);
                     result
                 });
@@ -314,19 +330,32 @@ impl RenderWorker {
             .is_none_or(std::thread::JoinHandle::is_finished)
     }
 
+    #[cfg(test)]
     pub fn submit(&self, settings: DevelopSettings) -> u64 {
         self.submit_fit(settings, true, None)
     }
 
+    #[cfg(test)]
     pub fn submit_final(&self, settings: DevelopSettings) -> u64 {
         self.submit_fit(settings, false, None)
     }
 
+    #[cfg(test)]
     pub fn submit_fit(
         &self,
         settings: DevelopSettings,
         interactive: bool,
         mask: Option<usize>,
+    ) -> u64 {
+        self.submit_fit_with_proof(settings, interactive, mask, None)
+    }
+
+    pub fn submit_fit_with_proof(
+        &self,
+        settings: DevelopSettings,
+        interactive: bool,
+        mask: Option<usize>,
+        proof: Option<rpe_icc::Transform>,
     ) -> u64 {
         let issued_at = Instant::now();
         let mut queue = self.mailbox.queue.lock().unwrap();
@@ -343,6 +372,7 @@ impl RenderWorker {
             mask,
             id,
             settings,
+            proof,
             issued_at,
             interactive,
             cancel,
@@ -476,7 +506,7 @@ fn run_worker(
     started: Instant,
     mailbox: &Mailbox,
     repaint: &egui::Context,
-    mut settings: DevelopSettings,
+    (mut settings, mut proof): (DevelopSettings, Option<rpe_icc::Transform>),
     frame: usize,
     catalog: Option<PathBuf>,
 ) -> Result<(), String> {
@@ -516,6 +546,7 @@ fn run_worker(
         mask: None,
         id: 0,
         settings: settings.clone(),
+        proof: proof.clone(),
         issued_at: started,
         interactive: false,
         cancel: cold_cancel.clone(),
@@ -553,6 +584,7 @@ fn run_worker(
                     || settings.creative_look != request.settings.creative_look;
                 let denoise_changed = denoise::identity_changed(&settings, &request.settings);
                 settings = request.settings.clone();
+                proof = request.proof.clone();
                 if profile_changed {
                     renderer =
                         rpe_catalog::dcp::renderer_for(catalog.as_deref(), &raw, &path, &settings)
@@ -672,8 +704,15 @@ fn run_worker(
             }
             Work::Detail(request) => {
                 mailbox.bind_cancellation(request.cancel_flag());
-                let result =
-                    detail::render(&renderer, &mut native, &raw, &settings, full_size, &request);
+                let result = detail::render(
+                    &renderer,
+                    &mut native,
+                    &raw,
+                    &settings,
+                    full_size,
+                    &request,
+                    proof.as_ref(),
+                );
                 let image = result.unwrap_or_else(|error| {
                     if !request.cancelled() {
                         crate::log(&format!("[ios-prototype] detail failed: {error}"));
@@ -708,18 +747,35 @@ fn render_fit(
     } else {
         request.cancel.as_ref()
     });
-    let (image, mask_coverage) = if let Some(index) = request.mask {
+    let convert = request.proof.as_ref().map(proof_converter);
+    let output = convert
+        .as_ref()
+        .map(|convert| convert as &rpe_core::render::OutputTransform<'_>);
+    let (image, screen_rgba, mask_coverage) = if let Some(index) = request.mask {
         match fit
-            .render_with_mask(renderer, head, raw, settings, index, cancel)
+            .render_with_mask_output(renderer, head, raw, settings, (index, output), cancel)
             .map_err(|error| error.to_string())?
         {
-            Some(preview) => (Some(preview.image), Some((index, preview.coverage))),
-            None => (None, None),
+            Some(preview) => (
+                Some(preview.image),
+                preview.screen.map(|screen| screen.rgba),
+                Some((index, preview.coverage)),
+            ),
+            None => (None, None, None),
+        }
+    } else if let Some(output) = output {
+        match fit
+            .render_pair(renderer, head, raw, settings, output, cancel)
+            .map_err(|error| error.to_string())?
+        {
+            Some((original, screen)) => (Some(original), Some(screen.rgba), None),
+            None => (None, None, None),
         }
     } else {
         (
             fit.render(renderer, head, raw, settings, cancel)
                 .map_err(|error| error.to_string())?,
+            None,
             None,
         )
     };
@@ -750,6 +806,7 @@ fn render_fit(
         supports_native_detail: viewport::supports(settings),
         supports_reduced_detail: viewport::supports_reduced(settings),
         rgba: image.rgba,
+        screen_rgba,
         mask_coverage,
         timing: Timing {
             cold_ms: (request.id == 0).then_some(elapsed_ms),
@@ -758,6 +815,17 @@ fn render_fit(
             issued_at: request.issued_at,
         },
     }))
+}
+
+/// Apply the shared ICC transform to float RGB before the engine quantizes.
+fn proof_converter(
+    transform: &rpe_icc::Transform,
+) -> impl Fn(&[f32], &mut [f32]) -> rpe_core::Result<()> + Sync + '_ {
+    move |source, destination| {
+        transform
+            .apply(source, destination)
+            .map_err(|error| rpe_core::CoreError::OutputColor(error.to_string()))
+    }
 }
 
 pub fn log_footprint(phase: &str) {
