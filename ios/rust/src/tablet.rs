@@ -60,6 +60,7 @@ pub(super) enum HeaderAction {
     ToggleAdjustments,
     ToggleMasking,
     Versions,
+    Info,
     ToggleCrop,
 }
 
@@ -156,6 +157,7 @@ impl TabletLayout {
         masking: bool,
         can_export: bool,
         crop_active: bool,
+        can_show_info: bool,
     ) -> Option<HeaderAction> {
         let bar = self.header;
         let compact = bar.width() < 660.0;
@@ -263,6 +265,7 @@ impl TabletLayout {
                 ),
                 ("Crop", size.is_some(), HeaderAction::ToggleCrop),
                 ("Versions", !crop_active, HeaderAction::Versions),
+                ("Info", can_show_info && !crop_active, HeaderAction::Info),
                 ("Export", can_export, HeaderAction::Export),
             ] {
                 if ui

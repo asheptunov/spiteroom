@@ -622,3 +622,31 @@ the hook is absent from the source. Host tests exercise filtered queue order,
 marking and undo, failed writes, comparison geometry, and bounded edited RAW
 previews. Interactive layout switching, edit handoff, touch and keyboard
 workflows, and physical-device memory acceptance remain open.
+
+### Photo information and catalog tags
+
+Open a photo in Develop and choose **Info** from the tools menu, or select
+one photo in Library and choose **Info**. The Details tab displays the
+recorded camera, lens, exposure, capture time, dimensions, file size, artist,
+and copyright fields that are present in the catalog. Valid GPS coordinates
+show a pin on a bundled map with no network request. A labeled Open in
+OpenStreetMap button opens the browser and sends the shown coordinates only
+when selected. Details can be viewed
+from the catalog with an unavailable original.
+
+The Rating & tags tab changes ratings, flags, color labels and individual
+photo tags. Library selection supports batch tag changes. Manage tags opens
+the catalog-wide rename and delete commands, each with a confirmation;
+renaming to an existing tag merges memberships. Grid color labels include an
+initial so they can be distinguished by text as well as color.
+
+Host checks use generated catalog data and the actual Info and tag-manager
+controls. Run `cargo test --manifest-path ios/rust/Cargo.toml --test interaction
+photo_info`, and `cargo test --manifest-path ios/rust/Cargo.toml --test
+gallery_scopes catalog_tag_management`. These checks exercise compact and
+large layouts, stored EXIF and GPS, local map pixels, metadata persistence,
+filters, confirmed catalog-wide tag changes, and cancellation. A mock native
+link command checks explicit browser navigation using synthetic coordinates.
+The iPad Air 11-inch (M4), iPadOS 27.3 simulator rendered both Info tabs from
+an isolated synthetic catalog. Physical
+keyboard, touch and accessibility acceptance is still pending.

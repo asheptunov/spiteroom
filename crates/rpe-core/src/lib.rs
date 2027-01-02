@@ -26,6 +26,7 @@ pub mod export;
 pub mod geometry;
 mod mask;
 pub mod metadata;
+pub mod metadata_display;
 pub mod micro;
 pub mod orientation_edit;
 pub mod parity;
