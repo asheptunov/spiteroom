@@ -16,6 +16,13 @@ extern "C" {
         cancelled: extern "C" fn(*const c_void) -> i32,
         context: *const c_void,
     ) -> *mut c_void;
+    fn spiteroom_destination_scope_acquire(
+        bookmark: *const u8,
+        length: usize,
+        error: *mut i32,
+        cancelled: extern "C" fn(*const c_void) -> i32,
+        context: *const c_void,
+    ) -> *mut c_void;
     fn spiteroom_scope_path(lease: *mut c_void) -> *const c_char;
     fn spiteroom_scope_release(lease: *mut c_void);
 }
@@ -25,6 +32,7 @@ extern "C" fn cancelled(context: *const c_void) -> i32 {
     i32::from(unsafe { &*context.cast::<Request>() }.cancelled())
 }
 
+#[derive(Clone, Copy)]
 pub struct NativeProvider;
 pub struct NativeLease {
     handle: NonNull<c_void>,
@@ -69,9 +77,17 @@ impl Provider for NativeProvider {
                 (request as *const Request).cast(),
             )
         };
-        let Some(handle) = NonNull::new(handle) else {
-            return Err(access_error(error));
-        };
+        NativeLease::from_handle(handle, error, request)
+    }
+}
+
+impl NativeLease {
+    fn from_handle(
+        handle: *mut c_void,
+        error: i32,
+        request: &Request,
+    ) -> Result<Self, AccessError> {
+        let handle = NonNull::new(handle).ok_or_else(|| access_error(error))?;
         let path = unsafe { spiteroom_scope_path(handle.as_ptr()) };
         if path.is_null() {
             unsafe { spiteroom_scope_release(handle.as_ptr()) };
@@ -86,6 +102,33 @@ impl Provider for NativeProvider {
             return Err(AccessError::Cancelled);
         }
         Ok(lease)
+    }
+}
+
+/// A single coordinated write lease for an explicitly chosen destination folder.
+/// This cannot be constructed from an existing source lease.
+pub struct NativeDestinationLease(NativeLease);
+
+impl NativeDestinationLease {
+    pub fn acquire(bookmark: &[u8], request: &Request) -> Result<Self, AccessError> {
+        if request.cancelled() {
+            return Err(AccessError::Cancelled);
+        }
+        let mut error = 0;
+        let handle = unsafe {
+            spiteroom_destination_scope_acquire(
+                bookmark.as_ptr(),
+                bookmark.len(),
+                &mut error,
+                cancelled,
+                (request as *const Request).cast(),
+            )
+        };
+        NativeLease::from_handle(handle, error, request).map(Self)
+    }
+
+    pub fn directory(&self) -> &Path {
+        self.0.path()
     }
 }
 

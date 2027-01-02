@@ -21,6 +21,8 @@ mod backup;
 mod batch_export;
 #[path = "gallery_compare.rs"]
 mod compare;
+#[path = "library_copy.rs"]
+mod copy;
 use super::cull;
 #[path = "gallery_filters.rs"]
 mod filters;
@@ -68,6 +70,7 @@ pub struct EmptyApp {
     organization: organization::Organization,
     scope_assets: usize,
     batch_export: batch_export::BatchExport,
+    copy_originals: copy::CopyOriginals,
     inspection: Option<inspection::Inspection>,
     inspection_thumbs: Thumbnails<CatalogPhoto>,
     settings: super::app_settings::Settings,
@@ -159,6 +162,7 @@ impl EmptyApp {
             organization,
             scope_assets,
             batch_export: Default::default(),
+            copy_originals: Default::default(),
             inspection: None,
             inspection_thumbs: Thumbnails::with_capacity(
                 Arc::new(gallery_thumbs::decode_comparison),
@@ -254,11 +258,21 @@ impl eframe::App for EmptyApp {
                 && self.inspection_thumbs.idle()
                 && self.retiring.is_none(),
         );
+        self.copy_originals.poll(
+            in_gallery
+                && self.thumbs.idle()
+                && self.inspection_thumbs.idle()
+                && self.retiring.is_none()
+                && self.imports.ready()
+                && !self.backups.running()
+                && !self.proof_session.work_pending(),
+        );
         if in_gallery
             && self.recovery_ready()
             && self.inspection_thumbs.idle()
             && !self.batch_export.active()
             && !self.backups.running()
+            && !self.copy_originals.active()
         {
             if let (Some(path), Some(request)) =
                 (self.registry_path.clone(), crate::lifecycle::request())
@@ -387,6 +401,7 @@ impl eframe::App for EmptyApp {
                 }
                 self.show_assets(ui, ready, browse_changed || scope_changed);
                 self.batch_export.show(ui.ctx());
+                self.copy_originals.show(ui.ctx());
             });
         if self.settings.open && self.recovery_ready() {
             let ready = self.backup_ready();
@@ -467,6 +482,7 @@ impl EmptyApp {
             && self.imports.ready()
             && !files::busy()
             && !self.batch_export.active()
+            && !self.copy_originals.active()
     }
 
     fn drop_ready(&self) -> bool {
@@ -481,13 +497,14 @@ impl EmptyApp {
 
     fn gallery_header(&mut self, ui: &mut egui::Ui, ready: bool) {
         let width = ui.available_width();
-        let compact = width < 1060.0;
+        let compact = width < 1240.0;
         let review_inline = width >= 420.0;
         let mut change = None;
         let actions = |ui: &mut egui::Ui| {
             if ui
                 .add_enabled(
                     !self.batch_export.active()
+                        && !self.copy_originals.active()
                         && !self.paste_pending
                         && !files::busy()
                         && !self.organization.modal_open(),
@@ -556,6 +573,7 @@ impl EmptyApp {
         let change = cull::controls(ui, self.selection.len());
         self.info_controls(ui);
         self.export_button(ui);
+        self.copy_originals_button(ui);
         self.inspection_controls(ui);
         change
     }

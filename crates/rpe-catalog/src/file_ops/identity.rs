@@ -108,7 +108,10 @@ impl FileIdentity {
         Self::hash_with(path, |path| hash_file_until(path, cancelled))
     }
 
-    fn hash_with(path: &Path, hash: impl FnOnce(&Path) -> io::Result<String>) -> io::Result<Self> {
+    pub(super) fn hash_with(
+        path: &Path,
+        hash: impl FnOnce(&Path) -> io::Result<String>,
+    ) -> io::Result<Self> {
         let before = Self::read(path)?;
         let sha256 = hash(path)?;
         if Self::read(path)? != before {

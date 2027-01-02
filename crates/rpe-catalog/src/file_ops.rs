@@ -10,6 +10,7 @@
 //! Renames, imports and future library moves share these rules, so keep
 //! catalog and interface concerns out of this module.
 
+mod atomic;
 mod claim;
 mod identity;
 mod publish;

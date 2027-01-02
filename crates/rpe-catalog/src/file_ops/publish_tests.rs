@@ -179,3 +179,74 @@ fn cancellation_during_verification_cleans_only_private_file() {
     );
     assert_eq!(files(dir.path()), expected([("existing.arw", b"keep")]));
 }
+
+#[test]
+fn atomic_publication_refuses_fallback_without_claiming_any_original_name() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(dir.path().join("a.arw"), b"neighbour").unwrap();
+    let mut pending = PendingFile::create_atomic(dir.path()).unwrap();
+    pending.copy_from(&b"photo"[..], None).unwrap();
+    let steps = Steps {
+        rename: &unsupported,
+        copy: &|_, _| panic!("atomic publication must never claim final file"),
+        cancelled: &|| false,
+    };
+    let result = pending.publish_with(OsStr::new("a.arw"), OnCollision::Suffix, &steps);
+    assert!(matches!(
+        result,
+        Err(PublishError::Rename(RenameError::Unsupported { .. }))
+    ));
+    assert_eq!(files(dir.path()), expected([("a.arw", b"neighbour")]));
+}
+
+#[test]
+fn atomic_staging_never_truncates_or_removes_a_replaced_private_path() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut pending = PendingFile::create_atomic(dir.path()).unwrap();
+    let path = pending.path().to_owned();
+    fs::rename(&path, dir.path().join("moved aside")).unwrap();
+    fs::write(&path, b"someone else's file").unwrap();
+    assert!(pending.copy_from(&b"photo"[..], None).is_err());
+    drop(pending);
+    assert_eq!(fs::read(&path).unwrap(), b"someone else's file");
+    assert_eq!(fs::read(dir.path().join("moved aside")).unwrap(), b"");
+}
+
+#[test]
+fn atomic_publication_refuses_replaced_private_path_even_with_identical_bytes() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut pending = PendingFile::create_atomic(dir.path()).unwrap();
+    pending.copy_from(&b"photo"[..], None).unwrap();
+    let path = pending.path().to_owned();
+    fs::rename(&path, dir.path().join("moved aside")).unwrap();
+    fs::write(&path, b"photo").unwrap();
+    assert!(pending
+        .publish(OsStr::new("photo.arw"), OnCollision::Suffix)
+        .is_err());
+    assert_eq!(fs::read(&path).unwrap(), b"photo");
+    assert!(!dir.path().join("photo.arw").exists());
+}
+
+#[test]
+fn atomic_publication_keeps_collision_and_cancellation_rules() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(dir.path().join("photo.arw"), b"neighbour").unwrap();
+    let mut pending = PendingFile::create_atomic(dir.path()).unwrap();
+    pending.copy_from(&b"photo"[..], None).unwrap();
+    let result = pending
+        .publish_until(OsStr::new("photo.arw"), OnCollision::Suffix, || false)
+        .unwrap();
+    let Publication::Created(file) = result else {
+        panic!("expected a copy")
+    };
+    assert_eq!(file.keep().0, dir.path().join("photo-1.arw"));
+    let mut pending = PendingFile::create_atomic(dir.path()).unwrap();
+    pending.copy_from(&b"photo"[..], None).unwrap();
+    assert!(pending
+        .publish_until(OsStr::new("photo.arw"), OnCollision::Suffix, || true)
+        .is_err());
+    assert_eq!(
+        files(dir.path()),
+        expected([("photo.arw", b"neighbour"), ("photo-1.arw", b"photo")])
+    );
+}

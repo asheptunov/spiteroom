@@ -1,5 +1,6 @@
 //! Creating new files without overwriting anything or exposing partial ones.
 use super::{
+    atomic::AtomicStage,
     claim::{claim, copy_contents, flush, CopyStep},
     remove_if_same, rename_noreplace, FileIdentity, Removal, RenameError,
 };
@@ -65,18 +66,36 @@ pub enum Publication {
 pub struct PendingFile {
     path: PathBuf,
     expected: Option<String>,
+    atomic: Option<AtomicStage>,
 }
 
 impl PendingFile {
     /// Create an empty private file in `dir`, which must exist.
     pub fn create(dir: &Path) -> Result<Self, PublishError> {
+        Self::create_with_mode(dir, false)
+    }
+
+    /// Create a staging file for atomic publication only. Use `copy_from` to
+    /// write it. The exclusive handle remains open until publication or cleanup.
+    /// Filesystems without exclusive rename support refuse publication.
+    pub fn create_atomic(dir: &Path) -> Result<Self, PublishError> {
+        Self::create_with_mode(dir, true)
+    }
+
+    fn create_with_mode(dir: &Path, atomic: bool) -> Result<Self, PublishError> {
         loop {
             let path = dir.join(private_name());
-            match OpenOptions::new().write(true).create_new(true).open(&path) {
-                Ok(_) => {
+            match OpenOptions::new()
+                .write(true)
+                .read(atomic)
+                .create_new(true)
+                .open(&path)
+            {
+                Ok(file) => {
                     return Ok(Self {
                         path,
                         expected: None,
+                        atomic: atomic.then_some(AtomicStage(file)),
                     })
                 }
                 Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
@@ -86,7 +105,7 @@ impl PendingFile {
     }
 
     /// Where to write, for encoders that take a path. Close the file before
-    /// calling [`PendingFile::publish`].
+    /// calling [`PendingFile::publish`]. For atomic staging use `copy_from` instead.
     pub fn path(&self) -> &Path {
         &self.path
     }
@@ -119,11 +138,17 @@ impl PendingFile {
     }
 
     fn write_contents(
-        &self,
+        &mut self,
         reader: &mut impl Read,
         modified: Option<SystemTime>,
     ) -> io::Result<String> {
-        let mut file = File::create(&self.path)?;
+        let mut conventional;
+        let file = if let Some(atomic) = &mut self.atomic {
+            atomic.rewind_for_write(&self.path)?
+        } else {
+            conventional = File::create(&self.path)?;
+            &mut conventional
+        };
         let mut hasher = Sha256::new();
         let mut buffer = vec![0u8; 1 << 20];
         loop {
@@ -152,7 +177,8 @@ impl PendingFile {
     /// verifies the copy. That never overwrites either, but it is not atomic: the
     /// final name is visible while the copy runs, and a crash can leave a partial
     /// file under it. Add the file to the catalog only after this returns, so
-    /// that the catalog never refers to a partial file.
+    /// that the catalog never refers to a partial file. Files created with
+    /// [`Self::create_atomic`] instead return the unsupported rename error.
     pub fn publish(
         self,
         name: &OsStr,
@@ -190,12 +216,15 @@ impl PendingFile {
                 "expected a filename without a folder",
             )));
         }
-        let identity = OpenOptions::new()
-            .write(true)
-            .open(&self.path)
-            .and_then(|file| flush(&file))
-            .and_then(|()| FileIdentity::read_with_hash_until(&self.path, steps.cancelled))
-            .map_err(|source| self.io(source))?;
+        let identity = match &self.atomic {
+            Some(atomic) => atomic.verified_identity(&self.path, steps.cancelled),
+            None => OpenOptions::new()
+                .write(true)
+                .open(&self.path)
+                .and_then(|file| flush(&file))
+                .and_then(|()| FileIdentity::read_with_hash_until(&self.path, steps.cancelled)),
+        }
+        .map_err(|source| self.io(source))?;
         if self.expected.is_some() && self.expected.as_deref() != identity.sha256() {
             return Err(self.verification_failed());
         }
@@ -203,10 +232,20 @@ impl PendingFile {
             if (steps.cancelled)() {
                 return Err(self.io(io::ErrorKind::Interrupted.into()));
             }
+            if let Some(atomic) = &self.atomic {
+                atomic
+                    .check_path(&self.path)
+                    .map_err(|source| self.io(source))?;
+            }
             let path = self.path.with_file_name(suffixed(name, n));
             let published = match (steps.rename)(&self.path, &path) {
-                Ok(()) => Ok(identity.clone()),
-                Err(RenameError::Unsupported { .. }) => {
+                Ok(()) => {
+                    if let Some(atomic) = &self.atomic {
+                        atomic.check_path(&path).map_err(|source| self.io(source))?;
+                    }
+                    Ok(identity.clone())
+                }
+                Err(RenameError::Unsupported { .. }) if self.atomic.is_none() => {
                     claim(&self.path, &path, &identity, steps.copy)
                 }
                 Err(error) => Err(error.into()),
@@ -253,7 +292,13 @@ impl Drop for PendingFile {
     fn drop(&mut self) {
         // No other application uses this random name. After a publishing rename,
         // nothing is left here.
-        let _ = std::fs::remove_file(&self.path);
+        if self
+            .atomic
+            .as_ref()
+            .is_none_or(|atomic| atomic.check_path(&self.path).is_ok())
+        {
+            let _ = std::fs::remove_file(&self.path);
+        }
     }
 }
 
