@@ -256,6 +256,81 @@ fn cropped_preview_reports_reduced_ineligible_but_renders_native_tile() {
 }
 
 #[test]
+#[ignore = "requires samples/DSC00121.ARW from scripts/fetch-sample.sh"]
+fn auto_mask_native_and_reduced_tiles_discard_stale_generation() {
+    use rpe_core::{BrushStroke, Mask, MaskGeometry, StrokePoint};
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../samples/DSC00121.ARW");
+    let worker = RenderWorker::spawn(path.clone(), eframe::egui::Context::default());
+    assert_eq!(fit(&worker).id, 0);
+    let native = DetailKey {
+        window: (4096, 2560, DETAIL_TILE_SIDE, DETAIL_TILE_SIDE),
+        scale: 1,
+    };
+    let reduced = DetailKey {
+        window: (4096, 2048, DETAIL_TILE_SIDE * 2, DETAIL_TILE_SIDE * 2),
+        scale: 2,
+    };
+    let stale = worker.request_tiles(0, &[native]);
+    let mut recipe = edit(0.4, -10.);
+    let mut mask = Mask::from_geometry(MaskGeometry::Brush {
+        strokes: vec![BrushStroke {
+            points: [[0.04, 0.06], [0.95, 0.95]]
+                .map(|pos| StrokePoint { pos, pressure: 1. })
+                .to_vec(),
+            size: 0.035,
+            feather: 0.5,
+            flow: 0.8,
+            density: 1.0,
+            erase: false,
+            auto_mask: true,
+        }],
+    });
+    mask.adjustments.exposure = 0.9;
+    recipe.masks.push(mask);
+    let recipe = DevelopSettings::from_json(&recipe.to_json().unwrap()).unwrap();
+    let id = worker.submit_final(recipe.clone());
+    let settled = fit(&worker);
+    assert_eq!(settled.id, id);
+    assert!(settled.supports_reduced_detail);
+    let requested = worker.request_tiles(id, &[reduced, native]);
+    let reduced_patch = poll(|| worker.try_recv_detail());
+    let native_patch = poll(|| worker.try_recv_detail());
+    for (tile, key) in [(&reduced_patch, reduced), (&native_patch, native)] {
+        assert!(tile.has_pixels());
+        assert_ne!(tile.id, stale);
+        assert_eq!((tile.id, tile.edit_id, tile.key), (requested, id, key));
+    }
+    render::log_footprint("50mp_auto_mask_after_detail");
+    eprintln!(
+        "50 MP Auto Mask tiles: reduced {:.2} ms, native {:.2} ms",
+        reduced_patch.elapsed_ms, native_patch.elapsed_ms
+    );
+    drop((settled, worker));
+
+    let raw = decode_editable(&path, 0).unwrap();
+    let cpu = CpuRenderer::default();
+    for tile in [reduced_patch, native_patch] {
+        let ds = tile.key.scale;
+        let full = cpu
+            .render(
+                &raw,
+                &recipe,
+                &RenderParams {
+                    region: None,
+                    downsample: ds,
+                },
+            )
+            .unwrap()
+            .image;
+        let (x, y, _, _) = tile.key.window;
+        for (j, row) in tile.rgba.chunks_exact(tile.width * 4).enumerate() {
+            let i = ((y / ds + j) * full.width + x / ds) * 4;
+            assert_eq!(row, &full.rgba[i..i + tile.width * 4]);
+        }
+    }
+}
+
+#[test]
 fn selected_range_coverage_is_paired_with_the_latest_fit_and_crop() {
     use rpe_core::develop::{Mask, MaskGeometry, RangeMask};
     let directory = tempfile::tempdir().unwrap();
@@ -362,7 +437,7 @@ fn auto_mask_edge_and_erase_render_with_bounded_fit_coverage() {
     };
     let settings = recipe(vec![auto.clone()]);
     let on = render(settings.clone());
-    assert!(!on.supports_native_detail && !on.supports_reduced_detail);
+    assert!(on.supports_native_detail && on.supports_reduced_detail);
     let pixel = |preview: &Preview, x: f32| {
         let c = &preview.mask_coverage.as_ref().unwrap().1;
         c.coverage[(c.height / 2) * c.width + (c.width as f32 * x) as usize]

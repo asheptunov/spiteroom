@@ -23,6 +23,7 @@ impl<'a> Prepared<'a> {
         settings: &DevelopSettings,
         pipeline: &DisplayPipeline<'_>,
         index: Option<usize>,
+        references: Option<&ReferenceSamples>,
         cancel: Option<&AtomicBool>,
     ) -> Option<Self> {
         let denoise = blend_cache::global(working, raw, settings, pipeline.calib, cancel)?;
@@ -49,6 +50,9 @@ impl<'a> Prepared<'a> {
                 haze.as_ref(),
             )
         });
+        let pixels = pixels
+            .as_deref()
+            .map(|disp| MaskPixels { disp, references });
         let mut locals = Vec::new();
         let mut selected = None;
         let mut source = blend_cache::Source::new(working);
@@ -56,15 +60,9 @@ impl<'a> Prepared<'a> {
             if is_cancelled(cancel) {
                 return None;
             }
-            if let Some(pass) = LocalPass::build(
-                mask,
-                &mut source,
-                raw,
-                settings,
-                pipeline,
-                pixels.as_deref(),
-                cancel,
-            ) {
+            if let Some(pass) =
+                LocalPass::build(mask, &mut source, raw, settings, pipeline, pixels, cancel)
+            {
                 if Some(i) == index {
                     selected = Some(Selection::Local(locals.len()));
                 }
@@ -74,11 +72,7 @@ impl<'a> Prepared<'a> {
                     return None;
                 }
                 selected = Some(Selection::OverlayOnly(resolve_mask_coverage(
-                    mask,
-                    working,
-                    raw,
-                    settings,
-                    pixels.as_deref(),
+                    mask, working, raw, settings, pixels,
                 )));
             }
         }
@@ -111,6 +105,7 @@ pub(super) fn coverage(
     raw: &DecodedRaw,
     settings: &DevelopSettings,
     mask: &Mask,
+    references: Option<&ReferenceSamples>,
     cancel: Option<&AtomicBool>,
 ) -> Option<RenderedMaskCoverage> {
     let head = demosaic::matching(renderer, working, raw, settings, cancel)?;
@@ -148,7 +143,15 @@ pub(super) fn coverage(
     if is_cancelled(cancel) {
         return None;
     }
-    let coverage = resolve_mask_coverage(mask, working, raw, settings, pre_local.as_deref());
+    let coverage = resolve_mask_coverage(
+        mask,
+        working,
+        raw,
+        settings,
+        pre_local
+            .as_deref()
+            .map(|disp| MaskPixels { disp, references }),
+    );
     Some(effective(coverage, mask, working))
 }
 
@@ -198,7 +201,7 @@ pub fn render_mask_preview(
     if needs_separate(head, settings, mask) {
         return separate(renderer, head, raw, settings, mask, convert, cancel);
     }
-    let Some(planes) = planes(renderer, head, raw, settings, index, convert, cancel)? else {
+    let Some(planes) = planes(renderer, head, raw, settings, index, convert, None, cancel)? else {
         return Ok(None);
     };
     let geometry = |img| apply_geometry(img, raw.metadata.orientation, settings);
@@ -229,6 +232,7 @@ pub(super) fn needs_separate(head: &WorkingImage, settings: &DevelopSettings, ma
 }
 
 /// Untrimmed, sensor-aligned planes for a validated mask index.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn planes(
     renderer: &CpuRenderer,
     head: &WorkingImage,
@@ -236,6 +240,7 @@ pub(super) fn planes(
     settings: &DevelopSettings,
     index: usize,
     convert: Option<&OutputTransform<'_>>,
+    references: Option<&ReferenceSamples>,
     cancel: Option<&AtomicBool>,
 ) -> Result<Option<MaskPreview>> {
     let pipeline = DisplayPipeline::new(raw, settings, renderer)?;
@@ -245,8 +250,15 @@ pub(super) fn planes(
     let Some(input) = ai::manual_input(&head, settings, &renderer.calibration, cancel) else {
         return Ok(None);
     };
-    let Some(prepared) = Prepared::new(&input, raw, settings, &pipeline, Some(index), cancel)
-    else {
+    let Some(prepared) = Prepared::new(
+        &input,
+        raw,
+        settings,
+        &pipeline,
+        Some(index),
+        references,
+        cancel,
+    ) else {
         return Ok(None);
     };
     let mut original = convert.map(|_| RenderedImage {

@@ -19,8 +19,9 @@ pub struct NativeHeadCache {
     head: Option<(RenderParams, WorkingImage)>,
     // A cancelled camera fill can leave a complete guide here. The head
     // and this slot never own planes simultaneously.
-    pending: Option<DenoisePlanes>,
+    pending: Option<Arc<DenoisePlanes>>,
     progressive_levels: bool,
+    references: super::ReferenceCache,
 }
 
 #[derive(PartialEq)]
@@ -78,6 +79,36 @@ impl NativeHeadCache {
             })
     }
 
+    /// Develop a reduced tile on the same source and retain only the latest
+    /// grid's exact Auto Mask samples between tiles.
+    pub fn render_reduced(
+        &mut self,
+        renderer: &CpuRenderer,
+        raw: &Arc<DecodedRaw>,
+        settings: &DevelopSettings,
+        window: super::Window,
+        scale: usize,
+        cancel: Option<&AtomicBool>,
+    ) -> crate::Result<Option<super::RenderedImage>> {
+        let source = Arc::downgrade(raw);
+        if !self.source.ptr_eq(&source) {
+            *self = Self {
+                source,
+                progressive_levels: self.progressive_levels,
+                ..Self::default()
+            };
+        }
+        super::reduced::render_with_cache(
+            renderer,
+            raw,
+            settings,
+            window,
+            scale,
+            &self.references,
+            cancel,
+        )
+    }
+
     /// Supply the result of [super::params] and the same immutable RAW
     /// on each pan. Cancelled or unsupported requests return no head.
     pub fn prepare(
@@ -121,9 +152,12 @@ impl NativeHeadCache {
             )?;
             if self.progressive_levels {
                 if let Some(guide) = &mut head.denoise {
-                    guide.use_progressive_levels();
+                    if let Some(guide) = Arc::get_mut(guide) {
+                        guide.use_progressive_levels();
+                    }
                 }
             }
+            head.auto_mask_references = self.references.share();
             self.head = Some((*params, head));
         }
         self.head.as_ref().map(|(_, head)| head)

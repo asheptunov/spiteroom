@@ -635,11 +635,10 @@ rasterizer on both platforms.
 During a gesture the overlay displays the bounded geometric approximation
 with an Approximate mask label. On release the bounded Fit worker calculates
 pixel-aware coverage, showing Updating mask while the selected overlay is
-pending. Native and reduced zoom tiles for Auto Mask photos are currently
-unsupported because a stroke's first point may be outside the requested
-sensor window. The zoomed view uses the bounded Fit texture. Full-size JPEG
-export for these photos currently requires desktop rendering. The shared
-native and export follow-up is [#1019](https://github.com/asheptunov/spiteroom/issues/1019).
+pending. Native and reduced zoom tiles sample the same stroke reference color
+even when its first point is outside the requested sensor window. Full-size
+JPEG export uses the same bounded renderer. Engine verification is recorded in
+[#1019](https://github.com/asheptunov/spiteroom/issues/1019).
 
 The host tests exercise the actual switch at 270- and 620-point panel widths,
 keyboard activation, help, mixed Paint and Erase history, canceled strokes,

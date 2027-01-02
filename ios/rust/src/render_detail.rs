@@ -189,7 +189,8 @@ pub(super) fn render(
     let cancel = Some(request.cancel.as_ref());
     let scale = request.key.scale;
     if scale > 1 {
-        return viewport::render_reduced(renderer, raw, settings, window, scale, cancel)
+        return cache
+            .render_reduced(renderer, raw, settings, window, scale, cancel)
             .map_err(|error| error.to_string());
     }
     let params = viewport::params(raw, settings, window).ok_or("Could not plan native detail")?;

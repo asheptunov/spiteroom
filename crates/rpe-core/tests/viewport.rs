@@ -209,7 +209,7 @@ fn cached_window_is_reusable_for_edits_and_rejects_stale_heads() {
 }
 
 #[test]
-fn falls_back_for_invalid_windows_ai_and_auto_mask() {
+fn falls_back_for_invalid_windows_and_ai() {
     let raw = mosaic();
     let mut s = settings();
     for bad in [
@@ -242,7 +242,7 @@ fn falls_back_for_invalid_windows_ai_and_auto_mask() {
             auto_mask: true,
         }],
     }));
-    assert!(viewport::params(&raw, &s, w).is_none());
+    assert!(viewport::params(&raw, &s, w).is_some());
 }
 
 #[test]
@@ -581,3 +581,6 @@ mod mask;
 
 #[path = "viewport/reduced.rs"]
 mod reduced;
+
+#[path = "viewport/auto_mask.rs"]
+mod auto_mask;
