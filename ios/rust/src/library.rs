@@ -29,7 +29,7 @@ mod navigation;
 mod selection;
 use library_import::Imports;
 
-use super::{develop_navigation, tablet, PreviewApp};
+use super::{develop_navigation, edit_clipboard, tablet, PreviewApp};
 use crate::files::{self, Mode};
 
 pub struct EmptyApp {
@@ -45,6 +45,8 @@ pub struct EmptyApp {
     retiring: Option<RenderWorker>,
     thumbs: Thumbnails<CatalogPhoto>,
     selection: selection::Selection<AssetId>,
+    paste_history: Vec<edit_clipboard::Pasted>,
+    paste_pending: bool,
     browse: filters::Browse,
     total_assets: usize,
 }
@@ -109,6 +111,8 @@ impl EmptyApp {
             retiring: None,
             thumbs: Thumbnails::new(Arc::new(gallery_thumbs::decode)),
             selection: selection::Selection::default(),
+            paste_history: Vec::new(),
+            paste_pending: false,
             browse: filters::Browse::default(),
             total_assets,
         }
@@ -290,6 +294,7 @@ impl EmptyApp {
                 change = cull::controls(ui, self.selection.len());
             });
         }
+        self.paste_controls(ui);
         if let (Some(change), Some(catalog)) = (change, self.catalog.as_ref()) {
             if let Err(error) = cull::apply(catalog, &self.selection, change) {
                 self.error = Some(error.to_string());
@@ -370,3 +375,6 @@ fn missing_registry_entries(
         .filter(|source| !known.contains_key(&source.hash))
         .collect())
 }
+
+#[path = "gallery_paste.rs"]
+mod gallery_paste;

@@ -210,3 +210,20 @@ fn truncated_rgb_spool_records_the_read_error() {
     let error = view.error.borrow_mut().take().unwrap();
     assert!(error.contains("failed to fill whole buffer"), "{error}");
 }
+
+#[test]
+fn ai_denoise_never_exports_ordinary_raw() {
+    let mut settings = DevelopSettings::default();
+    settings.ai_denoise.enabled = true;
+    settings.ai_denoise.amount = 50.;
+    let result = render(
+        &CpuRenderer::default(),
+        &raw(),
+        &settings,
+        "ai.ARW",
+        100,
+        &AtomicBool::default(),
+        |_| panic!("export must stop before rendering"),
+    );
+    assert!(matches!(result, Err(error) if error.contains("AI-denoised")));
+}
