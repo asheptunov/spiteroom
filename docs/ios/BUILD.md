@@ -164,12 +164,31 @@ Terminate and relaunch, select the saved photo and verify its dimensions and
 preview. Rename the test original in Files, relaunch and open the original.
 Select the renamed file through Open photos and verify one library entry.
 
-The simulator exercised a 54.2 MB Sony ARW (8640 × 5760 pixels), selected from
-Downloads as a folder and individual file; the hash-based registry retained
-one identity and the renamed file rendered. Physical external drives, card
-ingest and iCloud eviction remain outstanding. The device-local Files registry
-is a preliminary source registry; shared catalog integration belongs to the
-location-model decision in #361.
+The app creates a shared SQLite catalog (`Library.rpedb`) in Application
+Support. New libraries use format 9 and V2.1, the released desktop baseline.
+Existing libraries keep their catalog format and saved rendering process.
+`FilesLibrary.json` stores device-local access grants separately, including
+older successful bindings as fallbacks. The catalog owns photo identity,
+metadata, culling and Develop History. The first launch of an earlier build's
+registry imports accessible originals into the catalog. Unavailable legacy
+entries offer a reconnect action and can be retried by selecting the source.
+Each new binding is checked against the original's recorded hash before use.
+If different bytes appear at an existing referenced path, import stops with
+instructions to choose a different name or folder. Explicit relinking of all
+frames at that path is future work.
+
+The iPadOS 27.3 simulator (11-inch iPad Air M4) imported a 54.2 MB Sony ARW
+(8640 × 5760 pixels) from an On My iPad folder selected through the Files
+picker. After choosing 3 stars, Pick, Green, Exposure +1.25 and Contrast
+−45, terminating the app during Develop and reopening preserved the photo,
+culling and edits. Undo restored Contrast 0 and retained Exposure +1.25.
+Terminating a second time preserved the undo cursor and Redo restored
+Contrast −45. Read-only SQLite inspection confirmed format 9 and V2.1, with
+separate Import, Exposure, Contrast, Undo and Redo history entries. Host
+integration tests verify source rename/rebind, fallback grants, stale and
+changed originals, legacy migration, and the same catalog raster mask
+rendered by the desktop engine. Physical external drives, card ingest and
+iCloud eviction remain outstanding.
 
 ## Develop recipe parity
 
@@ -207,6 +226,6 @@ reduced tile references.
 On an 11-inch M4 running iPadOS 27.2.1, a signed Debug build at `415250c6`
 launched the opt-in 50 MP fixture at fit scale with the Light and Color
 controls and Photos navigation. Physical Pencil, Magic Keyboard, sustained
-scrub and 10-minute editing checks remain open, along with durable catalog
-history, clipping diagnostics, wipe/split comparison and other desktop
+scrub and 10-minute editing checks remain open, along with clipping
+diagnostics, wipe/split comparison and other desktop
 Develop controls tracked in the parity inventory.
