@@ -409,6 +409,39 @@ with the navigation controls outside the photograph and adjustment panel.
 Actual Magic Keyboard trackpad pan/pinch, VoiceOver, Apple Pencil, and
 multi-touch gestures require the physical acceptance run.
 
+### Gallery library organization
+
+The Library scope picker switches between all photos, catalog folders,
+imports and albums. Folder scopes include subfolders. Import and album
+labels use catalog aliases and membership. Search, filters and sort apply
+within the selected scope, and Develop navigation follows the resulting
+photo order. The scope count includes visible photos before cull filtering.
+
+New album creates an empty album or includes the selected photos. Select
+photos to add them to an album, remove them from the open album or add and
+remove tags. Folder hide and restore require confirmation and have an undo
+action. Hidden photos and their edits remain in the catalog. These actions
+use the released collection and visibility schema. Shoot management still
+requires the separately gated organization workflow.
+
+Host tests use synthetic DNGs and verify recursive folders versus similarly
+named sibling folders, import aliases, combined scope and rating filters,
+empty albums, membership after renaming and moving originals, tag changes,
+hide/restore and reopened catalog format. The catalog projection matches
+the desktop folder tree for visible and hidden photos. Host egui tests
+exercise album creation with keyboard text entry and folder hiding with
+confirmation and undo, and render controls at 320, 768 and 1194 points.
+
+The app also launched in an isolated iPadOS 27.3 A16 simulator with a
+historical fixture migrated from format 7 to 8, containing two catalog
+photos, separate folders, an import and an album. The Gallery rendered the
+count and scope controls. The fixture originals were offline. Complete the
+hands-on Files-backed album, folder and import scope switching, editing and
+return navigation, hidden-folder restore, and touch/keyboard checks on iPad.
+Grouping and the shoot workflow remain open. Folder identity follows the
+stored catalog path. A Windows-style path without native parent components
+is shown under Unknown folder until the catalog path is relinked.
+
 ### Crop and straighten simulator evidence
 
 A unique Debug build ran on iPad (A16) with iPadOS 27.3, opening the
@@ -458,6 +491,68 @@ processing switch may delay the newest preview until that preparation
 finishes. Request-level cancellation needs a transactional head, renderer
 and reduced-preview replacement so interrupted preparation cannot publish
 inconsistent processing state.
+## Portable-catalog host probes (#795)
+
+The writable external-catalog host is an opt-in adapter. It creates no local
+catalog copy and requires the opener to route all catalog operations and
+workers through the portable session. Production Files selection, grant
+persistence, app routing, and physical SSD validation remain gated.
+
+Run the synthetic Rust host integration tests or package the two isolated
+simulator probes. Select a dedicated test simulator and use its UUID for
+`simulator`; the probes create their own temporary catalogs and require no RAW
+samples or existing application data.
+
+```sh
+cargo test --locked --manifest-path ios/bridge/Cargo.toml --test portable_host
+export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer
+for suite in portable portable-native; do
+  app=$(scripts/ios/simulator-app.sh "$suite")
+  id="com.spiteroom.simulator-tests.$suite"
+  xcrun simctl install "$simulator" "$app"
+  xcrun simctl launch "$simulator" "$id"
+  # After the probe finishes:
+  result=$(xcrun simctl get_app_container "$simulator" "$id" data)/Documents
+  cat "$result/engine-tests.log"
+done
+```
+
+The Rust suite tests catalog edits and identity across close/reopen, original
+loss independently of catalog loss, and worker drain. The native standalone
+probe tests real iPadOS file coordination in its temporary app sandbox,
+competing accessors, queued cancellation, and simulated application background
+notifications. It uses a simulator-only local fixture entry point; security
+scope from a valid Files-picked bookmark, actual app suspension, and direct
+external-volume unplug/replug still require device validation.
+
+Native coordination now uses bounded SQLite connections for every iPad
+catalog operation and explicit write access intents for the catalog, WAL,
+SHM, rollback and rename-journal paths, portable identity (including its
+exclusive publication file), and lock paths, plus explicit resource
+paths supplied using `with_catalog_declared`, `run_declared`, or
+`read_declared_resources`. Unspecified scoped resource reads are refused.
+Unstarted scoped worker tickets hold no grant, so revocation and clean close
+can release the scope without waiting for a stale ticket to be dropped.
+The ordinary-folder
+simulator probe exercises competing writes to several of these files, including
+while the app receives a simulated background notification. Presenters are
+invalidated on resignation and unregistered on background; the active intent
+interval remains held until its SQLite connection closes. Desktop sessions
+retain their existing connection lifecycle.
+
+Production activation remains gated. The native bookmark route additionally
+requires local and removable volume resource flags. These flags do not prove
+physical USB behavior. Existing ordinary directories are refused
+until local external-volume capability, all resource storage paths, and the
+scope of unknown future files are addressed. Operations that create additional
+files, such as migration, renaming originals, or arbitrary resource generation,
+require an explicit coordination design and must remain excluded from the
+scoped UI route. A directory's own file
+coordination does not protect its arbitrary children. The current package
+probe is only a synthetic `.bundle`; a future `.rpecatalog` type would require
+formal registration and desktop compatibility validation. No existing folder
+is renamed or converted. Physical USB grants, unplug/replug, real suspension,
+and background task expiration are still unverified.
 
 ### Manual Brush simulator evidence
 
@@ -482,3 +577,48 @@ delivered by winit for a frame. The current winit iOS backend does not expose
 UIKit's additional historical coalesced samples. Real Apple Pencil pressure
 and fine detail, physical multitouch navigation, Magic Keyboard and VoiceOver
 require the hardware acceptance run.
+
+### Geometric mask editing
+
+The iPad Masking panel offers Linear, Radial and Rectangle tools. Drag to
+place a component; subsequent gestures at the handles move, resize or rotate
+the geometry. Two-finger gestures cancel the pending edit and navigate the
+photo. The Components section supports selecting individual components,
+adding, subtracting and intersecting geometric and brush components, component
+and whole-mask inversion, feather steps, removal and mask/component order.
+Placement and handle editing stage a draft until release, using existing
+engine coverage against the component's authored crop. Host interaction tests
+cover one-step undo, gesture cancellation and exact remapping of existing
+component coordinates through a rotated crop. Device acceptance is pending.
+
+A temporary Debug fixture opened the radial mask on the isolated iPad (A16)
+simulator with the verified 50 MP RAW photo. The panel, tilted outer and inner
+ellipse boundaries, and three handles rendered at fit scale. The offscreen
+egui interaction test exercises component selection, both inversion controls,
+component reordering and undo at 270- and 620-point panel widths. Physical
+Pencil interaction and simulator touch placement still require acceptance.
+
+### Gallery comparison and review
+
+Select two photos and open Compare for Split, Wipe (matching image proportions)
+or Overlay. Select A or B and open its existing Develop editor to change the
+saved recipe. Back returns to the pair and refreshes the edited preview. Review
+starts with the selected photos or the current gallery order, with optional
+auto-advance, Previous/Next, and Undo decision. The order is captured when Review
+opens, so a rating or flag that changes filter membership cannot skip a photo.
+
+Both views use one serialized RAW decode lane with a two-texture cache and a
+1600-pixel maximum dimension. Gallery thumbnail and Develop workers drain
+before the next lane begins. Each inspection render reads the photo's active
+saved recipe, including the active version and a valid transferred AI Denoise
+result. Missing or invalid denoise results display “Preview unavailable”.
+Native-detail zoom is available
+through Develop. The comparison surface itself displays the bounded Fit render.
+
+The iPad A16 simulator on iPadOS 27.3 displayed populated Split and Review
+views with verified `DSC08132.ARW` and `DSC00121.ARW` fixtures. A temporary
+local startup hook opened each view for capture while the Mac was locked;
+the hook is absent from the source. Host tests exercise filtered queue order,
+marking and undo, failed writes, comparison geometry, and bounded edited RAW
+previews. Interactive layout switching, edit handoff, touch and keyboard
+workflows, and physical-device memory acceptance remain open.

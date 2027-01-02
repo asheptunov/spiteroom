@@ -148,42 +148,15 @@ fn crop_modal_actions_are_reachable_in_side_panel_and_bottom_sheet() {
 }
 
 #[test]
-fn crop_and_export_are_independently_reachable_in_compact_header() {
+fn tools_menu_reaches_each_action_in_compact_header() {
     for size in [vec2(320., 600.), vec2(360., 600.), vec2(768., 1024.)] {
         let ctx = egui::Context::default();
         style(&ctx);
         let screen = Rect::from_min_size(pos2(0., 0.), size);
         let layout = TabletLayout::new(screen, false, false);
-        let bar = layout.header;
-        let narrow = bar.width() < 336.;
-        let compact = bar.width() < 660.;
-        let gap = if narrow { 4. } else { 8. };
-        let mask_width = if compact { 44. } else { 90. };
-        let crop_width = if narrow {
-            44.
-        } else if compact {
-            52.
-        } else {
-            76.
-        };
-        let lens_width = if compact { 44. } else { 101. };
-        let export_width = if narrow {
-            44.
-        } else if compact {
-            52.
-        } else {
-            78.
-        };
-        let crop_x = bar.right() - mask_width - gap - crop_width / 2.;
-        let export_x = crop_x - crop_width / 2. - 2. * gap - lens_width - export_width / 2.;
-        let y = if bar.height() > 54. {
-            bar.bottom() - 22.
-        } else {
-            bar.center().y
-        };
         let frame = |events, cropping: bool| {
             let mut action = None;
-            let _ = ctx.run_ui(
+            let output = ctx.run_ui(
                 egui::RawInput {
                     screen_rect: Some(screen),
                     events,
@@ -198,69 +171,52 @@ fn crop_and_export_are_independently_reachable_in_compact_header() {
                         None,
                         true,
                         false,
+                        false,
                         !cropping,
                         cropping,
                     );
                 },
             );
-            action
+            (action, output)
         };
-        frame(vec![], false);
-        for (x, export) in [(crop_x, false), (export_x, true)] {
-            let pos = pos2(x, y);
-            assert!(bar.contains(pos));
-            frame(
-                vec![
-                    egui::Event::PointerMoved(pos),
-                    egui::Event::PointerButton {
-                        pos,
-                        button: egui::PointerButton::Primary,
-                        pressed: true,
-                        modifiers: egui::Modifiers::NONE,
-                    },
-                ],
-                false,
-            );
-            let action = frame(
-                vec![egui::Event::PointerButton {
-                    pos,
-                    button: egui::PointerButton::Primary,
-                    pressed: false,
-                    modifiers: egui::Modifiers::NONE,
-                }],
-                false,
-            );
-            assert!(
-                if export {
-                    matches!(action, Some(HeaderAction::Export))
-                } else {
-                    matches!(action, Some(HeaderAction::ToggleCrop))
-                },
-                "{size:?} export={export}"
-            );
-        }
-        let pos = pos2(export_x, y);
-        frame(
-            vec![
-                egui::Event::PointerMoved(pos),
-                egui::Event::PointerButton {
-                    pos,
-                    button: egui::PointerButton::Primary,
-                    pressed: true,
-                    modifiers: egui::Modifiers::NONE,
-                },
-            ],
-            true,
-        );
-        assert!(frame(
-            vec![egui::Event::PointerButton {
+        let click = |pos, cropping| {
+            let event = |pressed| egui::Event::PointerButton {
                 pos,
                 button: egui::PointerButton::Primary,
-                pressed: false,
-                modifiers: egui::Modifiers::NONE
-            }],
-            true
-        )
-        .is_none());
+                pressed,
+                modifiers: egui::Modifiers::NONE,
+            };
+            frame(vec![egui::Event::PointerMoved(pos), event(true)], cropping);
+            frame(vec![event(false)], cropping).0
+        };
+        let point = |output: egui::FullOutput, label: &str| {
+            output
+                .shapes
+                .iter()
+                .rev()
+                .find_map(|shape| match &shape.shape {
+                    egui::epaint::Shape::Text(text) if text.galley.text() == label => {
+                        let point = text.visual_bounding_rect().center();
+                        shape.clip_rect.contains(point).then_some(point)
+                    }
+                    _ => None,
+                })
+                .unwrap_or_else(|| panic!("Missing {label} at {size:?}"))
+        };
+        for (label, expected) in [
+            ("Adjust", HeaderAction::ToggleAdjustments),
+            ("Masking", HeaderAction::ToggleMasking),
+            ("Crop", HeaderAction::ToggleCrop),
+            ("Versions", HeaderAction::Versions),
+            ("Export", HeaderAction::Export),
+        ] {
+            frame(vec![], false);
+            let menu = point(frame(vec![], false).1, "Tools ...");
+            click(menu, false);
+            frame(vec![], false);
+            let option = point(frame(vec![], false).1, label);
+            assert!(screen.contains(option));
+            assert_eq!(click(option, false), Some(expected), "{size:?} {label}");
+        }
     }
 }

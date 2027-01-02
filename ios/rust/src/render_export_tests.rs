@@ -76,7 +76,7 @@ fn jpeg_matches_desktop_with_rotated_crop_and_two_saved_raster_masks() {
         .unwrap()
         .image;
     let expected =
-        rpe_core::export::encode(&desktop, rpe_core::ExportFormat::Jpeg { quality: 87 }).unwrap();
+        rpe_core::export::encode_profiled_jpeg(&desktop, 87, srgb_profile().unwrap()).unwrap();
     let output = render(
         &renderer,
         &raw,
@@ -101,7 +101,7 @@ fn jpeg_matches_desktop_with_rotated_crop_and_two_saved_raster_masks() {
         settings.crop.as_ref(),
     );
     assert_eq!(actual_size, (expected_width as u32, expected_height as u32));
-    assert_eq!(std::fs::read(output.path()).unwrap(), expected);
+    assert_profiled_export(output.path(), &expected);
     assert_eq!(output.path().file_name().unwrap(), "photo.jpg");
     let path = output.path().to_path_buf();
     drop(output);
@@ -173,8 +173,8 @@ fn fifty_megapixel_export_matches_desktop() {
         .unwrap()
         .image;
     let expected =
-        rpe_core::export::encode(&desktop, rpe_core::ExportFormat::Jpeg { quality: 100 }).unwrap();
-    assert_eq!(std::fs::read(output.path()).unwrap(), expected);
+        rpe_core::export::encode_profiled_jpeg(&desktop, 100, srgb_profile().unwrap()).unwrap();
+    assert_profiled_export(output.path(), &expected);
     crate::render::log_footprint("50mp_after_desktop");
 }
 
@@ -209,4 +209,39 @@ fn truncated_rgb_spool_records_the_read_error() {
     assert!(result.is_err());
     let error = view.error.borrow_mut().take().unwrap();
     assert!(error.contains("failed to fill whole buffer"), "{error}");
+}
+
+fn assert_profiled_export(path: &Path, expected: &[u8]) {
+    use image::{codecs::jpeg::JpegDecoder, ImageDecoder};
+    let actual = std::fs::read(path).unwrap();
+    assert!(
+        actual == expected,
+        "Encoded JPEG differs from desktop ({} vs {} bytes; first difference at {:?})",
+        actual.len(),
+        expected.len(),
+        actual.iter().zip(expected).position(|(a, b)| a != b)
+    );
+    let mut decoder = JpegDecoder::new(std::io::Cursor::new(actual)).unwrap();
+    assert_eq!(
+        decoder.icc_profile().unwrap(),
+        Some(srgb_profile().unwrap())
+    );
+    assert_eq!(decoder.exif_metadata().unwrap(), None);
+}
+
+#[test]
+fn ai_denoise_never_exports_ordinary_raw() {
+    let mut settings = DevelopSettings::default();
+    settings.ai_denoise.enabled = true;
+    settings.ai_denoise.amount = 50.;
+    let result = render(
+        &CpuRenderer::default(),
+        &raw(),
+        &settings,
+        "ai.ARW",
+        100,
+        &AtomicBool::default(),
+        |_| panic!("export must stop before rendering"),
+    );
+    assert!(matches!(result, Err(error) if error.contains("AI-denoised")));
 }
