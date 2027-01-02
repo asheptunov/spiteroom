@@ -264,3 +264,22 @@ controls and Photos navigation. Physical Pencil, Magic Keyboard, sustained
 scrub and 10-minute editing checks remain open, along with clipping
 diagnostics, wipe/split comparison and other desktop
 Develop controls tracked in the parity inventory.
+
+## Verify the Gallery grid
+
+On the iPadOS 27.3 simulator (11-inch iPad Pro M4), four RAW originals
+from the Files registry migrated to six catalog assets, including three
+frames of a Canon CR3 roll. The thumbnails appeared in the default catalog
+order. Select mode applied four stars and a Pick flag to two distinct
+photos. After Done and a cold relaunch, both photos retained their culling
+values and the other four were unchanged. A thumbnail opened Develop and
+Back returned to the Photos grid in the preceding simulator build.
+
+Host tests cover visible-range work for 500 assets, focused-cell Space
+activation, selection toggles, cancellation on viewport changes, bounded
+cache entries and an actual roll thumbnail with a saved exposure adjustment.
+The cache holds at most 64 textures, each at most 384 pixels per side, and
+one decode at a time. The tests exercise the iPad grid and renderer but do
+not measure physical-device scroll frame rate. Hardware Magic Keyboard,
+trackpad scrolling, large-catalog Instruments verification and persistent
+thumbnail storage remain separate parity checks.
