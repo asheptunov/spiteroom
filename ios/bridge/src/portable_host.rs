@@ -9,7 +9,7 @@ use rpe_catalog::{
 };
 use std::{
     io,
-    path::{Component, Path},
+    path::{Component, Path, PathBuf},
     sync::{
         atomic::{AtomicBool, Ordering},
         mpsc, Arc,
@@ -25,7 +25,11 @@ pub trait WritableCatalogLease: Send + Sync + 'static {
     fn valid(&self) -> bool;
     /// A bounded write-capable coordination interval. The session must finish
     /// catalog/sidecar work and drop it before going idle.
-    fn coordinate(&self, request: &Request) -> std::result::Result<Coordination, AccessError>;
+    fn coordinate(
+        &self,
+        resources: &[PathBuf],
+        request: &Request,
+    ) -> std::result::Result<Coordination, AccessError>;
 }
 
 pub trait CatalogFolderProvider: Send + 'static {
@@ -95,9 +99,9 @@ impl PortableHost {
                         !lifetime.cancelled() && weak.upgrade().is_some_and(|lease| lease.valid())
                     };
                     let weak = Arc::downgrade(&lease);
-                    let coordinate = move || {
+                    let coordinate = move |resources: &[PathBuf]| {
                         let lease = weak.upgrade().ok_or_else(unavailable)?;
-                        lease.coordinate(&request).map_err(|error| {
+                        lease.coordinate(resources, &request).map_err(|error| {
                             io::Error::other(format!("Catalog coordination failed: {error:?}"))
                                 .into()
                         })
@@ -170,6 +174,15 @@ impl PortableHost {
         operation: impl FnOnce(&Catalog) -> Result<T> + Send + 'static,
     ) -> Result<T> {
         self.call(move |session, _| (session.with_catalog(operation), true))
+    }
+
+    /// Pass every catalog-relative resource path the operation will access.
+    pub fn with_catalog_declared<T: Send + 'static>(
+        &self,
+        resources: Vec<PathBuf>,
+        operation: impl FnOnce(&Catalog) -> Result<T> + Send + 'static,
+    ) -> Result<T> {
+        self.call(move |session, _| (session.with_catalog_declared(&resources, operation), true))
     }
 
     /// Schedule this permit promptly. Cancel and drop unstarted permits on
@@ -270,7 +283,11 @@ mod tests {
         fn valid(&self) -> bool {
             true
         }
-        fn coordinate(&self, _: &Request) -> std::result::Result<Coordination, AccessError> {
+        fn coordinate(
+            &self,
+            _: &[PathBuf],
+            _: &Request,
+        ) -> std::result::Result<Coordination, AccessError> {
             Ok(Box::new(()))
         }
     }

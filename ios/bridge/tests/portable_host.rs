@@ -61,7 +61,7 @@ impl WritableCatalogLease for Lease {
     fn valid(&self) -> bool {
         self.0.valid.load(Ordering::SeqCst)
     }
-    fn coordinate(&self, request: &Request) -> Result<Coordination, AccessError> {
+    fn coordinate(&self, _: &[PathBuf], request: &Request) -> Result<Coordination, AccessError> {
         if request.cancelled() || !self.valid() {
             return Err(AccessError::Cancelled);
         }
@@ -168,7 +168,7 @@ fn close_reports_ready_only_after_worker_and_scope_drain() {
     let active = grant.active_batches.clone();
     host.worker()
         .unwrap()
-        .read_resources(move |_| {
+        .read_declared_resources(&[PathBuf::from("fixture.xmp")], move |_| {
             assert_eq!(active.load(Ordering::SeqCst), 1);
             Ok(())
         })
@@ -277,4 +277,52 @@ fn loss_does_not_release_scope_before_in_flight_worker_and_stale_result_cannot_e
     drop(queued);
     wait_release(&grant, 1);
     assert!(host.close().is_err());
+}
+
+#[test]
+fn bounded_catalog_reopens_without_idle_sqlite_sidecars() {
+    let dir = tempfile::tempdir().unwrap();
+    let grant = fixture(dir.path());
+    let lifecycle = lifecycle();
+    let host = open(&grant, &lifecycle, None).unwrap();
+    let start = std::time::Instant::now();
+    for _ in 0..30 {
+        assert!(!dir.path().join("Library.rpedb-wal").exists());
+        assert!(!dir.path().join("Library.rpedb-shm").exists());
+        assert_eq!(host.with_catalog(|catalog| catalog.count()).unwrap(), 1);
+    }
+    eprintln!("30 bounded catalog operations: {:?}", start.elapsed());
+    assert_eq!(host.close().unwrap(), CloseStatus::Ready);
+    assert_eq!(grant.releases.load(Ordering::SeqCst), 1);
+}
+
+#[test]
+fn scoped_resource_access_requires_declared_contained_files() {
+    let dir = tempfile::tempdir().unwrap();
+    let grant = fixture(dir.path());
+    let lifecycle = lifecycle();
+    let host = open(&grant, &lifecycle, None).unwrap();
+    assert!(host
+        .worker()
+        .unwrap()
+        .read_resources::<()>(|_| panic!("undeclared resource read"))
+        .is_err());
+    std::fs::write(dir.path().join("fixture.xmp"), b"synthetic").unwrap();
+    assert_eq!(
+        host.worker()
+            .unwrap()
+            .read_declared_resources(&[PathBuf::from("fixture.xmp")], |db| Ok(std::fs::read(
+                db.with_file_name("fixture.xmp")
+            )?))
+            .unwrap(),
+        b"synthetic"
+    );
+    assert!(host
+        .worker()
+        .unwrap()
+        .read_declared_resources::<()>(&[PathBuf::from("../outside.xmp")], |_| panic!(
+            "escaped resource read"
+        ))
+        .is_err());
+    wait_release(&grant, 1);
 }

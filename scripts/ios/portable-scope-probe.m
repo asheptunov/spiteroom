@@ -36,41 +36,41 @@ static BOOL waitInvalid(void *scope) {
 static void competingWriter(NSURL *folder, NSURL *item, BOOL activeBatch) {
     void *scope = acquire(folder);
     int32_t scopeError = 0;
-    void *operation = spiteroom_catalog_scope_begin(scope, &scopeError, neverCancelled, NULL);
+    const char *declared[] = {"fixture.xmp"};
+    BOOL resource = [item.pathExtension isEqualToString:@"xmp"];
+    void *operation = spiteroom_catalog_scope_begin(scope, resource ? declared : NULL, resource ? 1 : 0, &scopeError, neverCancelled, NULL);
     require(operation != NULL, [NSString stringWithFormat:@"write coordination error %d", scopeError]);
     NSURL *database = [folder URLByAppendingPathComponent:@"Library.rpedb"];
     sqlite3 *connection = NULL;
     require(sqlite3_open(database.path.fileSystemRepresentation, &connection) == SQLITE_OK, @"open synthetic catalog");
     require(sqlite3_exec(connection, "PRAGMA journal_mode=WAL; INSERT INTO photos VALUES (4)", NULL, NULL, NULL) == SQLITE_OK, @"write synthetic catalog");
-    if (!activeBatch) spiteroom_catalog_scope_end(operation);
+    if (!activeBatch) {
+        require(sqlite3_close(connection) == SQLITE_OK, @"close idle connection");
+        spiteroom_catalog_scope_end(operation);
+    }
     dispatch_semaphore_t writerDone = dispatch_semaphore_create(0);
-    dispatch_semaphore_t writerEntered = dispatch_semaphore_create(0);
+    dispatch_semaphore_t entered = dispatch_semaphore_create(0);
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
         NSError *failure = nil;
-        [NSFileCoordinator.new coordinateWritingItemAtURL:item options:0 error:&failure byAccessor:^(__unused NSURL *url) {
-            dispatch_semaphore_signal(writerEntered);
-        }];
+        [NSFileCoordinator.new coordinateWritingItemAtURL:item options:0 error:&failure byAccessor:^(__unused NSURL *url) { dispatch_semaphore_signal(entered); }];
         require(failure == nil, failure.localizedDescription);
         dispatch_semaphore_signal(writerDone);
     });
     if (activeBatch) {
-        require(dispatch_semaphore_wait(writerEntered, dispatch_time(DISPATCH_TIME_NOW, 100 * NSEC_PER_MSEC)) != 0, @"writer entered during operation");
+        require(dispatch_semaphore_wait(entered, dispatch_time(DISPATCH_TIME_NOW, 200 * NSEC_PER_MSEC)) != 0, @"writer entered during operation");
+        require(sqlite3_close(connection) == SQLITE_OK, @"close synthetic catalog");
         spiteroom_catalog_scope_end(operation);
     }
-    BOOL revoked = waitInvalid(scope);
-    BOOL enteredEarly = dispatch_semaphore_wait(writerEntered, DISPATCH_TIME_NOW) == 0;
-    require(sqlite3_close(connection) == SQLITE_OK, @"close synthetic catalog");
     spiteroom_catalog_scope_release(scope);
     require(dispatch_semaphore_wait(writerDone, dispatch_time(DISPATCH_TIME_NOW, 5 * NSEC_PER_SEC)) == 0, @"external writer did not resume after release");
-    require(!enteredEarly, @"external writer entered while SQLite was open");
-    require(revoked, @"external writer did not invalidate the live presenter");
     fprintf(stdout, "PASS: competing %s writer waited until SQLite shutdown (%s batch)\n", item.lastPathComponent.UTF8String, activeBatch ? "active" : "idle");
+    [NSThread sleepForTimeInterval:0.35];
 }
 
 static void cancelQueuedBatch(NSURL *folder) {
     void *scope = acquire(folder);
     int32_t error = 0;
-    void *active = spiteroom_catalog_scope_begin(scope, &error, neverCancelled, NULL);
+    void *active = spiteroom_catalog_scope_begin(scope, NULL, 0, &error, neverCancelled, NULL);
     require(active != NULL, @"initial write batch unavailable");
     dispatch_semaphore_t done = dispatch_semaphore_create(0);
     __block atomic_bool cancel;
@@ -78,7 +78,7 @@ static void cancelQueuedBatch(NSURL *folder) {
     __block BOOL rejected = NO;
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
         int32_t failure = 0;
-        void *queued = spiteroom_catalog_scope_begin(scope, &failure, cancelled, &cancel);
+        void *queued = spiteroom_catalog_scope_begin(scope, NULL, 0, &failure, cancelled, &cancel);
         rejected = queued == NULL && failure == ScopeCancelled;
         if (queued != NULL) spiteroom_catalog_scope_end(queued);
         dispatch_semaphore_signal(done);
@@ -109,6 +109,14 @@ static void runProbe(void) {
     cancelQueuedBatch(folder);
     competingWriter(folder, database, YES);
     competingWriter(folder, database, NO);
+    competingWriter(folder, [folder URLByAppendingPathComponent:@"Library.rpedb-wal"], YES);
+    competingWriter(folder, [folder URLByAppendingPathComponent:@"Library.rpedb-shm"], YES);
+    competingWriter(folder, [folder URLByAppendingPathComponent:@"Library.rpedb.portable-id"], YES);
+    competingWriter(folder, [folder URLByAppendingPathComponent:@"Library.rpedb.portable-lock"], YES);
+    competingWriter(folder, [folder URLByAppendingPathComponent:@"Library.rpedb-journal"], YES);
+    NSURL *xmp = [folder URLByAppendingPathComponent:@"fixture.xmp"];
+    require([@"test" writeToURL:xmp atomically:YES encoding:NSUTF8StringEncoding error:&error], @"seed declared XMP");
+    competingWriter(folder, xmp, YES);
     competingWriter(folder, folder, NO);
 
     [NSThread sleepForTimeInterval:0.25];
@@ -116,7 +124,7 @@ static void runProbe(void) {
     // still be delivered asynchronously before a user begins a fresh session.
     void *scope = acquire(folder);
     int32_t scopeError = 0;
-    void *operation = spiteroom_catalog_scope_begin(scope, &scopeError, neverCancelled, NULL);
+    void *operation = spiteroom_catalog_scope_begin(scope, NULL, 0, &scopeError, neverCancelled, NULL);
     require(operation != NULL, @"background probe could not begin coordination");
     sqlite3 *active = NULL;
     require(sqlite3_open(database.path.fileSystemRepresentation, &active) == SQLITE_OK, @"open background probe catalog");
@@ -124,7 +132,6 @@ static void runProbe(void) {
         [NSNotificationCenter.defaultCenter postNotificationName:UIApplicationDidEnterBackgroundNotification object:UIApplication.sharedApplication];
     });
     require(waitInvalid(scope), @"background notification did not revoke the active presenter");
-    spiteroom_catalog_scope_end(operation);
     dispatch_semaphore_t backgroundWriter = dispatch_semaphore_create(0);
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
         [NSFileCoordinator.new coordinateWritingItemAtURL:database options:0 error:NULL byAccessor:^(__unused NSURL *url) {
@@ -133,6 +140,7 @@ static void runProbe(void) {
     });
     require(dispatch_semaphore_wait(backgroundWriter, dispatch_time(DISPATCH_TIME_NOW, 200 * NSEC_PER_MSEC)) != 0, @"writer entered before backgrounded SQLite closed");
     require(sqlite3_close(active) == SQLITE_OK, @"close backgrounded catalog");
+    spiteroom_catalog_scope_end(operation);
     spiteroom_catalog_scope_release(scope);
     require(dispatch_semaphore_wait(backgroundWriter, dispatch_time(DISPATCH_TIME_NOW, 5 * NSEC_PER_SEC)) == 0, @"backgrounded writer did not resume after close");
     dispatch_sync(dispatch_get_main_queue(), ^{

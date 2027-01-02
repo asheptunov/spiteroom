@@ -12,7 +12,7 @@
 use crate::{organization::locations::LocationResolver, Catalog, CatalogError, Result};
 use std::{
     io,
-    path::Path,
+    path::{Path, PathBuf},
     sync::{Arc, Mutex},
 };
 
@@ -20,7 +20,10 @@ use std::{
 mod access;
 #[path = "portable_session_connection.rs"]
 mod connection;
+#[path = "portable_session_worker.rs"]
+mod worker;
 use connection::{connect, contention, storage_fault};
+pub use worker::Worker;
 
 /// Native hosts can hold a per-operation file coordination lease that ends
 /// before the catalog is idle. Its destructor must finish coordination.
@@ -51,6 +54,7 @@ struct Shared {
     access: access::CatalogAccess,
     resolver: Arc<dyn LocationResolver>,
     state: Mutex<State>,
+    bounded: bool,
 }
 
 /// The main connection and the session-wide native directory lease.
@@ -60,6 +64,7 @@ pub struct PortableSession {
     catalog: Option<Catalog>,
     shared: Option<Arc<Shared>>,
     identity: String,
+    bounded: bool,
 }
 
 impl PortableSession {
@@ -75,13 +80,14 @@ impl PortableSession {
         grant: impl Send + Sync + 'static,
         resolver: Arc<dyn LocationResolver>,
     ) -> Result<Self> {
-        Self::open_coordinated(
+        Self::open_internal(
             path,
             expected_identity,
             grant,
             resolver,
             || true,
-            || Ok(Box::new(())),
+            |_| Ok(Box::new(())),
+            false,
         )
     }
 
@@ -95,13 +101,33 @@ impl PortableSession {
         grant: impl Send + Sync + 'static,
         resolver: Arc<dyn LocationResolver>,
         valid: impl Fn() -> bool + Send + Sync + 'static,
-        coordinate: impl Fn() -> Result<Coordination> + Send + Sync + 'static,
+        coordinate: impl Fn(&[PathBuf]) -> Result<Coordination> + Send + Sync + 'static,
+    ) -> Result<Self> {
+        Self::open_internal(
+            path,
+            expected_identity,
+            grant,
+            resolver,
+            valid,
+            coordinate,
+            true,
+        )
+    }
+
+    fn open_internal(
+        path: &Path,
+        expected_identity: Option<&str>,
+        grant: impl Send + Sync + 'static,
+        resolver: Arc<dyn LocationResolver>,
+        valid: impl Fn() -> bool + Send + Sync + 'static,
+        coordinate: impl Fn(&[PathBuf]) -> Result<Coordination> + Send + Sync + 'static,
+        bounded: bool,
     ) -> Result<Self> {
         if !valid() {
             return Err(closed());
         }
         let grant = Arc::new(grant);
-        let coordination = coordinate()?;
+        let coordination = coordinate(&[])?;
         let mut access = access::CatalogAccess::acquire(path, grant.clone(), valid, coordinate)?;
         access.verify_expected(expected_identity)?;
         access.reject_renames()?;
@@ -109,27 +135,41 @@ impl PortableSession {
         let catalog = connect(access.path(), &resolver, true)?;
         access.check_grant()?;
         let identity = access.establish_identity(&catalog.conn)?;
-        drop(coordination);
+        let catalog = if bounded {
+            drop(catalog);
+            None
+        } else {
+            Some(catalog)
+        };
         access.verify()?;
+        drop(coordination);
+        access.check_grant()?;
         let shared = Shared {
             access,
             resolver,
+            bounded,
             state: Mutex::new(State {
                 phase: Phase::Active,
                 workers: 0,
             }),
         };
         Ok(Self {
-            catalog: Some(catalog),
+            catalog,
             shared: Some(Arc::new(shared)),
             identity,
+            bounded,
         })
     }
 
     /// Probe the live catalog identity and host grant while the UI is idle.
     /// This also works during an orderly drain.
     pub fn check_access(&self) -> Result<()> {
-        self.shared.as_ref().ok_or_else(closed)?.verify_access()
+        let shared = self.shared.as_ref().ok_or_else(closed)?;
+        if self.bounded {
+            shared.access.check_grant()
+        } else {
+            shared.verify_access()
+        }
     }
 
     /// The host may release a failed session without falsely reporting that
@@ -148,14 +188,38 @@ impl PortableSession {
     /// A SQLite storage fault freezes further operations until a fresh open.
     /// Loss of an original only affects the operation that needs that original.
     pub fn with_catalog<T>(&mut self, operation: impl FnOnce(&Catalog) -> Result<T>) -> Result<T> {
+        self.with_catalog_declared(&[], operation)
+    }
+
+    /// Resource paths are relative to the catalog folder and must cover every
+    /// side effect outside the fixed SQLite/identity paths.
+    pub fn with_catalog_declared<T>(
+        &mut self,
+        resources: &[PathBuf],
+        operation: impl FnOnce(&Catalog) -> Result<T>,
+    ) -> Result<T> {
         let shared = self.shared.as_ref().ok_or_else(closed)?;
         shared.verify_active()?;
-        let coordination = shared.coordinate()?;
+        let coordination = shared.coordinate(resources)?;
         shared.verify_active()?;
-        let catalog = self.catalog.as_ref().ok_or_else(closed)?;
-        let result = operation(catalog);
+        shared.verify_access()?;
+        let result = if self.bounded {
+            let catalog =
+                connect(shared.access.path(), &shared.resolver, false).inspect_err(|error| {
+                    if !contention(error) {
+                        shared.fail();
+                    }
+                })?;
+            let result = operation(&catalog);
+            drop(catalog);
+            result
+        } else {
+            operation(self.catalog.as_ref().ok_or_else(closed)?)
+        };
+        let result = shared.complete(result);
         drop(coordination);
-        shared.complete(result)
+        shared.access.check_grant()?;
+        result
     }
 
     /// Obtain a one-operation worker permit before starting a thread. The
@@ -200,10 +264,15 @@ impl PortableSession {
         if Arc::strong_count(shared) != 1 {
             return Ok(CloseStatus::WaitingForConnections);
         }
-        let coordination = shared.coordinate()?;
+        let coordination = shared.coordinate(&[])?;
         shared.verify_access()?;
         shared.access.reject_renames()?;
-        if let Some(catalog) = &self.catalog {
+        let temporary = if self.bounded {
+            Some(connect(shared.access.path(), &shared.resolver, false)?)
+        } else {
+            None
+        };
+        if let Some(catalog) = self.catalog.as_ref().or(temporary.as_ref()) {
             let checkpoint =
                 catalog
                     .conn
@@ -234,6 +303,7 @@ impl PortableSession {
                 return shared.observe(Err(error.into()));
             }
         }
+        drop(temporary);
         // A connection outside the session may still be attached. Never
         // remove SQLite journals to achieve the appearance of a clean close.
         if shared
@@ -257,60 +327,22 @@ impl Drop for PortableSession {
     }
 }
 
-/// A counted worker permit. A queued permit that has not yet started is
-/// refused once draining begins. An in-flight worker keeps access alive.
-pub struct Worker {
-    shared: Arc<Shared>,
-}
-
-impl Worker {
-    /// Run background database work, including writes, through a separate
-    /// FULL-synchronous connection owned by this worker.
-    pub fn run<T>(self, operation: impl FnOnce(&Catalog) -> Result<T>) -> Result<T> {
-        self.shared.verify_active()?;
-        let coordination = self.shared.coordinate()?;
-        self.shared.verify_active()?;
-        let catalog = connect(self.shared.access.path(), &self.shared.resolver, false)
-            .inspect_err(|error| {
-                if !contention(error) {
-                    self.shared.fail();
-                }
-            })?;
-        let result = operation(&catalog);
-        drop(catalog);
-        drop(coordination);
-        self.shared.complete(result)
-    }
-
-    /// Hold the catalog directory grant for reads of its DCP, creative look,
-    /// or prepared denoise result files without opening a SQLite connection.
-    /// All such reads must finish before returning from the operation.
-    pub fn read_resources<T>(self, operation: impl FnOnce(&Path) -> Result<T>) -> Result<T> {
-        self.shared.verify_active()?;
-        let coordination = self.shared.coordinate()?;
-        self.shared.verify_active()?;
-        let result = operation(self.shared.access.path());
-        drop(coordination);
-        self.shared.complete(result)
-    }
-}
-
-impl Drop for Worker {
-    fn drop(&mut self) {
-        self.shared.state.lock().unwrap().workers -= 1;
-    }
-}
-
 impl Shared {
-    fn coordinate(&self) -> Result<Coordination> {
-        self.access.coordinate().inspect_err(|_| self.fail())
+    fn coordinate(&self, resources: &[PathBuf]) -> Result<Coordination> {
+        self.access
+            .coordinate(resources)
+            .inspect_err(|_| self.fail())
     }
 
     fn verify_active(&self) -> Result<()> {
         if self.state.lock().unwrap().phase != Phase::Active {
             return Err(closed());
         }
-        self.verify_access()
+        if self.bounded {
+            self.access.check_grant().inspect_err(|_| self.fail())
+        } else {
+            self.verify_access()
+        }
     }
 
     fn verify_access(&self) -> Result<()> {

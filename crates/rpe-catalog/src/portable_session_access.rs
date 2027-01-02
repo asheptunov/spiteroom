@@ -7,7 +7,7 @@ use rusqlite::Connection;
 use std::{
     fs::{self, File, OpenOptions},
     io::{self, Read, Write},
-    path::{Path, PathBuf},
+    path::{Component, Path, PathBuf},
 };
 
 pub(super) struct CatalogAccess {
@@ -19,7 +19,7 @@ pub(super) struct CatalogAccess {
     _lock: File,
     _grant: Box<dyn Send + Sync>,
     valid: Box<dyn Fn() -> bool + Send + Sync>,
-    coordinate: Box<dyn Fn() -> Result<Coordination> + Send + Sync>,
+    coordinate: Box<dyn Fn(&[PathBuf]) -> Result<Coordination> + Send + Sync>,
 }
 
 impl CatalogAccess {
@@ -27,7 +27,7 @@ impl CatalogAccess {
         path: &Path,
         grant: impl Send + Sync + 'static,
         valid: impl Fn() -> bool + Send + Sync + 'static,
-        coordinate: impl Fn() -> Result<Coordination> + Send + Sync + 'static,
+        coordinate: impl Fn(&[PathBuf]) -> Result<Coordination> + Send + Sync + 'static,
     ) -> Result<Self> {
         if !valid() {
             return Err(invalid("The catalog folder permission expired."));
@@ -55,11 +55,45 @@ impl CatalogAccess {
         })
     }
 
-    pub(super) fn coordinate(&self) -> Result<Coordination> {
+    pub(super) fn coordinate(&self, resources: &[PathBuf]) -> Result<Coordination> {
         self.check_grant()?;
-        let coordination = (self.coordinate)()?;
+        self.validate_resources(resources)?;
+        let coordination = (self.coordinate)(resources)?;
+        self.validate_resources(resources)?;
         self.check_grant()?;
         Ok(coordination)
+    }
+
+    fn validate_resources(&self, resources: &[PathBuf]) -> Result<()> {
+        let root = self
+            .path
+            .parent()
+            .ok_or_else(|| invalid("Missing catalog folder."))?;
+        for resource in resources {
+            if resource.as_os_str().is_empty()
+                || resource
+                    .components()
+                    .any(|part| !matches!(part, Component::Normal(_)))
+            {
+                return Err(invalid("Resource path must be catalog-relative."));
+            }
+            let path = root.join(resource);
+            let parent = path
+                .parent()
+                .ok_or_else(|| invalid("Missing resource parent."))?;
+            if parent.canonicalize()? != parent {
+                return Err(invalid("Resource parent cannot be redirected."));
+            }
+            match fs::symlink_metadata(&path) {
+                Ok(info) if !info.is_file() => {
+                    return Err(invalid("Resource must be a regular file."))
+                }
+                Ok(_) => {}
+                Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+                Err(error) => return Err(error.into()),
+            }
+        }
+        Ok(())
     }
 
     pub(super) fn path(&self) -> &Path {

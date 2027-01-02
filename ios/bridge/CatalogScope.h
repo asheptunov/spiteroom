@@ -8,7 +8,7 @@ void *spiteroom_catalog_scope_acquire(const uint8_t *bookmark, size_t length, co
 const char *spiteroom_catalog_scope_path(void *lease);
 int spiteroom_catalog_scope_valid(void *lease);
 // Worker only. Hold coordination for a bounded SQLite operation, not idle time.
-void *spiteroom_catalog_scope_begin(void *lease, int32_t *error,
+void *spiteroom_catalog_scope_begin(void *lease, const char *const *resources, size_t count, int32_t *error,
                                    int (*cancelled)(const void *), const void *context);
 void spiteroom_catalog_scope_end(void *operation);
 // Worker only. Returns after presenters and security scope have been released.

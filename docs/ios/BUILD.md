@@ -492,12 +492,24 @@ notifications. It uses a simulator-only local fixture entry point; security
 scope from a valid Files-picked bookmark, actual app suspension, and direct
 external-volume unplug/replug still require device validation.
 
-The native adapter currently refuses ordinary directories: coordinating a
-directory does not coordinate arbitrary child files on iPadOS. A future
-formally registered `.rpecatalog` package must be validated with desktop
-readers before activation. The simulator probe uses an isolated `.bundle`
-fixture solely to verify competing sibling coordination. The code retains
-presenters while SQLite drains following resignation/background, and a
-background task requests time for the drain. Actual suspension and expiration
-remain unverified and are activation blockers. Existing catalog folders are
-never renamed or converted.
+Native coordination now uses bounded SQLite connections for every iPad
+catalog operation and explicit write access intents for the catalog, WAL,
+SHM, rollback journal, portable identity and lock paths, plus explicit resource
+paths supplied using `with_catalog_declared`, `run_declared`, or
+`read_declared_resources`. Unspecified scoped resource reads are refused. The ordinary-folder
+simulator probe exercises competing writes to several of these files, including
+while the app receives a simulated background notification. Presenters are
+invalidated on resignation and unregistered on background; the active intent
+interval remains held until its SQLite connection closes. Desktop sessions
+retain their existing connection lifecycle.
+
+Production activation remains gated. The native bookmark route additionally
+requires local and removable volume resource flags. These flags do not prove
+physical USB behavior. Existing ordinary directories are refused
+until local external-volume capability, all resource storage paths, and the
+scope of unknown future files are addressed. A directory's own file
+coordination does not protect its arbitrary children. The current package
+probe is only a synthetic `.bundle`; a future `.rpecatalog` type would require
+formal registration and desktop compatibility validation. No existing folder
+is renamed or converted. Physical USB grants, unplug/replug, real suspension,
+and background task expiration are still unverified.

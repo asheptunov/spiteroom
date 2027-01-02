@@ -24,6 +24,7 @@
 @property(nonatomic, strong) id backgroundObserver;
 @property(nonatomic, strong) id resignObserver;
 @property(nonatomic) BOOL package;
+@property(nonatomic, strong) NSURL *databaseURL;
 @property(nonatomic) BOOL registered;
 @property(nonatomic) BOOL live;
 @property(nonatomic) BOOL securityScoped;
@@ -192,8 +193,9 @@ static BOOL registerPresenters(SpiteroomCatalogScope *lease) {
                         [weakLease endBackgroundTask];
                     }];
                 }
-                // Do not yield the presenter while an open SQLite handle
-                // can still write. The draining owner unregisters after close.
+                // Active bounded item coordination protects SQLite until its
+                // connection closes. No idle connection is retained.
+                [current unregisterPresenters];
             }];
         registered = YES;
     });
@@ -201,35 +203,48 @@ static BOOL registerPresenters(SpiteroomCatalogScope *lease) {
 }
 
 static void perform(SpiteroomCatalogOperation *operation, SpiteroomCatalogScope *lease,
-                    NSURL *url, BOOL directory) {
-    __block BOOL entered = NO;
-    NSError *failure = nil;
-    if (lease.valid) {
-        [operation.coordinator coordinateWritingItemAtURL:url options:0 error:&failure byAccessor:^(NSURL *item) {
-            entered = YES;
-            NSError *error = nil;
-            NSNumber *isDirectory = nil;
-            if (!lease.valid) {
-                operation.error = ScopeCancelled;
-            } else if (![item getResourceValue:&isDirectory forKey:NSURLIsDirectoryKey error:&error] || isDirectory.boolValue != directory ||
-                       ![item checkResourceIsReachableAndReturnError:&error] ||
-                       ![item.URLByResolvingSymlinksInPath.path isEqualToString:url.URLByResolvingSymlinksInPath.path] ||
-                       ![NSFileManager.defaultManager isWritableFileAtPath:item.path]) {
-                operation.error = error ? classify(error) : ScopePermission;
-            } else {
-                operation.acquired = YES;
-            }
-            dispatch_semaphore_signal(operation.ready);
-            if (operation.acquired) dispatch_semaphore_wait(operation.released, DISPATCH_TIME_FOREVER);
-        }];
-    }
-    if (!entered) {
-        operation.error = lease.valid ? classify(failure) : ScopeCancelled;
+                    NSURL *url, BOOL directory, NSArray<NSURL *> *resources) {
+    if (!lease.valid) {
+        operation.error = ScopeCancelled;
         dispatch_semaphore_signal(operation.ready);
+        return;
     }
+    NSMutableArray<NSFileAccessIntent *> *intents = [NSMutableArray new];
+    NSMutableArray<NSURL *> *expectedURLs = [NSMutableArray new];
+    NSArray<NSString *> *suffixes = @[@"", @"-wal", @"-shm", @"-journal", @".portable-id", @".portable-lock"];
+    if (directory) {
+        [expectedURLs addObject:url];
+    } else {
+        for (NSString *suffix in suffixes) {
+            NSURL *item = [NSURL fileURLWithPath:[lease.databaseURL.path stringByAppendingString:suffix]];
+            [expectedURLs addObject:item];
+        }
+    }
+    if (!directory) [expectedURLs addObjectsFromArray:resources];
+    for (NSURL *item in expectedURLs) [intents addObject:[NSFileAccessIntent writingIntentWithURL:item options:0]];
+    dispatch_semaphore_t finished = dispatch_semaphore_create(0);
+    NSOperationQueue *queue = [NSOperationQueue new];
+    [operation.coordinator coordinateAccessWithIntents:intents queue:queue byAccessor:^(NSError *error) {
+        if (!lease.valid) operation.error = ScopeCancelled;
+        else if (error != nil) operation.error = classify(error);
+        else {
+            BOOL same = YES;
+            for (NSUInteger i = 0; i < intents.count; i++) {
+                NSURL *expected = expectedURLs[i];
+                if (![intents[i].URL.URLByResolvingSymlinksInPath.path isEqualToString:expected.URLByResolvingSymlinksInPath.path]) same = NO;
+            }
+            if (same && [NSFileManager.defaultManager isWritableFileAtPath:lease.folder.path]) operation.acquired = YES;
+            else operation.error = ScopePermission;
+        }
+        dispatch_semaphore_signal(operation.ready);
+        if (operation.acquired) dispatch_semaphore_wait(operation.released, DISPATCH_TIME_FOREVER);
+        dispatch_semaphore_signal(finished);
+    }];
+    dispatch_semaphore_wait(finished, DISPATCH_TIME_FOREVER);
+    [queue waitUntilAllOperationsAreFinished];
 }
 
-static SpiteroomCatalogOperation *begin(SpiteroomCatalogScope *lease, BOOL directory, int32_t *error,
+static SpiteroomCatalogOperation *begin(SpiteroomCatalogScope *lease, BOOL directory, NSArray<NSURL *> *resources, int32_t *error,
                                          int (*cancelled)(const void *), const void *context) {
     // Foundation can grant multiple coordinators associated with the same
     // presenter. Serialize our own native batches and make queued work
@@ -243,12 +258,12 @@ static SpiteroomCatalogOperation *begin(SpiteroomCatalogScope *lease, BOOL direc
         return nil;
     }
     directory = directory || lease.package;
-    SpiteroomCatalogPresenter *itemPresenter = directory ? lease.folderPresenter : lease.databasePresenter;
+    SpiteroomCatalogPresenter *itemPresenter = lease.folderPresenter;
     SpiteroomCatalogOperation *operation = [SpiteroomCatalogOperation new];
     operation.gate = lease.operationGate;
     operation.coordinator = [[NSFileCoordinator alloc] initWithFilePresenter:itemPresenter];
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
-        @autoreleasepool { perform(operation, lease, itemPresenter.presentedItemURL, directory); }
+        @autoreleasepool { perform(operation, lease, itemPresenter.presentedItemURL, directory, resources); }
         dispatch_semaphore_signal(operation.finished);
     });
     while (dispatch_semaphore_wait(operation.ready, dispatch_time(DISPATCH_TIME_NOW, 50 * NSEC_PER_MSEC)) != 0) {
@@ -280,6 +295,16 @@ static SpiteroomCatalogScope *acquireURL(NSURL *folder, NSString *filename, BOOL
     lease.securityScoped = securityScoped;
     NSNumber *package = nil;
     NSError *packageError = nil;
+    if (securityScoped) {
+        NSNumber *local = nil;
+        NSNumber *removable = nil;
+        if (![folder getResourceValue:&local forKey:NSURLVolumeIsLocalKey error:&packageError] ||
+            ![folder getResourceValue:&removable forKey:NSURLVolumeIsRemovableKey error:&packageError] || !local.boolValue || !removable.boolValue) {
+            *error = ScopePermission;
+            [lease finish];
+            return nil;
+        }
+    }
     if (![folder getResourceValue:&package forKey:NSURLIsPackageKey error:&packageError] || (securityScoped && (!package.boolValue || ![folder.pathExtension isEqualToString:@"rpecatalog"]))) {
         *error = packageError ? classify(packageError) : ScopePermission;
         [lease finish];
@@ -287,7 +312,7 @@ static SpiteroomCatalogScope *acquireURL(NSURL *folder, NSString *filename, BOOL
     }
     lease.package = package.boolValue;
     lease.folderPresenter = presenter(lease, folder);
-    if (!lease.package) lease.databasePresenter = presenter(lease, [folder URLByAppendingPathComponent:filename isDirectory:NO]);
+    lease.databaseURL = [folder URLByAppendingPathComponent:filename isDirectory:NO];
     if (cancelled(context) || !registerPresenters(lease)) {
         *error = ScopeCancelled;
         [lease finish];
@@ -295,7 +320,7 @@ static SpiteroomCatalogScope *acquireURL(NSURL *folder, NSString *filename, BOOL
     }
     // Meet the provider under a coordinated write access before using any raw
     // SQLite APIs. Only the permission and presenters remain after this probe.
-    SpiteroomCatalogOperation *operation = begin(lease, YES, error, cancelled, context);
+    SpiteroomCatalogOperation *operation = begin(lease, YES, @[], error, cancelled, context);
     if (operation != nil) {
         const char *path = folder.URLByResolvingSymlinksInPath.path.fileSystemRepresentation;
         lease.path = path == NULL ? NULL : strdup(path);
@@ -339,11 +364,18 @@ const char *spiteroom_catalog_scope_path(void *handle) {
 int spiteroom_catalog_scope_valid(void *handle) {
     return ((__bridge SpiteroomCatalogScope *)handle).valid;
 }
-void *spiteroom_catalog_scope_begin(void *handle, int32_t *error, int (*cancelled)(const void *), const void *context) {
+void *spiteroom_catalog_scope_begin(void *handle, const char *const *resources, size_t count, int32_t *error, int (*cancelled)(const void *), const void *context) {
     NSCAssert(!NSThread.isMainThread, @"Catalog coordination must run on a worker");
     @autoreleasepool {
         SpiteroomCatalogScope *lease = (__bridge SpiteroomCatalogScope *)handle;
-        return (__bridge_retained void *)begin(lease, NO, error, cancelled, context);
+        NSMutableArray<NSURL *> *items = [NSMutableArray new];
+        for (size_t i = 0; i < count; i++) {
+            NSString *relative = [NSString stringWithUTF8String:resources[i]];
+            if (relative.length == 0 || relative.isAbsolutePath || [relative.pathComponents containsObject:@".."] || [relative.pathComponents containsObject:@"."]) { *error = ScopePermission; return NULL; }
+            NSURL *item = [lease.folder URLByAppendingPathComponent:relative isDirectory:NO];
+            [items addObject:item];
+        }
+        return (__bridge_retained void *)begin(lease, NO, items, error, cancelled, context);
     }
 }
 void spiteroom_catalog_scope_end(void *handle) {

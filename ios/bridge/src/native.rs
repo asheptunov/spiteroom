@@ -104,6 +104,8 @@ extern "C" {
     fn spiteroom_catalog_scope_valid(lease: *mut c_void) -> i32;
     fn spiteroom_catalog_scope_begin(
         lease: *mut c_void,
+        resources: *const *const c_char,
+        count: usize,
         error: *mut i32,
         cancelled: extern "C" fn(*const c_void) -> i32,
         context: *const c_void,
@@ -132,15 +134,28 @@ impl crate::portable_host::WritableCatalogLease for NativeCatalogLease {
     }
     fn coordinate(
         &self,
+        resources: &[PathBuf],
         request: &Request,
     ) -> Result<rpe_catalog::portable_session::Coordination, AccessError> {
         if request.cancelled() || !self.valid() {
             return Err(AccessError::Cancelled);
         }
+        let resources = resources
+            .iter()
+            .map(|path| {
+                CString::new(path.as_os_str().as_bytes()).map_err(|_| AccessError::Permission)
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        let pointers = resources
+            .iter()
+            .map(|path| path.as_ptr())
+            .collect::<Vec<_>>();
         let mut error = 0;
         let operation = unsafe {
             spiteroom_catalog_scope_begin(
                 self.handle.as_ptr(),
+                pointers.as_ptr(),
+                pointers.len(),
                 &mut error,
                 cancelled,
                 (request as *const Request).cast(),
