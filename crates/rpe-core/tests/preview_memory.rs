@@ -1,12 +1,18 @@
 //! Separate executable so the allocation meter includes worker allocations
 //! and never shares a process with unrelated core tests.
 use rpe_core::{
-    raw::decode_editable, render::bounded_preview::BoundedPreview, test_support::fixtures_or_skip,
+    raw::decode_editable,
+    render::{bounded_preview::BoundedPreview, viewport},
+    test_support::fixtures_or_skip,
     CpuRenderer, DevelopSettings,
 };
 use std::{
     alloc::{GlobalAlloc, Layout, System},
-    sync::atomic::{AtomicUsize, Ordering::Relaxed},
+    sync::{
+        atomic::{AtomicUsize, Ordering::Relaxed},
+        Arc,
+    },
+    time::Instant,
 };
 
 struct Meter;
@@ -102,5 +108,44 @@ fn fifty_megapixel_preview_has_a_bounded_allocation_high_water() {
     assert!(
         PEAK.load(Relaxed) - baseline <= 140 * MIB,
         "quarter-size preview exceeded its smaller budget"
+    );
+    drop(rendered);
+    drop(head);
+    drop(preview);
+    let raw = Arc::new(raw);
+    // A window near the far edge exercises the full target instead of the
+    // progressive first-tile prefix. Compare the regular native path and
+    // the bounded scratch path with the same decoded RAW and edit.
+    let (width, height) = viewport::full_size(&raw, &settings);
+    let window = (width - 512, height - 512, 512, 512);
+    let params = viewport::params(&raw, &settings, window).unwrap();
+    let measure = |mut cache: viewport::NativeHeadCache| {
+        let baseline = reset_peak();
+        let started = Instant::now();
+        let native = cache
+            .prepare(&renderer, &raw, &params, &settings, None)
+            .unwrap();
+        let head_peak = PEAK.load(Relaxed) - baseline;
+        reset_peak();
+        let image = viewport::render_checked(&renderer, native, &raw, &settings, window, None)
+            .unwrap()
+            .unwrap();
+        let tail_peak = PEAK.load(Relaxed) - baseline;
+        eprintln!(
+            "native 512: head {head_peak} bytes, tail {tail_peak} bytes above RAW, elapsed {:?}",
+            started.elapsed()
+        );
+        (image, head_peak.max(tail_peak))
+    };
+    let (whole, whole_peak) = measure(viewport::NativeHeadCache::default());
+    let (bounded, bounded_peak) = measure(viewport::NativeHeadCache::progressive_preview());
+    assert_eq!(whole, bounded);
+    assert!(
+        bounded_peak <= 160 * MIB,
+        "native window exceeded its working-allocation budget"
+    );
+    assert!(
+        bounded_peak < whole_peak,
+        "native band scratch must reduce peak allocations"
     );
 }
