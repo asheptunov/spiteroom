@@ -71,6 +71,7 @@ pub(super) enum HeaderAction {
     Actual,
     ToggleAdjustments,
     ToggleMasking,
+    ToggleSoftProof,
     Versions,
     Info,
     ToggleCrop,
@@ -167,6 +168,7 @@ impl TabletLayout {
         can_go_back: bool,
         back_to_compare: bool,
         masking: bool,
+        proof_panel: bool,
         can_export: bool,
         crop_active: bool,
         can_show_info: bool,
@@ -257,6 +259,8 @@ impl TabletLayout {
             "Crop"
         } else if masking {
             "Masking"
+        } else if proof_panel {
+            "Soft proof"
         } else if self.panel.is_some() {
             "Adjust"
         } else {
@@ -277,6 +281,7 @@ impl TabletLayout {
                     HeaderAction::ToggleMasking,
                 ),
                 ("Crop", size.is_some(), HeaderAction::ToggleCrop),
+                ("Soft proof", !crop_active, HeaderAction::ToggleSoftProof),
                 ("Versions", !crop_active, HeaderAction::Versions),
                 ("Info", can_show_info && !crop_active, HeaderAction::Info),
                 ("Export", can_export, HeaderAction::Export),
@@ -298,6 +303,18 @@ impl TabletLayout {
 }
 
 impl LightPanel {
+    pub fn show_proof(
+        &self,
+        ui: &mut Ui,
+        proof: &mut super::proof::Proof,
+    ) -> super::proof::ControlResult {
+        glass(ui.painter(), self.rect, 22);
+        let content = self.rect.shrink2(vec2(13.0, 7.0));
+        let mut panel = ui.new_child(UiBuilder::new().id_salt("proof-controls").max_rect(content));
+        panel.set_clip_rect(content);
+        proof.controls(&mut panel)
+    }
+
     pub fn show_masking(
         &self,
         ui: &mut Ui,
@@ -611,8 +628,12 @@ pub(super) fn canvas_status(ui: &Ui, area: Rect, text: &str) {
         ),
     );
     glass(painter, rect, 14);
-    ui.interact(rect, ui.id().with("canvas status"), egui::Sense::hover())
-        .widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Label, true, text));
+    ui.interact(
+        rect,
+        ui.id().with(("canvas status", text)),
+        egui::Sense::hover(),
+    )
+    .widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Label, true, text));
     painter.with_clip_rect(rect).galley(
         rect.left_center() + vec2(12.0, -galley.size().y * 0.5),
         galley,

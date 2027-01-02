@@ -155,6 +155,8 @@ fn pending_brush_and_shape_survive_cancel_then_apply() {
         assert_eq!(app.edits.working(), &baseline);
         app.toggle_panel(PanelMode::Adjust);
         assert!(app.panel == PanelMode::Masking);
+        app.toggle_panel(PanelMode::SoftProof);
+        assert!(app.panel == PanelMode::Masking);
         app.enter_crop();
         assert!(app.crop_edit.is_none());
         assert!(app.masking.has_draft());
@@ -314,4 +316,93 @@ fn discard_after_photo_rowid_reuse_retires_old_editor_without_rebinding() {
     ));
     assert!(app.modal_open());
     assert_eq!(catalog.get(id).unwrap().unwrap().develop, new_asset.develop);
+}
+
+#[test]
+fn proof_picker_checks_journal_cleanup_and_save_failure_before_files() {
+    use crate::pending_journal as journal;
+    use std::rc::Rc;
+    let directory = tempfile::tempdir().unwrap();
+    let original = directory.path().join("fixture.dng");
+    std::fs::write(
+        &original,
+        rpe_core::test_support::mosaic_dng(32, 16, &vec![8000; 512]),
+    )
+    .unwrap();
+    let path = directory.path().join("catalog.rpedb");
+    let catalog = Rc::new(rpe_catalog::Catalog::open(&path).unwrap());
+    let id =
+        rpe_catalog::import::import_files(&catalog, &[original], rpe_catalog::RollPolicy::First)
+            .unwrap()
+            .imported[0];
+    let asset = catalog.get(id).unwrap().unwrap();
+    let checkpoint = journal::path(&path);
+    let mut app = PreviewApp::from_path(Default::default());
+    app.edits =
+        crate::app::edit_history::EditHistory::from_catalog(catalog.clone(), &asset).unwrap();
+    app.toggle_panel(PanelMode::SoftProof);
+    app.edits.working_mut().exposure = 0.75;
+    app.publish_edit();
+    journal::checkpoint();
+    journal::await_write();
+    assert!(checkpoint.exists());
+    let admitted = app.admit_proof_picker();
+    assert_eq!(catalog.get(id).unwrap().unwrap().develop.exposure, 0.75);
+    if admitted {
+        assert!(!checkpoint.exists());
+    } else {
+        journal::await_write();
+        assert!(app.admit_proof_picker());
+    }
+    assert!(!checkpoint.exists());
+
+    // A failed save must leave the exact unsaved edit in the recovery journal
+    // and prevent native Files presentation even when the Proof panel is open.
+    let db = rusqlite::Connection::open(&path).unwrap();
+    db.execute_batch("CREATE TRIGGER refuse_history BEFORE INSERT ON develop_history BEGIN SELECT RAISE(ABORT, 'disk full'); END;").unwrap();
+    app.edits.working_mut().exposure = 1.25;
+    assert!(!app.admit_proof_picker());
+    assert!(app.edits.save_failed());
+    assert_eq!(catalog.get(id).unwrap().unwrap().develop.exposure, 0.75);
+    journal::await_write();
+    assert_eq!(
+        journal::read(&checkpoint).unwrap().unwrap().target.exposure,
+        1.25
+    );
+    assert!(!app.admit_proof_picker());
+    db.execute_batch("DROP TRIGGER refuse_history;").unwrap();
+    assert!(app.edits.retry_failed());
+    app.publish_edit();
+    journal::await_write();
+    assert!(app.admit_proof_picker());
+    assert!(!checkpoint.exists());
+}
+
+#[test]
+fn proof_change_does_not_retire_interrupted_worker_before_edit_cleanup() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("fixture.dng");
+    std::fs::write(
+        &path,
+        rpe_core::test_support::mosaic_dng(32, 16, &vec![8000; 512]),
+    )
+    .unwrap();
+    let mut app = PreviewApp::from_path(path.clone());
+    let lifecycle = spiteroom_ios_bridge::Lifecycle::default();
+    lifecycle.set_attached(true);
+    lifecycle.set_active(true);
+    let request = lifecycle.request().unwrap();
+    app.request = Some(request.clone());
+    let worker = crate::render::RenderWorker::spawn_scoped(path, egui::Context::default(), request);
+    worker.shutdown();
+    let start = std::time::Instant::now();
+    while !worker.finished() {
+        assert!(start.elapsed() < std::time::Duration::from_secs(2));
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    app.worker = Some(worker);
+    lifecycle.set_active(false);
+    app.change_proof();
+    assert!(app.worker.is_some());
+    assert!(app.request.as_ref().unwrap().cancelled());
 }

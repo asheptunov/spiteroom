@@ -50,12 +50,17 @@ impl Photo {
             self.fit.take(),
             "RAW fit preview",
             [preview.width, preview.height],
-            &preview.rgba,
+            preview.screen_rgba.as_deref().unwrap_or(&preview.rgba),
         ));
     }
 
     pub fn accept_tile(&mut self, ctx: &egui::Context, detail: &Detail, edit: u64) -> bool {
         self.tiles.accept(ctx, detail, edit)
+    }
+
+    pub fn clear_fit(&mut self) {
+        self.fit = None;
+        self.tiles = Tiles::default();
     }
 
     pub fn clear_detail(&mut self, worker: &RenderWorker) {
