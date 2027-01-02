@@ -10,14 +10,17 @@ use std::{
     },
 };
 
-use image::{codecs::jpeg::JpegEncoder, GenericImageView, Rgb};
+use image::{codecs::jpeg::JpegEncoder, GenericImageView, ImageEncoder, Rgb};
 use rpe_core::{
     render::viewport::{self, NativeHeadCache},
     CpuRenderer, DecodedRaw, DevelopSettings,
 };
 use tempfile::TempDir;
 
-fn export_root() -> PathBuf {
+#[path = "export_stage.rs"]
+pub(crate) mod stage;
+
+pub(crate) fn export_root() -> PathBuf {
     std::env::temp_dir().join("spiteroom-private-exports")
 }
 
@@ -130,9 +133,41 @@ fn io_error(error: io::Error) -> String {
     format!("Could not write the export. {error}")
 }
 
+fn srgb_profile() -> Result<Vec<u8>, String> {
+    // moxcms writes the profile creation time in its header. Reuse one built-in
+    // profile across exports in this process, including every photo in a batch.
+    static PROFILE: std::sync::OnceLock<Result<Vec<u8>, String>> = std::sync::OnceLock::new();
+    PROFILE
+        .get_or_init(|| {
+            moxcms::ColorProfile::new_srgb()
+                .encode()
+                .map_err(|error| error.to_string())
+        })
+        .clone()
+}
+
+fn check_space(root: &Path, width: usize, height: usize) -> Result<(), String> {
+    use std::{ffi::CString, os::unix::ffi::OsStrExt};
+    let path = CString::new(root.as_os_str().as_bytes()).map_err(|e| e.to_string())?;
+    let mut stats = std::mem::MaybeUninit::<libc::statvfs>::uninit();
+    if unsafe { libc::statvfs(path.as_ptr(), stats.as_mut_ptr()) } != 0 {
+        return Err(io_error(io::Error::last_os_error()));
+    }
+    // RGB spool plus conservative JPEG allowance and a temporary-space reserve.
+    let stats = unsafe { stats.assume_init() };
+    let available = u128::from(stats.f_bavail) * u128::from(stats.f_frsize);
+    let required = width as u128 * height as u128 * 9 + 64 * 1024 * 1024;
+    if available < required {
+        return Err(
+            "Not enough free space to prepare this photo. Free space and try again.".into(),
+        );
+    }
+    Ok(())
+}
+
 /// Render complete, oriented pixels using the same native window pipeline as
 /// the desktop renderer, with finite scratch independent of image area.
-pub(super) const AI_EXPORT_UNAVAILABLE: &str = "Export AI-denoised photos on desktop.";
+pub(crate) const AI_EXPORT_UNAVAILABLE: &str = "Export AI-denoised photos on desktop.";
 
 pub fn render(
     renderer: &CpuRenderer,
@@ -158,6 +193,7 @@ pub fn render(
     }
     let root = export_root();
     std::fs::create_dir_all(&root).map_err(io_error)?;
+    check_space(&root, width, height)?;
     let folder = tempfile::Builder::new()
         .prefix("job-")
         .tempdir_in(root)
@@ -185,8 +221,11 @@ pub fn render(
         cancel,
         failed: &view.failed,
     };
-    let encoded =
-        JpegEncoder::new_with_quality(&mut writer, quality.clamp(1, 100)).encode_image(&view);
+    let mut encoder = JpegEncoder::new_with_quality(&mut writer, quality.clamp(1, 100));
+    encoder
+        .set_icc_profile(srgb_profile()?)
+        .map_err(|error| error.to_string())?;
+    let encoded = encoder.encode_image(&view);
     if let Some(error) = view.error.borrow_mut().take() {
         return Err(error);
     }

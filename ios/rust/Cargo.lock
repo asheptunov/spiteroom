@@ -2796,7 +2796,9 @@ version = "0.1.0"
 dependencies = [
  "eframe",
  "image",
+ "libc",
  "log",
+ "moxcms",
  "rpe-catalog",
  "rpe-core",
  "serde",

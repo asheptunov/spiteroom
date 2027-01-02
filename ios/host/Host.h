@@ -1,6 +1,7 @@
 #pragma once
 #include <stdbool.h>
 #include <stdint.h>
+#include <stddef.h>
 
 // The optional path is borrowed only during entry. UIKit calls on the main thread.
 void spiteroom_main(const char *raw_path);
@@ -25,5 +26,7 @@ bool spiteroom_share_export(const char *path);
 // The native result sheet owns the isolated JPEG directory on success. A
 // promised drag file can outlive the sheet until export recovery expires it.
 bool spiteroom_show_export(const char *path);
+bool spiteroom_save_exports(const char *const *paths, size_t count);
+int spiteroom_take_export_picker_result(void);
 bool spiteroom_export_sharing(void);
 const char *spiteroom_export_error(void);
