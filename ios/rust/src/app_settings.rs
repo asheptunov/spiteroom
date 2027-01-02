@@ -12,6 +12,7 @@ extern "C" {
 
 pub(super) struct Settings {
     pub open: bool,
+    pub shortcuts: super::shortcut_settings::Shortcuts,
     size: u32,
     version: String,
     share_failed: bool,
@@ -35,6 +36,11 @@ impl Settings {
         };
         let settings = Self {
             open: false,
+            shortcuts: super::shortcut_settings::Shortcuts::new(
+                preferences
+                    .as_ref()
+                    .map(|path| path.with_file_name("keyboard-shortcuts.json")),
+            ),
             size,
             version,
             share_failed: false,
@@ -67,6 +73,10 @@ impl Settings {
         library_ready: bool,
         mut catalog: impl FnMut(&mut egui::Ui),
     ) {
+        if self.shortcuts.editing() {
+            self.shortcuts.show(ctx);
+            return;
+        }
         let report = format!(
             "Spiteroom {}\nRenderer: Metal\nLibrary: {}\nPeak memory: {}",
             self.version,
@@ -110,23 +120,19 @@ impl Settings {
                                 });
                         });
                     });
+                    ui.separator();
+                    ui.horizontal(|ui| {
+                        ui.label("Keyboard shortcuts");
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if ui.add_sized([104., 44.], egui::Button::new("Customize")).clicked() {
+                                self.shortcuts.begin();
+                            }
+                        });
+                    });
                     catalog(ui);
                     ui.separator();
                     ui.heading("Help");
                     ui.label("Select a photo to edit it. Pinch to zoom and drag to pan a zoomed photo. Tap Previous or Next to move through the library.");
-                    ui.collapsing("Keyboard shortcuts", |ui| {
-                        for (keys, action) in [
-                            ("← / →", "Previous / next photo"),
-                            ("Space", "Switch between fit and actual size"),
-                            ("⌘ + / −", "Zoom in / out"),
-                            ("[ / ]", "Decrease / increase brush size"),
-                            ("Tab / Shift + Tab", "Move keyboard focus"),
-                            ("Enter", "Activate focused control"),
-                            ("Escape", "Dismiss dialog"),
-                        ] {
-                            ui.horizontal_wrapped(|ui| { ui.strong(keys); ui.label(action); });
-                        }
-                    });
                     ui.separator();
                     ui.heading("About Spiteroom");
                     ui.horizontal(|ui| {
@@ -186,6 +192,7 @@ mod tests {
         super::super::tablet::style(&ctx);
         let mut settings = Settings {
             open: true,
+            shortcuts: super::super::shortcut_settings::Shortcuts::new(None),
             size: 0,
             version: "Test".into(),
             share_failed: false,

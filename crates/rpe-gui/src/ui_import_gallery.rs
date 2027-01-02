@@ -251,7 +251,7 @@ pub(super) fn show(app: &mut RpeApp, ctx: &Context) {
                     grid.label(message);
                 }
                 let cmd = if pending.is_none() && !ov.gallery.editing() && tiles::owns_keys(ctx) {
-                    crate::keymap::grid::read(ctx, &app.settings_flow.keymap)
+                    crate::keymap_grid::read(ctx, &app.settings_flow.keymap)
                 } else {
                     None
                 };

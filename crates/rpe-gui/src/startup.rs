@@ -9,7 +9,7 @@ pub fn run() -> eframe::Result<()> {
         return Ok(());
     }
     if std::env::args().any(|a| a == "--print-keybindings") {
-        print!("{}", Keymap::load().to_config());
+        print!("{}", keymap_desktop::load().to_config());
         return Ok(());
     }
     // Before logging: `logging::init` creates the data directory, which would

@@ -1,7 +1,7 @@
 //! The gallery's keys in the Import grid (#628). They highlight photos, and
 //! Enter checks or unchecks. Only checks decide what is imported.
 use super::*;
-use crate::keymap::grid::{step, GridAction, Step};
+use crate::keymap_grid::{step, GridAction, Step};
 
 /// Returns the photo the keyboard is now on.
 pub(super) fn keyboard(

@@ -2804,6 +2804,7 @@ version = "0.1.0"
 dependencies = [
  "chrono",
  "eframe",
+ "egui",
  "image",
  "libc",
  "log",

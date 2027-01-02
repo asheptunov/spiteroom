@@ -1,6 +1,7 @@
 //! The app's own controls that an agent may use, and scrolling the grid.
 use super::*;
-use crate::keymap::{grid::unowned, InputContext, Keymap};
+use crate::keymap::{InputContext, Keymap};
+use crate::keymap_grid::unowned;
 use egui::{Context, Id, Ui};
 
 const NO_PHOTO: &str = "No photo is open";

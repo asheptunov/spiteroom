@@ -13,8 +13,17 @@ struct Harness {
 
 impl Harness {
     fn frame(&mut self, events: Vec<Event>) -> egui::FullOutput {
+        self.frame_with_bindings(events, None).0
+    }
+
+    fn frame_with_bindings(
+        &mut self,
+        events: Vec<Event>,
+        map: Option<&crate::keyboard::Bindings>,
+    ) -> (egui::FullOutput, Vec<crate::cull::Cull>) {
         let context = self.context.clone();
-        context.run_ui(
+        let mut changes = Vec::new();
+        let output = context.run_ui(
             RawInput {
                 screen_rect: Some(Rect::from_min_size(Pos2::ZERO, self.size)),
                 events,
@@ -22,6 +31,9 @@ impl Harness {
             },
             |ui| {
                 egui::CentralPanel::default().show_inside(ui, |ui| {
+                    if let Some(map) = map {
+                        changes.extend(crate::cull::gallery_shortcuts(ui, map));
+                    }
                     self.backups.show(ui, Some(&self.path), self.ready);
                     self.backups.remove_button(ui, &self.selected, self.ready);
                     let local = if let [id] = self.selected.as_slice() {
@@ -41,7 +53,8 @@ impl Harness {
                     ),
                 );
             },
-        )
+        );
+        (output, changes)
     }
 
     fn click(&mut self, label: &str) {
@@ -337,4 +350,55 @@ fn rename_failure_without_publication_is_refused_and_lost_receipt_blocks_library
         RenameFailure::Published("lost completion receipt".into()),
     );
     assert_eq!(lost.status, ChangeStatus::Unresolved);
+}
+
+#[test]
+fn rename_confirmation_owns_filename_text_and_blocks_custom_cull_shortcuts() {
+    let root = tempfile::tempdir().unwrap();
+    let mut app = Harness {
+        context: Default::default(),
+        size: egui::vec2(820., 600.),
+        path: root.path().join("FilesLibrary.json"),
+        ready: true,
+        backups: Default::default(),
+        selected: vec![1],
+        local_available: true,
+    };
+    let map =
+        crate::keyboard::Bindings::from_rows(&[("develop.rate-1".into(), "Q".into())]).unwrap();
+    let key = || {
+        vec![
+            Event::Key {
+                key: egui::Key::Q,
+                physical_key: Some(egui::Key::Q),
+                pressed: true,
+                repeat: false,
+                modifiers: Modifiers::NONE,
+            },
+            Event::Text("q".into()),
+            Event::Key {
+                key: egui::Key::Q,
+                physical_key: Some(egui::Key::Q),
+                pressed: false,
+                repeat: false,
+                modifiers: Modifiers::NONE,
+            },
+        ]
+    };
+    assert!(matches!(
+        app.frame_with_bindings(key(), Some(&map)).1.as_slice(),
+        [crate::cull::Cull::Rating(1)]
+    ));
+    app.click("Rename original…");
+    // A configured shortcut cannot act while Cancel or the rename modal owns focus.
+    assert!(app.frame_with_bindings(key(), Some(&map)).1.is_empty());
+    app.click("card");
+    assert!(app.frame_with_bindings(key(), Some(&map)).1.is_empty());
+    assert!(
+        matches!(&app.backups.confirm, Some(Confirmation::Rename(1, _, stem)) if stem.contains('q'))
+    );
+    assert!(!app.backups.active());
+    app.click("Cancel");
+    assert!(!app.backups.confirming());
+    assert!(!app.backups.active());
 }

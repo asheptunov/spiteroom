@@ -1,9 +1,9 @@
 //! Keys for the Classic UI Library grid: arrows move the selection (#535) and
 //! the rating, flag and label keys mark it (#556).
 //!
-//! The moves are the grid gestures New UI uses ([`crate::keymap::grid`]).
+//! The moves are the grid gestures New UI uses ([`crate::keymap_grid`]).
 //! Classic UI draws no cursor apart from the selection, so a move selects.
-use crate::keymap::grid::{self, GridAction, Step};
+use crate::keymap_grid::{self as grid, GridAction, Step};
 use crate::{v2_library::grid_keys, InputContext, RpeApp};
 use egui::{Context, EventFilter, Id, Response, Ui};
 use rpe_catalog::AssetId;

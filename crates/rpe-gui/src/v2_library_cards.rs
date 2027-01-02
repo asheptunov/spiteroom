@@ -5,7 +5,7 @@ use super::{
     tiles::{captions, padding, size, tile, Card, Collection},
     *,
 };
-use crate::keymap::grid::{self, GridAction};
+use crate::keymap_grid::{self as grid, GridAction};
 use egui::{vec2, Align2, Color32, FontId, Id, Rect, Response, Ui};
 use std::collections::HashSet;
 
