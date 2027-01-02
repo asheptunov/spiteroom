@@ -910,6 +910,14 @@ Develop or another scene request. Late callbacks cannot expose a canceled
 profile, and the scope stays open for an accessor already using it until
 that accessor completes.
 
+After integrating pending-edit recovery, code revision `975aa1cd` passed
+193 host tests across the combined iPad interaction, catalog, render and
+picker suites, with eight sample-dependent tests ignored. Proof selection
+requires a saved edit and published recovery state before presenting Files.
+The new tests cover failed saves, durable checkpoint cleanup, an interrupted
+worker and switching away from a draft mask. The iPad target type-check also
+passed.
+
 ```sh
 xcrun clang -fobjc-arc -framework Foundation -Wall -Wextra -Werror \
   ios/bridge/tests/read_scope_cancel.m -o /tmp/spiteroom-read-scope-cancel
