@@ -191,6 +191,36 @@ pub(super) fn marks(app: &mut RpeApp, ui: &mut egui::Ui) {
 mod rate;
 pub(super) use rate::{evaluate, filter_controls};
 
+/// If the open photo is the lone target, remember where to go in the current
+/// filmstrip order before the mark can remove it from that order.
+pub(super) fn filtered_develop_neighbor(
+    app: &RpeApp,
+    ids: &[AssetId],
+    mark: Action,
+) -> Option<(AssetId, AssetId)> {
+    let active = app.session.active_id()?;
+    let filter = app.browse.cull_filter();
+    let filtered_mark = match mark {
+        Action::Rate(_) => filter.rating.is_some(),
+        Action::Label(_) => filter.label.is_some(),
+        _ => false,
+    };
+    if app.session.module() != Module::Develop
+        || app.review.reviewing()
+        || app.session.selection() != [active]
+        || ids != [active]
+        || !filtered_mark
+    {
+        return None;
+    }
+    let visible = app.visible_asset_ids();
+    let index = visible.iter().position(|&id| id == active)?;
+    let next = visible
+        .get(index + 1)
+        .or_else(|| index.checked_sub(1).and_then(|i| visible.get(i)))?;
+    Some((active, *next))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -339,34 +369,4 @@ mod tests {
         assert_eq!(app.session.selection(), &ids[..2]);
         assert_eq!(app.session.active_id(), active);
     }
-}
-
-/// If the open photo is the lone target, remember where to go in the current
-/// filmstrip order before the mark can remove it from that order.
-pub(super) fn filtered_develop_neighbor(
-    app: &RpeApp,
-    ids: &[AssetId],
-    mark: Action,
-) -> Option<(AssetId, AssetId)> {
-    let active = app.session.active_id()?;
-    let filter = app.browse.cull_filter();
-    let filtered_mark = match mark {
-        Action::Rate(_) => filter.rating.is_some(),
-        Action::Label(_) => filter.label.is_some(),
-        _ => false,
-    };
-    if app.session.module() != Module::Develop
-        || app.review.reviewing()
-        || app.session.selection() != [active]
-        || ids != [active]
-        || !filtered_mark
-    {
-        return None;
-    }
-    let visible = app.visible_asset_ids();
-    let index = visible.iter().position(|&id| id == active)?;
-    let next = visible
-        .get(index + 1)
-        .or_else(|| index.checked_sub(1).and_then(|i| visible.get(i)))?;
-    Some((active, *next))
 }
