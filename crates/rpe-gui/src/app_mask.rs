@@ -68,6 +68,20 @@ impl RpeApp {
         self.stage_working(DevelopAction::Mask);
     }
 
+    pub(crate) fn finish_mask_shortcut(&mut self, ctx: &egui::Context) {
+        if self.mask_edit().is_some_and(|edit| {
+            edit.review.rename.is_none()
+                && !edit.painting
+                && edit.handle_drag.is_none()
+                && edit.body_drag.is_none()
+        }) && !egui::Popup::is_any_open(ctx)
+            && !ctx.any_popup_open()
+        {
+            self.exit_mask_mode();
+            crate::v2_glass::dismiss(ctx, crate::v2_glass::Side::Masks);
+        }
+    }
+
     pub(crate) fn step_mask_brush(&mut self, ctx: &egui::Context, factor: f32) {
         let brush_component = self.active_mask_component().is_some_and(|(mi, ci)| {
             matches!(

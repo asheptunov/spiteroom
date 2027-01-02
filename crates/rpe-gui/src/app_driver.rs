@@ -253,19 +253,7 @@ impl RpeApp {
                 Action::ToggleMaskMode => self.toggle_mask_mode(),
                 Action::BrushSmaller => self.step_mask_brush(ctx, 1. / 1.15),
                 Action::BrushLarger => self.step_mask_brush(ctx, 1.15),
-                Action::FinishMask => {
-                    if self.mask_edit().is_some_and(|e| {
-                        e.review.rename.is_none()
-                            && !e.painting
-                            && e.handle_drag.is_none()
-                            && e.body_drag.is_none()
-                    }) && !egui::Popup::is_any_open(ctx)
-                        && !ctx.any_popup_open()
-                    {
-                        self.exit_mask_mode();
-                        v2_glass::dismiss(ctx, v2_glass::Side::Masks);
-                    }
-                }
+                Action::FinishMask => self.finish_mask_shortcut(ctx),
                 Action::NavigatePrevious => self.navigate(-1),
                 Action::NavigateNext => self.navigate(1),
                 Action::ZoomIn => self.preview_state.zoom_mut().zoom_by(zoom::KEY_STEP, None),
