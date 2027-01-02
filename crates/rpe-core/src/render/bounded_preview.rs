@@ -19,6 +19,11 @@ impl PreviewHead {
         renderer.set_ai_plate(&mut self.0, Some(plate))
     }
 
+    /// Bind neutral gains for reduced AI Amount and manual NR on the Fit grid.
+    pub fn set_ai_neutral_gains(&mut self, raw: &DecodedRaw) {
+        self.0.ai_wb = Some(super::ai::neutral_gains(raw));
+    }
+
     pub fn dimensions(&self) -> (usize, usize) {
         (self.0.width, self.0.height)
     }

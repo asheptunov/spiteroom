@@ -532,3 +532,31 @@ fn cancellation_aborts_plane_and_extra_tail_filtering() {
     });
     assert!(DenoiseApply::prepare(&planes, 100.0, 100.0, &calib, Some(&stopped)).is_none());
 }
+
+#[test]
+fn banded_ai_guide_matches_whole_guide_with_partial_edge_blocks() {
+    let size = (67, 69);
+    let wb = [1.7, 1.3];
+    let calibration = Calibration::default();
+    let mean = |x: usize, y: usize| [(x + y) as f32 * 0.001, x as f32 * 0.003, y as f32 * 0.005];
+    let expected =
+        DenoisePlanes::build((0, 0, size.0, size.1), wb, &calibration, mean, None).unwrap();
+    let actual = DenoisePlanes::build_banded(size, wb, &calibration, None, |y, h| {
+        let values = (y..y + h)
+            .step_by(4)
+            .flat_map(|j| (0..size.0).step_by(4).map(move |i| mean(i, j)))
+            .collect();
+        Ok(Some(values))
+    })
+    .unwrap()
+    .unwrap();
+    assert_eq!(actual, expected);
+    let cancel = AtomicBool::new(true);
+    assert!(
+        DenoisePlanes::build_banded(size, wb, &calibration, Some(&cancel), |_, _| panic!(
+            "cancelled band requested"
+        ))
+        .unwrap()
+        .is_none()
+    );
+}

@@ -33,6 +33,9 @@ pub(in crate::render) struct Reconstruction<'a> {
     pub edge: Option<V2Minor>,
     pub sampling: GuideSampling,
     pub lens: Option<&'a DngLensOpcodes>,
+    // AI window camera pixels need the exact sensor noise model for reconstruction,
+    // but never consume the full ordinary RAW manual denoise guide.
+    pub camera_noise: Option<crate::denoise::NoiseModel>,
 }
 
 pub(in crate::render) fn guide_sampling(
@@ -201,6 +204,7 @@ impl WorkingImage {
                 preview_filter: Default::default(),
                 denoise: None,
                 ai_plate: None,
+                ai_wb: None,
                 auto_mask_references: Default::default(),
             },
         ))
@@ -276,8 +280,27 @@ impl CpuRenderer {
             edge: selected(raw, settings, params),
             sampling: guide_sampling(raw, params, settings),
             lens: lens_opcodes(raw, settings),
+            ..Default::default()
         };
         build_working(raw, params, cancel, &self.calibration, how, guide)
+    }
+    pub(in crate::render) fn ai_camera_window(
+        &self,
+        raw: &DecodedRaw,
+        params: &RenderParams,
+        settings: &DevelopSettings,
+        noise: crate::denoise::NoiseModel,
+        cancel: Option<&AtomicBool>,
+    ) -> Option<WorkingImage> {
+        let how = Reconstruction {
+            edge: selected(raw, settings, params),
+            sampling: guide_sampling(raw, params, settings),
+            lens: lens_opcodes(raw, settings),
+            camera_noise: Some(noise),
+        };
+        let mut head = build_working(raw, params, cancel, &self.calibration, how, &mut None)?;
+        head.ai_wb = Some(super::super::ai::neutral_gains(raw));
+        Some(head)
     }
 }
 

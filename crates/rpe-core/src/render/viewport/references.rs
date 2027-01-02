@@ -100,6 +100,33 @@ impl ReferenceCache {
         selected: Option<usize>,
         cancel: Option<&AtomicBool>,
     ) -> Result<Option<Arc<ReferenceSamples>>> {
+        self.resolve_with(
+            renderer,
+            head,
+            raw,
+            settings,
+            pipeline,
+            selected,
+            cancel,
+            |params| {
+                let mut guide = head.denoise.clone();
+                Ok(renderer.working_image_with_guide(raw, params, settings, cancel, &mut guide))
+            },
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn resolve_with(
+        &self,
+        renderer: &CpuRenderer,
+        head: &WorkingImage,
+        raw: &DecodedRaw,
+        settings: &DevelopSettings,
+        pipeline: &DisplayPipeline<'_>,
+        selected: Option<usize>,
+        cancel: Option<&AtomicBool>,
+        mut patch: impl FnMut(&RenderParams) -> Result<Option<WorkingImage>>,
+    ) -> Result<Option<Arc<ReferenceSamples>>> {
         let frame = coverage_frame(head, raw, settings);
         let mut points = BTreeSet::new();
         for (i, mask) in settings.masks.iter().enumerate() {
@@ -123,7 +150,7 @@ impl ReferenceCache {
                 }
                 if let std::collections::btree_map::Entry::Vacant(slot) = samples.entry(point) {
                     let Some(rgb) = sample(
-                        renderer,
+                        &mut patch,
                         head,
                         raw,
                         settings,
@@ -132,7 +159,8 @@ impl ReferenceCache {
                         haze.as_ref(),
                         point,
                         cancel,
-                    ) else {
+                    )?
+                    else {
                         return sample_failed(cancel);
                     };
                     slot.insert(rgb);
@@ -215,7 +243,7 @@ fn sample_failed(cancel: Option<&AtomicBool>) -> Result<Option<()>> {
 
 #[allow(clippy::too_many_arguments)]
 fn sample(
-    renderer: &CpuRenderer,
+    patch: &mut impl FnMut(&RenderParams) -> Result<Option<WorkingImage>>,
     head: &WorkingImage,
     raw: &DecodedRaw,
     settings: &DevelopSettings,
@@ -224,7 +252,7 @@ fn sample(
     haze: Option<&haze::Pass>,
     (x, y): (usize, usize),
     cancel: Option<&AtomicBool>,
-) -> Option<[f32; 3]> {
+) -> Result<Option<[f32; 3]>> {
     let ds = head.downsample;
     let params = RenderParams {
         downsample: ds,
@@ -234,11 +262,18 @@ fn sample(
     // grid for the global filter, then keep only this sample's float RGB.
     let (params, trim) = padded_region(raw, global, &params);
     let (x, y) = trim.map_or((0, 0), |(x, y, _, _)| (x, y));
-    let mut guide = head.denoise.clone();
-    let patch = renderer.working_image_with_guide(raw, &params, settings, cancel, &mut guide)?;
-    let denoise = ManualNr::prepare(&patch, raw, settings, pipeline.calib, None, cancel)?;
-    let scene =
-        scene_mapping::Mapping::prepare(&patch, raw, settings, pipeline.short_gains, None, cancel)?;
+    let Some(patch) = patch(&params)? else {
+        return Ok(None);
+    };
+    let Some(denoise) = ManualNr::prepare(&patch, raw, settings, pipeline.calib, None, cancel)
+    else {
+        return Ok(None);
+    };
+    let Some(scene) =
+        scene_mapping::Mapping::prepare(&patch, raw, settings, pipeline.short_gains, None, cancel)
+    else {
+        return Ok(None);
+    };
     let haze = haze.map(|pass| pass.at_origin(patch.origin));
     let rgb = pre_local_pixel(
         &patch,
@@ -249,7 +284,7 @@ fn sample(
         scene.as_ref(),
         haze.as_ref(),
     );
-    (!is_cancelled(cancel)).then_some(rgb)
+    Ok((!is_cancelled(cancel)).then_some(rgb))
 }
 
 #[cfg(test)]
