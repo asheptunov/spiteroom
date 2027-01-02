@@ -284,9 +284,9 @@ final class Acceptance: XCTestCase {
         let panel = try waitFor("open \(kind) filter") { $0.named("Done") != nil &&
             $0.text.filter { $0.value.hasPrefix("\(kind): Any") }.count == 1
         }
-        tap(try XCTUnwrap(panel.text.first { $0.value.hasPrefix("\(kind): Any") }))
-        let menu = try waitFor("\(kind) filter menu") { $0.named("Any \(kind.lowercased())") != nil && $0.named(value) != nil }
-        tap(try XCTUnwrap(menu.named(value)))
+        let control = try XCTUnwrap(panel.text.first { $0.value.hasPrefix("\(kind): Any") })
+        tap(control)
+        try chooseFilterOption(kind, value: value, control: control)
         _ = try waitFor("selected \(kind) filter") { $0.text.contains { $0.value.lowercased().hasPrefix("\(kind): \(value)".lowercased()) } }
         try tap("Done")
         let filtered = try waitFor("filtered \(name) grid") { screen in
@@ -301,6 +301,43 @@ final class Acceptance: XCTestCase {
                 screen.caption(self.coast, stars: stars, flag: flag) != nil && screen.rating(self.hills, stars: 3)
         }
         capture("unfiltered-\(name)", restored)
+    }
+
+    /// The native filter combo shows four of the seven label choices at once.
+    /// Use the recognized menu rows to anchor a scroll within the popup, rather
+    /// than tapping a coordinate where a hidden option might be expected.
+    private func chooseFilterOption(_ kind: String, value: String, control: Text) throws {
+        let options = kind == "Flag" ? ["Any flag", "Pick", "Reject", "No flag"] :
+            ["Any label", "No label", "Red", "Yellow", "Green", "Blue", "Purple"]
+        func visible(in screen: Screen) -> [Text] {
+            screen.text.filter { line in
+                abs(line.center.x - control.center.x) < 0.09 &&
+                    (0.018...0.21).contains(line.center.y - control.center.y) &&
+                    options.contains { $0.caseInsensitiveCompare(line.value) == .orderedSame }
+            }.sorted { $0.center.y < $1.center.y }
+        }
+        var menu = try waitFor("\(kind) filter menu") { visible(in: $0).count >= 2 }
+        for _ in 0..<3 {
+            let rows = visible(in: menu)
+            if let target = rows.first(where: { $0.value.caseInsensitiveCompare(value) == .orderedSame }) {
+                tap(target)
+                return
+            }
+            let first = try XCTUnwrap(rows.first)
+            let last = try XCTUnwrap(rows.last)
+            let targetIndex = try XCTUnwrap(options.firstIndex(of: value))
+            let lastIndex = try XCTUnwrap(options.firstIndex { $0.caseInsensitiveCompare(last.value) == .orderedSame })
+            let forward = targetIndex > lastIndex
+            let start = forward ? last.center : first.center
+            let end = forward ? first.center : last.center
+            let from = app.coordinate(withNormalizedOffset: CGVector(dx: start.x, dy: start.y))
+            let to = app.coordinate(withNormalizedOffset: CGVector(dx: start.x, dy: end.y))
+            from.press(forDuration: 0.05, thenDragTo: to)
+            let previous = rows.map(\.value)
+            menu = try waitFor("scrolled \(kind) menu") { visible(in: $0).count >= 2 && visible(in: $0).map(\.value) != previous }
+        }
+        capture("failure-filter-option-\(value)", menu)
+        XCTFail("Could not find filter option \(value) in \(kind) menu")
     }
 
     private func changeFlag(from old: String, to new: String, name: String) throws {
