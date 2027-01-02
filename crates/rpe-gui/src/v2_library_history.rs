@@ -117,7 +117,7 @@ pub(crate) fn travel_editor_action(app: &mut RpeApp, undo: bool, at: usize) {
 /// exactly, never toggled), saved together as one undo step. `false` when
 /// nothing could be saved.
 pub(crate) fn mark_photos(app: &mut RpeApp, ids: &[AssetId], mark: Action) -> bool {
-    let follow = filtered_develop_neighbor(app, ids, mark);
+    let follow = super::review::filtered_develop_neighbor(app, ids, mark);
     let saved = change_photos(app, ids, |app| {
         for &id in ids {
             match mark {
@@ -138,36 +138,6 @@ pub(crate) fn mark_photos(app: &mut RpeApp, ids: &[AssetId], mark: Action) -> bo
         cursor::switch(app, next);
     }
     saved
-}
-
-/// If the open photo is the lone target, remember where to go in the current
-/// filmstrip order before the mark can remove it from that order.
-fn filtered_develop_neighbor(
-    app: &RpeApp,
-    ids: &[AssetId],
-    mark: Action,
-) -> Option<(AssetId, AssetId)> {
-    let active = app.session.active_id()?;
-    let filter = app.browse.cull_filter();
-    let filtered_mark = match mark {
-        Action::Rate(_) => filter.rating.is_some(),
-        Action::Label(_) => filter.label.is_some(),
-        _ => false,
-    };
-    if app.session.module() != Module::Develop
-        || app.review.reviewing()
-        || app.session.selection() != [active]
-        || ids != [active]
-        || !filtered_mark
-    {
-        return None;
-    }
-    let visible = app.visible_asset_ids();
-    let index = visible.iter().position(|&id| id == active)?;
-    let next = visible
-        .get(index + 1)
-        .or_else(|| index.checked_sub(1).and_then(|i| visible.get(i)))?;
-    Some((active, *next))
 }
 
 /// Save `change` to the ratings, flags, labels or tags of `ids` as one step.

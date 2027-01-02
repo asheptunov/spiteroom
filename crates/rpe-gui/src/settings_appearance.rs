@@ -110,6 +110,11 @@ pub(crate) fn set_theme(ctx: &Context, preference: ThemePreference) {
     }));
 }
 
+#[cfg(target_os = "macos")]
+pub(crate) fn sync_native_theme(ctx: &Context) {
+    set_theme(ctx, ctx.options(|options| options.theme_preference));
+}
+
 pub(crate) fn restore_startup(ctx: &Context, data: &Value) {
     Appearance::restore(ctx, data);
 }
