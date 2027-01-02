@@ -273,9 +273,10 @@ fn loss_does_not_release_scope_before_in_flight_worker_and_stale_result_cannot_e
     assert_eq!(grant.releases.load(Ordering::SeqCst), 0);
     finish.send(()).unwrap();
     assert!(worker.join().unwrap().is_err());
-    assert_eq!(grant.releases.load(Ordering::SeqCst), 0);
-    drop(queued);
     wait_release(&grant, 1);
+    assert!(queued
+        .run::<()>(|_| panic!("revoked queued permit started"))
+        .is_err());
     assert!(host.close().is_err());
 }
 
@@ -325,4 +326,18 @@ fn scoped_resource_access_requires_declared_contained_files() {
         ))
         .is_err());
     wait_release(&grant, 1);
+}
+
+#[test]
+fn idle_ticket_cannot_delay_clean_close_or_native_release() {
+    let temp = tempfile::tempdir().unwrap();
+    let grant = fixture(temp.path());
+    let lifecycle = lifecycle();
+    let host = open(&grant, &lifecycle, None).unwrap();
+    let ticket = host.worker().unwrap();
+    assert_eq!(host.close().unwrap(), CloseStatus::Ready);
+    assert_eq!(grant.releases.load(Ordering::SeqCst), 1);
+    assert!(ticket
+        .run::<()>(|_| panic!("closed ticket started"))
+        .is_err());
 }

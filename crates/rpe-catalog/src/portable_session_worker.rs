@@ -1,13 +1,51 @@
-use super::{connect, contention, Catalog, Path, PathBuf, Result, Shared};
-use std::sync::Arc;
+use super::{closed, connect, contention, Catalog, Path, PathBuf, Phase, Result, Shared};
+use std::sync::{Arc, Weak};
 
-/// A counted worker permit. A queued permit that has not yet started is
-/// refused once draining begins. An in-flight worker keeps access alive.
+/// A worker ticket. Scoped tickets hold a weak reference until started;
+/// desktop permits retain the legacy counted grant. A queued ticket is refused
+/// once draining begins, and an in-flight worker keeps access alive.
 pub struct Worker {
-    pub(super) shared: Arc<Shared>,
+    shared: Weak<Shared>,
+    retained: Option<Arc<Shared>>,
+    bounded: bool,
+}
+
+struct ActiveWorker {
+    shared: Arc<Shared>,
+    counted: bool,
+}
+impl Drop for ActiveWorker {
+    fn drop(&mut self) {
+        if self.counted {
+            self.shared.state.lock().unwrap().workers -= 1;
+        }
+    }
 }
 
 impl Worker {
+    pub(super) fn new(shared: &Arc<Shared>, bounded: bool) -> Self {
+        Self {
+            shared: Arc::downgrade(shared),
+            retained: (!bounded).then(|| shared.clone()),
+            bounded,
+        }
+    }
+    fn start(&self) -> Result<ActiveWorker> {
+        let shared = self.shared.upgrade().ok_or_else(closed)?;
+        let mut state = shared.state.lock().unwrap();
+        if state.phase != Phase::Active {
+            return Err(closed());
+        }
+        if self.bounded {
+            state.workers += 1;
+        }
+        drop(state);
+        Ok(ActiveWorker {
+            shared,
+            counted: self.bounded,
+        })
+    }
+
     /// Run background database work, including writes, through a separate
     /// FULL-synchronous connection owned by this worker.
     pub fn run<T>(self, operation: impl FnOnce(&Catalog) -> Result<T>) -> Result<T> {
@@ -18,21 +56,23 @@ impl Worker {
         resources: &[PathBuf],
         operation: impl FnOnce(&Catalog) -> Result<T>,
     ) -> Result<T> {
-        self.shared.verify_active()?;
-        let coordination = self.shared.coordinate(resources)?;
-        self.shared.verify_active()?;
-        self.shared.verify_access()?;
-        let catalog = connect(self.shared.access.path(), &self.shared.resolver, false)
-            .inspect_err(|error| {
+        let active = self.start()?;
+        let shared = &active.shared;
+        shared.verify_active()?;
+        let coordination = shared.coordinate(resources)?;
+        shared.verify_active()?;
+        shared.verify_access()?;
+        let catalog =
+            connect(shared.access.path(), &shared.resolver, false).inspect_err(|error| {
                 if !contention(error) {
-                    self.shared.fail();
+                    shared.fail();
                 }
             })?;
         let result = operation(&catalog);
         drop(catalog);
-        let result = self.shared.complete(result);
+        let result = shared.complete(result);
         drop(coordination);
-        self.shared.access.check_grant()?;
+        shared.access.check_grant()?;
         result
     }
 
@@ -40,7 +80,7 @@ impl Worker {
     /// or prepared denoise result files without opening a SQLite connection.
     /// All such reads must finish before returning from the operation.
     pub fn read_resources<T>(self, operation: impl FnOnce(&Path) -> Result<T>) -> Result<T> {
-        if self.shared.bounded {
+        if self.bounded {
             return Err(
                 std::io::Error::other("Declare catalog resource paths before access.").into(),
             );
@@ -52,25 +92,29 @@ impl Worker {
         resources: &[PathBuf],
         operation: impl FnOnce(&Path) -> Result<T>,
     ) -> Result<T> {
-        if self.shared.bounded && resources.is_empty() {
+        if self.bounded && resources.is_empty() {
             return Err(
                 std::io::Error::other("Declare catalog resource paths before access.").into(),
             );
         }
-        self.shared.verify_active()?;
-        let coordination = self.shared.coordinate(resources)?;
-        self.shared.verify_active()?;
-        self.shared.verify_access()?;
-        let result = operation(self.shared.access.path());
-        let result = self.shared.complete(result);
+        let active = self.start()?;
+        let shared = &active.shared;
+        shared.verify_active()?;
+        let coordination = shared.coordinate(resources)?;
+        shared.verify_active()?;
+        shared.verify_access()?;
+        let result = operation(shared.access.path());
+        let result = shared.complete(result);
         drop(coordination);
-        self.shared.access.check_grant()?;
+        shared.access.check_grant()?;
         result
     }
 }
 
 impl Drop for Worker {
     fn drop(&mut self) {
-        self.shared.state.lock().unwrap().workers -= 1;
+        if let Some(shared) = &self.retained {
+            shared.state.lock().unwrap().workers -= 1;
+        }
     }
 }

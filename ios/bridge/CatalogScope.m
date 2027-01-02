@@ -211,10 +211,11 @@ static void perform(SpiteroomCatalogOperation *operation, SpiteroomCatalogScope 
     }
     NSMutableArray<NSFileAccessIntent *> *intents = [NSMutableArray new];
     NSMutableArray<NSURL *> *expectedURLs = [NSMutableArray new];
-    NSArray<NSString *> *suffixes = @[@"", @"-wal", @"-shm", @"-journal", @".portable-id", @".portable-lock"];
+    NSArray<NSString *> *suffixes = @[@"", @"-wal", @"-shm", @"-journal", @".portable-id", @".portable-id.pending", @".portable-lock", @".renames"];
     if (directory) {
         [expectedURLs addObject:url];
     } else {
+        [expectedURLs addObject:lease.folder];
         for (NSString *suffix in suffixes) {
             NSURL *item = [NSURL fileURLWithPath:[lease.databaseURL.path stringByAppendingString:suffix]];
             [expectedURLs addObject:item];

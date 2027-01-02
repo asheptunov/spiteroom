@@ -116,7 +116,11 @@ impl CatalogAccess {
         Ok(())
     }
 
-    pub(super) fn establish_identity(&mut self, conn: &Connection) -> Result<String> {
+    pub(super) fn establish_identity(
+        &mut self,
+        conn: &Connection,
+        bounded: bool,
+    ) -> Result<String> {
         if let Some(identity) = &self.identity {
             return Ok(identity.clone());
         }
@@ -128,15 +132,36 @@ impl CatalogAccess {
             .identity_path
             .parent()
             .ok_or_else(|| invalid("Catalog parent is missing."))?;
-        let pending = crate::file_ops::PendingFile::create(parent).map_err(io::Error::other)?;
-        let mut file = OpenOptions::new().write(true).open(pending.path())?;
-        file.write_all(identity.as_bytes())?;
-        file.sync_all()?;
-        drop(file);
-        // Never publish a partially written identity. An interrupted write
-        // leaves an ignored private file, and a retry can create a fresh one.
-        crate::file_ops::rename_noreplace(pending.path(), &self.identity_path)
-            .map_err(io::Error::other)?;
+        if bounded {
+            // The iPad coordinator must know every mutation path before a
+            // batch begins. A deterministic private path is opened exclusively;
+            // a pre-existing file is never overwritten or deleted.
+            let pending = sidecar(&self.path, ".portable-id.pending");
+            let mut file = OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&pending)?;
+            let written = (|| -> Result<()> {
+                file.write_all(identity.as_bytes())?;
+                file.sync_all()?;
+                drop(file);
+                crate::file_ops::rename_noreplace(&pending, &self.identity_path)
+                    .map_err(io::Error::other)?;
+                Ok(())
+            })();
+            if written.is_err() {
+                let _ = fs::remove_file(&pending);
+            }
+            written?;
+        } else {
+            let pending = crate::file_ops::PendingFile::create(parent).map_err(io::Error::other)?;
+            let mut file = OpenOptions::new().write(true).open(pending.path())?;
+            file.write_all(identity.as_bytes())?;
+            file.sync_all()?;
+            drop(file);
+            crate::file_ops::rename_noreplace(pending.path(), &self.identity_path)
+                .map_err(io::Error::other)?;
+        }
         #[cfg(unix)]
         File::open(parent)?.sync_all()?;
         self.identity = Some(identity.clone());

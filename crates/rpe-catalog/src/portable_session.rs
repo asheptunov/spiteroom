@@ -134,7 +134,7 @@ impl PortableSession {
         access.check_grant()?;
         let catalog = connect(access.path(), &resolver, true)?;
         access.check_grant()?;
-        let identity = access.establish_identity(&catalog.conn)?;
+        let identity = access.establish_identity(&catalog.conn, bounded)?;
         let catalog = if bounded {
             drop(catalog);
             None
@@ -222,8 +222,8 @@ impl PortableSession {
         result
     }
 
-    /// Obtain a one-operation worker permit before starting a thread. The
-    /// permit holds the directory grant until its connection has been closed.
+    /// Obtain a one-operation worker permit. Scoped tickets hold only a weak
+    /// reference until the operation starts; desktop permits retain the grant.
     pub fn worker(&self) -> Result<Worker> {
         let shared = self.shared.as_ref().ok_or_else(closed)?;
         shared.verify_active()?;
@@ -231,10 +231,10 @@ impl PortableSession {
         if state.phase != Phase::Active {
             return Err(closed());
         }
-        state.workers += 1;
-        Ok(Worker {
-            shared: Arc::clone(shared),
-        })
+        if !self.bounded {
+            state.workers += 1;
+        }
+        Ok(Worker::new(shared, self.bounded))
     }
 
     /// Called by the host immediately when the catalog scope is revoked or

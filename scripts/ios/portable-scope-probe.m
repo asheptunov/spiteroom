@@ -117,6 +117,8 @@ static void runProbe(void) {
     NSURL *xmp = [folder URLByAppendingPathComponent:@"fixture.xmp"];
     require([@"test" writeToURL:xmp atomically:YES encoding:NSUTF8StringEncoding error:&error], @"seed declared XMP");
     competingWriter(folder, xmp, YES);
+    competingWriter(folder, [folder URLByAppendingPathComponent:@"Library.rpedb.portable-id.pending"], YES);
+    competingWriter(folder, folder, YES);
     competingWriter(folder, folder, NO);
 
     [NSThread sleepForTimeInterval:0.25];

@@ -494,9 +494,13 @@ external-volume unplug/replug still require device validation.
 
 Native coordination now uses bounded SQLite connections for every iPad
 catalog operation and explicit write access intents for the catalog, WAL,
-SHM, rollback journal, portable identity and lock paths, plus explicit resource
+SHM, rollback and rename-journal paths, portable identity (including its
+exclusive publication file), and lock paths, plus explicit resource
 paths supplied using `with_catalog_declared`, `run_declared`, or
-`read_declared_resources`. Unspecified scoped resource reads are refused. The ordinary-folder
+`read_declared_resources`. Unspecified scoped resource reads are refused.
+Unstarted scoped worker tickets hold no grant, so revocation and clean close
+can release the scope without waiting for a stale ticket to be dropped.
+The ordinary-folder
 simulator probe exercises competing writes to several of these files, including
 while the app receives a simulated background notification. Presenters are
 invalidated on resignation and unregistered on background; the active intent
@@ -507,7 +511,10 @@ Production activation remains gated. The native bookmark route additionally
 requires local and removable volume resource flags. These flags do not prove
 physical USB behavior. Existing ordinary directories are refused
 until local external-volume capability, all resource storage paths, and the
-scope of unknown future files are addressed. A directory's own file
+scope of unknown future files are addressed. Operations that create additional
+files, such as migration, renaming originals, or arbitrary resource generation,
+require an explicit coordination design and must remain excluded from the
+scoped UI route. A directory's own file
 coordination does not protect its arbitrary children. The current package
 probe is only a synthetic `.bundle`; a future `.rpecatalog` type would require
 formal registration and desktop compatibility validation. No existing folder
