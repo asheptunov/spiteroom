@@ -69,7 +69,9 @@ fn catalog_backup_and_restore_controls_confirm_and_cancel_at_compact_and_wide_si
     let root = tempfile::tempdir().unwrap();
     let path = root.path().join("FilesLibrary.json");
     let catalog = crate::catalog_session::open_local(&path).unwrap();
-    let entry = local_backup::create(&catalog, &path, false).unwrap();
+    let mut entry = local_backup::create(&catalog, &path, false).unwrap();
+    entry.photos = 2;
+    entry.missing_sources = 1;
     for width in [300.0, 820.0] {
         let mut app = Harness {
             context: Default::default(),
@@ -78,8 +80,22 @@ fn catalog_backup_and_restore_controls_confirm_and_cancel_at_compact_and_wide_si
             ready: true,
             backups: Default::default(),
         };
+        app.backups.entries = Some(vec![entry.clone()]);
+        app.frame(vec![]);
+        assert!(app.frame(vec![]).shapes.iter().any(|shape| text_point(
+            &shape.shape,
+            shape.clip_rect,
+            "1 photo source needs reconnecting"
+        )
+        .is_some()));
         app.click("Restore…");
         assert!(app.backups.confirming());
+        assert!(app.frame(vec![]).shapes.iter().any(|shape| text_point(
+            &shape.shape,
+            shape.clip_rect,
+            "1 photo source needs reconnecting"
+        )
+        .is_some()));
         assert!(!app.backups.active());
         app.click("Cancel");
         assert!(!app.backups.confirming());

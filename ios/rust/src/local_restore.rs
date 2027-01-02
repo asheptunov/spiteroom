@@ -42,10 +42,13 @@ fn restore_with(
     checkpoint: impl Fn(Boundary) -> Result<()>,
 ) -> Result<Backup> {
     let directory = root(path)?;
-    if !valid_backup_name(selected) || directory.join(INTENT).try_exists()? {
-        return Err(invalid(
-            "A catalog restore is already pending or the backup is unavailable.",
-        ));
+    if !valid_backup_name(selected) {
+        return Err(invalid("The catalog backup is unavailable."));
+    }
+    match fs::symlink_metadata(directory.join(INTENT)) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => (),
+        Err(error) => return Err(error.into()),
+        Ok(_) => return Err(invalid("A catalog restore is already pending.")),
     }
     let parent = directory.join(BACKUPS);
     require_directory(&parent)?;
@@ -117,6 +120,9 @@ fn resume_with(path: &Path, checkpoint: impl Fn(Boundary) -> Result<()>) -> Resu
     }
     let record = intent.join(TRANSACTION);
     require_file(&record)?;
+    if fs::metadata(&record)?.len() > 16 * 1024 * 1024 {
+        return Err(invalid("The catalog restore record is too large."));
+    }
     let txn: Transaction = serde_json::from_reader(File::open(record)?)?;
     if txn.format != FORMAT || !valid_backup_name(&txn.rollback) {
         return Err(invalid(
@@ -132,6 +138,7 @@ fn resume_with(path: &Path, checkpoint: impl Fn(Boundary) -> Result<()>) -> Resu
     let registry = intent.join(REGISTRY);
     let target = catalog_session::catalog_path(path);
     reject_sidecars(&target)?;
+    reject_sidecars(&database)?;
     check_format(prepared_or_installed(
         &database,
         &target,
@@ -244,10 +251,11 @@ fn inventory(snapshot: &Path) -> Result<Vec<Vec<String>>> {
         .iter()
         .map(|(folder, extension)| {
             let path = snapshot.join(folder);
-            if !path.try_exists()? {
-                return Ok(Vec::new());
+            match fs::symlink_metadata(&path) {
+                Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+                Err(error) => return Err(error.into()),
+                Ok(_) => require_directory(&path)?,
             }
-            require_directory(&path)?;
             let mut names = Vec::new();
             for entry in fs::read_dir(path)? {
                 let entry = entry?;
@@ -288,23 +296,30 @@ fn merge_resources(
             continue;
         }
         let destination = root.join(folder);
-        if publish {
-            fs::create_dir_all(&destination)?;
-        }
-        if destination.try_exists()? {
-            require_directory(&destination)?;
+        match fs::symlink_metadata(&destination) {
+            Ok(_) => require_directory(&destination)?,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                if publish {
+                    fs::create_dir(&destination)?;
+                }
+            }
+            Err(error) => return Err(error.into()),
         }
         for name in names {
             let hash = resource_hash(name, extension)?;
             let target = destination.join(name);
-            if target.try_exists()? {
-                verify(&target, hash)?;
-            } else if publish {
-                // The verified resource is immutable and already durable in
-                // the staged snapshot on this filesystem. No byte copy is
-                // needed to install it, and a collision never overwrites data.
-                fs::hard_link(snapshot.join(folder).join(name), &target)?;
-                checkpoint(Boundary::ResourceLinked)?;
+            match fs::symlink_metadata(&target) {
+                Ok(_) => verify(&target, hash)?,
+                Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                    if publish {
+                        // The verified resource is immutable and already durable in
+                        // the staged snapshot on this filesystem. A collision never
+                        // overwrites data, and no additional byte copy is needed.
+                        fs::hard_link(snapshot.join(folder).join(name), &target)?;
+                        checkpoint(Boundary::ResourceLinked)?;
+                    }
+                }
+                Err(error) => return Err(error.into()),
             }
         }
         if publish {

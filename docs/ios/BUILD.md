@@ -893,7 +893,9 @@ prepared file renames before opening either store, with no additional full
 database copy required. Keep separate backups of
 original photo files. The local original store and denoise attachments are
 outside the catalog snapshot. Reopened grants still require ordinary original
-verification.
+verification. The backup lists sources that already lack a grant so the
+photographer can reconnect those files after restoring. A nonempty local
+catalog with no grant registry is refused until access is restored.
 
 Host tests exercise an online SQLite snapshot containing saved versions,
 History and named snapshots, a changed catalog and managed copies, interrupted
@@ -905,8 +907,10 @@ empty or damaged copy remnants, merge verified immutable editing resources,
 and confirm that a completed copy outside the restored catalog is kept out
 of automatic import. Unmatched registry entries require successful source
 reconnection before backup or restore, since they represent imports that have
-not committed. Pending Develop recovery must also finish before a backup or
-restore starts. Offscreen interaction exercises Create, Restore and Cancel at
+not committed. A roll with permanently unreadable frames can remain pending
+when retry cannot finish the import. Explicit durable partial-import resolution
+is tracked in [#1027](https://github.com/asheptunov/spiteroom/issues/1027).
+Pending Develop recovery must also finish before a backup or restore starts. Offscreen interaction exercises Create, Restore and Cancel at
 300- and 820-point widths, including disabled actions. The iPad simulator-target app
 type-check passed. A temporary Debug startup probe on a dedicated iPad Air
 11-inch (M4) simulator running iPadOS 27.3 displayed the backup list and restore

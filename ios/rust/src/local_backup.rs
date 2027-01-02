@@ -30,6 +30,8 @@ pub struct Backup {
     pub name: String,
     pub created: i64,
     pub photos: i64,
+    #[serde(default)]
+    pub missing_sources: usize,
     pub before_restore: bool,
     snapshot_hash: String,
     database_hash: String,
@@ -45,17 +47,18 @@ fn root(path: &Path) -> Result<&Path> {
         .ok_or_else(|| invalid("Photo library storage is unavailable."))
 }
 
-fn check_catalog(catalog: &Catalog, registry: &Registry, path: &Path) -> Result<()> {
+fn check_catalog(catalog: &Catalog, registry: &Registry, path: &Path) -> Result<usize> {
     let database = catalog
         .path()
         .ok_or_else(|| invalid("Photo library storage is unavailable."))?;
     if database != catalog_session::catalog_path(path) {
         return Err(invalid("Choose the local photo library."));
     }
+    require_file(database)?;
     check_format(database)?;
     let hashes = catalog.hash_index()?;
     if !hashes.is_empty() && registry.len() == 0 {
-        return Err(invalid("Photo source access is missing. Reconnect your library photos before creating a catalog backup."));
+        return Err(invalid("Photo source access is missing. Reconnect your library photos before backing up or restoring."));
     }
     if (0..registry.len()).any(|i| !hashes.contains_key(&registry.photo(i).hash)) {
         return Err(invalid("Some selected photos haven't been imported. Reconnect these photos in the library before backing up or restoring."));
@@ -72,7 +75,10 @@ fn check_catalog(catalog: &Catalog, registry: &Registry, path: &Path) -> Result<
         Err(error) => return Err(error.into()),
         Ok(_) => return Err(invalid("Resolve the pending edit recovery before backing up or restoring your catalog. Reopen Spiteroom if the recovery file could not be removed.")),
     }
-    Ok(())
+    Ok(hashes
+        .keys()
+        .filter(|hash| registry.candidates(hash).is_empty())
+        .count())
 }
 
 fn check_format(path: &Path) -> Result<i64> {
@@ -100,7 +106,7 @@ pub fn create(catalog: &Catalog, registry_path: &Path, before_restore: bool) -> 
         Err(error) => return Err(error.into()),
     }
     let registry = Registry::load(registry_path)?;
-    check_catalog(catalog, &registry, registry_path)?;
+    let missing_sources = check_catalog(catalog, &registry, registry_path)?;
     let parent = root(registry_path)?.join(BACKUPS);
     fs::create_dir_all(&parent)?;
     require_directory(&parent)?;
@@ -120,6 +126,7 @@ pub fn create(catalog: &Catalog, registry_path: &Path, before_restore: bool) -> 
         name: dir.file_name().unwrap().to_str().unwrap().to_owned(),
         created: chrono::Local::now().timestamp_millis(),
         photos: check_format(&database)?,
+        missing_sources,
         before_restore,
         snapshot_hash: digest(&dir.join(SNAPSHOT).join("snapshot.json"))?,
         database_hash: digest(&database)?,

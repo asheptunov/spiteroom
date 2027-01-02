@@ -370,3 +370,70 @@ fn create_online_keeps_primary_connection_and_captures_committed_edits() {
         0.5
     );
 }
+
+#[test]
+fn dangling_resource_links_are_refused_before_restore_commit() {
+    let temp = tempfile::tempdir().unwrap();
+    let snapshot = temp.path().join("snapshot");
+    fs::create_dir(&snapshot).unwrap();
+    let source = snapshot.join("dcp-profiles");
+    fs::create_dir(&source).unwrap();
+    fs::write(source.join("raw"), b"verified synthetic resource").unwrap();
+    let hash = hash_file(&source.join("raw")).unwrap();
+    let name = format!("{hash}.dcp");
+    fs::rename(source.join("raw"), source.join(&name)).unwrap();
+    let resources = inventory(&snapshot).unwrap();
+    let target = temp.path().join("dcp-profiles");
+    let outside = temp.path().join("missing-resource");
+    std::os::unix::fs::symlink(&outside, &target).unwrap();
+    assert!(merge_resources(temp.path(), &snapshot, &resources, false, &|_| Ok(())).is_err());
+    fs::remove_file(&target).unwrap();
+    fs::create_dir(&target).unwrap();
+    std::os::unix::fs::symlink(&outside, target.join(&name)).unwrap();
+    assert!(merge_resources(temp.path(), &snapshot, &resources, false, &|_| Ok(())).is_err());
+    assert!(fs::symlink_metadata(target.join(&name))
+        .unwrap()
+        .file_type()
+        .is_symlink());
+}
+
+#[test]
+fn backup_counts_missing_bindings_and_preserves_all_catalog_rows() {
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("FilesLibrary.json");
+    let catalog = catalog_session::open_local(&path).unwrap();
+    let (_, first_hash, first_relative) = add(&catalog, &path, "first.dng", b"first photo");
+    let (_, second_hash, second_relative) = add(&catalog, &path, "second.dng", b"second photo");
+    Registry::default()
+        .prepare(
+            &path,
+            vec![PhotoSource::managed(first_relative, first_hash.clone())],
+        )
+        .unwrap();
+    Registry::commit(&path).unwrap();
+    let backup = create(&catalog, &path, false).unwrap();
+    assert_eq!(backup.photos, 2);
+    assert_eq!(backup.missing_sources, 1);
+    assert_eq!(list(&path).unwrap()[0].missing_sources, 1);
+    Registry::load(&path)
+        .unwrap()
+        .prepare(
+            &path,
+            vec![PhotoSource::managed(
+                second_relative.clone(),
+                second_hash.clone(),
+            )],
+        )
+        .unwrap();
+    Registry::commit(&path).unwrap();
+    restore(catalog, &path, &backup.name).unwrap();
+    let restored = catalog_session::open_local(&path).unwrap();
+    assert_eq!(restored.all_assets().unwrap().len(), 2);
+    let registry = Registry::load(&path).unwrap();
+    assert!(!registry.candidates(&first_hash).is_empty());
+    assert!(registry.candidates(&second_hash).is_empty());
+    assert_eq!(
+        hash_file(&temp.path().join(second_relative)).unwrap(),
+        second_hash
+    );
+}

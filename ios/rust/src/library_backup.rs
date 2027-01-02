@@ -113,16 +113,25 @@ impl CatalogBackups {
             for entry in entries {
                 ui.horizontal(|ui| {
                     let width = (ui.available_width() - 100.0).max(70.0);
-                    ui.allocate_ui(egui::vec2(width, 44.0), |ui| {
-                        ui.set_max_width(width);
-                        let date = backup_date(entry);
-                        ui.add(egui::Label::new(&date).truncate())
-                            .on_hover_text(date);
-                        ui.label(format!("{} photos", entry.photos));
-                        if entry.before_restore {
-                            ui.label("Before restore");
-                        }
-                    });
+                    ui.allocate_ui_with_layout(
+                        egui::vec2(width, 44.0),
+                        egui::Layout::top_down(egui::Align::Min),
+                        |ui| {
+                            ui.set_max_width(width);
+                            ui.horizontal_wrapped(|ui| {
+                                let date = backup_date(entry);
+                                ui.add(egui::Label::new(&date).truncate())
+                                    .on_hover_text(date);
+                                ui.label(format!("{} photos", entry.photos));
+                                if entry.before_restore {
+                                    ui.label("Before restore");
+                                }
+                            });
+                            if entry.missing_sources > 0 {
+                                ui.label(missing_sources_notice(entry.missing_sources));
+                            }
+                        },
+                    );
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if ui
                             .add_enabled(
@@ -163,6 +172,7 @@ impl CatalogBackups {
                 });
             });
             ui.label(format!("{} · {} photos", backup_date(&entry), entry.photos));
+            if entry.missing_sources > 0 { ui.label(missing_sources_notice(entry.missing_sources)); }
             ui.label("Photos added and edits made after this backup will disappear from the catalog. A backup of your current catalog will be created first.");
             ui.separator();
             ui.horizontal(|ui| {
@@ -180,6 +190,14 @@ impl CatalogBackups {
         if response.should_close() {
             self.confirm = None;
         }
+    }
+}
+
+fn missing_sources_notice(count: usize) -> String {
+    if count == 1 {
+        "1 photo source needs reconnecting".into()
+    } else {
+        format!("{count} photo sources need reconnecting")
     }
 }
 
@@ -268,9 +286,16 @@ impl EmptyApp {
         let repaint = ctx.clone();
         std::thread::spawn(move || {
             let result = match task {
-                Task::Create => {
-                    local_backup::create_online(&path).map(|_| "Catalog backup created.".into())
-                }
+                Task::Create => local_backup::create_online(&path).map(|backup| {
+                    if backup.missing_sources == 0 {
+                        "Catalog backup created.".into()
+                    } else {
+                        format!(
+                            "Catalog backup created. {}.",
+                            missing_sources_notice(backup.missing_sources)
+                        )
+                    }
+                }),
                 Task::Restore { catalog, name } => local_backup::restore(catalog, &path, &name)
                     .map(|_| {
                         "Catalog restored. The previous catalog is available in backups.".into()
