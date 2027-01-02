@@ -13,7 +13,7 @@ use std::{
 
 #[path = "local_restore.rs"]
 mod restore;
-pub use restore::{remove, restore, resume_after_failure, resume_restore};
+pub use restore::{remove, replacement_pending, restore, resume_after_failure, resume_restore};
 
 pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
 const BACKUPS: &str = "CatalogBackups";
@@ -58,6 +58,11 @@ fn check_catalog(catalog: &Catalog, registry: &Registry, path: &Path) -> Result<
     }
     require_file(database)?;
     check_format(database)?;
+    if crate::local_rename::pending(path)? {
+        return Err(invalid(
+            "Finish the interrupted original rename before backing up your catalog.",
+        ));
+    }
     let hashes = catalog.hash_index()?;
     if !hashes.is_empty() && !path.exists() {
         return Err(invalid("Photo source access is missing. Reconnect your library photos before backing up or restoring."));

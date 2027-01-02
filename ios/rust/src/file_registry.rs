@@ -209,6 +209,57 @@ impl Registry {
         self.sources = sources;
     }
 
+    /// Change only existing private bindings. Never creates a grant or alters
+    /// the independently selected Files alternatives.
+    pub(crate) fn map_managed_paths(
+        &mut self,
+        mut map: impl FnMut(&str, &Path) -> Result<Option<PathBuf>, String>,
+    ) -> Result<bool, String> {
+        let mut changed = false;
+        for entry in self.photos.iter_mut().chain(&mut self.alternatives) {
+            if self.sources[entry.source].managed {
+                if let Some(path) = map(&entry.hash, &entry.relative)? {
+                    if path != entry.relative {
+                        entry.relative = path;
+                        changed = true;
+                    }
+                }
+            }
+        }
+        if changed {
+            let mut seen = std::collections::HashSet::new();
+            for entry in &self.photos {
+                if self.sources[entry.source].managed {
+                    seen.insert((entry.hash.clone(), entry.relative.clone()));
+                }
+            }
+            self.alternatives.retain(|entry| {
+                !self.sources[entry.source].managed
+                    || seen.insert((entry.hash.clone(), entry.relative.clone()))
+            });
+        }
+        Ok(changed)
+    }
+
+    pub(crate) fn save_durable(&self, path: &Path) -> Result<(), String> {
+        let parent = path
+            .parent()
+            .ok_or("Photo library storage is unavailable.")?;
+        if !std::fs::symlink_metadata(path)
+            .map_err(|error| error.to_string())?
+            .is_file()
+        {
+            return Err("Photo library source access is unavailable.".into());
+        }
+        let mut file =
+            tempfile::NamedTempFile::new_in(parent).map_err(|error| error.to_string())?;
+        file.write_all(&serde_json::to_vec(self).map_err(|error| error.to_string())?)
+            .and_then(|_| file.as_file().sync_all())
+            .map_err(|error| error.to_string())?;
+        file.persist(path).map_err(|error| error.to_string())?;
+        Self::sync_committed(path)
+    }
+
     pub fn len(&self) -> usize {
         self.photos.len()
     }

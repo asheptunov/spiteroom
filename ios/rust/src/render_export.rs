@@ -55,6 +55,23 @@ fn recover_in(root: &Path) -> io::Result<()> {
     Ok(())
 }
 
+pub(super) fn source_name(
+    path: &std::path::Path,
+    frame: usize,
+    catalog: bool,
+    requested: &str,
+) -> String {
+    if !catalog {
+        return requested.into();
+    }
+    let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("Photo");
+    if frame == 0 {
+        format!("{stem}.jpg")
+    } else {
+        format!("{stem}-{frame}.jpg")
+    }
+}
+
 pub(super) struct ExportJob {
     pub(super) settings: DevelopSettings,
     pub(super) name: String,

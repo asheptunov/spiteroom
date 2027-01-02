@@ -650,7 +650,7 @@ fn run_worker(
                                 &renderer,
                                 &raw,
                                 &job.settings,
-                                &job.name,
+                                &export::source_name(&path, frame, catalog.is_some(), &job.name),
                                 job.quality,
                                 &job.cancel,
                                 |value| {

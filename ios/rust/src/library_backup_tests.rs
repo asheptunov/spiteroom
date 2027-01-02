@@ -8,12 +8,22 @@ struct Harness {
     ready: bool,
     backups: CatalogBackups,
     selected: Vec<AssetId>,
+    local_available: bool,
 }
 
 impl Harness {
     fn frame(&mut self, events: Vec<Event>) -> egui::FullOutput {
+        self.frame_with_bindings(events, None).0
+    }
+
+    fn frame_with_bindings(
+        &mut self,
+        events: Vec<Event>,
+        map: Option<&crate::keyboard::Bindings>,
+    ) -> (egui::FullOutput, Vec<crate::cull::Cull>) {
         let context = self.context.clone();
-        context.run_ui(
+        let mut changes = Vec::new();
+        let output = context.run_ui(
             RawInput {
                 screen_rect: Some(Rect::from_min_size(Pos2::ZERO, self.size)),
                 events,
@@ -21,8 +31,17 @@ impl Harness {
             },
             |ui| {
                 egui::CentralPanel::default().show_inside(ui, |ui| {
+                    if let Some(map) = map {
+                        changes.extend(crate::cull::gallery_shortcuts(ui, map));
+                    }
                     self.backups.show(ui, Some(&self.path), self.ready);
                     self.backups.remove_button(ui, &self.selected, self.ready);
+                    let local = if let [id] = self.selected.as_slice() {
+                        self.local_available.then_some((*id, "card.dng"))
+                    } else {
+                        None
+                    };
+                    self.backups.rename_button(ui, local, self.ready);
                 });
                 self.backups.show_confirmation(
                     &context,
@@ -34,7 +53,8 @@ impl Harness {
                     ),
                 );
             },
-        )
+        );
+        (output, changes)
     }
 
     fn click(&mut self, label: &str) {
@@ -88,6 +108,7 @@ fn catalog_backup_and_restore_controls_confirm_and_cancel_at_compact_and_wide_si
             ready: true,
             backups: Default::default(),
             selected: Vec::new(),
+            local_available: true,
         };
         app.backups.entries = Some(vec![entry.clone()]);
         app.frame(vec![]);
@@ -144,6 +165,7 @@ fn remove_confirmation_cancels_and_captures_selected_ids_at_compact_and_wide_siz
             ready: true,
             backups: Default::default(),
             selected: Vec::new(),
+            local_available: true,
         };
         app.context.set_visuals(style);
         app.click("Remove from catalog…");
@@ -195,6 +217,7 @@ fn single_photo_confirmation_has_reachable_footer_and_keyboard_cancel_in_short_l
             ready: true,
             backups: Default::default(),
             selected: vec![1],
+            local_available: true,
         };
         // Open the same modal state directly because the Gallery's background
         // content intentionally scrolls independently of the confirmation.
@@ -253,4 +276,129 @@ fn failed_replacement_recovery_leaves_gallery_closed() {
         .message
         .contains("Could not complete the catalog change"));
     assert!(record.join("transaction.json").exists());
+}
+
+#[test]
+fn rename_requires_one_local_original_and_explicit_confirmation() {
+    let root = tempfile::tempdir().unwrap();
+    for (width, visuals) in [
+        (300.0, egui::Visuals::dark()),
+        (820.0, egui::Visuals::light()),
+    ] {
+        let mut app = Harness {
+            context: Default::default(),
+            size: egui::vec2(width, 600.),
+            path: root.path().join("FilesLibrary.json"),
+            ready: true,
+            backups: Default::default(),
+            selected: vec![1, 2],
+            local_available: true,
+        };
+        app.context.set_visuals(visuals);
+        app.click("Rename original…");
+        assert!(!app.backups.confirming());
+        app.selected = vec![2];
+        app.local_available = false;
+        let explanation = "Select one photo copied to this iPad to rename it.";
+        assert!(app.frame(vec![]).shapes.iter().any(|shape| text_point(
+            &shape.shape,
+            shape.clip_rect,
+            explanation
+        )
+        .is_some()));
+        app.click("Rename original…");
+        assert!(!app.backups.confirming());
+        app.local_available = true;
+        app.click("Rename original…");
+        assert!(app.backups.confirming());
+        app.click("Rename original");
+        assert!(!app.backups.active()); // The unchanged filename cannot be confirmed.
+        app.click("Cancel");
+        assert!(!app.backups.confirming());
+        app.click("Rename original…");
+        app.frame(vec![Event::Key {
+            key: egui::Key::Escape,
+            physical_key: Some(egui::Key::Escape),
+            pressed: true,
+            repeat: false,
+            modifiers: Modifiers::NONE,
+        }]);
+        assert!(!app.backups.confirming());
+        assert!(!app.backups.active());
+        app.click("Rename original…");
+        // Simulate a name entered in the confirmation. The modal keeps the
+        // original selection and filename even if gallery selection changes.
+        app.backups.confirm = Some(Confirmation::Rename(2, "card.dng".into(), "Beach".into()));
+        app.selected = vec![99];
+        app.click("Rename original");
+        assert!(
+            matches!(app.backups.pending.take(), Some(Action::Rename(2, old, stem)) if old == "card.dng" && stem == "Beach")
+        );
+    }
+}
+
+#[test]
+fn rename_failure_without_publication_is_refused_and_lost_receipt_blocks_library() {
+    use crate::local_rename::RenameFailure;
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("FilesLibrary.json");
+    let refused =
+        Completion::rename_failed(&path, RenameFailure::Refused("invalid filename".into()));
+    assert_eq!(refused.status, ChangeStatus::Unchanged);
+    let lost = Completion::rename_failed(
+        &path,
+        RenameFailure::Published("lost completion receipt".into()),
+    );
+    assert_eq!(lost.status, ChangeStatus::Unresolved);
+}
+
+#[test]
+fn rename_confirmation_owns_filename_text_and_blocks_custom_cull_shortcuts() {
+    let root = tempfile::tempdir().unwrap();
+    let mut app = Harness {
+        context: Default::default(),
+        size: egui::vec2(820., 600.),
+        path: root.path().join("FilesLibrary.json"),
+        ready: true,
+        backups: Default::default(),
+        selected: vec![1],
+        local_available: true,
+    };
+    let map =
+        crate::keyboard::Bindings::from_rows(&[("develop.rate-1".into(), "Q".into())]).unwrap();
+    let key = || {
+        vec![
+            Event::Key {
+                key: egui::Key::Q,
+                physical_key: Some(egui::Key::Q),
+                pressed: true,
+                repeat: false,
+                modifiers: Modifiers::NONE,
+            },
+            Event::Text("q".into()),
+            Event::Key {
+                key: egui::Key::Q,
+                physical_key: Some(egui::Key::Q),
+                pressed: false,
+                repeat: false,
+                modifiers: Modifiers::NONE,
+            },
+        ]
+    };
+    assert!(matches!(
+        app.frame_with_bindings(key(), Some(&map)).1.as_slice(),
+        [crate::cull::Cull::Rating(1)]
+    ));
+    app.click("Rename original…");
+    // A configured shortcut cannot act while Cancel or the rename modal owns focus.
+    assert!(app.frame_with_bindings(key(), Some(&map)).1.is_empty());
+    app.click("card");
+    assert!(app.frame_with_bindings(key(), Some(&map)).1.is_empty());
+    assert!(
+        matches!(&app.backups.confirm, Some(Confirmation::Rename(1, _, stem)) if stem.contains('q'))
+    );
+    assert!(!app.backups.active());
+    app.click("Cancel");
+    assert!(!app.backups.confirming());
+    assert!(!app.backups.active());
 }

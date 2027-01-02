@@ -443,3 +443,40 @@ fn a_locked_photo_or_sidecar_keeps_both_names() {
     }
     assert!(world.rename(&[("a.arw", "x")]).failed.is_empty());
 }
+
+#[test]
+fn private_copy_relinks_whole_verified_container_and_preserves_other_references() {
+    use rpe_catalog::{import::hash_file, rename::private_copy};
+    let world = World::new(&["Roll.ARW", "Roll.xmp", "Roll.ARW.XMP"]);
+    world.add("Roll.ARW", 1);
+    let original = world.path("Roll.ARW");
+    let hash = hash_file(&original).unwrap();
+    let separately_granted = world.path("Other.ARW");
+    fs::copy(&original, &separately_granted).unwrap();
+    world.add("Other.ARW", 0);
+    let planned = private_copy::family(&original, "Beach").unwrap();
+    assert_eq!(planned.len(), 3);
+    assert!(private_copy::filename(&original, "../unsafe").is_err());
+    let destination = world.path("Beach.ARW");
+    fs::write(&destination, b"unrelated").unwrap();
+    assert!(
+        private_copy::relink_container(&world.catalog, &hash, &original, &destination).is_err()
+    );
+    fs::remove_file(&destination).unwrap();
+    private_copy::check_relink(&world.catalog, &hash, &original, &destination).unwrap();
+    for (from, to) in planned {
+        rpe_catalog::file_ops::rename_noreplace(&from, &to).unwrap();
+    }
+    private_copy::relink_container(&world.catalog, &hash, &original, &destination).unwrap();
+    private_copy::relink_container(&world.catalog, &hash, &original, &destination).unwrap();
+    let photos = world.catalog.photo_summaries().unwrap();
+    assert_eq!(
+        photos.iter().filter(|p| p.filename == "Beach.ARW").count(),
+        2
+    );
+    assert_eq!(
+        photos.iter().filter(|p| p.filename == "Other.ARW").count(),
+        1
+    );
+    assert_eq!(hash_file(&separately_granted).unwrap(), hash);
+}

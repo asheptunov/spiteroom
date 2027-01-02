@@ -1018,6 +1018,57 @@ result=$(xcrun simctl get_app_container "$sim" com.spiteroom.simulator-tests.pro
 cat "$result/engine-tests.log"
 ```
 
+### Rename a private original (LIB-14)
+
+In Photos, select one photo copied to this iPad, then choose **Rename original…**.
+Enter a new name without its extension and confirm the resulting filename.
+The original and either conventional XMP sidecar are renamed together. Every
+catalogued roll frame reflects the renamed local file. Separately granted
+Files copies are retained. The operation reserves the whole private file
+family, so collisions, ambiguous companions, changed bytes, linked files, and
+case-only names are refused before publication. The app serializes the task
+with import, export, catalog backups and removal.
+
+The private rename intent stores names and verified file identities in the
+registered hash directory. It completes on startup after an interruption,
+even if the app's private storage root moved or was copied with new file
+identifiers. Each file must have one exact recorded name and matching size and SHA-256.
+The synced completion receipt acknowledges the three durable stores before
+optional cleanup, so a final cleanup interruption cannot misreport success.
+A conflicting or unverified recovery closes access to the library until it
+can be resolved. Restoring a
+catalog backup taken before the rename repairs existing local bindings in the
+restore stage using a unique verified file in the same hash directory. The
+archived backup is retained byte-for-byte.
+
+Generated host fixtures exercise interrupted publication and replay, roll
+catalog rows, both XMP conventions, the original hash, external grant
+retention, collisions, changed and linked files, backup recovery, confirmation
+and the local-copy prerequisite at compact and wide widths. A custom Gallery
+shortcut is tested while the filename field or rename confirmation owns focus:
+
+```sh
+cargo test --locked --manifest-path ios/rust/Cargo.toml --test catalog_session
+python3 scripts/ios/run_parity.py /tmp/ipad-rename-original --capability LIB-14
+```
+
+The Debug running app at revision `d7f414fd` was exercised on an isolated
+portrait iPad (A16) simulator running iPadOS 27.3. A generated two-photo
+catalog with synthetic XMP and RAW-name XMP sidecars was copied into the
+separate synthetic application container. Select, cancel, reopen, type and
+confirm renamed `Synthetic Coast.dng` to `Synthetic Coast Renamed.dng`.
+The filename and selection appeared immediately in Photos and the new name
+survived relaunch. The registry binding and catalog path pointed to the new
+filename. Both DNG SHA-256 values and all sidecar bytes matched their inputs,
+and catalog asset metadata, edits, history, tags and collection memberships
+were identical before and after. The old file family and completed intent
+were absent. Host dialog tests cover light and dark compact/wide layouts,
+while the simulator walkthrough visually checked the dark confirmation and
+filename field. No physical iPad or external drive was used.
+
+Batch rename, case-only rename, external Files rename, folder reorganization
+and physical-device acceptance remain open in LIB-14.
+
 ### Copy originals to a Files folder (LIB-15)
 
 In Photos, select the originals and choose **Copy originals to folder**.
