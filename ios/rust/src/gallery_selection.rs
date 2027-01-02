@@ -39,6 +39,10 @@ impl<Id: Eq + Hash> Selection<Id> {
         self.selected.contains(id)
     }
 
+    pub fn retain(&mut self, visible: impl FnMut(&Id) -> bool) {
+        self.selected.retain(visible);
+    }
+
     pub fn ids(&self) -> impl Iterator<Item = &Id> {
         self.selected.iter()
     }

@@ -326,3 +326,85 @@ one decode at a time. The tests exercise the iPad grid and renderer but do
 not measure physical-device scroll frame rate. Hardware Magic Keyboard,
 trackpad scrolling, large-catalog Instruments verification and persistent
 thumbnail storage remain separate parity checks.
+
+### Gallery search, filters and sorting
+
+The Gallery can combine rating comparisons, flag, label, tag, camera make,
+camera model, file type and capture date, with filename search and six sort
+fields in either direction. It displays the filtered count and total count.
+The shared catalog projects the visible rows without loading Develop recipes
+for these criteria. The Gallery refreshes the result when criteria or catalog
+state change and retains its browse settings across navigation to Develop.
+
+Host tests cover all six sort keys and both directions with pagination,
+combined catalog predicates, exclusion of hidden photos, filename and extension
+matching after source rebind (including roll frame names), cached search, date and rating composition, filter reset, keyboard text entry and
+focus, and idle control rendering at widths of 320, 768 and 1194 points. The
+app launched on the iPadOS 27.3 A16 simulator in an isolated debug container.
+The Gallery header rendered with search, filters, sort and count controls.
+Interactive simulator input was unavailable while the Mac was locked. Verify
+combined filters and empty results with a populated catalog, opening Develop
+from a filtered result, return scroll position and the keyboard and touch
+controls on iPad. Grouping and folder, import and collection scopes are tracked
+separately and remain open.
+
+## Verify Develop gestures and keyboard input (#369)
+
+Use a catalog with at least three RAW photos, ideally including a multi-frame
+file. Open the middle photo from the gallery.
+
+1. At Fit, swipe left and right on the picture. Each horizontal swipe steps
+   one photo in gallery order on release. A vertical drag or small movement
+   should leave the current photo open. Previous and Next provide the same
+   operation and are disabled at the respective end; arrow keys on the
+   Develop canvas use the same ordered identities.
+2. Double-tap the photo to switch between 1:1 and Fit. At a zoomed scale,
+   drag with a finger and Pencil to each edge; release a quickly moving
+   contact to check momentum. Pinch at different points and check that the
+   image follows the moving centroid. Lift one finger and move the other;
+   the remaining contact must neither pan nor switch photos.
+3. In portrait and both landscape orientations, use Magic Keyboard
+   two-finger scroll with the pointer over the photo and verify pan
+   directions. Pinch on the trackpad. Move the pointer over the adjustment
+   list or gallery and scroll; those surfaces receive the scroll instead.
+4. With the canvas focused, try Left/Right, Space (Fit/1:1) and Command Plus
+   and Minus. Use Tab and Shift+Tab to reach controls, and Space or Enter
+   to activate them. Enter an exact adjustment value and use arrow keys
+   within that field. Check Escape dismisses adjustment help. Verify the
+   native Files picker independently.
+5. Change exposure, step to an adjacent photo, return, and exercise Undo.
+   Rapidly step through several photos; the photo name, preview and edits
+   must all correspond. Select Photos and check gallery scroll and selection.
+6. When crop and brush controls are enabled, a single finger or Pencil
+   belongs to the editing tool. Adding another touch cancels the pending
+   tool gesture and starts a viewport transform. Lift both touches before
+   starting another edit. Trackpad navigation remains available in tool
+   modes. Exercise the crop and brush controls once their application
+   work lands.
+
+Run `cargo test --manifest-path ios/rust/Cargo.toml --test interaction` on the
+host to exercise input arbitration, physical key events at the egui input
+boundary, touch/mouse duplication, momentum, and touch-sized navigation
+controls. The native bridge and device target compile independently. Physical
+iPad Pencil and Magic Keyboard acceptance remains open until a recorded
+hardware run. No additional parity gaps are excluded by this change.
+
+### Simulator evidence
+
+An isolated Debug build `87f4f731` ran on the iPad Air 11-inch (M4) simulator
+with iPadOS 27.3. The Files picker imported the checksum-verified
+`DSC00121.ARW`, `nikon_d2h.NEF` and three-frame `canon_r6ii_roll.CR3` into five
+photo identities. A single tap opened frame #1, a horizontal swipe opened
+frame #2, Next opened the final Sony photo and another leftward swipe stopped
+at that end. Double-tap opened the 100% view of the Sony photo and a drag
+panned within it. Simulator keyboard capture delivered Left to frame #2 at
+100%, Space to Fit at 26%, and Command Equals/Minus to 32% and 26%.
+
+An exposure drag on frame #2 reached +1.70 EV. Next opened the untouched Sony
+photo at +0.00 EV. Swiping right reopened frame #2 with +1.70 EV and Undo
+restored +0.00 EV. A Left key with the numeric exposure control focused kept
+the same frame open. Return and Photos returned to the gallery, where Select
+allowed two photos to be highlighted. Portrait and landscape layouts rendered
+with the navigation controls outside the photograph and adjustment panel.
+Actual Magic Keyboard trackpad pan/pinch, VoiceOver, Apple Pencil, and
+multi-touch gestures require the physical acceptance run.

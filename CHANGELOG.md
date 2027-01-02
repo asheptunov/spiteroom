@@ -89,6 +89,7 @@ SemVer with `vX.Y.Z` Git tags.
 - Develop: Linear-gradient resize handles are easier to grab in the New UI, and the cursor and highlight agree with the drag action.
 - Develop: See masked Color Grading changes as you drag the wheel, with the mask tint returning on release.
 - Develop: The radial mask rotation handle follows your drag and stays in place when you release it, including on wide images.
+- Develop: Masks follow the edited photo when you rotate, flip or reset its orientation and crop.
 - Export: Keep the full Export dialog visible when the app window is resized.
 - Import: Successful import notifications now disappear on their own, while import errors stay visible until dismissed.
 - Import: Keep shoot groups collapsed as photos arrive, accept small pointer movements on checkboxes, and update gallery order faster when importing older photos.

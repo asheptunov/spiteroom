@@ -5,6 +5,7 @@ use crate::{
     render::RenderWorker,
 };
 use std::{
+    collections::HashSet,
     ffi::{c_char, CStr},
     path::PathBuf,
     rc::Rc,
@@ -16,15 +17,19 @@ use rpe_catalog::{AssetId, Catalog, PhotoSummary};
 
 #[path = "library_cull.rs"]
 mod cull;
+#[path = "gallery_filters.rs"]
+mod filters;
 #[path = "gallery_grid.rs"]
 mod grid;
 #[path = "library_import.rs"]
 mod library_import;
+#[path = "library_navigation.rs"]
+mod navigation;
 #[path = "gallery_selection.rs"]
 mod selection;
 use library_import::Imports;
 
-use super::{edit_history::EditHistory, tablet, PreviewApp};
+use super::{develop_navigation, tablet, PreviewApp};
 use crate::files::{self, Mode};
 
 pub struct EmptyApp {
@@ -39,6 +44,8 @@ pub struct EmptyApp {
     retiring: Option<RenderWorker>,
     thumbs: Thumbnails<CatalogPhoto>,
     selection: selection::Selection<AssetId>,
+    browse: filters::Browse,
+    total_assets: usize,
 }
 
 impl EmptyApp {
@@ -87,6 +94,7 @@ impl EmptyApp {
             preview.can_go_back = true;
             preview
         });
+        let total_assets = assets.len();
         Self {
             catalog,
             assets,
@@ -99,6 +107,8 @@ impl EmptyApp {
             retiring: None,
             thumbs: Thumbnails::new(Arc::new(gallery_thumbs::decode)),
             selection: selection::Selection::default(),
+            browse: filters::Browse::default(),
+            total_assets,
         }
     }
 
@@ -116,53 +126,48 @@ impl EmptyApp {
             }
         }
         self.thumbs.reset();
+        if let Some(catalog) = &self.catalog {
+            match missing_registry_entries(&self.registry, catalog) {
+                Ok(unresolved) => self.unresolved_legacy = unresolved,
+                Err(error) => self.error = Some(error),
+            }
+            match catalog.visible_photo_count() {
+                Ok(count) => self.total_assets = count,
+                Err(error) => self.error = Some(error.to_string()),
+            }
+        }
+        self.browse.invalidate();
         self.refresh_assets();
     }
 
     fn refresh_assets(&mut self) {
         if let Some(catalog) = &self.catalog {
-            match catalog_session::assets(catalog) {
+            match self
+                .browse
+                .query(catalog, &self.registry)
+                .map_err(|error| error.to_string())
+            {
                 Ok(assets) => {
-                    match missing_registry_entries(&self.registry, catalog) {
-                        Ok(unresolved) => self.unresolved_legacy = unresolved,
-                        Err(error) => self.error = Some(error),
-                    }
+                    let visible = assets.iter().map(|photo| photo.id).collect::<HashSet<_>>();
+                    self.selection.retain(|id| visible.contains(id));
                     self.assets = assets;
                 }
                 Err(error) => self.error = Some(error),
             }
         }
     }
-
-    fn open_photo(&mut self, id: AssetId) {
-        let Some(catalog) = self.catalog.as_ref().map(Rc::clone) else {
-            return;
-        };
-        let asset = match catalog.get(id) {
-            Ok(Some(asset)) => asset,
-            Ok(None) => {
-                self.error = Some("Photo is unavailable.".into());
-                return;
-            }
-            Err(error) => {
-                self.error = Some(error.to_string());
-                return;
-            }
-        };
-        let photo = CatalogPhoto::new(&catalog, PhotoSummary::from(&asset), &self.registry);
-        let result = photo.and_then(|photo| {
-            let edits =
-                EditHistory::from_catalog(catalog, &asset).map_err(|error| error.to_string())?;
-            Ok(PreviewApp::from_source(photo, edits))
-        });
-        match result {
-            Ok(preview) => self.preview = Some(preview),
-            Err(error) => self.error = Some(error),
-        }
-    }
 }
 
 impl eframe::App for EmptyApp {
+    fn raw_input_hook(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput) {
+        crate::gestures::append_key_events(raw);
+        if let Some(preview) = &mut self.preview {
+            preview.raw_input_hook(ctx, raw);
+        } else {
+            crate::gestures::route_trackpad(ctx, raw, None);
+        }
+    }
+
     fn logic(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
         if let Some(selection) = files::take_selection() {
             self.error = selection.error.clone();
@@ -190,22 +195,33 @@ impl eframe::App for EmptyApp {
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
-        if let Some(preview) = &mut self.preview {
+        if self.preview.is_some() {
+            let neighbors = self
+                .preview
+                .as_ref()
+                .and_then(|preview| preview.source.as_ref())
+                .map(|source| {
+                    develop_navigation::neighbors(
+                        self.assets.iter().map(|asset| asset.id),
+                        source.asset.id,
+                    )
+                });
+            let preview = self.preview.as_mut().unwrap();
+            preview.navigation = neighbors.as_ref().map(|neighbors| neighbors.availability());
             preview.ui(ui, frame);
             if preview.go_back {
-                if let Some(mut preview) = self.preview.take() {
-                    preview.edits.commit();
-                    if let Some(source) = &preview.source {
-                        self.thumbs.invalidate(source.asset.id);
+                preview.go_back = false;
+                self.close_photo();
+            } else if !preview.navigation_steps.is_empty() {
+                if let Some(source) = &preview.source {
+                    let ids = self.assets.iter().map(|asset| asset.id).collect::<Vec<_>>();
+                    if let Some(id) = develop_navigation::step_sequence(
+                        &ids,
+                        source.asset.id,
+                        preview.navigation_steps.drain(..),
+                    ) {
+                        self.open_photo(id);
                     }
-                    if let Some(error) = preview.edits.error() {
-                        self.error = Some(error.into());
-                    }
-                    if let Some(worker) = preview.worker.take() {
-                        worker.shutdown();
-                        self.retiring = Some(worker);
-                    }
-                    self.refresh_assets();
                 }
             }
             return;
@@ -220,7 +236,23 @@ impl eframe::App for EmptyApp {
                 if let Some(error) = &self.error {
                     ui.label(error);
                 }
-                self.show_assets(ui, ready);
+                let browse_changed = ui.add_enabled_ui(ready, |ui| self.browse.show(ui)).inner;
+                if browse_changed {
+                    self.refresh_assets();
+                }
+                if self.assets.is_empty() && self.browse.is_filtered() {
+                    ui.label("No photos match your filters.");
+                }
+                if self.browse.is_filtered() {
+                    ui.label(format!(
+                        "{} of {} photos",
+                        self.assets.len(),
+                        self.total_assets
+                    ));
+                } else {
+                    ui.label(format!("{} photos", self.assets.len()));
+                }
+                self.show_assets(ui, ready, browse_changed);
             });
     }
 }
@@ -260,11 +292,12 @@ impl EmptyApp {
             if let Err(error) = cull::apply(catalog, &self.selection, change) {
                 self.error = Some(error.to_string());
             }
+            self.browse.invalidate();
             self.refresh_assets();
         }
     }
 
-    fn show_assets(&mut self, ui: &mut egui::Ui, ready: bool) {
+    fn show_assets(&mut self, ui: &mut egui::Ui, ready: bool, reset_scroll: bool) {
         if !self.unresolved_legacy.is_empty() {
             ui.collapsing("Reconnect photos", |ui| {
                 egui::ScrollArea::vertical()
@@ -303,6 +336,7 @@ impl EmptyApp {
                     &self.registry,
                     &mut self.thumbs,
                     &mut self.selection,
+                    reset_scroll,
                 )
             })
             .inner;
