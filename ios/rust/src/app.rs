@@ -93,6 +93,7 @@ pub struct PreviewApp {
     crop_edit: Option<CropEdit>,
     mask_entry: Option<rpe_core::DevelopSettings>,
     leave: Option<pending_edit::Leave>,
+    leave_choice: Option<bool>,
     ready_leave: Option<pending_edit::Leave>,
     benchmark: Option<Benchmark>,
     subject_benchmark: Option<bench_subject::SubjectBenchmark>,
@@ -182,6 +183,7 @@ impl PreviewApp {
             crop_edit: None,
             mask_entry: None,
             leave: None,
+            leave_choice: None,
             ready_leave: None,
             benchmark: Benchmark::from_arguments(),
             subject_benchmark: bench_subject::SubjectBenchmark::new(),
@@ -218,6 +220,7 @@ impl PreviewApp {
             || self.versions.is_open()
             || self.edits.save_failed()
             || self.leave.is_some()
+            || self.ready_leave.is_some()
             || crate::pending_journal::clearing()
     }
 
@@ -404,8 +407,12 @@ impl eframe::App for PreviewApp {
             self.require_latest = false;
             self.error = None;
             self.subject_benchmark = None;
-            self.masking.cancel(self.worker.as_ref());
-            self.masking.finish(&mut self.edits);
+            if self.leave.is_some() {
+                self.masking.cancel_selection(self.worker.as_ref());
+            } else {
+                self.masking.cancel(self.worker.as_ref());
+                self.masking.finish(&mut self.edits);
+            }
             self.publish_edit();
             // The old decode may still be inside an uninterruptible library call.
             // Retain its handle until it exits, without waiting on the UI thread.
@@ -484,13 +491,20 @@ impl eframe::App for PreviewApp {
             {
                 if !self.edits.save_failed()
                     && self.leave.is_none()
+                    && self.ready_leave.is_none()
+                    && !crate::pending_journal::clearing()
                     && self.masking.accept(result, &mut self.edits)
                 {
                     self.before = false;
                     self.submit(true);
-                } else if self.edits.save_failed() || self.leave.is_some() {
-                    self.masking.cancel(self.worker.as_ref());
-                    self.submit(true);
+                } else if self.edits.save_failed()
+                    || self.leave.is_some()
+                    || self.ready_leave.is_some()
+                {
+                    self.masking.cancel_selection(self.worker.as_ref());
+                    if self.edits.save_failed() {
+                        self.submit(true);
+                    }
                 }
                 self.publish_edit();
             }
@@ -515,8 +529,10 @@ impl eframe::App for PreviewApp {
             .inner_margin(0)
             .show(ui, |ui| {
                 if self.modal_open() {
-                    self.masking.cancel_brush();
-                    self.masking.cancel_shape();
+                    if self.leave.is_none() && self.ready_leave.is_none() {
+                        self.masking.cancel_brush();
+                        self.masking.cancel_shape();
+                    }
                     ui.disable();
                 }
                 let content = ui.ctx().content_rect();
@@ -549,7 +565,9 @@ impl eframe::App for PreviewApp {
                     dock
                 });
                 self.canvas_surface = Some((layout.canvas, ui.layer_id()));
-                self.advance_benchmark(ui.ctx(), layout.canvas);
+                if !self.modal_open() {
+                    self.advance_benchmark(ui.ctx(), layout.canvas);
+                }
                 let settled_edit = if self.modal_open() {
                     None
                 } else {
@@ -601,12 +619,16 @@ impl eframe::App for PreviewApp {
                     }
                     tablet::detail_status(ui, layout.canvas, detail.state);
                 }
-                if self.edits.save_failed() || self.leave.is_some() {
+                if self.modal_open() {
                     self.photo.take_tool_events();
                 } else if cropping {
                     self.crop_overlay(ui, layout.canvas, crop_ready);
                 } else {
                     self.brush_overlay(ui, layout.canvas, brush_ready);
+                }
+                if self.edits.save_failed() {
+                    self.edits.freeze_failed();
+                    ui.disable();
                 }
                 if self.before {
                     tablet::before_status(ui, layout.canvas, self.edits.before_name());
@@ -700,6 +722,7 @@ impl eframe::App for PreviewApp {
                     self.panel != PanelMode::Closed
                         && !self.edits.save_failed()
                         && self.leave.is_none()
+                        && self.ready_leave.is_none()
                         && !crate::pending_journal::clearing()
                 }) {
                     if self.crop_edit.is_some() {
@@ -778,8 +801,13 @@ impl eframe::App for PreviewApp {
                     }
                 }
             });
+        self.edits.freeze_failed();
         self.publish_edit();
-        if self.edits.save_failed() || self.leave.is_some() || crate::pending_journal::clearing() {
+        if self.edits.save_failed()
+            || self.leave.is_some()
+            || self.ready_leave.is_some()
+            || crate::pending_journal::clearing()
+        {
             self.pending_edit_dialog(ui.ctx());
             self.publish_edit();
             return;

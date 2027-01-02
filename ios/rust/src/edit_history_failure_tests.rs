@@ -31,6 +31,9 @@ fn failed_commit_preserves_working_recipe_and_retries_as_one_history_step() {
     assert_eq!(history_steps(&catalog, version).unwrap().len(), steps);
     assert_eq!(catalog.get(id).unwrap().unwrap().develop, asset.develop);
     assert_eq!(edits.working(), &target);
+    edits.working_mut().contrast = 75.;
+    edits.freeze_failed();
+    assert_eq!(edits.working(), &target);
     assert!(edits.error().is_some());
     connection
         .execute_batch("DROP TRIGGER refuse_history;")
@@ -150,7 +153,7 @@ fn failed_undo_retries_once_and_discard_restores_catalog_recipe() {
     db.execute_batch("CREATE TRIGGER refuse_history BEFORE INSERT ON develop_history BEGIN SELECT RAISE(ABORT, 'disk full'); END;").unwrap();
     edits.working_mut().contrast = 50.0;
     assert!(!edits.commit());
-    edits.discard_failed();
+    edits.discard_failed().unwrap();
     assert_eq!(edits.working().exposure, 3.0);
     assert_eq!(edits.working().contrast, 0.0);
     assert!(!edits.save_failed());
@@ -176,9 +179,114 @@ fn unavailable_recovery_storage_reports_failure_and_can_retry() {
     journal::await_write();
     assert!(journal::error().is_none());
     assert!(journal::read(&path).unwrap().is_some());
-    edits.discard_failed();
+    edits.discard_failed().unwrap();
     edits.publish(DevelopAction::Auto);
     journal::await_write();
     assert!(!journal::clearing());
+    assert!(!path.exists());
+}
+
+#[test]
+fn retry_read_failure_retains_undo_action_and_newer_catalog_edits_are_not_overwritten() {
+    let (_dir, catalog, asset) = fixture();
+    let mut edits = EditHistory::from_catalog(catalog.clone(), &asset).unwrap();
+    edits.working_mut().exposure = 1.0;
+    assert!(edits.commit());
+    let db = rusqlite::Connection::open(catalog.path().unwrap()).unwrap();
+    db.execute_batch("CREATE TRIGGER refuse_history BEFORE INSERT ON develop_history BEGIN SELECT RAISE(ABORT, 'disk full'); END;").unwrap();
+    assert!(!edits.undo());
+    db.execute_batch(
+        "DROP TRIGGER refuse_history; ALTER TABLE develop_history RENAME TO hidden_history;",
+    )
+    .unwrap();
+    assert!(!edits.retry_failed());
+    assert!(edits.save_failed());
+    db.execute_batch("ALTER TABLE hidden_history RENAME TO develop_history;")
+        .unwrap();
+    assert!(edits.retry_failed());
+    assert_eq!(edits.working().exposure, 0.0);
+    db.execute_batch("CREATE TRIGGER refuse_history BEFORE INSERT ON develop_history BEGIN SELECT RAISE(ABORT, 'disk full'); END;").unwrap();
+    edits.working_mut().exposure = 2.0;
+    assert!(!edits.commit());
+    db.execute_batch("DROP TRIGGER refuse_history;").unwrap();
+    let mut newer = catalog.get(asset.id).unwrap().unwrap().develop;
+    newer.exposure = 3.0;
+    catalog
+        .commit_develop(
+            asset.versions.active_version_id,
+            &newer,
+            DevelopAction::Auto,
+        )
+        .unwrap();
+    assert!(!edits.retry_failed());
+    assert!(edits.save_failed());
+    assert_eq!(
+        catalog.get(asset.id).unwrap().unwrap().develop.exposure,
+        3.0
+    );
+    assert!(edits.discard_failed().unwrap());
+    assert_eq!(edits.working().exposure, 3.0);
+}
+
+#[test]
+fn saved_edit_can_continue_after_cleanup_failure_but_discard_conflict_requires_ack() {
+    use crate::pending_journal as journal;
+    let (_dir, catalog, asset) = fixture();
+    let path = journal::path(catalog.path().unwrap());
+    std::fs::create_dir(&path).unwrap();
+    let db = rusqlite::Connection::open(catalog.path().unwrap()).unwrap();
+    db.execute_batch("CREATE TRIGGER refuse_history BEFORE INSERT ON develop_history BEGIN SELECT RAISE(ABORT, 'disk full'); END;").unwrap();
+    let mut edits = EditHistory::from_catalog(catalog, &asset).unwrap();
+    edits.working_mut().exposure = 1.5;
+    assert!(!edits.commit());
+    edits.publish(DevelopAction::Auto);
+    journal::await_write();
+    db.execute_batch("DROP TRIGGER refuse_history;").unwrap();
+    assert!(edits.retry_failed());
+    edits.publish(DevelopAction::Auto);
+    journal::await_write();
+    assert!(journal::clearing());
+    assert!(journal::can_continue_cleanup());
+    journal::continue_cleanup();
+    assert!(!journal::clearing());
+    journal::start_clear(path.clone(), false);
+    journal::await_write();
+    assert!(journal::clearing());
+    assert!(!journal::can_continue_cleanup());
+    std::fs::remove_dir(path).unwrap();
+    journal::retry_clear();
+    journal::await_write();
+    assert!(!journal::clearing());
+}
+
+#[test]
+fn recovered_undo_requires_matching_latest_history_action() {
+    use crate::pending_journal as journal;
+    let (_dir, catalog, asset) = fixture();
+    let mut edits = EditHistory::from_catalog(catalog.clone(), &asset).unwrap();
+    edits.working_mut().exposure = 1.0;
+    assert!(edits.commit());
+    let db = rusqlite::Connection::open(catalog.path().unwrap()).unwrap();
+    db.execute_batch("CREATE TRIGGER refuse_history BEFORE INSERT ON develop_history BEGIN SELECT RAISE(ABORT, 'disk full'); END;").unwrap();
+    assert!(!edits.undo());
+    edits.publish(DevelopAction::Auto);
+    journal::await_write();
+    let path = journal::path(catalog.path().unwrap());
+    let candidate = journal::read(&path).unwrap().unwrap();
+    db.execute_batch("DROP TRIGGER refuse_history;").unwrap();
+    catalog
+        .commit_develop(
+            asset.versions.active_version_id,
+            &candidate.target,
+            DevelopAction::Auto,
+        )
+        .unwrap();
+    let updated = catalog.get(asset.id).unwrap().unwrap();
+    let mut reopened = EditHistory::from_catalog(catalog.clone(), &updated).unwrap();
+    assert!(reopened.recover(&candidate).is_err());
+    assert!(path.exists());
+    edits.discard_failed().unwrap();
+    edits.publish(DevelopAction::Auto);
+    journal::await_write();
     assert!(!path.exists());
 }

@@ -1,6 +1,18 @@
 use super::*;
 use crate::pending_journal::{self, Candidate};
 
+// Catalog reads canonicalize legacy mask anchors. Compare through the same
+// recipe decoder only when the exact in-memory representations differ.
+pub(super) fn stored_equivalent(stored: &DevelopSettings, recipe: &DevelopSettings) -> bool {
+    stored == recipe
+        || recipe
+            .to_json()
+            .ok()
+            .and_then(|json| DevelopSettings::from_json(&json).ok())
+            .as_ref()
+            == Some(stored)
+}
+
 impl EditHistory {
     pub fn publish(&self, active_action: DevelopAction) {
         let Some(binding) = &self.binding else {
@@ -57,22 +69,29 @@ impl EditHistory {
                 "The recovered edit belongs to a different catalog or photo version.".into(),
             );
         }
-        if binding.latest != candidate.latest && self.working == candidate.target {
+        if binding.latest != candidate.latest && stored_equivalent(&self.working, &candidate.target)
+        {
             let steps = history_steps(&binding.catalog, binding.version)
                 .map_err(|error| error.to_string())?;
             let previous_matches = match candidate.latest {
-                Some(id) => {
-                    history_develop(&binding.catalog, binding.version, id)
-                        .map_err(|error| error.to_string())?
-                        == candidate.base
-                }
+                Some(id) => stored_equivalent(
+                    &history_develop(&binding.catalog, binding.version, id)
+                        .map_err(|error| error.to_string())?,
+                    &candidate.base,
+                ),
                 None => true,
             };
-            if steps.get(1).map(|step| step.id) == candidate.latest && previous_matches {
+            if steps
+                .first()
+                .is_some_and(|step| candidate.action.matches_key(&step.action_key))
+                && steps.get(1).map(|step| step.id) == candidate.latest
+                && previous_matches
+            {
                 return Ok(false);
             }
         }
-        if binding.latest != candidate.latest || self.working != candidate.base {
+        if binding.latest != candidate.latest || !stored_equivalent(&self.working, &candidate.base)
+        {
             return Err("This photo changed after the recovery checkpoint.".into());
         }
         let action = DevelopAction::from(candidate.action);

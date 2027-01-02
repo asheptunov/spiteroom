@@ -19,19 +19,23 @@ impl PreviewApp {
     }
 
     pub(super) fn request_leave(&mut self, action: Leave) -> bool {
-        if self.edits.save_failed() || crate::pending_journal::clearing() {
+        if self.edits.save_failed()
+            || self.ready_leave.is_some()
+            || crate::pending_journal::clearing()
+        {
             return false;
         }
-        let dirty = self
-            .crop_edit
-            .as_ref()
-            .is_some_and(|crop| crop.dirty(&self.edits))
+        let dirty = self.masking.has_draft()
+            || self
+                .crop_edit
+                .as_ref()
+                .is_some_and(|crop| crop.dirty(&self.edits))
             || self
                 .mask_entry
                 .as_ref()
                 .is_some_and(|entry| *entry != *self.edits.working());
         if dirty {
-            self.masking.cancel(self.worker.as_ref());
+            self.masking.cancel_selection(self.worker.as_ref());
             self.leave = Some(action);
             false
         } else if self.resolve_leave(false) {
@@ -42,6 +46,8 @@ impl PreviewApp {
                 true
             }
         } else {
+            self.leave = Some(action);
+            self.leave_choice = Some(false);
             false
         }
     }
@@ -49,6 +55,9 @@ impl PreviewApp {
     fn resolve_leave(&mut self, discard: bool) -> bool {
         if self.crop_edit.is_some() {
             self.finish_crop(discard);
+        }
+        if !discard && !self.masking.settle_drafts(&mut self.edits) {
+            return false;
         }
         self.masking.cancel(self.worker.as_ref());
         self.masking.finish(&mut self.edits);
@@ -68,6 +77,54 @@ impl PreviewApp {
         self.publish_edit();
         self.submit(true);
         true
+    }
+
+    fn continue_leave(&mut self, discard: bool) {
+        self.leave_choice = Some(discard);
+        if self.resolve_leave(discard) {
+            self.ready_leave = self.leave.take();
+            self.leave_choice = None;
+        }
+    }
+
+    fn resolve_failed_edit(&mut self, retry: bool) {
+        let resolved = if retry {
+            self.edits.retry_failed()
+        } else {
+            match self.edits.discard_failed() {
+                Ok(reloaded) => {
+                    self.leave = None;
+                    self.leave_choice = None;
+                    if reloaded {
+                        self.crop_edit = None;
+                        if self.panel == PanelMode::Crop {
+                            self.panel = PanelMode::Adjust;
+                        }
+                        self.mask_entry = (self.panel == PanelMode::Masking)
+                            .then(|| self.edits.working().clone());
+                    }
+                    true
+                }
+                Err(error) => {
+                    self.edits.report_error(error);
+                    false
+                }
+            }
+        };
+        if resolved {
+            self.active_control = None;
+            self.masking.cancel(self.worker.as_ref());
+            self.masking.refresh_selection(self.edits.working());
+            self.submit(true);
+            if retry {
+                if let Some(choice) = self.leave_choice {
+                    self.continue_leave(choice);
+                }
+            }
+        } else {
+            self.publish_edit();
+            crate::pending_journal::checkpoint();
+        }
     }
 
     pub(super) fn pending_edit_dialog(&mut self, ctx: &egui::Context) {
@@ -99,40 +156,15 @@ impl PreviewApp {
                 .inner
             });
             if let Some(retry) = response.inner {
-                let resolved = if retry {
-                    self.edits.retry_failed()
-                } else {
-                    self.edits.discard_failed();
-                    true
-                };
-                if resolved {
-                    self.active_control = None;
-                    self.masking.cancel(self.worker.as_ref());
-                    self.masking = Default::default();
-                    self.submit(true);
-                } else {
-                    self.publish_edit();
-                    crate::pending_journal::checkpoint();
-                }
+                self.resolve_failed_edit(retry);
             }
             return;
         }
         if crate::pending_journal::clearing() {
-            tablet::dialog("clear-recovery", ctx).show(ctx, |ui| {
-                ui.heading("Finishing edit recovery");
-                if let Some(error) = crate::pending_journal::error() {
-                    ui.label(format!("Could not remove the recovery file: {error}"));
-                    if ui.button("Retry").clicked() {
-                        crate::pending_journal::retry_clear();
-                    }
-                } else {
-                    ui.spinner();
-                }
-            });
-            ctx.request_repaint_after(std::time::Duration::from_millis(100));
+            cleanup_dialog(ctx);
             return;
         }
-        let Some(action) = self.leave else {
+        let Some(_) = self.leave else {
             return;
         };
         let mode = if self.crop_edit.is_some() {
@@ -144,7 +176,7 @@ impl PreviewApp {
             ui.set_width(340.0_f32.min((ctx.content_rect().width() - 48.0).max(200.0)));
             ui.heading("Finish editing?");
             ui.label(format!(
-                "Apply or discard the {mode} before leaving this photo."
+                "Apply the {mode}, or discard changes made since entering the editing mode."
             ));
             ui.horizontal_wrapped(|ui| {
                 if ui.button("Cancel").clicked() {
@@ -167,17 +199,41 @@ impl PreviewApp {
             .inner
         });
         match response.inner {
-            Some(Some(discard)) => {
-                if self.resolve_leave(discard) {
-                    self.ready_leave = Some(action);
-                    self.leave = None;
-                }
+            Some(Some(discard)) => self.continue_leave(discard),
+            Some(None) => {
+                self.leave = None;
+                self.leave_choice = None;
             }
-            Some(None) => self.leave = None,
-            None if response.should_close() => self.leave = None,
+            None if response.should_close() => {
+                self.leave = None;
+                self.leave_choice = None;
+            }
             _ => {}
         }
     }
+}
+
+pub(super) fn cleanup_dialog(ctx: &egui::Context) {
+    tablet::dialog("clear-recovery", ctx).show(ctx, |ui| {
+        ui.set_width(340.0_f32.min((ctx.content_rect().width() - 48.0).max(200.0)));
+        ui.heading("Finishing edit recovery");
+        if let Some(error) = crate::pending_journal::error() {
+            ui.label(format!("Could not remove the recovery file: {error}"));
+            if crate::pending_journal::can_continue_cleanup() { ui.label("Your edit was saved. You can continue editing or retry removing the recovery file."); }
+            ui.horizontal_wrapped(|ui| {
+                if ui.button("Retry").clicked() {
+                    crate::pending_journal::retry_clear();
+                }
+                if crate::pending_journal::can_continue_cleanup() && ui.button("Continue").clicked()
+                {
+                    crate::pending_journal::continue_cleanup();
+                }
+            });
+        } else {
+            ui.spinner();
+        }
+    });
+    ctx.request_repaint_after(std::time::Duration::from_millis(100));
 }
 
 #[cfg(test)]

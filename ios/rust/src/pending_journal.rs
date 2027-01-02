@@ -35,6 +35,9 @@ impl Identity {
             ordinal: asset.versions.active_ordinal,
         })
     }
+    pub fn same_file(&self, other: &Self) -> bool {
+        self.device == other.device && self.inode == other.inode
+    }
     pub fn asset(&self) -> i64 {
         self.asset
     }
@@ -54,6 +57,24 @@ pub enum Action {
     RestoreHistory(i64),
     ExternalUpdate,
 }
+impl Action {
+    pub fn matches_key(self, key: &str) -> bool {
+        match self {
+            Self::Auto => !matches!(key, "undo" | "redo" | "restore_history"),
+            Self::Crop => key == "crop",
+            Self::RotateLeft => key == "rotate_left",
+            Self::RotateRight => key == "rotate_right",
+            Self::Mirror => key == "mirror",
+            Self::Mask => key == "mask",
+            Self::Reset => key == "reset",
+            Self::Undo => key == "undo",
+            Self::Redo => key == "redo",
+            Self::RestoreHistory(_) => key == "restore_history",
+            Self::ExternalUpdate => key == "external_update",
+        }
+    }
+}
+
 impl From<DevelopAction> for Action {
     fn from(action: DevelopAction) -> Self {
         match action {
@@ -118,6 +139,15 @@ pub fn read(path: &Path) -> Result<Option<Candidate>, String> {
     }
 }
 
+pub type ReadResult = Result<Option<Candidate>, String>;
+pub fn read_async(path: PathBuf) -> mpsc::Receiver<ReadResult> {
+    let (send, receive) = mpsc::sync_channel(1);
+    std::thread::spawn(move || {
+        let _ = send.send(read(&path));
+    });
+    receive
+}
+
 fn write(path: &Path, candidate: Option<&Candidate>) -> io::Result<()> {
     let parent = path.parent().ok_or(io::ErrorKind::InvalidInput)?;
     if let Some(candidate) = candidate {
@@ -126,9 +156,10 @@ fn write(path: &Path, candidate: Option<&Candidate>) -> io::Result<()> {
         temporary.as_file().sync_all()?;
         temporary.persist(path)?;
     } else if let Err(error) = fs::remove_file(path) {
-        if error.kind() != io::ErrorKind::NotFound {
-            return Err(error);
+        if error.kind() == io::ErrorKind::NotFound {
+            return Ok(());
         }
+        return Err(error);
     }
     fs::File::open(parent)?.sync_all()
 }
@@ -139,6 +170,7 @@ struct Mailbox {
     enqueued: Option<(PathBuf, Arc<Candidate>)>,
     result: Option<ResultSlot>,
     clearing: Option<PathBuf>,
+    cleanup_optional: bool,
 }
 thread_local! { static MAILBOX: RefCell<Mailbox> = RefCell::new(Mailbox::default()); }
 type ResultSlot = Arc<Mutex<Option<Result<(), String>>>>;
@@ -200,6 +232,9 @@ pub fn already_published(
 /// or explicit discard. A newer checkpoint cannot be revived by an older job.
 pub fn publish(candidate: Option<(PathBuf, Candidate)>, failed: bool) {
     MAILBOX.with_borrow_mut(|mailbox| {
+        if candidate.is_some() {
+            mailbox.cleanup_optional = false;
+        }
         mailbox.current = candidate.map(|(path, candidate)| (path, Arc::new(candidate)));
         if mailbox.current.is_none() {
             if let Some((path, _)) = mailbox.enqueued.take() {
@@ -210,6 +245,41 @@ pub fn publish(candidate: Option<(PathBuf, Candidate)>, failed: bool) {
             enqueue(mailbox, 0);
         }
     });
+}
+
+/// A committed catalog change makes an old checkpoint safe to leave in place
+/// if its removal fails. Discarding an unsaved edit requires durable cleanup.
+pub fn mark_saved() {
+    MAILBOX.with_borrow_mut(|mailbox| {
+        mailbox.cleanup_optional = true;
+    });
+}
+pub fn mark_discarded() {
+    MAILBOX.with_borrow_mut(|mailbox| {
+        mailbox.cleanup_optional = false;
+    });
+}
+pub fn start_clear(path: PathBuf, saved: bool) {
+    MAILBOX.with_borrow_mut(|mailbox| {
+        mailbox.current = None;
+        mailbox.enqueued = None;
+        mailbox.cleanup_optional = saved;
+        mailbox.clearing = Some(path.clone());
+        mailbox.result = Some(send(path, None, 0));
+    });
+}
+pub fn can_continue_cleanup() -> bool {
+    MAILBOX.with_borrow(|mailbox| {
+        mailbox.cleanup_optional && mailbox.clearing.is_some() && error_from(mailbox).is_some()
+    })
+}
+pub fn continue_cleanup() {
+    if can_continue_cleanup() {
+        MAILBOX.with_borrow_mut(|mailbox| {
+            mailbox.clearing = None;
+            mailbox.result = None;
+        });
+    }
 }
 
 pub fn ensure_checkpoint() {
@@ -294,6 +364,7 @@ pub fn adopt(path: PathBuf, candidate: &Candidate) {
     });
 }
 
+#[cfg(test)]
 pub fn discard_file(path: &Path) -> Result<(), String> {
     write(path, None).map_err(|error| error.to_string())
 }

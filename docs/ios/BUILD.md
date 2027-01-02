@@ -686,7 +686,8 @@ workflows, and physical-device memory acceptance remain open.
 
 Leaving a photo during a changed crop or masking session offers Apply, Discard
 and Cancel. Each settled gesture saves to History; Discard writes an undoable
-revert to the mode's entry settings. Failed writes retain the intended recipe
+revert to the mode's entry settings. Cancel also preserves pending brush and
+shape gestures, and Apply settles valid drafts before navigation. Failed writes retain the intended recipe
 and History action for explicit Retry or Discard. The editor blocks navigation,
 other editing actions and export until the failure is resolved.
 
@@ -694,13 +695,16 @@ The local iPad catalog publishes an in-memory recovery candidate during edits.
 Scene resignation checkpoints it through an independent writer, with a UIKit
 background task and atomic file replacement. Recovery checks the catalog file
 identity, photo/frame, version and History base before prompting to retry or
-discard. A changed or unreadable checkpoint requires explicit resolution.
+discard. A changed or unreadable checkpoint offers Retry or explicit discard.
+Checkpoint reads and cleanup run off the UI thread; failed cleanup after a
+confirmed catalog save permits continued editing. Discarding unsaved edits
+requires durable cleanup.
 Catalog format and Develop process compatibility are unchanged.
 
 Host tests inject failed History writes in generated catalogs, exercise exact
 retry and discard, checkpoint/reopen and mismatch/corruption handling, and
-simulate unavailable recovery storage. Offscreen egui tests exercise the
+simulate unavailable recovery storage, and block retries against newer History. Offscreen egui tests exercise the
 leave-edit controls at 390- and 820-point widths, including undoable Crop and
-Masking reverts. The simulator-target application compiles. Physical background,
+Masking reverts, pending drafts, and Escape cancellation. The simulator-target application compiles. Physical background,
 termination, restart, and external-catalog switch acceptance remain open;
 the scoped SSD catalog host is still dormant.

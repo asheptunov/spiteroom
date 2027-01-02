@@ -114,6 +114,10 @@ impl EditHistory {
         Ok(history)
     }
 
+    pub fn report_error(&mut self, error: String) {
+        self.error = Some(error);
+    }
+
     pub fn error(&self) -> Option<&str> {
         self.error.as_deref()
     }
@@ -130,6 +134,7 @@ impl EditHistory {
                 if let Some(entry) = entry {
                     binding.latest = Some(entry.id);
                 }
+                crate::pending_journal::mark_saved();
                 self.error = None;
                 true
             }
@@ -227,26 +232,116 @@ impl EditHistory {
         self.failed.is_some()
     }
 
-    pub fn retry_failed(&mut self) -> bool {
-        let target = self.failed_target.take();
-        match self.failed.take() {
-            Some(DevelopAction::Undo) => self.undo(),
-            Some(DevelopAction::Redo) => self.redo(),
-            Some(action) => {
-                if let Some(target) = target {
-                    self.working = target;
-                }
-                self.commit_as(action)
-            }
-            None => true,
+    fn retry_base(&self) -> Result<Option<Asset>, String> {
+        let Some(binding) = &self.binding else {
+            return Ok(None);
+        };
+        let asset = binding
+            .catalog
+            .get(binding.asset)
+            .map_err(|error| error.to_string())?
+            .ok_or("The photo is unavailable.")?;
+        let identity = crate::pending_journal::Identity::new(&binding.catalog, &asset);
+        let latest = history_steps(&binding.catalog, binding.version)
+            .map_err(|error| error.to_string())?
+            .first()
+            .map(|step| step.id);
+        let base = self.pending.as_ref().unwrap_or(&self.working);
+        if identity != binding.identity
+            || asset.versions.active_version_id != binding.version
+            || latest != binding.latest
+            || !recovery::stored_equivalent(&asset.develop, base)
+        {
+            return Err("This photo changed after the failed save. Discard the unsaved edit to reload its current settings.".into());
         }
+        Ok(Some(asset))
     }
 
-    pub fn discard_failed(&mut self) {
-        if self.failed.take().is_some() {
-            self.failed_target = None;
-            self.cancel_pending();
-            self.error = None;
+    pub fn retry_failed(&mut self) -> bool {
+        let Some(action) = self.failed else {
+            return true;
+        };
+        if let Err(error) = self.retry_base() {
+            self.error = Some(error);
+            return false;
+        }
+        let Some(target) = self.failed_target.clone() else {
+            return false;
+        };
+        if matches!(action, DevelopAction::Undo | DevelopAction::Redo) {
+            let snapshot = if action == DevelopAction::Undo {
+                self.past.last()
+            } else {
+                self.future.last()
+            }
+            .cloned();
+            let actual = snapshot.as_ref().and_then(|snapshot| self.load(snapshot));
+            if actual.as_ref() != Some(&target) {
+                self.error = Some("Could not read the original History step. Retry or discard the unsaved action.".into());
+                return false;
+            }
+        }
+        self.failed = None;
+        self.failed_target = None;
+        let success = match action {
+            DevelopAction::Undo => self.undo(),
+            DevelopAction::Redo => self.redo(),
+            _ => {
+                self.working = target.clone();
+                self.commit_as(action)
+            }
+        };
+        if !success {
+            self.failed = Some(action);
+            self.failed_target = Some(target);
+        }
+        success
+    }
+
+    /// Returns true if resolving the failure required a fresh catalog recipe.
+    pub fn discard_failed(&mut self) -> Result<bool, String> {
+        if self.failed.is_none() {
+            return Ok(false);
+        }
+        crate::pending_journal::mark_discarded();
+        if self.retry_base().is_err() {
+            if let Some(binding) = &self.binding {
+                let asset = binding
+                    .catalog
+                    .get(binding.asset)
+                    .map_err(|error| error.to_string())?
+                    .ok_or("The photo is unavailable.")?;
+                if let Some(identity) = &binding.identity {
+                    if !crate::pending_journal::Identity::new(&binding.catalog, &asset)
+                        .as_ref()
+                        .is_some_and(|current| identity.same_file(current))
+                    {
+                        return Err("The catalog file changed. Reopen the library before resolving this edit.".into());
+                    }
+                }
+                *self = Self::from_catalog(Rc::clone(&binding.catalog), &asset)
+                    .map_err(|error| error.to_string())?;
+                return Ok(true);
+            }
+        }
+        self.failed = None;
+        self.failed_target = None;
+        self.cancel_pending();
+        self.error = None;
+        Ok(false)
+    }
+
+    pub fn freeze_failed(&mut self) {
+        if matches!(self.failed, Some(DevelopAction::Undo | DevelopAction::Redo)) {
+            if let Some(before) = self.pending.take() {
+                self.working = before;
+            }
+        } else if self.pending.is_some() {
+            if let Some(target) = &self.failed_target {
+                if &self.working != target {
+                    self.working = target.clone();
+                }
+            }
         }
     }
 

@@ -67,6 +67,10 @@ pub struct EmptyApp {
     inspection_thumbs: Thumbnails<CatalogPhoto>,
     settings: super::app_settings::Settings,
     recovery_conflict: Option<(PathBuf, String)>,
+    recovery_read: Option<(
+        PathBuf,
+        std::sync::mpsc::Receiver<crate::pending_journal::ReadResult>,
+    )>,
 }
 
 impl EmptyApp {
@@ -153,6 +157,7 @@ impl EmptyApp {
             ),
             settings,
             recovery_conflict: None,
+            recovery_read: None,
         };
         if app.preview.is_none() {
             app.recover_edit();
@@ -220,6 +225,7 @@ impl eframe::App for EmptyApp {
     }
 
     fn logic(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
+        self.poll_recovery();
         self.settings.apply_motion(ctx);
         if let Some(selection) = files::take_selection() {
             self.error = selection.error.clone();
@@ -256,6 +262,10 @@ impl eframe::App for EmptyApp {
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
+        if self.take_resolved_leave() {
+            ui.ctx().request_repaint();
+            return;
+        }
         if self.preview.is_some() {
             let order = match &self.inspection {
                 Some(inspection::Inspection::Compare(pair)) => pair.ids.to_vec(),
@@ -271,15 +281,8 @@ impl eframe::App for EmptyApp {
             let preview = self.preview.as_mut().unwrap();
             preview.navigation = neighbors.as_ref().map(|neighbors| neighbors.availability());
             preview.ui(ui, frame);
-            if let Some(action) = preview
-                .ready_leave
-                .filter(|_| !crate::pending_journal::clearing())
-            {
-                preview.ready_leave = None;
-                match action {
-                    super::pending_edit::Leave::Gallery => self.close_photo(),
-                    super::pending_edit::Leave::Photo(id) => self.open_photo(id),
-                }
+            if preview.ready_leave.is_some() {
+                self.take_resolved_leave();
             } else if preview.go_back {
                 preview.go_back = false;
                 self.close_photo();
@@ -306,7 +309,10 @@ impl eframe::App for EmptyApp {
             .inner_margin(24)
             .show(ui, |ui| {
                 ui.set_min_size(ui.available_size());
-                let ready = self.registry_path.is_some()
+                let ready = self.recovery_read.is_none()
+                    && self.recovery_conflict.is_none()
+                    && !crate::pending_journal::clearing()
+                    && self.registry_path.is_some()
                     && self.imports.ready()
                     && !self.batch_export.active();
                 self.gallery_header(ui, ready);
@@ -356,22 +362,44 @@ impl eframe::App for EmptyApp {
         if self.settings.open {
             self.settings.show(ui.ctx(), self.registry_path.is_some());
         }
-        if let Some((path, problem)) = &self.recovery_conflict {
+        if self.recovery_read.is_some() {
+            tablet::dialog("read-recovery", ui.ctx()).show(ui.ctx(), |ui| {
+                ui.heading("Recovering edit");
+                ui.spinner();
+            });
+        } else if crate::pending_journal::clearing() {
+            super::pending_edit::cleanup_dialog(ui.ctx());
+        } else if let Some((path, problem)) = &self.recovery_conflict {
             let response = tablet::dialog("recovery-conflict", ui.ctx()).show(ui.ctx(), |ui| {
                 ui.set_width(340.0_f32.min((ui.ctx().content_rect().width() - 48.0).max(200.0)));
                 ui.heading("Recovered edit unavailable");
                 ui.label(problem);
-                ui.label("Discard the recovery file to continue editing.");
-                ui.add(
-                    egui::Button::new("Discard recovery file")
-                        .stroke(egui::Stroke::new(1., egui::Color32::LIGHT_RED)),
-                )
-                .clicked()
+                ui.label(
+                    "Retry reading the recovery file, or discard the recovered edit to continue.",
+                );
+                ui.horizontal_wrapped(|ui| {
+                    if ui
+                        .add(
+                            egui::Button::new("Discard recovery file")
+                                .stroke(egui::Stroke::new(1., egui::Color32::LIGHT_RED)),
+                        )
+                        .clicked()
+                    {
+                        return Some(false);
+                    }
+                    if ui.button("Retry").clicked() {
+                        return Some(true);
+                    }
+                    None
+                })
+                .inner
             });
-            if response.inner {
-                match crate::pending_journal::discard_file(path) {
-                    Ok(()) => self.recovery_conflict = None,
-                    Err(error) => self.recovery_conflict = Some((path.clone(), error)),
+            if let Some(retry) = response.inner {
+                if retry {
+                    self.recover_edit();
+                } else {
+                    crate::pending_journal::start_clear(path.clone(), false);
+                    self.recovery_conflict = None;
                 }
             }
         }

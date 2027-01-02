@@ -23,7 +23,10 @@ impl EmptyApp {
     }
 
     pub(super) fn open_photo(&mut self, id: AssetId) {
-        if self.recovery_conflict.is_some() {
+        if self.recovery_conflict.is_some()
+            || self.recovery_read.is_some()
+            || crate::pending_journal::clearing()
+        {
             return;
         }
         if let Some(preview) = &mut self.preview {
@@ -31,12 +34,19 @@ impl EmptyApp {
                 return;
             }
         }
+        self.open_resolved_photo(id);
+    }
+
+    fn open_resolved_photo(&mut self, id: AssetId) {
         // Prepare the new durable recipe before releasing the current photo.
         // A catalog read failure leaves the current editor and worker usable.
         let mut next = match self.prepare_photo(id) {
             Ok(preview) => preview,
             Err(error) => {
                 if let Some(preview) = &mut self.preview {
+                    if preview.panel == crate::app::PanelMode::Masking {
+                        preview.mask_entry = Some(preview.edits.working().clone());
+                    }
                     preview.error = Some(error);
                 } else {
                     self.error = Some(error);
@@ -79,9 +89,31 @@ impl EmptyApp {
                 return;
             }
         }
+        self.close_resolved_photo();
+    }
+
+    fn close_resolved_photo(&mut self) {
         if self.commit_current_photo() {
             self.retire_current_photo();
         }
+    }
+
+    pub(super) fn take_resolved_leave(&mut self) -> bool {
+        if crate::pending_journal::clearing() {
+            return false;
+        }
+        let Some(action) = self
+            .preview
+            .as_mut()
+            .and_then(|preview| preview.ready_leave.take())
+        else {
+            return false;
+        };
+        match action {
+            Leave::Gallery => self.close_resolved_photo(),
+            Leave::Photo(id) => self.open_resolved_photo(id),
+        }
+        true
     }
 
     fn commit_current_photo(&mut self) -> bool {
@@ -123,14 +155,30 @@ impl EmptyApp {
 
 impl EmptyApp {
     pub(super) fn recover_edit(&mut self) {
-        let Some(catalog) = &self.catalog else {
+        let Some(path) = self
+            .catalog
+            .as_ref()
+            .and_then(|catalog| catalog.path().map(crate::pending_journal::path))
+        else {
             return;
         };
-        let Some(path) = catalog.path().map(crate::pending_journal::path) else {
+        self.recovery_conflict = None;
+        self.recovery_read = Some((path.clone(), crate::pending_journal::read_async(path)));
+    }
+
+    pub(super) fn poll_recovery(&mut self) {
+        let Some((path, receive)) = &self.recovery_read else {
             return;
         };
+        let result = match receive.try_recv() {
+            Ok(result) => result,
+            Err(std::sync::mpsc::TryRecvError::Empty) => return,
+            Err(_) => Err("Recovery storage unavailable.".into()),
+        };
+        let path = path.clone();
+        self.recovery_read = None;
         let result = (|| -> Result<(), String> {
-            let Some(candidate) = crate::pending_journal::read(&path)? else {
+            let Some(candidate) = result? else {
                 return Ok(());
             };
             let mut preview = self.prepare_photo(candidate.identity.asset())?;
@@ -139,7 +187,7 @@ impl EmptyApp {
                 preview.publish_edit();
                 self.preview = Some(preview);
             } else {
-                crate::pending_journal::discard_file(&path)?;
+                crate::pending_journal::start_clear(path.clone(), true);
             }
             Ok(())
         })();

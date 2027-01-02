@@ -92,6 +92,9 @@ impl PreviewApp {
             {
                 if !events.is_empty() {
                     for event in events {
+                        if self.edits.save_failed() {
+                            break;
+                        }
                         edit.pointer(&mut self.edits, image, event);
                     }
                     ui.ctx().request_repaint();
