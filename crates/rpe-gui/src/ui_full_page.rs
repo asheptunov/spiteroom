@@ -49,7 +49,7 @@ pub(crate) fn page_with_action(
                 UiBuilder::new()
                     .max_rect(Rect::from_min_size(left + vec2(10., 3.), vec2(32., 32.))),
             );
-            back = v2::icon(&mut nav, "Back", "prev").clicked();
+            back = crate::mouse_click::clicked(&v2::icon(&mut nav, "Back", "prev"));
             let mut row = ui.new_child(
                 UiBuilder::new()
                     .max_rect(Rect::from_min_size(left, vec2(bounds.width() - 48., 38.)))

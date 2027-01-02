@@ -132,6 +132,18 @@ fn main() -> Result<(), Box<dyn Error>> {
         })?;
     }
 
+    if std::env::var_os("RPE_STRESS_IMPORT_SCROLL").is_some() {
+        // Hard links have identical hashes, so they would exercise duplicate
+        // detection rather than the cost of committing a stream of new photos.
+        for n in 0..IMPORT_FILES {
+            let pixels = vec![1000 + n as u16; 512 * 512];
+            let dng = rpe_core::test_support::mosaic_dng(512, 512, &pixels);
+            std::fs::write(import.join(format!("NEW_{n:04}.DNG")), dng)?;
+        }
+        println!("done: {photos} photos, {IMPORT_FILES} unique DNGs to import");
+        return Ok(());
+    }
+
     // The smallest fixture, so an import costs probing and not disk.
     let mut incoming = Source::open(&samples, "sigma_fp.DNG")?;
     incoming.copies = 1_000; // a name no catalogued copy uses
