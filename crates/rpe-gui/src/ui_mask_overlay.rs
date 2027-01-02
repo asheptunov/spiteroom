@@ -10,11 +10,41 @@ pub(crate) struct MaskReview {
     pub(crate) pass: u64,
     pub(crate) rename: Option<(usize, String)>,
     pub(crate) rotation: Option<f32>,
+    pub(crate) linear_grab_offset: Option<egui::Vec2>,
     pub(crate) radial_rotation: Option<RadialRotation>,
+    radial_guide: Option<RadialGuide>,
     proxy: Option<(usize, TextureHandle)>,
     thumbnails: std::collections::HashMap<(usize, Option<usize>), TextureHandle>,
 }
+struct RadialGuide {
+    component: (usize, usize),
+    geometry: MaskGeometry,
+    tip: [f32; 2],
+}
+
 impl MaskReview {
+    pub(crate) fn radial_tip(
+        &self,
+        component: (usize, usize),
+        geometry: &MaskGeometry,
+    ) -> Option<[f32; 2]> {
+        let guide = self.radial_guide.as_ref()?;
+        (guide.component == component && &guide.geometry == geometry).then_some(guide.tip)
+    }
+
+    pub(crate) fn remember_radial_tip(
+        &mut self,
+        component: (usize, usize),
+        geometry: MaskGeometry,
+        tip: [f32; 2],
+    ) {
+        self.radial_guide = Some(RadialGuide {
+            component,
+            geometry,
+            tip,
+        });
+    }
+
     pub(crate) fn invalidate(&mut self) {
         self.rename = None;
         self.proxy = None;

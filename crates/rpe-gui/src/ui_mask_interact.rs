@@ -54,11 +54,12 @@ impl RpeApp {
             .and_then(|(mi, ci)| self.develop.working().masks[mi].components.get(ci))
             .is_some_and(|c| !matches!(c.geometry, MaskGeometry::Brush { .. }));
 
-        if gradient {
-            self.gradient_interact(ui, &resp, img_rect, area);
+        let target = if gradient {
+            self.gradient_interact(ui, &resp, img_rect, area)
         } else {
             self.brush_interact(ui, &resp, img_rect);
-        }
+            None
+        };
 
         // Coverage overlay (red tint), clipped to the preview area so a zoomed
         // image can't paint it over neighboring panels.
@@ -68,7 +69,7 @@ impl RpeApp {
         });
 
         if gradient {
-            self.draw_gradient_handles(ui, img_rect, area);
+            self.draw_gradient_handles(ui, img_rect, area, target);
         } else {
             self.draw_brush_cursor(ui, &resp, img_rect, area);
         }
@@ -162,21 +163,26 @@ impl RpeApp {
         resp: &egui::Response,
         img_rect: egui::Rect,
         area: egui::Rect,
-    ) {
+    ) -> Option<MaskHandle> {
         if !resp.is_pointer_button_down_on() || !ui.input(|i| i.pointer.primary_down()) {
             if let Some(edit) = self.mask_edit_mut() {
                 edit.handle_drag = None;
                 edit.body_drag = None;
                 edit.review.rotation = None;
+                edit.review.linear_grab_offset = None;
                 edit.review.radial_rotation = None;
             }
         }
-        if gestures::gesture(self, ui, resp, img_rect) {
-            return;
+        let (mi, ci) = self.active_mask_component()?;
+        let gallery_linear = crate::v2::enabled(ui.ctx())
+            && matches!(
+                self.develop.working().masks[mi].components[ci].geometry,
+                MaskGeometry::Linear { .. }
+            );
+        let target = gestures::gesture(self, ui, resp, img_rect);
+        if gallery_linear || target.is_some() {
+            return target;
         }
-        let Some((mi, ci)) = self.active_mask_component() else {
-            return;
-        };
         let full = img_rect.size();
         let to_screen = |uv: [f32; 2]| {
             img_rect.min + egui::vec2(uv[0] * img_rect.width(), uv[1] * img_rect.height())
@@ -243,6 +249,7 @@ impl RpeApp {
         if resp.hover_pos().is_some_and(|p| area.contains(p)) {
             ui.ctx().set_cursor_icon(egui::CursorIcon::Grab);
         }
+        None
     }
 
     /// Move `handle` of the active mask component to normalized `uv` (loosely

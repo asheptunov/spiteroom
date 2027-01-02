@@ -348,7 +348,7 @@ impl RpeApp {
                 if let Some(asset) = self.asset_mut(asset_id) {
                     asset.develop = working;
                 }
-                self.status = "Develop edit saved.".to_string();
+                self.status = crate::overlays::notices::DEVELOP_SAVED.into();
                 true
             }
             Err(error) => {

@@ -93,71 +93,102 @@ pub(super) fn collection(
 
 pub(super) fn edits(
     app: &mut RpeApp,
-    edits: Vec<Edit>,
+    edits: EditBatch,
     undo: bool,
     kept: &mut Vec<AssetId>,
-) -> Vec<Edit> {
+) -> (EditBatch, EditBatch, Option<String>) {
     let mut applied = Vec::new();
-    for edit in edits {
-        if restore(app, &edit, undo) {
-            applied.push(edit);
-        } else {
-            kept.push(edit.asset);
+    let mut retry = Vec::new();
+    let mut reason = None;
+    for item in edits {
+        match restore(app, &item.1, undo) {
+            Restored::Applied => applied.push(item),
+            Restored::Conflict => kept.push(item.1.asset),
+            Restored::Retry(error) => {
+                reason.get_or_insert(error);
+                retry.push(item);
+            }
         }
     }
-    applied
+    (applied, retry, reason)
 }
 
-fn restore(app: &mut RpeApp, edit: &Edit, undo: bool) -> bool {
+enum Restored {
+    Applied,
+    Conflict,
+    Retry(String),
+}
+
+fn catalog_failure(error: rpe_catalog::CatalogError) -> Restored {
+    match error {
+        rpe_catalog::CatalogError::AssetNotFound(_)
+        | rpe_catalog::CatalogError::DevelopVersionNotFound(_)
+        | rpe_catalog::CatalogError::DevelopVersionAssetMismatch { .. } => Restored::Conflict,
+        other => Restored::Retry(other.to_string()),
+    }
+}
+
+fn restore(app: &mut RpeApp, edit: &Edit, undo: bool) -> Restored {
     let (from, to) = if undo {
         (&edit.after, &edit.before)
     } else {
         (&edit.before, &edit.after)
     };
     let catalog = &app.session.catalog;
-    let Ok(current) = catalog.active_develop_version(edit.asset) else {
-        return false;
+    let current = match catalog.active_develop_version(edit.asset) {
+        Ok(current) => current,
+        Err(error) => return catalog_failure(error),
     };
     if current.id != edit.version {
-        return false;
+        return Restored::Conflict;
     }
     if current.develop == **to {
-        return true;
+        return Restored::Applied;
     }
-    if current.develop != **from
-        || (current.develop.profile != to.profile
-            && crate::ui_dcp::check(app, edit.asset, to).is_err())
-    {
-        return false;
+    if current.develop != **from {
+        return Restored::Conflict;
+    }
+    if current.develop.profile != to.profile {
+        if let Err(error) = crate::ui_dcp::check(app, edit.asset, to) {
+            return Restored::Retry(error);
+        }
     }
     let action = if undo {
         DevelopAction::Undo
     } else {
         DevelopAction::Redo
     };
-    if app
-        .session
-        .catalog
-        .commit_develop(edit.version, to, action)
-        .is_err()
-    {
-        return false;
-    }
+    let entry = match app.session.catalog.commit_develop(edit.version, to, action) {
+        Ok(entry) => entry,
+        Err(error) => return catalog_failure(error),
+    };
     if let Some(asset) = app.asset_mut(edit.asset) {
         asset.develop = (**to).clone();
     }
-    if app.develop.working_id == Some(edit.asset) {
+    if app.develop.working_id == Some(edit.asset)
+        && app.develop.working_version == Some(edit.version)
+    {
         app.develop.replace_working((**to).clone(), &mut app.canvas);
         app.develop.history.settled = (**to).clone();
+        if let Some(entry) = entry {
+            app.develop.develop_history.insert(0, entry.into());
+        }
     }
-    true
+    Restored::Applied
 }
 
 /// What an undo or redo from the editor changed: the photo may not be the one
 /// on screen.
 pub(super) fn summary(app: &RpeApp, step: &Step, undo: bool) -> Option<String> {
-    let Step::Cull(batch) = step else {
-        return None;
+    let verb = if undo { "Undid" } else { "Redid" };
+    let batch = match step {
+        Step::Edits { edits, .. } => {
+            let count = edits.len();
+            let photos = if count == 1 { "photo" } else { "photos" };
+            return Some(format!("{verb} paste edits on {count} {photos}."));
+        }
+        Step::Cull(batch) => batch,
+        _ => return None,
     };
     let kinds = [
         ("rating", batch.iter().any(|(_, a, b)| a.rating != b.rating)),
@@ -177,7 +208,6 @@ pub(super) fn summary(app: &RpeApp, step: &Step, undo: bool) -> Option<String> {
         [(id, ..)] => app.asset(*id)?.display_name(),
         _ => format!("{} photos", batch.len()),
     };
-    let verb = if undo { "Undid" } else { "Redid" };
     Some(format!("{verb} {what} to {photos}."))
 }
 
@@ -197,4 +227,69 @@ pub(super) fn report(app: &RpeApp, kept: &[AssetId], undo: bool) -> String {
         kept.len(),
         names.join(", ")
     )
+}
+
+pub(super) fn add_traveled_step(stack: &mut Vec<(u64, Step)>, seq: u64, step: Step) {
+    let (edits, from_develop) = match step {
+        Step::Edits {
+            edits,
+            from_develop,
+        } => (edits, from_develop),
+        other => {
+            stack.push((seq, other));
+            return;
+        }
+    };
+    if let Some((_, Step::Edits { edits: prior, .. })) =
+        stack.iter_mut().find(|(stamp, _)| *stamp == seq)
+    {
+        prior.extend(edits);
+        prior.sort_by_key(|(order, _)| *order);
+    } else {
+        stack.push((
+            seq,
+            Step::Edits {
+                edits,
+                from_develop,
+            },
+        ));
+    }
+}
+
+#[test]
+fn completed_retry_rejoins_the_original_step_in_photo_order() {
+    let step = |order: &[usize]| Step::Edits {
+        edits: order
+            .iter()
+            .map(|&position| {
+                (
+                    position,
+                    Edit {
+                        asset: position as AssetId,
+                        version: 1,
+                        before: Box::default(),
+                        after: Box::default(),
+                    },
+                )
+            })
+            .collect(),
+        from_develop: true,
+    };
+    let mut stack = vec![(9, step(&[0, 2])), (3, Step::Cull(Vec::new()))];
+    add_traveled_step(&mut stack, 9, step(&[1, 3]));
+    assert_eq!(stack.len(), 2);
+    assert_eq!(stack[0].0, 9);
+    assert_eq!(stack[1].0, 3);
+    let Step::Edits {
+        edits,
+        from_develop,
+    } = &stack[0].1
+    else {
+        panic!("expected the grouped paste");
+    };
+    assert!(*from_develop);
+    assert_eq!(
+        edits.iter().map(|item| item.0).collect::<Vec<_>>(),
+        [0, 1, 2, 3]
+    );
 }

@@ -133,7 +133,7 @@ pub(super) fn show(flow: &mut FeedbackFlow, ctx: &Context) {
     if close || (!modal.backdrop_response.clicked() && modal.should_close()) {
         flow.close();
     } else if flow.phase == Phase::Editing {
-        images_window::drop_files(&mut flow.images, ctx, modal.response.rect);
+        images_window::drop_files(&mut flow.images, ctx);
     }
     images_window::enlarged(&mut flow.images, ctx);
 }

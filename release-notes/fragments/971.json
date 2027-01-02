@@ -1,0 +1,1 @@
+{"schema_version":1,"id":"971","section":"Fixed","area":"Develop","surface":"app","platforms":["all"],"summary":"Linear-gradient resize handles are easier to grab in the New UI, and the cursor and highlight agree with the drag action."}

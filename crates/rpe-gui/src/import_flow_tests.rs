@@ -166,7 +166,7 @@ fn discovery_keeps_partial_rows_and_ignores_the_closed_dialogs_batches() {
 #[test]
 fn import_confirmation_cannot_start_until_discovery_is_finished_or_canceled() {
     use crate::a11y_harness::{click, drag, launch_at};
-    use egui_kittest::kittest::Queryable;
+    use egui_kittest::kittest::{NodeT, Queryable};
 
     let (mut app, _) = crate::smoke_helpers::app_with_photos(1);
     app.import_flow.open();
@@ -182,7 +182,10 @@ fn import_confirmation_cannot_start_until_discovery_is_finished_or_canceled() {
         .unwrap();
     let mut h = launch_at(app, true, 1. / 60.);
     h.get_by_label("Scanning… 1 found");
+    let progress = h.get_by_role(egui::accesskit::Role::ProgressIndicator);
+    assert!(progress.accesskit_node().numeric_value().is_none());
     click(&mut h, "Confirm import");
+    h.get_by_label("Waiting for the scan to finish.");
     click(&mut h, "Import checked photos");
     assert!(h.state().import_flow.overlay.is_some());
     assert!(!h.state().import_flow.importer.is_busy());
@@ -211,6 +214,9 @@ fn import_confirmation_cannot_start_until_discovery_is_finished_or_canceled() {
     drag(&mut h, &[center, center + egui::vec2(8., 0.)]);
     let ov = h.state().import_flow.overlay.as_ref().unwrap();
     assert!(ov.scanned());
+    assert!(h
+        .query_by_role(egui::accesskit::Role::ProgressIndicator)
+        .is_none());
     assert_eq!(ov.rows.len(), 1);
     assert!(!h.state().import_flow.importer.is_busy());
 }

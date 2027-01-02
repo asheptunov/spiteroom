@@ -167,6 +167,7 @@ pub(crate) struct BodyDrag {
 #[derive(Clone, Copy)]
 pub(crate) struct RadialRotation {
     pub(crate) pointer_angle: f32,
+    pub(crate) initial_stem: egui::Vec2,
     pub(crate) radius: [f32; 2],
     pub(crate) angle: f32,
 }
