@@ -3,8 +3,8 @@ use super::*;
 use crate::app::canvas_input::ToolPointer;
 use eframe::egui::{Pos2, Rect};
 use rpe_catalog::DevelopAction;
-use rpe_core::develop::{BrushStroke, StrokePoint};
-use rpe_core::Crop;
+use rpe_core::develop::{BrushStroke, CombineOp, StrokePoint};
+use rpe_core::{Crop, MaskComponent};
 
 #[derive(Clone, Copy)]
 pub(super) struct BrushOptions {
@@ -32,6 +32,7 @@ impl Default for BrushOptions {
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum BrushTarget {
     New,
+    Add(usize, CombineOp),
     Existing(usize, usize),
 }
 
@@ -67,7 +68,19 @@ impl Draft {
                 mask.components[0].anchor = Some(view);
                 (mask, 0)
             }
-            BrushTarget::New => return None,
+            BrushTarget::Add(index, op) if !options.erase => {
+                let mut mask = edit.masks.get(index)?.clone();
+                let component = mask.components.len();
+                mask.components.push(MaskComponent::anchored(
+                    MaskGeometry::Brush {
+                        strokes: Vec::new(),
+                    },
+                    op,
+                    view,
+                ));
+                (mask, component)
+            }
+            BrushTarget::New | BrushTarget::Add(..) => return None,
             BrushTarget::Existing(index, component) => (edit.masks.get(index)?.clone(), component),
         };
         let target_component = mask.components.get_mut(component)?;
@@ -144,7 +157,7 @@ impl Draft {
                 history.working_mut().masks.push(self.mask);
                 index
             }
-            BrushTarget::Existing(index, _) => {
+            BrushTarget::Existing(index, _) | BrushTarget::Add(index, _) => {
                 *history.working_mut().masks.get_mut(index)? = self.mask;
                 index
             }
@@ -290,6 +303,7 @@ impl Masking {
                         let component = draft.component;
                         if let Some(index) = draft.commit(history) {
                             self.selected = Some(index);
+                            self.selected_component = component;
                             self.brush_target = Some(BrushTarget::Existing(index, component));
                             committed = true;
                         }

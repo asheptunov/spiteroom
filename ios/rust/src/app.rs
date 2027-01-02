@@ -458,6 +458,7 @@ impl eframe::App for PreviewApp {
             .show(ui, |ui| {
                 if self.modal_open() {
                     self.masking.cancel_brush();
+                    self.masking.cancel_shape();
                     ui.disable();
                 }
                 let content = ui.ctx().content_rect();
@@ -482,7 +483,7 @@ impl eframe::App for PreviewApp {
                     self.settled_edit()
                 };
                 let brushing = self.panel == PanelMode::Masking
-                    && self.masking.brush_active()
+                    && (self.masking.brush_active() || self.masking.shape_active())
                     && !self.modal_open();
                 let mask_geometry_ready = self.shown.is_some_and(|shown| {
                     shown.crop == self.edits.working().crop
@@ -557,6 +558,7 @@ impl eframe::App for PreviewApp {
                     match action {
                         HeaderAction::Export => {
                             self.masking.cancel_brush();
+                            self.masking.cancel_shape();
                             self.export_options = true;
                         }
                         HeaderAction::Back => {
