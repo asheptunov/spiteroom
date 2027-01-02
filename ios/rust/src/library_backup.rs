@@ -282,7 +282,7 @@ impl CatalogBackups {
                 Confirmation::Rename(id, old, stem) => {
                     ui.label(format!("Current filename: {old}"));
                     let label = ui.label("New name (without extension)");
-                    ui.add_sized([ui.available_width(), 44.0], egui::TextEdit::singleline(stem)).labelled_by(label.id);
+                    ui.add_sized([ui.available_width(), 44.0], egui::TextEdit::singleline(stem).vertical_align(egui::Align::Center).margin(egui::Margin::symmetric(8, 4))).labelled_by(label.id);
                     ui.label("Rename the copy on this iPad, including its XMP sidecars and every frame of the original.");
                     match rpe_catalog::rename::private_copy::filename(Path::new(old), stem) {
                         Ok(new) if new.to_uppercase() != old.to_uppercase() => { ui.label(format!("New filename: {new}")); }
