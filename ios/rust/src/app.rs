@@ -89,6 +89,7 @@ struct Shown {
     id: u64,
     interactive: bool,
     oriented_size: (usize, usize),
+    crop: Option<rpe_core::Crop>,
     orientation: Option<rpe_core::Orientation>,
 }
 
@@ -244,6 +245,7 @@ impl PreviewApp {
             id: preview.id,
             interactive: preview.interactive,
             oriented_size: preview.oriented_size,
+            crop: preview.crop,
             orientation: preview.orientation,
         });
         self.error = None;
@@ -317,7 +319,12 @@ impl eframe::App for PreviewApp {
         if self.crop_keyboard(ctx, raw) {
             self.keyboard_command.clear();
         } else {
-            self.keyboard_command = develop_navigation::keyboard(ctx, self.canvas_id, raw);
+            self.keyboard_command = develop_navigation::keyboard(
+                ctx,
+                self.canvas_id,
+                raw,
+                self.panel == PanelMode::Masking && self.masking.brush_active(),
+            );
         }
         self.trackpad = crate::gestures::route_trackpad(ctx, raw, self.canvas_surface);
     }
@@ -458,8 +465,16 @@ impl eframe::App for PreviewApp {
                 self.advance_benchmark(ui.ctx(), layout.canvas);
                 let settled_edit = if self.export_modal_open() { None } else { self.settled_edit() };
                 let brushing = self.panel == PanelMode::Masking && self.masking.brush_active() && !self.export_modal_open();
-                let brush_ready = brushing && self.photo.source.is_some() && self.error.is_none();
-                let overlay = if self.panel == PanelMode::Masking && !self.before && !brushing {
+                let mask_geometry_ready = self.shown.is_some_and(|shown| {
+                    shown.crop == self.edits.working().crop
+                        && shown.orientation == self.edits.working().orientation
+                });
+                let brush_ready = brushing && mask_geometry_ready && self.error.is_none();
+                let overlay = if self.panel == PanelMode::Masking
+                    && !self.before
+                    && !brushing
+                    && mask_geometry_ready
+                {
                     self.photo.source.and_then(|source| {
                         self.masking.texture(ui.ctx(), self.edits.working(), source)
                     })
@@ -613,6 +628,8 @@ impl eframe::App for PreviewApp {
                         DevelopCommand::ZoomOut => {
                             self.photo.zoom_by(layout.canvas, ui.ctx(), 1.0 / 1.25)
                         }
+                        DevelopCommand::BrushSmaller => self.masking.step_brush(1.0 / 1.15),
+                        DevelopCommand::BrushLarger => self.masking.step_brush(1.15),
                         _ => {}
                     }
                 }

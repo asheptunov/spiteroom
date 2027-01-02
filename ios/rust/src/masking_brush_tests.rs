@@ -199,3 +199,30 @@ fn completed_stroke_reopens_from_catalog_and_undo_restores_empty_mask_list() {
     assert!(history.redo());
     assert_eq!(history.working().masks, expected);
 }
+
+#[test]
+fn sparse_fast_samples_still_deposit_continuous_coverage() {
+    let mut state = state();
+    let mut history = EditHistory::default();
+    state.brush.size = 4.0;
+    state.brush.feather = 0.0;
+    state.brush.flow = 100.0;
+    let start = image().left_top() + vec2(20.0, 100.0);
+    let end = image().right_bottom() - vec2(20.0, 100.0);
+    assert!(state.brush_events(
+        &mut history,
+        image(),
+        vec![started(start, None), ended(end, None)]
+    ));
+    assert_eq!(strokes(&history)[0].points.len(), 2);
+    let coverage = rpe_core::coverage_for_edit(
+        &history.working().masks[0],
+        400,
+        200,
+        (400, 200),
+        history.working(),
+    );
+    for x in 20..380 {
+        assert!(coverage[100 * 400 + x] > 0.95, "gap at x={x}");
+    }
+}

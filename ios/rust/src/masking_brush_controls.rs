@@ -31,8 +31,8 @@ impl Masking {
             (
                 "Size",
                 &mut self.brush.size,
-                1.0..=50.0,
-                "Brush radius as a percentage of the photo’s longest edge.",
+                1.0..=100.0,
+                "Brush diameter as a percentage of the photo’s longest edge.",
             ),
             (
                 "Feather",

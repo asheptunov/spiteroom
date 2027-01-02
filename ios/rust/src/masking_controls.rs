@@ -39,7 +39,7 @@ impl Masking {
                 .add_enabled_ui(self.pending.is_none(), |ui| {
                     ui.add_sized(
                         [width * 0.26, TOUCH],
-                        Button::selectable(self.brush_target == Some(BrushTarget::New), "Brush"),
+                        Button::new("Brush").selected(self.brush_target == Some(BrushTarget::New)),
                     )
                 })
                 .inner
@@ -138,9 +138,15 @@ impl Masking {
         if let Some(error) = &self.error {
             ui.colored_label(ui.visuals().error_fg_color, error);
         }
+        // A child panel's layout may expand beyond its clipped glass surface.
+        // Bound the scroller by that surface so lower controls remain reachable.
+        let visible_height = (ui.clip_rect().bottom() - ui.cursor().top()).max(0.0);
         ui.add_enabled_ui(self.pending.is_none(), |ui| {
+            ui.spacing_mut().scroll.floating = false;
             ScrollArea::vertical()
                 .id_salt("masking-scroll")
+                .max_height(visible_height)
+                .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysVisible)
                 .auto_shrink([false, false])
                 .show(ui, |ui| {
                     let count = history.working().masks.len();

@@ -8,7 +8,7 @@ use rpe_core::Crop;
 
 #[derive(Clone, Copy)]
 pub(super) struct BrushOptions {
-    // Percent of the current view's long edge (radius), and percent coverage.
+    // Percent of the current view's long edge (diameter), and percent coverage.
     pub size: f32,
     pub feather: f32,
     pub flow: f32,
@@ -19,7 +19,7 @@ pub(super) struct BrushOptions {
 impl Default for BrushOptions {
     fn default() -> Self {
         Self {
-            size: 12.0,
+            size: 24.0,
             feather: 50.0,
             flow: 50.0,
             density: 100.0,
@@ -76,7 +76,7 @@ impl Draft {
         let oriented = oriented_size(image, view);
         strokes.push(BrushStroke {
             points: Vec::new(),
-            size: view.remap_size(&anchor, options.size / 100.0, oriented.0, oriented.1),
+            size: view.remap_size(&anchor, options.size / 200.0, oriented.0, oriented.1),
             feather: options.feather / 100.0,
             flow: options.flow / 100.0,
             density: options.density / 100.0,
@@ -157,13 +157,19 @@ impl Masking {
         self.brush_target.is_some() && self.pending.is_none()
     }
 
+    pub fn step_brush(&mut self, factor: f32) {
+        if self.brush_active() && self.draft.is_none() {
+            self.brush.size = (self.brush.size * factor).clamp(1.0, 100.0);
+        }
+    }
+
     pub fn brush_cursor(&self, ui: &egui::Ui, area: Rect, image: Rect) {
         if let Some(position) = ui
             .ctx()
             .pointer_hover_pos()
             .filter(|&position| image.contains(position) && area.contains(position))
         {
-            let radius = self.brush.size * 0.01 * image.width().max(image.height());
+            let radius = self.brush.size * 0.005 * image.width().max(image.height());
             let painter = ui.painter().with_clip_rect(area);
             painter.circle_stroke(
                 position,
