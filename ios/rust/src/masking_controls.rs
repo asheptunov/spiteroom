@@ -1,0 +1,322 @@
+use super::super::tablet::controls::local_adjustment;
+use super::*;
+use eframe::egui::{vec2, Button, Color32, ScrollArea, Ui};
+use rpe_core::develop::LocalAdjustments;
+
+const TOUCH: f32 = 44.0;
+
+impl Masking {
+    pub(in crate::app) fn show(
+        &mut self,
+        ui: &mut Ui,
+        history: &mut EditHistory,
+        worker: Option<&RenderWorker>,
+        side_by_side: bool,
+    ) -> bool {
+        let Some(worker) = worker else { return false };
+        let mut changed = false;
+        let mut dragging = false;
+        ui.horizontal(|ui| {
+            for (label, target) in [
+                ("+ Subject", Target::Subject),
+                ("+ Background", Target::Background),
+            ] {
+                let width = if target == Target::Subject {
+                    (ui.available_width() - ui.spacing().item_spacing.x) / 2.0
+                } else {
+                    ui.available_width()
+                };
+                let response = ui
+                    .add_enabled_ui(self.pending.is_none(), |ui| {
+                        ui.add_sized([width, TOUCH], Button::new(label))
+                    })
+                    .inner;
+                let description = if target == Target::Subject {
+                    "Select Subject"
+                } else {
+                    "Select Background"
+                };
+                response.widget_info(|| {
+                    egui::WidgetInfo::labeled(
+                        egui::WidgetType::Button,
+                        self.pending.is_none(),
+                        description,
+                    )
+                });
+                if response
+                    .on_hover_text("Create a mask on this iPad")
+                    .clicked()
+                {
+                    self.start(worker, history, target);
+                }
+            }
+        });
+        if let Some((_, target)) = self.pending {
+            ui.horizontal(|ui| {
+                ui.spinner();
+                ui.label(match target {
+                    Target::Subject => "Selecting subject…",
+                    Target::Background => "Selecting background…",
+                });
+            });
+            if ui
+                .add_sized(
+                    [ui.available_width(), TOUCH],
+                    Button::new("Cancel")
+                        .stroke(egui::Stroke::new(1.0, Color32::from_rgb(230, 90, 90))),
+                )
+                .clicked()
+            {
+                self.cancel(Some(worker));
+            }
+        } else {
+            ui.horizontal(|ui| {
+                if ui
+                    .add_enabled_ui(history.can_undo(), |ui| {
+                        ui.add_sized([54.0, TOUCH], Button::new("Undo"))
+                    })
+                    .inner
+                    .clicked()
+                {
+                    changed |= history.undo();
+                    self.texture = None;
+                    self.overlay = false;
+                }
+                if ui
+                    .add_enabled_ui(history.can_redo(), |ui| {
+                        ui.add_sized([54.0, TOUCH], Button::new("Redo"))
+                    })
+                    .inner
+                    .clicked()
+                {
+                    changed |= history.redo();
+                    self.texture = None;
+                    self.overlay = false;
+                }
+                if ui
+                    .add_sized([44.0, TOUCH], Button::selectable(self.fine, "Fine"))
+                    .on_hover_text("Adjust in small steps")
+                    .clicked()
+                {
+                    self.fine = !self.fine;
+                }
+            });
+        }
+        if let Some(error) = &self.error {
+            ui.colored_label(ui.visuals().error_fg_color, error);
+        }
+        ui.add_enabled_ui(self.pending.is_none(), |ui| {
+            ScrollArea::vertical()
+                .id_salt("masking-scroll")
+                .auto_shrink([false, false])
+                .show(ui, |ui| {
+                    let count = history.working().masks.len();
+                    if self.selected.is_none_or(|index| index >= count) {
+                        self.selected = count.checked_sub(1);
+                        self.texture = None;
+                    }
+                    for (index, mask) in history.working().masks.iter().enumerate() {
+                        let title = format!("{} · {}", index + 1, super::mask_label(mask));
+                        if ui
+                            .add_sized(
+                                [ui.available_width(), TOUCH],
+                                Button::selectable(self.selected == Some(index), title).truncate(),
+                            )
+                            .clicked()
+                        {
+                            self.selected = Some(index);
+                            self.overlay = true;
+                            self.texture = None;
+                        }
+                    }
+                    let Some(index) = self.selected else { return };
+                    let mask = &history.working().masks[index];
+                    let has_overlay = super::coverage_available(mask);
+                    let mut values = mask.adjustments;
+                    let previous = values;
+                    let reset = LocalAdjustments {
+                        color_grade: values.color_grade,
+                        smooth_vibrance: values.smooth_vibrance,
+                        blend_noise: values.blend_noise,
+                        ..Default::default()
+                    };
+                    ui.horizontal(|ui| {
+                        if ui
+                            .add_enabled_ui(has_overlay, |ui| {
+                                ui.add_sized(
+                                    [88.0, TOUCH],
+                                    Button::selectable(self.overlay && has_overlay, "Overlay"),
+                                )
+                            })
+                            .inner
+                            .on_disabled_hover_text("Coverage preview unavailable for this mask")
+                            .clicked()
+                        {
+                            self.overlay = !self.overlay;
+                        }
+                        let delete = Button::new("Delete")
+                            .stroke(egui::Stroke::new(1.0, Color32::from_rgb(230, 90, 90)));
+                        if ui
+                            .add_sized([66.0, TOUCH], delete)
+                            .on_hover_text("Delete mask and its adjustments. Undo to restore it.")
+                            .clicked()
+                        {
+                            history.working_mut().masks.remove(index);
+                            history.commit();
+                            self.selected = history
+                                .working()
+                                .masks
+                                .len()
+                                .checked_sub(1)
+                                .map(|last| index.min(last));
+                            self.texture = None;
+                            changed = true;
+                        }
+                    });
+                    if history.working().masks.len() != count {
+                        return;
+                    }
+                    ui.separator();
+                    ui.horizontal(|ui| {
+                        ui.strong("Adjustments");
+                        if ui
+                            .add_enabled_ui(values != reset, |ui| {
+                                ui.add_sized([65.0, TOUCH], Button::new("Reset"))
+                            })
+                            .inner
+                            .clicked()
+                        {
+                            // Only clear the sliders offered here. Retain color grading and response choices.
+                            values = reset;
+                        }
+                    });
+                    let width = ui.available_width();
+                    let columns = if side_by_side { 2 } else { 1 };
+                    let column_width = (width - 12.0 * (columns - 1) as f32) / columns as f32;
+                    let mut row = egui::Rect::NOTHING;
+                    for (index, (label, value, range, description)) in [
+                        (
+                            "Exposure",
+                            &mut values.exposure,
+                            -5.0..=5.0,
+                            "Brightness in stops.",
+                        ),
+                        (
+                            "Contrast",
+                            &mut values.contrast,
+                            -100.0..=100.0,
+                            "Contrast between light and dark tones.",
+                        ),
+                        (
+                            "Highlights",
+                            &mut values.highlights,
+                            -100.0..=100.0,
+                            "Brightness of highlights.",
+                        ),
+                        (
+                            "Shadows",
+                            &mut values.shadows,
+                            -100.0..=100.0,
+                            "Brightness of shadows.",
+                        ),
+                        (
+                            "Whites",
+                            &mut values.whites,
+                            -100.0..=100.0,
+                            "White clipping point.",
+                        ),
+                        (
+                            "Blacks",
+                            &mut values.blacks,
+                            -100.0..=100.0,
+                            "Black clipping point.",
+                        ),
+                        (
+                            "Temp",
+                            &mut values.temp,
+                            -300.0..=300.0,
+                            "Warmer or cooler colors in the mask.",
+                        ),
+                        (
+                            "Tint",
+                            &mut values.tint,
+                            -300.0..=300.0,
+                            "Green to magenta color shift.",
+                        ),
+                        (
+                            "Hue",
+                            &mut values.hue,
+                            -100.0..=100.0,
+                            "Rotate colors around the hue wheel.",
+                        ),
+                        (
+                            "Vibrance",
+                            &mut values.vibrance,
+                            -100.0..=100.0,
+                            "Intensity of muted colors.",
+                        ),
+                        (
+                            "Saturation",
+                            &mut values.saturation,
+                            -100.0..=100.0,
+                            "Intensity of all colors.",
+                        ),
+                        (
+                            "Dehaze",
+                            &mut values.dehaze,
+                            -100.0..=100.0,
+                            "Cut atmospheric haze or add haze.",
+                        ),
+                        (
+                            "Local Sharpness",
+                            &mut values.sharpness,
+                            0.0..=100.0,
+                            "Extra sharpening within this mask.",
+                        ),
+                        (
+                            "Local Noise",
+                            &mut values.noise,
+                            0.0..=100.0,
+                            "Noise reduction within this mask.",
+                        ),
+                    ]
+                    .into_iter()
+                    .enumerate()
+                    {
+                        if index % columns == 0 {
+                            row = ui
+                                .allocate_exact_size(vec2(width, 88.0), egui::Sense::hover())
+                                .0;
+                        }
+                        let column = egui::Rect::from_min_size(
+                            row.min + vec2((index % columns) as f32 * (column_width + 12.0), 0.0),
+                            vec2(column_width, 88.0),
+                        );
+                        dragging |= local_adjustment(
+                            ui,
+                            column,
+                            label,
+                            value,
+                            range,
+                            description,
+                            self.fine,
+                        );
+                    }
+                    if previous != values {
+                        let noise_changed = previous.noise != values.noise;
+                        history.working_mut().masks[index].adjustments = values;
+                        if noise_changed {
+                            rpe_core::develop::use_current_noise_filters(history.working_mut());
+                        }
+                        self.overlay = false;
+                        changed = true;
+                    }
+                });
+        });
+        self.dragging = dragging;
+        if !self.dragging {
+            history.commit();
+        }
+        changed
+    }
+}

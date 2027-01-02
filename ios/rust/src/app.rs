@@ -27,6 +27,8 @@ use photo::Photo;
 use tablet::{HeaderAction, Knob, Lens, TabletLayout};
 #[path = "edit_history.rs"]
 mod edit_history;
+#[path = "masking.rs"]
+mod masking;
 use edit_history::EditHistory;
 use viewport::Zoom;
 
@@ -41,13 +43,14 @@ pub struct PreviewApp {
     filename: String,
     edits: EditHistory,
     lens: Lens,
+    masking: masking::Masking,
     before: bool,
     as_shot: (f32, f32),
     latest_id: u64,
     require_latest: bool,
     shown: Option<Shown>,
     error: Option<String>,
-    adjustments_open: bool,
+    panel: PanelMode,
     active_control: Option<Knob>,
     benchmark: Option<Benchmark>,
     subject_benchmark: Option<bench_subject::SubjectBenchmark>,
@@ -57,6 +60,23 @@ pub struct PreviewApp {
 struct Shown {
     id: u64,
     interactive: bool,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PanelMode {
+    Closed,
+    Adjust,
+    Masking,
+}
+
+impl PanelMode {
+    fn toggle(self, target: Self) -> Self {
+        if self == target {
+            Self::Closed
+        } else {
+            target
+        }
+    }
 }
 
 impl PreviewApp {
@@ -90,13 +110,14 @@ impl PreviewApp {
             filename,
             edits: EditHistory::default(),
             lens: Lens::default(),
+            masking: Default::default(),
             before: false,
             as_shot: (5500.0, 0.0),
             latest_id: 0,
             require_latest: false,
             shown: None,
             error: None,
-            adjustments_open: true,
+            panel: PanelMode::Adjust,
             active_control: None,
             benchmark: Benchmark::from_arguments(),
             subject_benchmark: bench_subject::SubjectBenchmark::new(),
@@ -128,6 +149,27 @@ impl PreviewApp {
         } else {
             worker.submit(settings)
         };
+    }
+
+    fn toggle_panel(&mut self, target: PanelMode) {
+        let next = self.panel.toggle(target);
+        let finished = if self.panel == PanelMode::Masking {
+            self.masking.cancel(self.worker.as_ref());
+            self.masking.finish(&mut self.edits)
+        } else {
+            self.active_control.take().is_some()
+        };
+        let leave_before = next == PanelMode::Masking && self.before;
+        if next == PanelMode::Masking {
+            self.subject_benchmark = None;
+            self.benchmark = None;
+            self.before = false;
+        }
+        if finished || leave_before {
+            self.edits.commit();
+            self.submit(true);
+        }
+        self.panel = next;
     }
 
     fn settled_edit(&self) -> Option<u64> {
@@ -229,6 +271,8 @@ impl eframe::App for PreviewApp {
             self.require_latest = false;
             self.error = None;
             self.subject_benchmark = None;
+            self.masking.cancel(self.worker.as_ref());
+            self.masking.finish(&mut self.edits);
             // The old decode may still be inside an uninterruptible library call.
             // Retain its handle until it exits, without waiting on the UI thread.
             if self
@@ -290,6 +334,18 @@ impl eframe::App for PreviewApp {
                 }
             }
         }
+        if self.subject_benchmark.is_none() {
+            if let Some(result) = self
+                .worker
+                .as_ref()
+                .and_then(RenderWorker::try_recv_selection)
+            {
+                if self.masking.accept(result, &mut self.edits) {
+                    self.before = false;
+                    self.submit(true);
+                }
+            }
+        }
         // Keep a queued group of uploads from taking over an input frame.
         for _ in 0..4 {
             let Some(detail) = self.worker.as_ref().and_then(RenderWorker::try_recv_detail) else {
@@ -311,14 +367,20 @@ impl eframe::App for PreviewApp {
             .show(ui, |ui| {
                 let content = ui.ctx().content_rect();
                 ui.set_min_size(content.size());
-                let layout = TabletLayout::new(content, self.adjustments_open);
+                let layout = TabletLayout::new(content, self.panel != PanelMode::Closed);
                 self.advance_benchmark(ui.ctx(), layout.canvas);
                 let settled_edit = self.settled_edit();
-                if let Some(detail) = self
-                    .worker
-                    .as_ref()
-                    .and_then(|worker| self.photo.show(ui, layout.canvas, worker, settled_edit))
-                {
+                let overlay = if self.panel == PanelMode::Masking && !self.before {
+                    self.photo.source.and_then(|source| {
+                        self.masking.texture(ui.ctx(), self.edits.working(), source)
+                    })
+                } else {
+                    None
+                };
+                if let Some(detail) = self.worker.as_ref().and_then(|worker| {
+                    self.photo
+                        .show(ui, layout.canvas, worker, settled_edit, overlay)
+                }) {
                     if let Some(benchmark) = &mut self.benchmark {
                         benchmark.record_view(detail.coverage, ui.ctx());
                     }
@@ -338,22 +400,37 @@ impl eframe::App for PreviewApp {
                     self.photo.viewport.zoom,
                     scale,
                     self.can_go_back,
+                    self.panel == PanelMode::Masking,
                 ) {
                     match action {
                         HeaderAction::Back => self.go_back = true,
                         HeaderAction::Fit => self.photo.select_zoom(Zoom::Fit),
                         HeaderAction::Actual => self.photo.select_zoom(Zoom::Actual),
-                        HeaderAction::ToggleAdjustments => {
-                            self.adjustments_open = !self.adjustments_open;
-                            if !self.adjustments_open && self.active_control.take().is_some() {
-                                self.edits.commit();
-                                self.submit(true);
-                            }
-                        }
+                        HeaderAction::ToggleAdjustments => self.toggle_panel(PanelMode::Adjust),
+                        HeaderAction::ToggleMasking => self.toggle_panel(PanelMode::Masking),
                     }
                     ui.ctx().request_repaint();
                 }
-                if let Some(panel) = layout.panel {
+                if let Some(panel) = layout.panel.filter(|_| self.panel != PanelMode::Closed) {
+                    if self.panel == PanelMode::Masking {
+                        let was_active = self.masking.dragging();
+                        let changed = ui
+                            .add_enabled_ui(self.photo.source.is_some(), |ui| {
+                                panel.show_masking(
+                                    ui,
+                                    &mut self.masking,
+                                    &mut self.edits,
+                                    self.worker.as_ref(),
+                                )
+                            })
+                            .inner;
+                        if changed || (was_active && !self.masking.dragging()) {
+                            self.before = false;
+                            self.benchmark = None;
+                            self.submit(!self.masking.dragging());
+                        }
+                        return;
+                    }
                     let was_active = self.active_control.is_some();
                     let changed = ui
                         .add_enabled_ui(self.photo.source.is_some(), |ui| {

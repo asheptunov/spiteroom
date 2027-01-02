@@ -65,3 +65,35 @@ whereas Vision excluded those areas. The thresholded masks had a 0.583
 intersection over union after resizing the desktop output to 960×640. The
 desktop session loaded in 7.09 s and inference took 311 ms on the Mac.
 These timings reflect different hardware and model implementations.
+
+## Masking controls on iPad
+
+2027-01-01, iPad Pro 11-inch (M4), iPadOS 27.2.1 (24B156), signed Debug
+`dev.spiteroom.ios` build from the Masking UI branch on top of #981
+(Develop controls). Using `DSC00121.ARW` in landscape, the Masking lens opened
+alongside the canvas. The same panel uses a bottom sheet in narrower windows.
+
+- `+ Subject` returned a selected mask with a red coverage overlay of the bird,
+  including its beak, feet and tail and excluding the branch and foliage.
+- Dragging Exposure to +1.10 EV hid the overlay and brightened the bird.
+  Undo returned Exposure to 0.00 EV in one step and Redo restored +1.10 EV.
+- `+ Background` produced the inverse coverage. Deletion removed the selected
+  Background mask, Undo restored it, and Redo removed it again.
+- Cancel interrupted another Background request; the existing Subject mask
+  was the only layer afterward. The Subject overlay was then enabled again.
+
+The native screenshot is retained locally because the sample photo is private.
+The app was left at Fit with a neutral Subject mask and its overlay visible.
+The host interaction suite passed 23 tests including stale or cancelled result
+handling, the no-subject error and separate creation and adjustment history.
+The iPadOS 27.3 simulator build loaded the photo and exercised progress and the
+recoverable selection error; Vision foreground inference failed there.
+
+The overlay uses the shared geometry rasterizer and the same photo rectangle
+as the fit and native tile textures. Existing range-refined and Auto Mask
+brush coverage needs a pixel-aware preview, so its overlay control is disabled
+on iPad for now. Existing mask effects still use the shared renderer. Local
+scalar adjustment controls share the global Develop slider implementation;
+mask color grading, response settings, reordering and catalog persistence
+are separate outstanding parity checks. This device run used Device Hub input
+and did not exercise Pencil or physical keyboard accessibility.
