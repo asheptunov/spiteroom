@@ -201,3 +201,14 @@ fn assert_tile_references(
         "tile did not match native reference"
     );
 }
+
+#[test]
+#[ignore = "requires samples/DSC00121.ARW from scripts/fetch-sample.sh"]
+fn shutdown_during_raw_open_retires_without_publishing() {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../samples/DSC00121.ARW");
+    let worker = RenderWorker::spawn(path, eframe::egui::Context::default());
+    worker.shutdown();
+    poll(|| worker.finished().then_some(()));
+    assert!(worker.try_recv().is_none());
+    assert!(worker.try_recv_detail().is_none());
+}

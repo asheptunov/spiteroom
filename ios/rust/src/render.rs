@@ -78,13 +78,16 @@ struct Mailbox {
     queue: Mutex<Queue>,
     ready: Condvar,
     lifecycle: Option<spiteroom_ios_bridge::Request>,
+    stop: Arc<AtomicBool>,
 }
 
 impl Mailbox {
     fn cancelled(&self) -> bool {
-        self.lifecycle
-            .as_ref()
-            .is_some_and(|request| request.cancelled())
+        self.stop.load(Ordering::Relaxed)
+            || self
+                .lifecycle
+                .as_ref()
+                .is_some_and(|request| request.cancelled())
     }
 
     fn bind_cancellation(&self, flag: &Arc<AtomicBool>) {
@@ -234,6 +237,21 @@ impl RenderWorker {
         Self { mailbox, thread }
     }
 
+    /// Signal the worker without waiting on the UI thread. Its owner can keep
+    /// the handle until RAW decode exits before starting the next photo.
+    pub fn shutdown(&self) {
+        self.mailbox.stop.store(true, Ordering::Relaxed);
+        let mut queue = self.mailbox.queue.lock().unwrap();
+        queue.closed = true;
+        if let Some(cancel) = &queue.fit_cancel {
+            cancel.store(true, Ordering::Relaxed);
+        }
+        queue.first = None;
+        queue.complete = None;
+        queue.detail.clear();
+        self.mailbox.ready.notify_one();
+    }
+
     pub fn finished(&self) -> bool {
         self.thread
             .as_ref()
@@ -307,13 +325,7 @@ impl RenderWorker {
 
 impl Drop for RenderWorker {
     fn drop(&mut self) {
-        let mut queue = self.mailbox.queue.lock().unwrap();
-        queue.closed = true;
-        if let Some(cancel) = &queue.fit_cancel {
-            cancel.store(true, Ordering::Relaxed);
-        }
-        queue.detail.clear();
-        self.mailbox.ready.notify_one();
+        self.shutdown();
     }
 }
 
@@ -348,7 +360,7 @@ fn run_worker(
         settings.set_edge_demosaic(false);
         settings.sharpen.amount = 0.0;
     }
-    let cold_cancel = Arc::new(AtomicBool::new(false));
+    let cold_cancel = Arc::clone(&mailbox.stop);
     mailbox.bind_cancellation(&cold_cancel);
     let mut fit = BoundedPreview::new(MAX_PREVIEW_DIM, MAX_PREVIEW_PIXELS)
         .map_err(|error| error.to_string())?;

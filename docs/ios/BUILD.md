@@ -170,3 +170,43 @@ one identity and the renamed file rendered. Physical external drives, card
 ingest and iCloud eviction remain outstanding. The device-local Files registry
 is a preliminary source registry; shared catalog integration belongs to the
 location-model decision in #361.
+
+## Develop recipe parity
+
+The simulator packages a verified RAW fixture and the tablet's shared
+Develop-setting operations. It writes its settled preview and serialized
+recipe in the test app's `Documents` directory. Replay both on the Mac:
+
+```sh
+export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer
+app=$(scripts/ios/simulator-app.sh develop)
+xcrun simctl install booted "$app"
+xcrun simctl launch booted com.spiteroom.simulator-tests.develop
+result=$(xcrun simctl get_app_container booted com.spiteroom.simulator-tests.develop data)/Documents
+# After engine-tests.log reports success:
+RPE_IOS_PARITY_RESULT="$result" cargo test -p rpe-core --release \
+  --test develop_recipe_parity -- --ignored --nocapture
+```
+
+The replay uses the parity suite's 0.1 tolerance for mean ΔE, luma RMS and
+chroma RMS. A replay from the iPadOS 27.3 simulator to macOS yielded
+0.0 for all three metrics (512 × 341 comparison pixels). The image and
+recipe are local test artifacts.
+
+### Develop application checks (#368)
+
+On the iPadOS 27.3 simulator (11-inch M4), the Debug build opened the
+54.2 MB `DSC00121.ARW` from Files. An exposure scrub reached +0.95 EV, a
+Fine increment reached +0.96 EV, and reopening from Photos retained that
+edit and its previous undo step. Undo restored +0.95 EV. Other simulator
+checks exercised exact numeric Tint entry, camera As shot mode, Custom
+white balance, undo/redo, and Before comparison. The host worker suite
+verified a serialized multi-control recipe and byte-identical native and
+reduced tile references.
+
+On an 11-inch M4 running iPadOS 27.2.1, a signed Debug build at `415250c6`
+launched the opt-in 50 MP fixture at fit scale with the Light and Color
+controls and Photos navigation. Physical Pencil, Magic Keyboard, sustained
+scrub and 10-minute editing checks remain open, along with durable catalog
+history, clipping diagnostics, wipe/split comparison and other desktop
+Develop controls tracked in the parity inventory.

@@ -1,4 +1,4 @@
-use crate::file_registry::Registry;
+use crate::{file_registry::Registry, render::RenderWorker};
 use std::{
     ffi::{c_char, CStr},
     path::PathBuf,
@@ -27,6 +27,7 @@ pub struct EmptyApp {
     error: Option<String>,
     preview: Option<PreviewApp>,
     edits: EditSessions,
+    retiring: Option<RenderWorker>,
 }
 
 impl EmptyApp {
@@ -61,6 +62,7 @@ impl EmptyApp {
             error,
             preview,
             edits: EditSessions::default(),
+            retiring: None,
         }
     }
 
@@ -130,8 +132,13 @@ impl eframe::App for EmptyApp {
         if self.importing.is_none() {
             self.start_import(ctx);
         }
-        if let Some(preview) = &mut self.preview {
-            preview.logic(ctx, frame);
+        if self.retiring.as_ref().is_some_and(RenderWorker::finished) {
+            self.retiring = None;
+        }
+        if self.retiring.is_none() {
+            if let Some(preview) = &mut self.preview {
+                preview.logic(ctx, frame);
+            }
         }
         ctx.request_repaint_after(std::time::Duration::from_millis(100));
     }
@@ -141,6 +148,10 @@ impl eframe::App for EmptyApp {
             preview.ui(ui, frame);
             if preview.go_back {
                 if let Some(mut preview) = self.preview.take() {
+                    if let Some(worker) = preview.worker.take() {
+                        worker.shutdown();
+                        self.retiring = Some(worker);
+                    }
                     if let Some(source) = preview.source.take() {
                         self.edits
                             .close(source.hash, std::mem::take(&mut preview.edits));
