@@ -181,7 +181,7 @@ fn crop_and_export_are_independently_reachable_in_compact_header() {
         } else {
             bar.center().y
         };
-        let frame = |events, cropping| {
+        let frame = |events, cropping: bool| {
             let mut action = None;
             let _ = ctx.run_ui(
                 egui::RawInput {
