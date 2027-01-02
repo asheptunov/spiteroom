@@ -1,0 +1,305 @@
+{
+  "revision": "381d0689167ef4427dfdb5bcd052dde703de77fa",
+  "started_at": "2027-01-02T10:31:04.251833+00:00",
+  "status": "passed",
+  "source_changed_during_run": false,
+  "fixture": {
+    "Originals/0f287fe931bf65f20c28746cd80a6ce02c8416a860da96f8931cab5e237bd713/Synthetic Hills.dng": "0f287fe931bf65f20c28746cd80a6ce02c8416a860da96f8931cab5e237bd713",
+    "Originals/e9b2f996d5af8dcb135e66f5c585621ac88ba9a5bf14c46f6387134f9c7e3ad5/Synthetic Coast.dng": "e9b2f996d5af8dcb135e66f5c585621ac88ba9a5bf14c46f6387134f9c7e3ad5"
+  },
+  "initial_catalog": [
+    {
+      "id": 1,
+      "filename": "Synthetic Coast.dng",
+      "sha256": "e9b2f996d5af8dcb135e66f5c585621ac88ba9a5bf14c46f6387134f9c7e3ad5",
+      "rating": 0,
+      "flag": 0,
+      "label": "none"
+    },
+    {
+      "id": 2,
+      "filename": "Synthetic Hills.dng",
+      "sha256": "0f287fe931bf65f20c28746cd80a6ce02c8416a860da96f8931cab5e237bd713",
+      "rating": 3,
+      "flag": 0,
+      "label": "none"
+    }
+  ],
+  "capabilities": [
+    "META-02"
+  ],
+  "simulator": {
+    "model": "com.apple.CoreSimulator.SimDeviceType.iPad-A16",
+    "os": "27.3",
+    "runtime": "com.apple.CoreSimulator.SimRuntime.iOS-27-3"
+  },
+  "phases": {
+    "testFlags": {
+      "checkpoints": [
+        {
+          "checkpoint": "initial-flag-grid",
+          "screenshot_sha256": "e439f8ab994cf01eba7a2a75a28762423fca77d1c6180b8949b3e7a2d0643125",
+          "grid_text": [
+            "Open photos",
+            "Library \u2022 All photos",
+            "2 photos",
+            "Filters",
+            "Synthetic Coast.dng",
+            "0* \u2022 No flag",
+            "Synthetic Hills.dng",
+            "3 * \u2022 No Flag"
+          ]
+        },
+        {
+          "checkpoint": "editor-before-picked-grid",
+          "screenshot_sha256": "72875a0fb3b1ac29fa965bdd8512c581dfbbb0626d88587cebdccb81bc401ae1",
+          "selected_rating": 0,
+          "selected_flag": "None",
+          "selected_label": "No label"
+        },
+        {
+          "checkpoint": "editor-after-picked-grid",
+          "screenshot_sha256": "5c56e7fd8ec4b2dc18b1b07ff23fd2625442af7897fb26bf731291a7ae8d3d48",
+          "selected_rating": 0,
+          "selected_flag": "Pick",
+          "selected_label": "No label"
+        },
+        {
+          "checkpoint": "picked-grid",
+          "screenshot_sha256": "be13eedc9a92cddca30e7ededf0f0b4809aae7593a3687cdfd1b316bb9d961b7",
+          "grid_text": [
+            "Open photos",
+            "Library \u2022 All photos",
+            "2 photos",
+            "Filters",
+            "Synthetic Coast.dng",
+            "0*\u2022 Pick",
+            "Synthetic Hills.dng",
+            "3 * \u2022 No Flag"
+          ]
+        },
+        {
+          "checkpoint": "filter-picked-grid",
+          "screenshot_sha256": "a914b1f472135f7d1d0c5a754193e0cd8c7d0b08a1a206d06ec62dbf8fa8bfed",
+          "grid_text": [
+            "Open photos",
+            "Library \u2022 All photos",
+            "1 of 2 photos",
+            "Filters (1)",
+            "Synthetic Coast.dng",
+            "0* \u2022 Pick"
+          ]
+        },
+        {
+          "checkpoint": "unfiltered-picked-grid",
+          "screenshot_sha256": "be13eedc9a92cddca30e7ededf0f0b4809aae7593a3687cdfd1b316bb9d961b7",
+          "grid_text": [
+            "Open photos",
+            "Library \u2022 All photos",
+            "2 photos",
+            "Filters",
+            "Synthetic Coast.dng",
+            "0*\u2022 Pick",
+            "Synthetic Hills.dng",
+            "3 * \u2022 No Flag"
+          ]
+        },
+        {
+          "checkpoint": "editor-before-rejected-grid",
+          "screenshot_sha256": "e70aa600e8ca31c29d030eeab76a524386cfbd1dcd5d296b434382ac4b9fe0cf",
+          "selected_rating": 0,
+          "selected_flag": "Pick",
+          "selected_label": "No label"
+        },
+        {
+          "checkpoint": "editor-after-rejected-grid",
+          "screenshot_sha256": "5983f45aac352ba9ffdc4101d722478250e0a37d84bcafaddbf331ad54660eff",
+          "selected_rating": 0,
+          "selected_flag": "Reject",
+          "selected_label": "No label"
+        },
+        {
+          "checkpoint": "rejected-grid",
+          "screenshot_sha256": "ef4baba098bfaf50df75affb1fd146071811c31eec0aac4c430806cd19cc84ce",
+          "grid_text": [
+            "Open photos",
+            "Library \u2022 All photos",
+            "2 photos",
+            "Filters",
+            "Synthetic Coast.dng",
+            "0* \u2022 Reject",
+            "Synthetic Hills.dng",
+            "3 * \u2022 No Flag"
+          ]
+        },
+        {
+          "checkpoint": "filter-rejected-grid",
+          "screenshot_sha256": "4f1f4397b106b0ea00a410876d065ab2857223737345e5170f3dc96b6425f1d3",
+          "grid_text": [
+            "Open photos",
+            "Library \u2022 All photos",
+            "1 of 2 photos",
+            "Filters (1)",
+            "Synthetic Coast.dng",
+            "0* \u2022 Reject"
+          ]
+        },
+        {
+          "checkpoint": "unfiltered-rejected-grid",
+          "screenshot_sha256": "ef4baba098bfaf50df75affb1fd146071811c31eec0aac4c430806cd19cc84ce",
+          "grid_text": [
+            "Open photos",
+            "Library \u2022 All photos",
+            "2 photos",
+            "Filters",
+            "Synthetic Coast.dng",
+            "0* \u2022 Reject",
+            "Synthetic Hills.dng",
+            "3 * \u2022 No Flag"
+          ]
+        }
+      ],
+      "catalog": [
+        {
+          "id": 1,
+          "filename": "Synthetic Coast.dng",
+          "sha256": "e9b2f996d5af8dcb135e66f5c585621ac88ba9a5bf14c46f6387134f9c7e3ad5",
+          "rating": 0,
+          "flag": -1,
+          "label": "none"
+        },
+        {
+          "id": 2,
+          "filename": "Synthetic Hills.dng",
+          "sha256": "0f287fe931bf65f20c28746cd80a6ce02c8416a860da96f8931cab5e237bd713",
+          "rating": 3,
+          "flag": 0,
+          "label": "none"
+        }
+      ]
+    },
+    "testReopenFlags": {
+      "checkpoints": [
+        {
+          "checkpoint": "reopened-rejected-grid",
+          "screenshot_sha256": "ef4baba098bfaf50df75affb1fd146071811c31eec0aac4c430806cd19cc84ce",
+          "grid_text": [
+            "Open photos",
+            "Library \u2022 All photos",
+            "2 photos",
+            "Filters",
+            "Synthetic Coast.dng",
+            "0* \u2022 Reject",
+            "Synthetic Hills.dng",
+            "3 * \u2022 No Flag"
+          ]
+        },
+        {
+          "checkpoint": "editor-before-cleared-flag-grid",
+          "screenshot_sha256": "5983f45aac352ba9ffdc4101d722478250e0a37d84bcafaddbf331ad54660eff",
+          "selected_rating": 0,
+          "selected_flag": "Reject",
+          "selected_label": "No label"
+        },
+        {
+          "checkpoint": "editor-after-cleared-flag-grid",
+          "screenshot_sha256": "6d16cf64131976af9a321ff931e0f1290fb6b74ec609bfeaaad9b19987619643",
+          "selected_rating": 0,
+          "selected_flag": "None",
+          "selected_label": "No label"
+        },
+        {
+          "checkpoint": "cleared-flag-grid",
+          "screenshot_sha256": "ed766948b005c5efb4d7dab73930b047fa5460050b8ef9aa84378faddb749cfa",
+          "grid_text": [
+            "Open photos",
+            "Library \u2022 All photos",
+            "2 photos",
+            "Filters",
+            "Synthetic Coast.dng",
+            "0* \u2022 No flag",
+            "Synthetic Hills.dng",
+            "3 * \u2022 No Flag"
+          ]
+        },
+        {
+          "checkpoint": "filter-cleared-flag-grid",
+          "screenshot_sha256": "9148eebf334166e877ecc8df60c93f1043edc13508d546e791e54da5a3c0a5ce",
+          "grid_text": [
+            "Open photos",
+            "Library \u2022 All photos",
+            "2 of 2 photos",
+            "Filters (1)",
+            "Synthetic Coast.dng",
+            "0* \u2022 No flag",
+            "Synthetic Hills.dng",
+            "3 * \u2022 No Flag"
+          ]
+        },
+        {
+          "checkpoint": "unfiltered-cleared-flag-grid",
+          "screenshot_sha256": "ed766948b005c5efb4d7dab73930b047fa5460050b8ef9aa84378faddb749cfa",
+          "grid_text": [
+            "Open photos",
+            "Library \u2022 All photos",
+            "2 photos",
+            "Filters",
+            "Synthetic Coast.dng",
+            "0* \u2022 No flag",
+            "Synthetic Hills.dng",
+            "3 * \u2022 No Flag"
+          ]
+        },
+        {
+          "checkpoint": "reopened-cleared-flag-grid",
+          "screenshot_sha256": "ed766948b005c5efb4d7dab73930b047fa5460050b8ef9aa84378faddb749cfa",
+          "grid_text": [
+            "Open photos",
+            "Library \u2022 All photos",
+            "2 photos",
+            "Filters",
+            "Synthetic Coast.dng",
+            "0* \u2022 No flag",
+            "Synthetic Hills.dng",
+            "3 * \u2022 No Flag"
+          ]
+        },
+        {
+          "checkpoint": "reopened-cleared-flag-editor",
+          "screenshot_sha256": "6d16cf64131976af9a321ff931e0f1290fb6b74ec609bfeaaad9b19987619643",
+          "selected_rating": 0,
+          "selected_flag": "None",
+          "selected_label": "No label"
+        }
+      ],
+      "catalog": [
+        {
+          "id": 1,
+          "filename": "Synthetic Coast.dng",
+          "sha256": "e9b2f996d5af8dcb135e66f5c585621ac88ba9a5bf14c46f6387134f9c7e3ad5",
+          "rating": 0,
+          "flag": 0,
+          "label": "none"
+        },
+        {
+          "id": 2,
+          "filename": "Synthetic Hills.dng",
+          "sha256": "0f287fe931bf65f20c28746cd80a6ce02c8416a860da96f8931cab5e237bd713",
+          "rating": 3,
+          "flag": 0,
+          "label": "none"
+        }
+      ]
+    }
+  },
+  "simulator_cleanup": [
+    {
+      "action": "shutdown",
+      "returncode": 0
+    },
+    {
+      "action": "delete",
+      "returncode": 0
+    }
+  ]
+}
