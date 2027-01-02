@@ -213,16 +213,7 @@ pub(crate) fn import_cell(
     .inner
 }
 
-/// Human-readable file size for the import summary.
-pub(crate) fn fmt_bytes(b: u64) -> String {
-    const MB: f64 = 1_000_000.0;
-    let b = b as f64;
-    if b >= 1000.0 * MB {
-        format!("{:.2} GB", b / (1000.0 * MB))
-    } else {
-        format!("{:.1} MB", b / MB)
-    }
-}
+pub(crate) use rpe_core::metadata_display::fmt_bytes;
 
 fn key_label(key: &str) -> &str {
     match key.trim() {
