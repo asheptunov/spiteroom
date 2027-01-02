@@ -206,8 +206,7 @@ fn read_identity(path: &Path) -> Result<String> {
     {
         return Err(invalid("The portable catalog identity is damaged."));
     }
-    Ok(String::from_utf8(bytes)
-        .map_err(|_| invalid("The portable catalog identity is invalid."))?)
+    String::from_utf8(bytes).map_err(|_| invalid("The portable catalog identity is invalid."))
 }
 
 fn invalid(message: &str) -> CatalogError {
