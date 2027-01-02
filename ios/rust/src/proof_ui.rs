@@ -33,6 +33,16 @@ impl Proof {
                 #[cfg(target_os = "ios")]
                 if self.grant.is_some() {
                     ui.label("Preparing profile…");
+                    if ui
+                        .add_sized(
+                            [ui.available_width(), CONTROL],
+                            egui::Button::new("Cancel")
+                                .stroke(egui::Stroke::new(1.0, ui.visuals().error_fg_color)),
+                        )
+                        .clicked()
+                    {
+                        self.grant = None;
+                    }
                     return;
                 }
                 if self.pending.is_some() {
@@ -53,7 +63,7 @@ impl Proof {
                             )
                             .clicked()
                     {
-                        self.cancelled = true;
+                        self.cancel_preparation();
                     }
                     return;
                 }
@@ -70,11 +80,14 @@ impl Proof {
                             egui::Button::new(format!("Use {}", intent_label(offer.intent))),
                         )
                         .clicked();
+                    let dismiss_button = if self.choice.selected.is_some() {
+                        egui::Button::new("Keep current profile")
+                    } else {
+                        egui::Button::new("Cancel")
+                            .stroke(egui::Stroke::new(1.0, ui.visuals().error_fg_color))
+                    };
                     let dismiss = ui
-                        .add_sized(
-                            [ui.available_width(), CONTROL],
-                            egui::Button::new("Keep current profile"),
-                        )
+                        .add_sized([ui.available_width(), CONTROL], dismiss_button)
                         .clicked();
                     if accept || dismiss {
                         if let Some(offer) = self.offer.take() {

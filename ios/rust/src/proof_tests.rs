@@ -14,7 +14,7 @@ fn invalid_replacement_preserves_current_proof() {
     };
     assert!(proof.activate(selected));
     let ctx = egui::Context::default();
-    proof.prepare(&ctx, || {
+    proof.prepare(&ctx, |_| {
         prepare_profile("bad.icc".into(), &[0; 132], Intent::RelativeColorimetric)
     });
     for _ in 0..100 {
@@ -56,7 +56,7 @@ fn one_intent_profile() -> Vec<u8> {
 fn one_intent_profile_requires_explicit_confirmation() {
     let mut proof = Proof::default();
     let ctx = egui::Context::default();
-    proof.prepare(&ctx, || {
+    proof.prepare(&ctx, |_| {
         prepare_profile(
             "Output.icm".into(),
             &one_intent_profile(),
@@ -91,11 +91,7 @@ fn one_intent_profile_requires_explicit_confirmation() {
         .as_file()
         .set_len(MAX_PROFILE_BYTES as u64 + 1)
         .unwrap();
-    let Err(error) = read_profile(
-        oversized.path(),
-        "large.icc".into(),
-        Intent::RelativeColorimetric,
-    ) else {
+    let Err(error) = read_profile_bytes(oversized.path()) else {
         panic!("oversized profile accepted");
     };
     assert!(error.contains("8 MiB"));
@@ -248,7 +244,7 @@ fn pending_profile_preparation_follows_the_session_between_photos() {
     let ctx = egui::Context::default();
     let mut proof = Proof::default();
     proof.min_id = 12;
-    proof.prepare(&ctx, || {
+    proof.prepare(&ctx, |_| {
         prepare_profile("Output.icc".into(), &srgb(), Intent::RelativeColorimetric)
     });
     let mut next = proof.take_session();
@@ -260,4 +256,112 @@ fn pending_profile_preparation_follows_the_session_between_photos() {
         std::thread::sleep(std::time::Duration::from_millis(5));
     }
     assert_eq!(next.choice.selected.as_ref().unwrap().name, "Output.icc");
+}
+
+#[test]
+fn cancel_waiting_profile_allows_retry_and_rejects_late_lease() {
+    use spiteroom_ios_bridge::{
+        resolver::ReadableLease, AccessError, Lifecycle, Provider, Request,
+    };
+    use std::{
+        path::PathBuf,
+        sync::atomic::AtomicUsize,
+        time::{Duration, Instant},
+    };
+    struct Lease {
+        path: PathBuf,
+        drops: Arc<AtomicUsize>,
+    }
+    impl ReadableLease for Lease {
+        fn path(&self) -> &Path {
+            &self.path
+        }
+    }
+    impl Drop for Lease {
+        fn drop(&mut self) {
+            self.drops.fetch_add(1, Ordering::Relaxed);
+        }
+    }
+    struct Waiting {
+        path: PathBuf,
+        entered: mpsc::Sender<()>,
+        drops: Arc<AtomicUsize>,
+        late: bool,
+    }
+    impl Provider for Waiting {
+        type Lease = Lease;
+        fn acquire(&self, _: &[u8], _: &Path, request: &Request) -> Result<Lease, AccessError> {
+            self.entered.send(()).unwrap();
+            let start = Instant::now();
+            while !request.cancelled() {
+                assert!(start.elapsed() < Duration::from_secs(2));
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            if self.late {
+                Ok(Lease {
+                    path: self.path.clone(),
+                    drops: self.drops.clone(),
+                })
+            } else {
+                Err(AccessError::Cancelled)
+            }
+        }
+    }
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("proof.icc");
+    std::fs::write(&path, srgb()).unwrap();
+    let lifecycle = Lifecycle::default();
+    lifecycle.set_attached(true);
+    lifecycle.set_active(true);
+    let other = lifecycle.request().unwrap();
+    let ctx = egui::Context::default();
+    let mut proof = Proof::default();
+    let Ok(Prepared::Replace(selected)) =
+        prepare_profile("Current.icc".into(), &srgb(), Intent::RelativeColorimetric)
+    else {
+        panic!("profile")
+    };
+    proof.activate(selected);
+    for late in [false, true] {
+        let (entered, acquisition) = mpsc::channel();
+        let drops = Arc::new(AtomicUsize::new(0));
+        let provider = Waiting {
+            path: path.clone(),
+            entered,
+            drops: drops.clone(),
+            late,
+        };
+        let request = lifecycle.request().unwrap();
+        proof.prepare(&ctx, move |flag| {
+            prepare_granted_profile(
+                &provider,
+                &[1],
+                "Late.icc".into(),
+                Intent::RelativeColorimetric,
+                request,
+                flag,
+            )
+        });
+        acquisition.recv_timeout(Duration::from_secs(2)).unwrap();
+        proof.cancel_preparation();
+        let start = Instant::now();
+        while proof.pending.is_some() {
+            assert!(!proof.poll(&ctx));
+            assert!(start.elapsed() < Duration::from_secs(2));
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(proof.choice.selected.as_ref().unwrap().name, "Current.icc");
+        assert!(proof.error.is_none());
+        assert!(!other.cancelled());
+        assert_eq!(drops.load(Ordering::Relaxed), usize::from(late));
+    }
+    proof.prepare(&ctx, |_| {
+        prepare_profile("Retry.icc".into(), &srgb(), Intent::RelativeColorimetric)
+    });
+    let start = Instant::now();
+    while !proof.poll(&ctx) {
+        assert!(start.elapsed() < Duration::from_secs(2));
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(proof.choice.selected.as_ref().unwrap().name, "Retry.icc");
 }

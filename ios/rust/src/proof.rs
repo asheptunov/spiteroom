@@ -3,7 +3,10 @@
 use std::{
     io::Read,
     path::Path,
-    sync::{mpsc, Arc},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        mpsc, Arc,
+    },
 };
 
 use eframe::egui;
@@ -64,6 +67,7 @@ pub(super) struct Proof {
     #[cfg(target_os = "ios")]
     grant: Option<crate::file_registry::Grant>,
     pending: Option<mpsc::Receiver<Preparation>>,
+    cancel_flag: Arc<AtomicBool>,
     #[cfg(target_os = "ios")]
     pending_request: Option<spiteroom_ios_bridge::Request>,
     cancelled: bool,
@@ -83,20 +87,27 @@ impl Proof {
     fn prepare(
         &mut self,
         ctx: &egui::Context,
-        build: impl FnOnce() -> Preparation + Send + 'static,
+        build: impl FnOnce(Arc<AtomicBool>) -> Preparation + Send + 'static,
     ) {
         self.offer = None;
         self.error = None;
         self.cancelled = false;
+        self.cancel_flag = Arc::default();
+        let flag = self.cancel_flag.clone();
         let (sender, receiver) = mpsc::channel();
         self.pending = Some(receiver);
         let ctx = ctx.clone();
         std::thread::spawn(move || {
-            let result = build();
+            let result = build(flag);
             if sender.send(result).is_ok() {
                 ctx.request_repaint();
             }
         });
+    }
+
+    fn cancel_preparation(&mut self) {
+        self.cancelled = true;
+        self.cancel_flag.store(true, Ordering::Relaxed);
     }
 
     pub fn poll(&mut self, ctx: &egui::Context) -> bool {
@@ -152,7 +163,7 @@ impl Proof {
 
     fn choose_intent(&mut self, ctx: &egui::Context, intent: Intent) {
         if let Some(selected) = self.choice.selected.clone() {
-            self.prepare(ctx, move || {
+            self.prepare(ctx, move |_| {
                 convert(selected.name, selected.profile, intent)
                     .map(Prepared::ChangeIntent)
                     .map_err(profile_error)
@@ -162,7 +173,7 @@ impl Proof {
 
     #[cfg(target_os = "ios")]
     fn poll_picker(&mut self, ctx: &egui::Context) {
-        use spiteroom_ios_bridge::{native::NativeProvider, resolver::ReadableLease, Provider};
+        use spiteroom_ios_bridge::native::NativeProvider;
         if self.picking {
             if let Some(selection) = crate::files::take_profile_selection() {
                 self.picking = false;
@@ -175,15 +186,15 @@ impl Proof {
             self.grant = None;
             let intent = self.choice.intent();
             self.pending_request = Some(request.clone());
-            self.prepare(ctx, move || {
-                let lease = NativeProvider
-                    .acquire(&grant.bookmark, Path::new(""), &request)
-                    .map_err(|_| "Couldn’t open this profile in Files.".to_owned())?;
-                let prepared = read_profile(lease.path(), grant.name, intent);
-                if request.cancelled() {
-                    return Err("Profile preparation interrupted. Try again.".into());
-                }
-                prepared
+            self.prepare(ctx, move |flag| {
+                prepare_granted_profile(
+                    &NativeProvider,
+                    &grant.bookmark,
+                    grant.name,
+                    intent,
+                    request,
+                    flag,
+                )
             });
         }
         if self.picking || self.grant.is_some() {
@@ -192,7 +203,7 @@ impl Proof {
     }
 }
 
-fn read_profile(path: &Path, name: String, intent: Intent) -> Preparation {
+fn read_profile_bytes(path: &Path) -> Result<Vec<u8>, String> {
     let file = std::fs::File::open(path).map_err(|_| "Couldn’t open this profile.")?;
     if !file.metadata().is_ok_and(|metadata| metadata.is_file()) {
         return Err("Choose an ICC or ICM file.".into());
@@ -201,7 +212,54 @@ fn read_profile(path: &Path, name: String, intent: Intent) -> Preparation {
     file.take(MAX_PROFILE_BYTES as u64 + 1)
         .read_to_end(&mut bytes)
         .map_err(|_| "Couldn’t read this profile.")?;
-    prepare_profile(name, &bytes, intent)
+    if bytes.len() > MAX_PROFILE_BYTES {
+        return Err(profile_error(Error::TooLarge));
+    }
+    Ok(bytes)
+}
+
+#[cfg(any(target_os = "ios", test))]
+fn prepare_granted_profile<P>(
+    provider: &P,
+    bookmark: &[u8],
+    name: String,
+    intent: Intent,
+    request: spiteroom_ios_bridge::Request,
+    flag: Arc<AtomicBool>,
+) -> Preparation
+where
+    P: spiteroom_ios_bridge::Provider,
+    P::Lease: spiteroom_ios_bridge::resolver::ReadableLease,
+{
+    use spiteroom_ios_bridge::resolver::ReadableLease;
+    let request = request.with_cancellation_flag(flag);
+    let interrupted = || "Profile preparation interrupted. Try again.".to_owned();
+    if request.cancelled() {
+        return Err(interrupted());
+    }
+    let lease = provider
+        .acquire(bookmark, Path::new(""), &request)
+        .map_err(|error| {
+            if request.cancelled() || error == spiteroom_ios_bridge::AccessError::Cancelled {
+                interrupted()
+            } else {
+                "Couldn’t open this profile in Files.".to_owned()
+            }
+        })?;
+    if request.cancelled() {
+        return Err(interrupted());
+    }
+    let bytes = read_profile_bytes(lease.path());
+    // File coordination is needed only while collecting the bounded bytes.
+    drop(lease);
+    if request.cancelled() {
+        return Err(interrupted());
+    }
+    let result = prepare_profile(name, &bytes?, intent);
+    if request.cancelled() {
+        return Err(interrupted());
+    }
+    result
 }
 
 fn prepare_profile(name: String, bytes: &[u8], intent: Intent) -> Preparation {

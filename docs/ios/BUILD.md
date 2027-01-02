@@ -870,7 +870,17 @@ launched to the empty Photos view on the isolated simulator. Physical iPad
 Files picking, display accuracy, touch, accessibility and sustained proof
 performance still require acceptance.
 
+Profile preparation cancellation also passed a synthetic native host probe
+and Rust request tests. A waiting provider can be canceled independently of
+Develop or another scene request. Late callbacks cannot expose a canceled
+profile, and the scope stays open for an accessor already using it until
+that accessor completes.
+
 ```sh
+xcrun clang -fobjc-arc -framework Foundation -Wall -Wextra -Werror \
+  ios/bridge/tests/read_scope_cancel.m -o /tmp/spiteroom-read-scope-cancel
+/tmp/spiteroom-read-scope-cancel
+cargo test --locked --manifest-path ios/bridge/Cargo.toml --release --test lifecycle
 cargo test --locked --manifest-path ios/rust/Cargo.toml --release \
   --test interaction --test render_worker --test proof_engine --test files_selection
 export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer
