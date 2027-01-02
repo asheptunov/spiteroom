@@ -1,9 +1,10 @@
 use crate::{
     catalog_session::{self, CatalogPhoto},
-    file_registry::Registry,
+    file_registry::{PhotoSource, Registry},
     render::RenderWorker,
 };
 use std::{
+    collections::HashSet,
     ffi::{c_char, CStr},
     path::PathBuf,
     rc::Rc,
@@ -14,7 +15,10 @@ use std::{
 };
 
 use eframe::egui;
-use rpe_catalog::{Asset, Catalog, Flag};
+use rpe_catalog::{AssetId, Catalog, PhotoSummary};
+
+#[path = "library_cull.rs"]
+mod cull;
 use spiteroom_ios_bridge::Request;
 
 use super::{edit_history::EditHistory, tablet, PreviewApp};
@@ -26,7 +30,8 @@ struct Import {
 
 pub struct EmptyApp {
     catalog: Option<Rc<Catalog>>,
-    assets: Vec<Asset>,
+    assets: Vec<PhotoSummary>,
+    unresolved_legacy: Vec<PhotoSource>,
     registry: Arc<Registry>,
     registry_path: Option<PathBuf>,
     pending: Vec<Grant>,
@@ -56,16 +61,24 @@ impl EmptyApp {
                 .as_ref()
                 .ok_or("Photo library storage is unavailable.")?;
             let registry = Registry::load(path)?;
-            let catalog = Catalog::open(catalog_session::catalog_path(path))
-                .map_err(|error| error.to_string())?;
+            let catalog = catalog_session::open_local(path)?;
             let assets = catalog_session::assets(&catalog)?;
-            Ok::<_, String>((registry, Rc::new(catalog), assets))
+            let unresolved_legacy = missing_registry_entries(&registry, &catalog)?;
+            Ok::<_, String>((registry, Rc::new(catalog), assets, unresolved_legacy))
         })();
-        let (registry, catalog, assets, error) = match result {
-            Ok((registry, catalog, assets)) => (registry, Some(catalog), assets, None),
-            Err(error) => (Registry::default(), None, Vec::new(), Some(error)),
+        let (registry, catalog, assets, unresolved_legacy, error) = match result {
+            Ok((registry, catalog, assets, unresolved_legacy)) => {
+                (registry, Some(catalog), assets, unresolved_legacy, None)
+            }
+            Err(error) => (
+                Registry::default(),
+                None,
+                Vec::new(),
+                Vec::new(),
+                Some(error),
+            ),
         };
-        let needs_reconcile = registry.len() > 0;
+        let needs_reconcile = !unresolved_legacy.is_empty();
         let preview = sample.map(|path| {
             let mut preview = PreviewApp::new(path, context);
             preview.can_go_back = true;
@@ -74,6 +87,7 @@ impl EmptyApp {
         Self {
             catalog,
             assets,
+            unresolved_legacy,
             registry: Arc::new(registry),
             registry_path: if error.is_none() { path } else { None },
             pending: Vec::new(),
@@ -139,17 +153,34 @@ impl EmptyApp {
     fn refresh_assets(&mut self) {
         if let Some(catalog) = &self.catalog {
             match catalog_session::assets(catalog) {
-                Ok(assets) => self.assets = assets,
+                Ok(assets) => {
+                    match missing_registry_entries(&self.registry, catalog) {
+                        Ok(unresolved) => self.unresolved_legacy = unresolved,
+                        Err(error) => self.error = Some(error),
+                    }
+                    self.assets = assets;
+                }
                 Err(error) => self.error = Some(error),
             }
         }
     }
 
-    fn open_photo(&mut self, asset: Asset) {
+    fn open_photo(&mut self, id: AssetId) {
         let Some(catalog) = self.catalog.as_ref().map(Rc::clone) else {
             return;
         };
-        let photo = CatalogPhoto::new(&catalog, asset.clone(), &self.registry);
+        let asset = match catalog.get(id) {
+            Ok(Some(asset)) => asset,
+            Ok(None) => {
+                self.error = Some("Photo is unavailable.".into());
+                return;
+            }
+            Err(error) => {
+                self.error = Some(error.to_string());
+                return;
+            }
+        };
+        let photo = CatalogPhoto::new(&catalog, PhotoSummary::from(&asset), &self.registry);
         let result = photo.and_then(|photo| {
             let edits =
                 EditHistory::from_catalog(catalog, &asset).map_err(|error| error.to_string())?;
@@ -172,6 +203,7 @@ fn run_import(
     for grant in grants {
         photos.extend(files::enumerate(grant, request)?);
     }
+    let selected: HashSet<_> = photos.iter().map(|photo| photo.hash.clone()).collect();
     let updated;
     let registry = if photos.is_empty() {
         registry
@@ -192,6 +224,7 @@ fn run_import(
         registry,
         &spiteroom_ios_bridge::native::NativeProvider,
         request,
+        &selected,
     )
 }
 
@@ -281,25 +314,62 @@ impl EmptyApp {
     fn show_assets(&mut self, ui: &mut egui::Ui, ready: bool) {
         let mut opened = None;
         let mut changed = false;
-        egui::ScrollArea::vertical().show_rows(ui, 44.0, self.assets.len(), |ui, rows| {
+        let count = self.assets.len() + self.unresolved_legacy.len();
+        let compact = ui.available_width() < 360.0;
+        let row_height = if compact {
+            88.0 + ui.spacing().item_spacing.y
+        } else {
+            44.0
+        };
+        egui::ScrollArea::vertical().show_rows(ui, row_height, count, |ui, rows| {
             for index in rows {
-                let asset = &self.assets[index];
+                let Some(asset) = self.assets.get(index) else {
+                    let source = &self.unresolved_legacy[index - self.assets.len()];
+                    if ui
+                        .add_enabled(
+                            ready,
+                            egui::Button::new(format!("Reconnect {}", source.name()))
+                                .min_size(egui::vec2(ui.available_width(), row_height)),
+                        )
+                        .clicked()
+                    {
+                        files::pick(source.grant.folder);
+                    }
+                    continue;
+                };
                 ui.add_enabled_ui(ready, |ui| {
-                    ui.horizontal(|ui| {
-                        let name_width = (ui.available_width() - 152.0).max(44.0);
+                    let contents = |ui: &mut egui::Ui| {
+                        let name_width = if compact {
+                            ui.available_width()
+                        } else {
+                            ui.available_width() - 3.0 * (cull::WIDTH + ui.spacing().item_spacing.x)
+                        };
+                        let name = catalog_session::source_display_name(&self.registry, asset);
                         if ui
-                            .add_sized([name_width, 44.0], egui::Button::new(asset.display_name()))
+                            .add_sized([name_width.max(44.0), 44.0], egui::Button::new(name))
                             .clicked()
                         {
-                            opened = Some(asset.clone());
+                            opened = Some(asset.id);
                         }
-                        if let Some(catalog) = self.catalog.as_ref() {
-                            match cull(ui, catalog, asset) {
-                                Ok(updated) => changed |= updated,
-                                Err(error) => self.error = Some(error.to_string()),
+                        let controls = |ui: &mut egui::Ui| {
+                            if let Some(catalog) = self.catalog.as_ref() {
+                                match cull::show(ui, catalog, asset) {
+                                    Ok(updated) => changed |= updated,
+                                    Err(error) => self.error = Some(error.to_string()),
+                                }
                             }
+                        };
+                        if compact {
+                            ui.horizontal(controls);
+                        } else {
+                            controls(ui);
                         }
-                    });
+                    };
+                    if compact {
+                        ui.vertical(contents);
+                    } else {
+                        ui.horizontal(contents);
+                    }
                 });
             }
         });
@@ -312,40 +382,13 @@ impl EmptyApp {
     }
 }
 
-fn cull(ui: &mut egui::Ui, catalog: &Catalog, asset: &Asset) -> rpe_catalog::Result<bool> {
-    let mut rating = asset.cull.rating;
-    let mut flag = asset.cull.flag;
-    ui.push_id(asset.id, |ui| {
-        egui::ComboBox::from_id_salt("rating")
-            .width(64.0)
-            .selected_text(format!("{} ★", rating))
-            .show_ui(ui, |ui| {
-                for value in 0..=5 {
-                    ui.selectable_value(&mut rating, value, format!("{value} stars"));
-                }
-            })
-            .response
-            .on_hover_text("Star rating");
-        egui::ComboBox::from_id_salt("flag")
-            .width(64.0)
-            .selected_text(match flag {
-                Flag::Unflagged => "No flag",
-                Flag::Pick => "Pick",
-                Flag::Reject => "Reject",
-            })
-            .show_ui(ui, |ui| {
-                ui.selectable_value(&mut flag, Flag::Unflagged, "No flag");
-                ui.selectable_value(&mut flag, Flag::Pick, "Pick");
-                ui.selectable_value(&mut flag, Flag::Reject, "Reject");
-            })
-            .response
-            .on_hover_text("Photo flag");
-    });
-    if rating != asset.cull.rating {
-        catalog.set_rating(asset.id, rating)?;
-    }
-    if flag != asset.cull.flag {
-        catalog.set_flag(asset.id, flag)?;
-    }
-    Ok(rating != asset.cull.rating || flag != asset.cull.flag)
+fn missing_registry_entries(
+    registry: &Registry,
+    catalog: &Catalog,
+) -> Result<Vec<PhotoSource>, String> {
+    let known = catalog.hash_index().map_err(|error| error.to_string())?;
+    Ok((0..registry.len())
+        .map(|index| registry.photo(index))
+        .filter(|source| !known.contains_key(&source.hash))
+        .collect())
 }

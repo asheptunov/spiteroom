@@ -1,6 +1,7 @@
 //! Device-local identities and opaque Files grants.
 use std::{
     collections::{BTreeMap, HashMap},
+    io::Write,
     path::{Path, PathBuf},
     sync::Arc,
 };
@@ -47,7 +48,7 @@ impl Registry {
     pub fn load(path: &Path) -> Result<Self, String> {
         match std::fs::read(path) {
             Ok(bytes) => {
-                let registry: Self =
+                let mut registry: Self =
                     serde_json::from_slice(&bytes).map_err(|error| error.to_string())?;
                 if registry
                     .photos
@@ -57,6 +58,12 @@ impl Registry {
                 {
                     return Err("Invalid source in photo library".into());
                 }
+                registry
+                    .photos
+                    .sort_by(|left, right| left.hash.cmp(&right.hash));
+                registry
+                    .alternatives
+                    .sort_by(|left, right| left.hash.cmp(&right.hash));
                 Ok(registry)
             }
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Self::default()),
@@ -103,7 +110,12 @@ impl Registry {
             }
         }
         let bytes = serde_json::to_vec(&registry).map_err(|error| error.to_string())?;
-        std::fs::write(path.with_extension("tmp"), bytes).map_err(|error| error.to_string())?;
+        let mut temporary =
+            std::fs::File::create(path.with_extension("tmp")).map_err(|error| error.to_string())?;
+        temporary
+            .write_all(&bytes)
+            .and_then(|_| temporary.sync_all())
+            .map_err(|error| error.to_string())?;
         Ok(registry)
     }
 
@@ -119,11 +131,29 @@ impl Registry {
         }
     }
 
+    pub fn preferred_name(&self, hash: &str) -> Option<&str> {
+        let index = self
+            .photos
+            .partition_point(|entry| entry.hash.as_str() < hash);
+        let entry = self.photos.get(index).filter(|entry| entry.hash == hash)?;
+        Some(
+            entry
+                .relative
+                .file_name()
+                .and_then(|name| name.to_str())
+                .unwrap_or(&self.sources[entry.source].name),
+        )
+    }
+
     pub fn candidates(&self, hash: &str) -> Vec<PhotoSource> {
-        self.photos
-            .iter()
-            .chain(&self.alternatives)
-            .filter(|entry| entry.hash == hash)
+        fn matching<'a>(entries: &'a [Entry], hash: &'a str) -> impl Iterator<Item = &'a Entry> {
+            let start = entries.partition_point(|entry| entry.hash.as_str() < hash);
+            entries[start..]
+                .iter()
+                .take_while(move |entry| entry.hash == hash)
+        }
+        matching(&self.photos, hash)
+            .chain(matching(&self.alternatives, hash))
             .map(|entry| self.source(entry))
             .collect()
     }

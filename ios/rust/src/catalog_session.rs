@@ -6,11 +6,11 @@ use rpe_catalog::{
     organization::locations::{
         self, Access, Location, LocationResolver, ResolvedFile, Unavailable, UnavailableKind,
     },
-    query::QuerySpec,
-    Asset, Catalog, RollPolicy,
+    Catalog, PhotoSummary, RollPolicy,
 };
 use spiteroom_ios_bridge::{resolver::ReadableLease, AccessError, Provider, Request};
 use std::{
+    collections::HashSet,
     path::{Path, PathBuf},
     sync::{atomic::AtomicBool, Arc},
 };
@@ -19,10 +19,38 @@ pub fn catalog_path(registry_path: &Path) -> PathBuf {
     registry_path.with_file_name("Library.rpedb")
 }
 
-pub fn assets(catalog: &Catalog) -> Result<Vec<Asset>, String> {
-    catalog
-        .query(&QuerySpec::default())
-        .map_err(|error| error.to_string())
+/// A newly created local catalog uses the latest process available in the
+/// released desktop baseline. Opening an existing catalog never opts it in.
+pub fn open_local(registry_path: &Path) -> Result<Catalog, String> {
+    let path = catalog_path(registry_path);
+    let new = !path.exists();
+    let catalog = Catalog::open(path).map_err(|error| error.to_string())?;
+    if new {
+        rpe_catalog::v2_choice::turn_on_with_version(&catalog, rpe_core::V2Minor::V2_1)
+            .map_err(|error| error.to_string())?;
+    }
+    Ok(catalog)
+}
+
+pub fn assets(catalog: &Catalog) -> Result<Vec<PhotoSummary>, String> {
+    catalog.photo_summaries().map_err(|error| error.to_string())
+}
+
+/// A catalog row keeps its interoperable referenced path. The device can
+/// display the most recently selected name after a verified rebind.
+pub fn source_display_name(registry: &Registry, asset: &PhotoSummary) -> String {
+    let name = registry
+        .preferred_name(&asset.content_hash)
+        .unwrap_or(&asset.filename);
+    frame_name(name, asset.frame_index)
+}
+
+fn frame_name(name: &str, frame: u32) -> String {
+    if frame == 0 {
+        name.to_owned()
+    } else {
+        format!("{name}#{frame}")
+    }
 }
 
 /// Reconcile the durable grant registry with the catalog. The grants are saved
@@ -33,6 +61,7 @@ pub fn reconcile<P: Provider>(
     registry: &Registry,
     provider: &P,
     request: &Request,
+    selected: &HashSet<String>,
 ) -> Result<Vec<String>, String>
 where
     P::Lease: ReadableLease,
@@ -40,17 +69,17 @@ where
     let cancel = Arc::new(AtomicBool::new(false));
     request.bind_cancellation(&cancel);
     let mut failures = Vec::new();
+    let known = catalog.hash_index().map_err(|error| error.to_string())?;
     let mut import_id = None;
     for index in 0..registry.len() {
         if request.cancelled() {
             return Err("Import interrupted. Open the photos again to retry.".into());
         }
         let photo = registry.photo(index);
-        if catalog
-            .find_by_hash(&photo.hash)
-            .map_err(|error| error.to_string())?
-            .is_some_and(|asset| !asset.hidden)
-        {
+        // Startup reconciliation does not unhide any existing photo. An
+        // explicit selection runs the shared importer's per-frame dedup and
+        // restore path, including rolls with only some frames catalogued.
+        if known.contains_key(&photo.hash) && !selected.contains(&photo.hash) {
             continue;
         }
         let import_id = match import_id {
@@ -107,20 +136,43 @@ where
 /// only a candidate for readable access, even after a rebind.
 #[derive(Clone)]
 pub struct CatalogPhoto {
-    pub asset: Asset,
+    pub asset: PhotoSummary,
+    catalog_path: PathBuf,
     location: Location,
     sources: Vec<PhotoSource>,
 }
 
 impl CatalogPhoto {
-    pub fn new(catalog: &Catalog, asset: Asset, registry: &Registry) -> Result<Self, String> {
+    pub fn new(
+        catalog: &Catalog,
+        asset: PhotoSummary,
+        registry: &Registry,
+    ) -> Result<Self, String> {
+        let catalog_path = catalog
+            .path()
+            .ok_or("Photo library storage is unavailable.")?
+            .to_owned();
         let location = locations::location(catalog, asset.id).map_err(|error| error.to_string())?;
         let sources = registry.candidates(&asset.content_hash);
         Ok(Self {
             asset,
+            catalog_path,
             location,
             sources,
         })
+    }
+
+    pub fn catalog_path(&self) -> &Path {
+        &self.catalog_path
+    }
+
+    pub fn display_name(&self) -> String {
+        let name = self
+            .sources
+            .first()
+            .map(PhotoSource::name)
+            .unwrap_or(&self.asset.filename);
+        frame_name(name, self.asset.frame_index)
     }
 
     pub fn resolve<P: Provider + Send + Sync + 'static>(
@@ -131,14 +183,37 @@ impl CatalogPhoto {
     where
         P::Lease: ReadableLease,
     {
+        self.resolve_until(provider, request, || false)
+    }
+
+    pub fn resolve_until<P: Provider + Send + Sync + 'static>(
+        &self,
+        provider: P,
+        request: Request,
+        cancelled: impl Fn() -> bool,
+    ) -> Result<ResolvedFile, String>
+    where
+        P::Lease: ReadableLease,
+    {
         let resolver = GrantResolver {
             provider,
             request,
             location: self.location.clone(),
             sources: self.sources.clone(),
         };
-        locations::resolve_verified(&resolver, &self.location, &self.asset.content_hash)
-            .map_err(|error| error.to_string())
+        locations::resolve_verified_until(
+            &resolver,
+            &self.location,
+            &self.asset.content_hash,
+            || cancelled() || resolver.request.cancelled(),
+        )
+        .map_err(|error| match error.kind {
+            UnavailableKind::Damaged => format!(
+                "The original for {} has changed. Choose the matching file in Files.",
+                self.display_name()
+            ),
+            _ => format!("Reconnect the source for {} in Files.", self.display_name()),
+        })
     }
 }
 

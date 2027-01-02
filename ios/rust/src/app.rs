@@ -126,7 +126,7 @@ impl PreviewApp {
 
     fn from_source(source: crate::catalog_session::CatalogPhoto, edits: EditHistory) -> Self {
         let mut app = Self::from_path(PathBuf::new());
-        app.filename = source.asset.display_name();
+        app.filename = source.display_name();
         app.source = Some(source);
         app.can_go_back = true;
         app.edits = edits;

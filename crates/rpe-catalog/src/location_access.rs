@@ -236,8 +236,9 @@ fn read_local(path: &Path) -> Access {
     Ok(ResolvedFile::new(path.to_owned(), ()))
 }
 
-pub(crate) fn verify(access: ResolvedFile, expected_hash: &str) -> Access {
-    let actual = crate::import::hash_file(access.path()).map_err(Unavailable::from_io)?;
+fn verify(access: ResolvedFile, expected_hash: &str, cancelled: &impl Fn() -> bool) -> Access {
+    let actual =
+        crate::import::hash_file_until(access.path(), cancelled).map_err(Unavailable::from_io)?;
     if actual != expected_hash {
         return Err(Unavailable::new(
             UnavailableKind::Damaged,
@@ -251,10 +252,24 @@ pub(crate) fn first_readable(
     candidates: impl Iterator<Item = Access>,
     expected_hash: Option<&str>,
 ) -> Access {
+    first_readable_until(candidates, expected_hash, || false)
+}
+
+fn first_readable_until(
+    candidates: impl Iterator<Item = Access>,
+    expected_hash: Option<&str>,
+    cancelled: impl Fn() -> bool,
+) -> Access {
     let mut unavailable = Unavailable::new(UnavailableKind::Offline, "no local location is bound");
     for candidate in candidates {
+        if cancelled() {
+            return Err(Unavailable::new(
+                UnavailableKind::Other,
+                "original access was interrupted",
+            ));
+        }
         match candidate.and_then(|file| match expected_hash {
-            Some(hash) => verify(file, hash),
+            Some(hash) => verify(file, hash, &cancelled),
             None => Ok(file),
         }) {
             Ok(file) => return Ok(file),
@@ -285,7 +300,27 @@ pub fn resolve_verified(
     location: &Location,
     expected_hash: &str,
 ) -> Access {
-    first_readable(resolver.access(location).into_iter(), Some(expected_hash))
+    resolve_verified_until(resolver, location, expected_hash, || false)
+}
+
+/// As [`resolve_verified`], with cooperative cancellation during verification.
+pub fn resolve_verified_until(
+    resolver: &dyn LocationResolver,
+    location: &Location,
+    expected_hash: &str,
+    cancelled: impl Fn() -> bool,
+) -> Access {
+    if cancelled() {
+        return Err(Unavailable::new(
+            UnavailableKind::Other,
+            "original access was interrupted",
+        ));
+    }
+    first_readable_until(
+        resolver.access(location).into_iter(),
+        Some(expected_hash),
+        cancelled,
+    )
 }
 
 impl Catalog {

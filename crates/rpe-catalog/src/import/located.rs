@@ -142,7 +142,14 @@ pub fn import_managed_dir(
                 candidate.new.path = managed.path.clone();
                 candidate.new.filename = super::file_name(relative);
             }
-            insert_located(catalog, probe, Some(import_id), &mut report, Some(&managed))?;
+            insert_located(
+                catalog,
+                probe,
+                Some(import_id),
+                &mut report,
+                Some(&managed),
+                false,
+            )?;
         }
     }
     Ok(report)
@@ -198,11 +205,11 @@ pub fn import_referenced_file(
     {
         return Err(Unavailable::new(
             UnavailableKind::Damaged,
-            "this path already refers to a different original in the catalog",
+            "A different photo uses this file path. Choose a different name or folder for the new file, then import it again.",
         )
         .into());
     }
     report.import_id = Some(import_id);
-    insert_located(catalog, probed, Some(import_id), &mut report, None)?;
+    insert_located(catalog, probed, Some(import_id), &mut report, None, true)?;
     Ok(report)
 }
